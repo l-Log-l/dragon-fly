@@ -1,0 +1,18 @@
+{
+	"density": 850,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 300,
+	"blocks": [
+		"minecraft:crimson_stem", "minecraft:stripped_crimson_stem", "minecraft:crimson_hyphae", "minecraft:stripped_crimson_hyphae",
+		"minecraft:crimson_planks", "minecraft:crimson_slab", "minecraft:crimson_stairs", "minecraft:crimson_fence", "minecraft:crimson_fence_gate",
+		"minecraft:crimson_pressure_plate", "minecraft:crimson_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:crimson_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:crimson_wall_sign", "minecraft:crimson_hanging_sign", "minecraft:crimson_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:crimson_door", "minecraft:crimson_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:crimson_sign"]}
+	]
+}

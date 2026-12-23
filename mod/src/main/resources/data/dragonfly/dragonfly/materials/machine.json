@@ -1,0 +1,18 @@
+{
+	"density": 2600,
+	"friction": 0.6,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 900,
+	"blocks": [],
+	"hollow": [
+		{"fill": 0.6, "blocks": ["minecraft:blast_furnace", "minecraft:observer"]},
+		{"fill": 0.5, "blocks": [
+			"minecraft:furnace", "minecraft:dispenser", "minecraft:dropper", "minecraft:crafter", "minecraft:piston", "minecraft:sticky_piston",
+			"minecraft:moving_piston", "minecraft:vault"
+		]},
+		{"fill": 0.4, "blocks": ["minecraft:smoker", "minecraft:piston_head", "minecraft:trial_spawner"]},
+		{"fill": 0.3, "blocks": ["minecraft:spawner", "minecraft:brewing_stand"]}
+	],
+	"sounds": ["minecraft:block.spawner.step", "minecraft:block.trial_spawner.step", "minecraft:block.vault.step"]
+}

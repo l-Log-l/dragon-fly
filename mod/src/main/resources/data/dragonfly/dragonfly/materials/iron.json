@@ -1,0 +1,24 @@
+{
+	"density": 7870,
+	"friction": 0.4,
+	"bounce": 0.1,
+	"stick": 0,
+	"strength": 6000,
+	"blocks": ["minecraft:iron_block", "minecraft:anvil", "minecraft:chipped_anvil", "minecraft:damaged_anvil"],
+	"hollow": [
+		{"fill": 0.43, "blocks": ["minecraft:lava_cauldron"]},
+		{"fill": 0.2, "blocks": ["minecraft:water_cauldron", "minecraft:heavy_weighted_pressure_plate"]},
+		{"fill": 0.15, "blocks": ["minecraft:iron_bars", "minecraft:iron_chain"]},
+		{"fill": 0.11, "blocks": ["minecraft:powder_snow_cauldron"]},
+		{"fill": 0.1, "blocks": ["minecraft:cauldron"]},
+		{"fill": 0.08, "blocks": ["minecraft:hopper"]},
+		{"fill": 0.06, "blocks": ["minecraft:iron_door", "minecraft:iron_trapdoor"]},
+		{"fill": 0.05, "blocks": ["minecraft:powered_rail", "minecraft:detector_rail", "minecraft:rail", "minecraft:activator_rail"]},
+		{"fill": 0.015, "blocks": ["minecraft:lantern", "minecraft:soul_lantern"]}
+	],
+	"sounds": [
+		"minecraft:block.metal.step", "minecraft:block.iron.step", "minecraft:block.anvil.step", "minecraft:block.chain.step",
+		"minecraft:block.lantern.step"
+	],
+	"instruments": ["iron_xylophone"]
+}

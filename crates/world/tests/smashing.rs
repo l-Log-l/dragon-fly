@@ -1,0 +1,284 @@
+//! Поломка от удара. Всё сверяется с законом сохранения: сколько энергии ушло из движения, столько ушло в блоки.
+
+mod common;
+use common::*;
+use kernel::rot::Quat;
+use world::slots::Id;
+use world::World;
+
+/// Пустота без тяжести: движение меняют только удары. Стена — плоскость `x = 20`.
+fn range(wall: impl IntoIterator<Item = ([i32; 3], u32)>) -> World {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 6, AIR);
+    w.set_gravity(0.0);
+    build(&mut w, wall);
+    w
+}
+
+/// Плита `size` на `size` из блоков `state`, у которой посередине квадрат `inner` из `core`.
+fn plate(x: i32, size: i32, state: u32, inner: i32, core: u32) -> Vec<([i32; 3], u32)> {
+    let low = (size - inner) / 2;
+    let middle = |c: i32| (low..low + inner).contains(&c);
+    (0..size).flat_map(|y| (0..size).map(move |z| ([x, y + 64, z], if middle(y) && middle(z) { core } else { state }))).collect()
+}
+
+fn shot(w: &mut World, cells: &[([i32; 3], u32)], x: f64, speed: f32) -> Id {
+    let b = body(w, cells, at(x, 64.0, 0.0), Quat::IDENTITY);
+    w.body_mut(b).unwrap().velocity = [speed, 0.0, 0.0];
+    b
+}
+
+/// Летит, пока что-нибудь не сломается, но не дольше `ticks`. Возвращает всё сломанное за это время.
+fn fly(w: &mut World, ticks: usize) -> Vec<(Option<Id>, [i32; 3])> {
+    let mut out = Vec::new();
+    for _ in 0..ticks {
+        run(w, 1);
+        out.extend(w.smashed().iter().map(|s| (s.body, s.block)));
+    }
+    out
+}
+
+#[test]
+fn glass_takes_exactly_its_energy() {
+    // тонна на 20 м/с несёт 200 кДж, стекло забирает 12
+    for (speed, from) in [(20.0f32, 10.0), (20.0, 10.37), (7.0, 12.2), (150.0, 3.3), (400.0, 1.0)] {
+        let mut w = range([([20, 64, 0], GLASS)]);
+        let b = shot(&mut w, &brick([1, 1, 1], STONE), from, speed);
+        let before = w.energy();
+        let broken = fly(&mut w, 60);
+        assert_eq!(broken, [(None, [20, 64, 0])], "{speed} блоков/с");
+        let lost = before - w.energy();
+        assert!((lost / 12_000.0 - 1.0).abs() < 2e-3 * (before / 200_000.0).max(1.0), "{speed} блоков/с: ушло {lost} Дж вместо 12000");
+        let v = w.body(b).unwrap().velocity;
+        let want = (speed * speed - 2.0 * 12.0).sqrt();
+        assert!((v[0] - want).abs() < 1e-3 * want && v[1].abs() + v[2].abs() < 1e-3, "летит {v:?}, а должно {want}");
+        assert!(center(&w, b)[0] > 21.0, "сквозь дыру пролетел");
+    }
+}
+
+#[test]
+fn only_a_strong_enough_hit_breaks() {
+    // порог: m·v²/2 = 12 кДж, v = 4,899
+    for (speed, breaks) in [(4.8f32, false), (5.0, true)] {
+        let mut w = range([([20, 64, 0], GLASS)]);
+        let b = shot(&mut w, &brick([1, 1, 1], STONE), 18.0, speed);
+        assert_eq!(fly(&mut w, 40).len(), breaks as usize, "{speed}");
+        assert_eq!(center(&w, b)[0] > 20.5, breaks);
+    }
+}
+
+#[test]
+fn the_weaker_one_breaks_and_equals_share() {
+    // кирпич о стекло: ломается стекло, где бы оно ни было
+    for glass_flies in [true, false] {
+        let (ship, wall) = if glass_flies { (GLASS, BRICK) } else { (BRICK, GLASS) };
+        let mut w = range([([20, 64, 0], wall)]);
+        // за стеклянным носом — ещё девять тонн
+        let mut cells = brick([10, 1, 1], STONE);
+        cells[9].1 = ship;
+        let b = shot(&mut w, &cells, 5.0, 3.0);
+        let broken = fly(&mut w, 60);
+        let want = if glass_flies { (Some(b), [9, 0, 0]) } else { (None, [20, 64, 0]) };
+        assert_eq!(broken, [want]);
+    }
+    // два одинаковых блока делят работу: оба выдерживают 180 кДж и оба ломаются от 220
+    for (energy, count) in [(180_000.0f32, 0), (220_000.0, 2)] {
+        let mut w = range([([20, 64, 0], BRICK)]);
+        shot(&mut w, &brick([1, 1, 1], BRICK), 15.0, (2.0 * energy / 1000.0).sqrt());
+        assert_eq!(fly(&mut w, 20).len(), count, "{energy} Дж");
+    }
+}
+
+#[test]
+fn a_flat_side_presses_with_all_its_blocks() {
+    // плита 7×7 бьёт плашмя: касаний четыре, а давят все 49 блоков, и каждому достаётся поровну
+    for (part, count) in [(0.96f32, 0), (1.04, 49)] {
+        let mut w = range(plate(20, 7, GLASS, 0, GLASS));
+        let energy = part * 49.0 * 12_000.0;
+        shot(&mut w, &plate(0, 7, STONE, 0, STONE).into_iter().map(|(c, s)| ([c[0], c[1] - 64, c[2]], s)).collect::<Vec<_>>(), 17.0, (2.0 * energy / 49_000.0).sqrt());
+        assert_eq!(fly(&mut w, 40).len(), count, "вложено {part} нужного");
+    }
+}
+
+#[test]
+fn a_window_goes_before_the_wall() {
+    // окно 3×3 в кирпичной стене 7×7, удар плашмя: стекло вылетает, кирпич держит
+    let mut w = range(plate(20, 7, BRICK, 3, GLASS));
+    let ram: Vec<_> = plate(0, 7, STONE, 0, STONE).into_iter().map(|(c, s)| ([c[0], c[1] - 64, c[2]], s)).collect();
+    // по 30 кДж на блок
+    let b = shot(&mut w, &ram, 17.0, (2.0 * 30.0f32).sqrt());
+    let broken = fly(&mut w, 40);
+    assert_eq!(broken.len(), 9);
+    assert!(broken.iter().all(|(_, c)| (66..69).contains(&c[1]) && (2..5).contains(&c[2])), "{broken:?}");
+    assert!(center(&w, b)[0] < 20.0, "стена устояла");
+}
+
+#[test]
+fn layers_are_pierced_while_there_is_energy() {
+    // каждый слой стекла забирает 12 кДж: тонна на 14 м/с (98 кДж) пробивает восемь слоёв из двадцати
+    for (speed, layers) in [(14.0f32, 8), (100.0, 20), (4.0, 0)] {
+        let mut w = range((0..20).map(|x| ([20 + x, 64, 0], GLASS)));
+        let b = shot(&mut w, &brick([1, 1, 1], STONE), 16.5, speed);
+        let broken = fly(&mut w, 200);
+        assert_eq!(broken.len(), layers, "{speed} блоков/с");
+        assert!((0..layers).all(|x| broken.contains(&(None, [20 + x as i32, 64, 0]))), "по порядку, без пропусков");
+        let left = 0.5 * 1000.0 * (speed as f64).powi(2) - layers as f64 * 12_000.0;
+        if layers == 20 {
+            let v = w.body(b).unwrap().velocity[0] as f64;
+            assert!((500.0 * v * v / left - 1.0).abs() < 1e-3);
+        }
+    }
+}
+
+#[test]
+fn ships_break_each_other_and_keep_the_momentum() {
+    // 9 тонн с кирпичным носом против 6 тонн с кирпичным бортом, навстречу, в пустоте
+    let mut w = range([]);
+    let mut ram = brick([9, 1, 1], STONE);
+    ram[8].1 = BRICK;
+    let mut side = brick([1, 6, 1], STONE);
+    side[2].1 = BRICK;
+    let a = shot(&mut w, &ram, 0.0, 20.0);
+    let b = body(&mut w, &side, at(16.0, 62.0, 0.0), Quat::IDENTITY);
+    w.body_mut(b).unwrap().velocity = [-10.0, 0.0, 0.0];
+    let (push, energy) = (w.momentum(), w.energy());
+    let mut broken = Vec::new();
+    for _ in 0..20 {
+        run(&mut w, 1);
+        broken.extend(w.smashed().iter().map(|s| (s.body, s.block)));
+        if !broken.is_empty() {
+            break;
+        }
+    }
+    broken.sort();
+    let mut want = [(Some(a), [8, 0, 0]), (Some(b), [0, 2, 0])];
+    want.sort();
+    assert_eq!(broken, want);
+    let after = w.momentum();
+    assert!((0..3).all(|i| (after[i] - push[i]).abs() < 1.0), "импульс {push:?} стал {after:?}");
+    let lost = energy - w.energy();
+    assert!((lost / 200_000.0 - 1.0).abs() < 1e-2, "на два блока ушло {lost} Дж");
+}
+
+#[test]
+fn cracks_add_up_and_heal() {
+    // удар в 0,6 прочности оставляет трещины, второй такой же добивает. Через 20 секунд трещин уже нет
+    for (pause, breaks) in [(10, true), (420, false)] {
+        let mut w = range([([20, 64, 0], GLASS)]);
+        let speed = (2.0f32 * 0.6 * 12.0).sqrt();
+        let first = shot(&mut w, &brick([1, 1, 1], STONE), 18.9, speed);
+        let mut cracked = Vec::new();
+        for _ in 0..20 {
+            run(&mut w, 1);
+            cracked.extend(w.cracked().iter().copied());
+        }
+        assert_eq!(cracked.len(), 1, "{cracked:?}");
+        assert!((cracked[0].part - 0.6).abs() < 0.01 && cracked[0].block == [20, 64, 0], "{cracked:?}");
+        w.remove_body(first);
+        run(&mut w, pause);
+        shot(&mut w, &brick([1, 1, 1], STONE), 18.9, speed);
+        assert_eq!(fly(&mut w, 20).len(), breaks as usize, "через {pause} тиков");
+    }
+}
+
+#[test]
+fn a_replaced_block_has_no_cracks() {
+    let mut w = range([([20, 64, 0], GLASS)]);
+    let speed = (2.0f32 * 0.6 * 12.0).sqrt();
+    let first = shot(&mut w, &brick([1, 1, 1], STONE), 18.9, speed);
+    fly(&mut w, 20);
+    w.remove_body(first);
+    build(&mut w, [([20, 64, 0], AIR)]);
+    build(&mut w, [([20, 64, 0], GLASS)]);
+    shot(&mut w, &brick([1, 1, 1], STONE), 18.9, speed);
+    assert_eq!(fly(&mut w, 20).len(), 0, "новый блок цел");
+}
+
+#[test]
+fn weight_never_breaks() {
+    // тысяча тонн стоит на девяти стёклах: работы нет — и поломки нет
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 3, STONE);
+    build(&mut w, plate(0, 3, GLASS, 0, GLASS).into_iter().map(|(c, s)| ([c[1] - 64, 0, c[2]], s)));
+    let b = body(&mut w, &brick([10, 34, 3], IRON), at(-3.0, 1.0, 0.0), Quat::IDENTITY);
+    for tick in 0..200 {
+        run(&mut w, 1);
+        assert!(w.smashed().is_empty() && w.cracked().is_empty(), "тик {tick}: {:?} {:?}", w.smashed(), w.cracked());
+    }
+    assert!(w.body(b).unwrap().asleep());
+}
+
+#[test]
+fn a_ship_breaks_through_the_floor_and_rests_in_the_hole() {
+    // куб 3×3×3 падает на стеклянную крышу над каменным полом: пробивает её и ложится на пол
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 2, STONE);
+    build(&mut w, (-6..6).flat_map(|x| (-6..6).map(move |z| ([x, 8, z], GLASS))));
+    let b = body(&mut w, &brick([3, 3, 3], STONE), at(0.4, 25.0, -0.3), Quat::IDENTITY);
+    let broken = fly(&mut w, 200);
+    // под днищем 3×3, сдвинутым на доли блока, 4×4 клетки
+    assert_eq!(broken.len(), 16, "{broken:?}");
+    assert!((height(&w, b) - 1.5).abs() < 0.02, "лежит на {}", height(&w, b));
+}
+
+#[test]
+fn turned_and_far_away_nothing_changes() {
+    // стена под 30° к осям мира и удар вдоль её нормали; потом то же самое у края мира
+    let mut results = Vec::new();
+    for middle in [[0, 0], [1_800_000, -1_800_000]] {
+        let mut w = new_world();
+        floor(&mut w, middle, 6, AIR);
+        w.set_gravity(0.0);
+        let shift = [middle[0] * 16, 0, middle[1] * 16];
+        let turn = turned([0.0, 1.0, 0.0], 30.0);
+        let wall: Vec<_> = plate(0, 5, GLASS, 0, GLASS).into_iter().map(|(c, s)| ([c[0], c[1] - 64, c[2]], s)).collect();
+        // стена — тело вдесятеро тяжелее, стоит на месте: её движет игра
+        let id = w.add_body(world::body::Kind::Driven, kernel::rot::Pose { at: far(at(20.0, 64.0, 0.0), shift), rot: turn });
+        let mut states = vec![AIR; kernel::section::CELLS];
+        for (c, s) in &wall {
+            states[kernel::section::cell(c[0] as usize, c[1] as usize, c[2] as usize)] = *s;
+        }
+        let s = section(&w, &states);
+        w.put_section(id, [0, 0, 0], s, &[]);
+        let axis = world::math::columns(&turn.matrix());
+        let from = [0, 1, 2].map(|i| (axis[0][i] * -6.0 + axis[1][i] * 1.0 + axis[2][i] * 1.0) as f64);
+        let b = body(&mut w, &brick([3, 3, 3], STONE), far(at(20.0 + from[0], 64.0 + from[1], from[2]), shift), turn);
+        w.body_mut(b).unwrap().velocity = axis[0].map(|c| c * 10.0);
+        let before = w.energy();
+        let broken = fly(&mut w, 30);
+        assert_eq!(broken.len(), 9);
+        let lost = before - w.energy();
+        assert!((lost / 108_000.0 - 1.0).abs() < 1e-2, "ушло {lost}");
+        let pose = w.body(b).unwrap().pose();
+        results.push((far(pose.at, shift.map(|c| -c)), pose.rot));
+    }
+    assert_eq!(results[0], results[1], "у края мира те же биты");
+}
+
+#[test]
+fn a_sleeper_takes_the_hit_not_the_rock() {
+    // спящий на льду корабль получает импульс снаряда, на каком бы подшаге тот ни долетел
+    for part in 0..16 {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 4, ICE);
+        let target = body(&mut w, &brick([4, 1, 1], ICE), at(10.0, 0.0, 0.0), Quat::IDENTITY);
+        run(&mut w, 40);
+        assert!(w.body(target).unwrap().asleep());
+        w.set_gravity(0.0);
+        run(&mut w, 40);
+        let ball = body(&mut w, &brick([1, 1, 1], ICE), at(3.0 + part as f64 / 16.0, 0.01, 0.0), Quat::IDENTITY);
+        w.body_mut(ball).unwrap().velocity = [20.0, 0.0, 0.0];
+        run(&mut w, 12);
+        let push = w.momentum()[0];
+        assert!((push / 20_000.0 - 1.0).abs() < 1e-3, "сдвиг {part}: из 20000 осталось {push}");
+    }
+}
+
+#[test]
+fn switched_off_nothing_breaks() {
+    let mut w = range([([20, 64, 0], GLASS)]);
+    w.set_breaks(false);
+    let b = shot(&mut w, &brick([1, 1, 1], STONE), 10.0, 50.0);
+    assert_eq!(fly(&mut w, 40).len(), 0);
+    assert!(center(&w, b)[0] < 20.0);
+}

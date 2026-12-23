@@ -1,0 +1,9 @@
+{
+	"density": 500,
+	"friction": 0.6,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 40,
+	"blocks": ["minecraft:nether_wart_block", "minecraft:warped_wart_block", "minecraft:shroomlight"],
+	"sounds": ["minecraft:block.wart_block.step", "minecraft:block.shroomlight.step"]
+}

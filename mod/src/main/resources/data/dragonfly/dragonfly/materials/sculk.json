@@ -1,0 +1,17 @@
+{
+	"density": 1100,
+	"friction": 0.6,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 120,
+	"blocks": [
+		"minecraft:sculk", "minecraft:sculk_catalyst", "minecraft:sculk_shrieker", "minecraft:sculk_sensor", "minecraft:calibrated_sculk_sensor"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:sculk_vein"]}
+	],
+	"sounds": [
+		"minecraft:block.sculk.step", "minecraft:block.sculk_vein.step", "minecraft:block.sculk_catalyst.step", "minecraft:block.sculk_shrieker.step",
+		"minecraft:block.sculk_sensor.step"
+	]
+}

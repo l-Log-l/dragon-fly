@@ -1,0 +1,9 @@
+{
+	"density": 40,
+	"friction": 0.7,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 60,
+	"blocks": ["minecraft:sponge"],
+	"sounds": ["minecraft:block.sponge.step"]
+}

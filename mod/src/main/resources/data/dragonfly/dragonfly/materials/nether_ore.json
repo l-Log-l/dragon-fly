@@ -1,0 +1,9 @@
+{
+	"density": 2200,
+	"friction": 0.65,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 300,
+	"blocks": ["minecraft:nether_gold_ore", "minecraft:nether_quartz_ore"],
+	"sounds": ["minecraft:block.nether_gold_ore.step", "minecraft:block.nether_ore.step"]
+}

@@ -1,0 +1,9 @@
+{
+	"density": 1750,
+	"friction": 0.5,
+	"bounce": 0,
+	"stick": 2,
+	"strength": 80,
+	"blocks": ["minecraft:mud", "minecraft:muddy_mangrove_roots"],
+	"sounds": ["minecraft:block.mud.step", "minecraft:block.muddy_mangrove_roots.step"]
+}

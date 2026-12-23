@@ -1,0 +1,12 @@
+{
+	"density": 2650,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 250,
+	"blocks": ["minecraft:amethyst_block", "minecraft:budding_amethyst"],
+	"hollow": [
+		{"fill": 0.3, "blocks": ["minecraft:amethyst_cluster", "minecraft:large_amethyst_bud", "minecraft:medium_amethyst_bud", "minecraft:small_amethyst_bud"]}
+	],
+	"sounds": ["minecraft:block.amethyst_block.step", "minecraft:block.amethyst_cluster.step"]
+}

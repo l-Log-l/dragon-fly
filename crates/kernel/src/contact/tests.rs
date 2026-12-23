@@ -1,0 +1,674 @@
+//! Касания сверяются с точной проверкой пересечения коробок (15 разделяющих осей), написанной отдельно и дробными числами.
+
+use super::*;
+use crate::check::{in_parallel, Random};
+use crate::fixed::add;
+use crate::rot::{tests::random_rotation, Pose, Quat};
+use crate::section::tests::{blocks, FENCE, HONEY, RESIN, SLAB, STAIRS, STONE};
+use crate::volume::tests::body;
+
+type Cells = Vec<([i32; 3], u32)>;
+
+fn brick(from: [i32; 3], to: [i32; 3], state: u32) -> Cells {
+    let mut cells = Vec::new();
+    for x in from[0]..to[0] {
+        for y in from[1]..to[1] {
+            for z in from[2]..to[2] {
+                cells.push(([x, y, z], state));
+            }
+        }
+    }
+    cells
+}
+
+fn ready(cells: &Cells, b: &Blocks) -> Volume {
+    let mut v = body(cells, b);
+    for i in 0..v.len() {
+        v.prepare(i, b);
+    }
+    v
+}
+
+fn at(x: f64, y: f64, z: f64) -> Point {
+    [x, y, z].map(|c| (c * BLOCK as f64).round() as i64)
+}
+
+fn pose(p: Point, rot: Quat) -> Frame {
+    Pose { at: p, rot }.frame()
+}
+
+fn yaw(angle: f64) -> Quat {
+    turned([0.0, angle, 0.0])
+}
+
+fn turned(angle: [f64; 3]) -> Quat {
+    Quat::turn(angle.map(|c| (c / 2.0 * ROT_ONE as f64) as i32))
+}
+
+fn touches(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, known: &[Known]) -> Vec<Touch> {
+    let mut out = Vec::new();
+    find(a, b, place, blocks, &Limits::default(), known, &mut Scratch::default(), &mut out);
+    out
+}
+
+fn remembered(list: &[Touch]) -> Vec<Known> {
+    let mut known: Vec<Known> = list.iter().map(|t| (t.name, t.plane)).collect();
+    known.sort();
+    known
+}
+
+fn float(v: i64) -> f64 {
+    v as f64 / BLOCK as f64
+}
+
+fn is_up(t: &Touch) -> bool {
+    t.normal[1] > ROT_ONE - 2000
+}
+
+// ---- точная проверка ----
+
+struct Solid {
+    center: [f64; 3],
+    half: [f64; 3],
+    axes: [[f64; 3]; 3],
+}
+
+fn solids(cells: &Cells, b: &Blocks, frame: &Frame) -> Vec<Solid> {
+    let m = frame.axes.m.map(|row| row.map(|c| c as f64 / ROT_ONE as f64));
+    let axes = [0, 1, 2].map(|k| [m[0][k], m[1][k], m[2][k]]);
+    let mut out = Vec::new();
+    for (place, state) in cells {
+        b.shape(b.state(*state).shape).for_each_box(|low, high| {
+            let mut center = frame.at.map(float);
+            let mut half = [0.0; 3];
+            for k in 0..3 {
+                half[k] = (high[k] - low[k]) as f64 / 512.0;
+                let middle = place[k] as f64 + (high[k] + low[k]) as f64 / 512.0;
+                for i in 0..3 {
+                    center[i] += axes[k][i] * middle;
+                }
+            }
+            out.push(Solid { center, half, axes });
+        });
+    }
+    out
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// Расстояние вдоль лучшей разделяющей оси; меньше нуля — глубина проникновения.
+fn apart(a: &Solid, b: &Solid) -> f64 {
+    let d = [a.center[0] - b.center[0], a.center[1] - b.center[1], a.center[2] - b.center[2]];
+    if dot(d, d) > 12.0 {
+        return 1.0;
+    }
+    let mut best = f64::MIN;
+    let mut check = |axis: [f64; 3]| {
+        let length = dot(axis, axis).sqrt();
+        if length > 1e-6 {
+            let mut gap = dot(d, axis).abs();
+            for k in 0..3 {
+                gap -= a.half[k] * dot(a.axes[k], axis).abs() + b.half[k] * dot(b.axes[k], axis).abs();
+            }
+            best = best.max(gap / length);
+        }
+    };
+    for i in 0..3 {
+        check(a.axes[i]);
+        check(b.axes[i]);
+        for j in 0..3 {
+            check(cross(a.axes[i], b.axes[j]));
+        }
+    }
+    best
+}
+
+/// Наибольшая глубина среди всех пар коробок (больше нуля — тела пересеклись).
+fn depth(a: &[Solid], b: &[Solid]) -> f64 {
+    let mut deepest = f64::MIN;
+    for x in a {
+        for y in b {
+            deepest = deepest.max(-apart(x, y));
+        }
+    }
+    deepest
+}
+
+// ---- покой ----
+
+#[test]
+fn cube_on_the_ground_stands_on_four_corners() {
+    let b = blocks();
+    let ground = ready(&brick([-8, -1, -8], [8, 0, 8], STONE), &b);
+    let cube = ready(&brick([0, 0, 0], [1, 1, 1], STONE), &b);
+    for angle in [0.0, 0.3, 0.785, 1.2] {
+        for height in [0.0, 0.2, -0.005] {
+            let found = touches(&cube, &ground, &Relative::still(&pose(at(0.3, height, 0.4), yaw(angle)), &Frame::WORLD), &b, &[]);
+            assert_eq!(found.len(), 4, "угол {angle}, высота {height}: {found:?}");
+            for t in &found {
+                assert!(is_up(t) && (float(t.gap) - height).abs() < 1e-8);
+                assert_eq!((t.block_a, t.block_b[1]), ([0, 0, 0], -1));
+            }
+        }
+    }
+}
+
+#[test]
+fn nine_hundred_blocks_stand_on_four_corners_too() {
+    let b = blocks();
+    let ground = ready(&brick([-30, -1, -30], [30, 0, 30], STONE), &b);
+    let plate = ready(&brick([-15, 0, -15], [15, 1, 15], STONE), &b);
+    for angle in [0.0, 0.1, 0.785] {
+        let found = touches(&plate, &ground, &Relative::still(&pose(at(0.21, 0.0, 0.37), yaw(angle)), &Frame::WORLD), &b, &[]);
+        assert_eq!(found.len(), 4, "внутренних швов нет");
+        assert!(found.iter().all(is_up));
+    }
+}
+
+#[test]
+fn crossed_beams_hold_on_their_edges() {
+    let b = blocks();
+    let low = ready(&brick([-3, 0, 0], [4, 1, 1], STONE), &b);
+    let high = ready(&brick([0, 0, -3], [1, 1, 4], STONE), &b);
+    let found = touches(&high, &low, &Relative::still(&pose(at(0.0, 1.0, 0.0), Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+    assert_eq!(found.len(), 4, "углов в пятне нет, держат четыре скрещения рёбер: {found:?}");
+    assert!(found.iter().all(is_up));
+}
+
+#[test]
+fn long_beams_at_a_small_angle_do_not_fall_through() {
+    let b = blocks();
+    let beam = brick([-20, 0, 0], [20, 1, 1], STONE);
+    let (low, high) = (ready(&beam, &b), ready(&beam, &b));
+    for degrees in [30.0, 6.0, 4.0, 2.0, 0.5, 0.05, 0.004, 0.0f64] {
+        let angle = degrees.to_radians();
+        // вокруг середины балки
+        let turn = yaw(angle);
+        let shift = turn.matrix().apply(at(0.0, 0.0, 0.5));
+        let place = add(at(0.0, 1.0, 0.5), [-shift[0], 0, -shift[2]]);
+        let found = touches(&high, &low, &Relative::still(&pose(place, turn), &Frame::WORLD), &b, &[]);
+        let up: Vec<_> = found.iter().filter(|t| is_up(t)).collect();
+        // опора должна охватывать центр балки со всех сторон, иначе она опрокинется
+        let anchor = Relative::still(&pose(place, turn), &Frame::WORLD).anchor;
+        for direction in 0..16 {
+            let (s, c) = (direction as f64 * std::f64::consts::PI / 8.0).sin_cos();
+            let reach = up
+                .iter()
+                .map(|t| (float(t.point[0]) + anchor[0] as f64) * c + (float(t.point[2]) + anchor[2] as f64 - 0.5) * s)
+                .fold(f64::MIN, f64::max);
+            assert!(reach > 0.1, "{degrees}°: в сторону {direction} опоры нет, касаний {}", up.len());
+        }
+        assert!(found.iter().all(|t| is_up(t)), "{degrees}°: плоские тела держит только вертикаль");
+    }
+}
+
+#[test]
+fn body_as_wide_as_the_hole_goes_through() {
+    let b = blocks();
+    let mut cells = brick([-3, 0, -3], [4, 4, 4], STONE);
+    cells.retain(|(p, _)| !(p[0] == 0 && p[2] == 0));
+    let (wall, cube) = (ready(&cells, &b), ready(&brick([0, 0, 0], [1, 1, 1], STONE), &b));
+    for step in 0..=60 {
+        let height = 4.2 - step as f64 * 0.07;
+        let found = touches(&cube, &wall, &Relative::still(&pose(at(0.0, height, 0.0), Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+        assert!(found.iter().all(|t| t.normal[1] == 0 && t.gap == 0), "на высоте {height} мешает край: {found:?}");
+        assert_eq!(found.is_empty(), height > 4.0 - 0.0078, "стенки шахты держат с боков, высота {height}");
+    }
+    // чуть повёрнутый куб в проём уже не войдёт
+    let found = touches(&cube, &wall, &Relative::still(&pose(at(-0.05, 4.0, 0.05), yaw(0.1)), &Frame::WORLD), &b, &[]);
+    assert!(found.iter().filter(|t| is_up(t)).count() >= 4, "{found:?}");
+}
+
+#[test]
+fn stacked_flush_blocks_hold_without_side_pushes() {
+    let b = blocks();
+    let one = brick([0, 0, 0], [3, 1, 2], STONE);
+    let (low, high) = (ready(&one, &b), ready(&one, &b));
+    let found = touches(&high, &low, &Relative::still(&pose(at(0.0, 1.0, 0.0), Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+    assert!(found.len() >= 4 && found.iter().all(|t| is_up(t) && t.gap == 0), "{found:?}");
+    // рядом вровень: только в бок
+    let found = touches(&high, &low, &Relative::still(&pose(at(3.0, 0.0, 0.0), Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+    assert!(found.len() >= 4 && found.iter().all(|t| t.normal == [ROT_ONE, 0, 0] && t.gap == 0), "{found:?}");
+}
+
+#[test]
+fn fence_top_is_felt_across_an_empty_section() {
+    let b = blocks();
+    // забор под самой границей секции, над ним секции нет вовсе
+    let fence = ready(&vec![([5, 15, 5], FENCE)], &b);
+    let cube = ready(&brick([0, 0, 0], [1, 1, 1], STONE), &b);
+    let found = touches(&cube, &fence, &Relative::still(&pose(at(5.1, 16.5, 4.9), Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+    assert!(found.len() >= 4 && found.iter().all(|t| is_up(t) && t.gap == 0), "{found:?}");
+    assert!(found.iter().all(|t| t.block_b == [5, 15, 5]));
+    // угол плиты на заборе: здесь спрашивают столбец пустой секции
+    let plate = ready(&brick([0, 0, 0], [1, 1, 1], STONE), &b);
+    let found = touches(&plate, &fence, &Relative::still(&pose(at(5.5, 16.5, 5.5), Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+    assert!(found.iter().any(|t| is_up(t) && t.block_b == [5, 15, 5]), "{found:?}");
+    // сбоку от столба, выше его клетки
+    let found = touches(&cube, &fence, &Relative::still(&pose(at(5.625, 16.1, 5.0), Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+    assert!(found.iter().any(|t| t.normal == [ROT_ONE, 0, 0] && t.gap == 0), "{found:?}");
+    assert!(!found.iter().any(is_up), "{found:?}");
+}
+
+// ---- движение ----
+
+#[test]
+fn sliding_body_never_trips_over_seams() {
+    let b = blocks();
+    let ground = ready(&brick([-4, -2, -4], [36, 0, 12], STONE), &b);
+    in_parallel(200, |round| {
+        let mut r = Random::new(300 + round as u64);
+        let mut cells = brick([0, 0, 0], [r.range(1, 5) as i32, 1, r.range(1, 5) as i32], STONE);
+        cells.extend(brick([0, 1, 0], [1, 2, 1], STAIRS));
+        let sled = ready(&cells, &b);
+        // тяжёлое тело вдавлено глубже кожи и скользит, поворачиваясь: опора не должна теряться ни на одном шве
+        let sink = [0.004, 0.03, 0.12][round % 3];
+        let mut spot = [2.0 + r.signed(), 0.05, 3.0 + r.signed()];
+        let mut angle = if r.chance(30) { 0.0 } else { r.signed() * 3.0 };
+        let spin = if r.chance(30) { 0.0 } else { r.signed() * 0.02 };
+        let mut before = pose(at(spot[0], spot[1], spot[2]), yaw(angle));
+        let mut known = Vec::new();
+        for step in 0..120 {
+            spot[1] = (spot[1] - 0.02).max(-sink);
+            spot[0] += 0.17;
+            spot[2] += 0.01;
+            angle += spin;
+            let now = pose(at(spot[0], spot[1], spot[2]), yaw(angle));
+            let found = touches(&sled, &ground, &Relative::new(&now, &Frame::WORLD, &before, &Frame::WORLD), &b, &known);
+            assert!(found.iter().all(is_up), "раунд {round}, шаг {step}: споткнулось о шов: {found:?}");
+            let held = found.iter().filter(|t| (float(t.gap) - spot[1]).abs() < 1e-6).count();
+            assert!(held >= 4, "раунд {round}, шаг {step}: углов на полу {held}");
+            known = remembered(&found);
+            before = now;
+        }
+    });
+}
+
+#[test]
+fn a_real_step_is_felt() {
+    let b = blocks();
+    let mut cells = brick([-4, -1, -4], [12, 0, 12], STONE);
+    cells.extend(brick([4, 0, -4], [12, 1, 12], SLAB));
+    let ground = ready(&cells, &b);
+    let cube = ready(&brick([0, 0, 0], [2, 1, 2], STONE), &b);
+    let mut known = Vec::new();
+    let mut before = pose(at(1.0, 0.0, 1.0), Quat::IDENTITY);
+    for step in 1..=7 {
+        let now = pose(at(1.0 + step as f64 * 0.2, 0.0, 1.0), Quat::IDENTITY);
+        let found = touches(&cube, &ground, &Relative::new(&now, &Frame::WORLD, &before, &Frame::WORLD), &b, &known);
+        let gap = 1.0 - step as f64 * 0.2;
+        let side: Vec<_> = found.iter().filter(|t| t.normal == [-ROT_ONE, 0, 0]).collect();
+        assert_eq!(side.is_empty(), gap > 0.25, "ступень видна заранее, зазор {gap}");
+        assert!(side.iter().all(|t| (float(t.gap) - gap).abs() < 1e-8), "шаг {step}, нужно {gap}: {side:?}");
+        assert!(found.iter().all(|t| is_up(t) || t.normal == [-ROT_ONE, 0, 0]), "{found:?}");
+        assert!(found.iter().filter(|t| is_up(t)).all(|t| t.gap == 0), "пол под телом прежний: {found:?}");
+        known = remembered(&found);
+        before = now;
+    }
+}
+
+#[test]
+fn far_from_origin_the_bits_are_the_same() {
+    let b = blocks();
+    in_parallel(60, |round| {
+        let mut r = Random::new(500 + round as u64);
+        let mut cells = Vec::new();
+        for x in -4..5 {
+            for z in -4..5 {
+                for y in -3..r.range(-1, 2) as i32 {
+                    cells.push(([x, y, z], [STONE, STONE, SLAB, STAIRS, FENCE][r.range(0, 5) as usize]));
+                }
+            }
+        }
+        let far = [29_998_987, -61, -29_998_991];
+        let moved: Cells = cells.iter().map(|(p, s)| ([p[0] + far[0], p[1] + far[1], p[2] + far[2]], *s)).collect();
+        let (here, there) = (ready(&cells, &b), ready(&moved, &b));
+        let ship = ready(&random_body(&mut r, 4), &b);
+        let start = at(r.signed() * 2.0 - 1.0, r.signed() + 1.0, r.signed() * 2.0 - 1.0);
+        let rot = random_rotation(&mut r);
+        let list = |ground: &Volume, base: [i32; 3]| {
+            let place = pose(add(start, base.map(from_block)), rot);
+            // и порядок касаний тот же, хотя секции разрезали землю иначе
+            touches(&ship, ground, &Relative::still(&place, &Frame::WORLD), &b, &[]).iter().map(|t| (t.point, t.normal, t.gap)).collect::<Vec<_>>()
+        };
+        let near = list(&here, [0; 3]);
+        assert_eq!(near, list(&there, far), "раунд {round}");
+    });
+}
+
+// ---- ничего не пропущено и ничего лишнего ----
+
+fn random_body(r: &mut Random, size: i64) -> Cells {
+    loop {
+        let side = [0; 3].map(|_| r.range(1, size + 1) as i32);
+        let density = r.range(35, 101);
+        let plain = r.chance(40);
+        let mut cells = Vec::new();
+        for (p, _) in brick([0, 0, 0], side, STONE) {
+            if r.chance(density as u64) {
+                cells.push((p, if plain { STONE } else { [STONE, SLAB, STAIRS, FENCE][r.range(0, 4) as usize] }));
+            }
+        }
+        if !cells.is_empty() {
+            return cells;
+        }
+    }
+}
+
+struct Meeting {
+    a: Cells,
+    b: Cells,
+    apart: Frame,
+    rot: Quat,
+    spot: Point,
+    toward: [f64; 3],
+}
+
+/// Два случайных тела, подведённых друг к другу почти вплотную.
+fn meeting(r: &mut Random, blocks: &Blocks) -> Meeting {
+    loop {
+        let (a, b) = (random_body(r, 3), random_body(r, 4));
+        let rot = match r.range(0, 4) {
+            0 => Quat::IDENTITY,
+            1 => yaw(r.signed() * 3.0),
+            2 => turned([r.signed() * 0.05, r.signed() * 0.05, r.signed() * 0.05]),
+            _ => random_rotation(r),
+        };
+        let toward = [r.signed(), r.signed(), r.signed()];
+        let length = dot(toward, toward).sqrt();
+        if length < 0.1 {
+            continue;
+        }
+        let toward = toward.map(|c| c / length);
+        let theirs = solids(&b, blocks, &Frame::WORLD);
+        let spot = |t: f64| {
+            let middle = [1.5 + r_offset(&toward, 0), 1.5 + r_offset(&toward, 1), 1.5 + r_offset(&toward, 2)];
+            at(middle[0] - toward[0] * t, middle[1] - toward[1] * t, middle[2] - toward[2] * t)
+        };
+        let deep = |t: f64| depth(&solids(&a, blocks, &pose(spot(t), rot)), &theirs);
+        let (mut far, mut near) = (12.0, 12.0);
+        while near > -6.0 && deep(near) < 0.0 {
+            far = near;
+            near -= 0.4;
+        }
+        if deep(near) < 0.0 {
+            continue; // прошли мимо
+        }
+        for _ in 0..24 {
+            let middle = (far + near) / 2.0;
+            if deep(middle) < 0.0 {
+                far = middle;
+            } else {
+                near = middle;
+            }
+        }
+        let back = far + if r.chance(30) { 0.0 } else { r.signed().abs() * 0.12 };
+        if deep(back) >= 0.0 {
+            continue;
+        }
+        let place = spot(back);
+        return Meeting { a, b, apart: pose(place, rot), rot, spot: place, toward };
+    }
+}
+
+fn r_offset(toward: &[f64; 3], i: usize) -> f64 {
+    // прицел не точно в середину, но от направления зависит однозначно
+    (toward[(i + 1) % 3] * 7.0).sin() * 0.8
+}
+
+#[test]
+fn no_collision_is_missed() {
+    let b = blocks();
+    let count = || std::sync::atomic::AtomicUsize::new(0);
+    let one_more = |c: &std::sync::atomic::AtomicUsize| c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (missed, total, ahead) = (count(), count(), count());
+    in_parallel(64, |round| {
+        let mut r = Random::new(9000 + round as u64);
+        for case in 0..60 {
+            let m = meeting(&mut r, &b);
+            let (a, v) = (ready(&m.a, &b), ready(&m.b, &b));
+            let start = Relative::still(&m.apart, &Frame::WORLD);
+            let first = touches(&a, &v, &start, &b, &[]);
+            // шаг: сдвиг не больше 0,2 и малый поворот
+            let step = [0, 1, 2].map(|i| m.toward[i] * 0.12 + r.signed() * 0.08);
+            let spin = turned([r.signed() * 0.02, r.signed() * 0.02, r.signed() * 0.02]);
+            let now = pose(add(m.spot, at(step[0], step[1], step[2])), spin.after(m.rot));
+            let deep = depth(&solids(&m.a, &b, &now), &solids(&m.b, &b, &Frame::WORLD));
+            if deep < 0.02 {
+                continue;
+            }
+            one_more(&total);
+            let found = touches(&a, &v, &Relative::new(&now, &Frame::WORLD, &m.apart, &Frame::WORLD), &b, &remembered(&first));
+            let worst = found.iter().map(|t| t.gap).min().unwrap_or(0);
+            // видно ли столкновение заранее, до шага: тогда решатель его не допустит
+            let seen = first.iter().any(|t| {
+                let world = add(t.point, start.anchor.map(from_block));
+                let after = now.point(m.apart.local(world));
+                let n = t.normal.map(|c| c as f64 / ROT_ONE as f64);
+                float(t.gap) + dot([0, 1, 2].map(|i| float(after[i] - world[i])), n) < 0.0
+            });
+            if seen {
+                one_more(&ahead);
+            }
+            // после шага углубление найдено всегда, а если заранее его видно не было — хотя бы на половину глубины
+            if worst >= -SKIN || !seen && float(worst) > -deep * 0.5 {
+                one_more(&missed);
+                eprintln!("пропуск: раунд {round}, случай {case}: глубина {deep:.4}, найдено {:.4}, касаний {}", float(worst), found.len());
+            }
+        }
+    });
+    let (missed, total, ahead) = (missed.into_inner(), total.into_inner(), ahead.into_inner());
+    eprintln!("столкновений {total}, пропущено после шага {missed}, видно заранее {ahead}");
+    assert!(total > 1500 && ahead * 100 > total * 98);
+    assert_eq!(missed, 0);
+}
+
+#[test]
+fn a_stuck_body_finds_the_way_out() {
+    // тело оказалось внутри другого без всякой истории: рядом поставили блок, загрузили мир, выключили столкновения
+    let b = blocks();
+    let count = || std::sync::atomic::AtomicUsize::new(0);
+    let one_more = |c: &std::sync::atomic::AtomicUsize| c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (jammed, total) = (count(), count());
+    in_parallel(64, |round| {
+        let mut r = Random::new(70_000 + round as u64);
+        for case in 0..40 {
+            let m = meeting(&mut r, &b);
+            let (a, v) = (ready(&m.a, &b), ready(&m.b, &b));
+            let theirs = solids(&m.b, &b, &Frame::WORLD);
+            let far = 0.1 + r.signed().abs() * 0.25;
+            let mut spot = add(m.spot, at(m.toward[0] * far, m.toward[1] * far, m.toward[2] * far));
+            let deep = |spot: Point| depth(&solids(&m.a, &b, &pose(spot, m.rot)), &theirs);
+            if deep(spot) < 0.03 {
+                continue;
+            }
+            one_more(&total);
+            let mut known = Vec::new();
+            let mut before = pose(spot, m.rot);
+            let mut pushes = [[0.0; 3]; 2];
+            for _ in 0..60 {
+                let place = pose(spot, m.rot);
+                let found = touches(&a, &v, &Relative::new(&place, &Frame::WORLD, &before, &Frame::WORLD), &b, &known);
+                before = place;
+                let Some(worst) = found.iter().filter(|t| t.gap < -BLOCK / 10_000).min_by_key(|t| t.gap) else {
+                    break;
+                };
+                known = remembered(&found);
+                let n = worst.normal.map(|c| c as f64 / ROT_ONE as f64);
+                let push = -float(worst.gap);
+                pushes = [pushes[1], n];
+                spot = add(spot, at(n[0] * push, n[1] * push, n[2] * push));
+            }
+            if deep(spot) > 0.02 {
+                // единственная причина не выйти — щель у́же тела: его толкают две стенки навстречу друг другу
+                assert!(dot(pushes[0], pushes[1]) < -0.9, "раунд {round}, случай {case}: застряло не в щели");
+                one_more(&jammed);
+            }
+        }
+    });
+    let (jammed, total) = (jammed.into_inner(), total.into_inner());
+    eprintln!("застрявших {total}, зажато в щели {jammed}");
+    assert!(total > 1500 && jammed * 300 < total);
+}
+
+#[test]
+fn no_contact_is_invented() {
+    let b = blocks();
+    let (wrong, total) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+    in_parallel(64, |round| {
+        let mut r = Random::new(20_000 + round as u64);
+        for case in 0..40 {
+            let m = meeting(&mut r, &b);
+            let (a, v) = (ready(&m.a, &b), ready(&m.b, &b));
+            let theirs = solids(&m.b, &b, &Frame::WORLD);
+            for t in touches(&a, &v, &Relative::still(&m.apart, &Frame::WORLD), &b, &[]) {
+                total.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                assert!(t.gap >= -SKIN, "тела раздельны, а касание глубокое");
+                // если сдвинуть тело вдоль нормали на зазор и ещё чуть-чуть, блоки обязаны пересечься
+                let push = float(t.gap) + 0.02;
+                let n = t.normal.map(|c| c as f64 / ROT_ONE as f64);
+                let moved = pose(add(m.spot, at(-n[0] * push, -n[1] * push, -n[2] * push)), m.rot);
+                if depth(&solids(&m.a, &b, &moved), &theirs) < 0.0 {
+                    wrong.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if wrong.load(std::sync::atomic::Ordering::Relaxed) < 12 {
+                        eprintln!("лишнее: раунд {round}, случай {case}: {t:?}");
+                    }
+                }
+            }
+        }
+    });
+    let (wrong, total) = (wrong.into_inner(), total.into_inner());
+    eprintln!("касаний {total}, лишних {wrong}");
+    assert!(total > 5000);
+    assert_eq!(wrong, 0);
+}
+
+#[test]
+fn both_bodies_see_the_same_contacts() {
+    let b = blocks();
+    in_parallel(64, |round| {
+        let mut r = Random::new(40_000 + round as u64);
+        for case in 0..40 {
+            let m = meeting(&mut r, &b);
+            let (a, v) = (ready(&m.a, &b), ready(&m.b, &b));
+            let gaps = |list: Vec<Touch>| {
+                let mut g: Vec<i64> = list.iter().map(|t| t.gap).collect();
+                g.sort();
+                g
+            };
+            let one = gaps(touches(&a, &v, &Relative::still(&m.apart, &Frame::WORLD), &b, &[]));
+            let two = gaps(touches(&v, &a, &Relative::still(&Frame::WORLD, &m.apart), &b, &[]));
+            assert_eq!(one.len(), two.len(), "раунд {round}, случай {case}");
+            for (x, y) in one.iter().zip(&two) {
+                assert!((x - y).abs() < 1 << 14, "зазоры {x} и {y}");
+            }
+        }
+    });
+}
+
+#[test]
+fn names_do_not_repeat() {
+    let b = blocks();
+    in_parallel(16, |round| {
+        let mut r = Random::new(60_000 + round as u64);
+        for _ in 0..40 {
+            let m = meeting(&mut r, &b);
+            let (a, v) = (ready(&m.a, &b), ready(&m.b, &b));
+            let found = touches(&a, &v, &Relative::still(&m.apart, &Frame::WORLD), &b, &[]);
+            let known = remembered(&found);
+            for pair in known.windows(2) {
+                assert_ne!(pair[0].0, pair[1].0, "{:?}", found.iter().filter(|t| t.name == pair[0].0).collect::<Vec<_>>());
+            }
+        }
+    });
+}
+
+// ---- липкие грани ----
+
+/// Липкая площадь касания, блоков².
+fn stuck(list: &[Touch]) -> f64 {
+    list.iter().map(|t| t.area as f64 / 65536.0).sum()
+}
+
+#[test]
+fn honey_holds_as_much_as_it_covers() {
+    let b = blocks();
+    let honey = ready(&vec![([0, 0, 0], HONEY)], &b);
+    let roof = ready(&brick([0, 0, 0], [3, 1, 3], STONE), &b);
+    let mut r = Random::new(31);
+    let mut worst = 0.0f64;
+    for _ in 0..2000 {
+        // крыша лежит на мёде как попало: край её проходит где угодно
+        let (x, z) = (r.range(-3200, 1200) as f64 / 1000.0, r.range(-3200, 1200) as f64 / 1000.0);
+        let list = touches(&roof, &honey, &Relative::still(&pose(at(x, 0.9375, z), Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+        let covered = |from: f64| ((from + 3.0).min(0.9375) - from.max(0.0625)).max(0.0);
+        worst = worst.max((stuck(&list) - covered(x) * covered(z)).abs());
+        assert!(list.iter().all(|t| t.area == 0 || is_up(t) && t.block_b == [0, 0, 0]));
+    }
+    assert!(worst < 0.2, "площадь меряется с шагом в четверть блока, ошибка {worst}");
+}
+
+#[test]
+fn a_thin_post_sticks_wherever_it_stands() {
+    let b = blocks();
+    let floor = ready(&brick([0, 0, 0], [2, 1, 2], RESIN), &b);
+    let post = ready(&vec![([0, 0, 0], FENCE)], &b);
+    let mut r = Random::new(32);
+    for _ in 0..500 {
+        let place = pose(at(0.4 + r.range(0, 1000) as f64 / 2000.0, 1.0, 0.4 + r.range(0, 1000) as f64 / 2000.0), Quat::IDENTITY);
+        assert!(stuck(&touches(&post, &floor, &Relative::still(&place, &Frame::WORLD), &b, &[])) >= 1.0 / 16.0);
+    }
+}
+
+#[test]
+fn glue_neither_reaches_out_nor_counts_twice() {
+    let b = blocks();
+    let floor = ready(&brick([0, 0, 0], [3, 1, 3], RESIN), &b);
+    for state in [RESIN, STONE] {
+        let cube = ready(&vec![([0, 0, 0], state)], &b);
+        let lifted = |up: i64, known: &[Known]| {
+            let place = pose([at(1.0, 0.0, 0.0)[0], BLOCK + up, at(0.0, 0.0, 1.0)[2]], Quat::IDENTITY);
+            touches(&cube, &floor, &Relative::still(&place, &Frame::WORLD), &b, known)
+        };
+        let flat = lifted(0, &[]);
+        assert_eq!(stuck(&flat), 1.0, "липнет вся грань, и один раз");
+        // приклеенное держит, пока не растянулось; неприклеенное не притягивает
+        assert_eq!(stuck(&lifted(GRASP * 2, &remembered(&flat))), 1.0);
+        assert_eq!(stuck(&lifted(GRASP * 2, &[])), 0.0);
+        assert_eq!(stuck(&lifted(TEAR + 1, &remembered(&flat))), 0.0);
+        // и наклонившись больше чем на пару градусов, грань уже не прижата
+        let tilted = pose(at(1.0, 1.0, 1.0), turned([0.0, 0.0, 0.06]));
+        assert_eq!(stuck(&touches(&cube, &floor, &Relative::still(&tilted, &Frame::WORLD), &b, &remembered(&flat))), 0.0);
+    }
+}
+
+#[test]
+fn glue_works_on_every_side_and_anywhere() {
+    let b = blocks();
+    let honey = ready(&vec![([0, 0, 0], RESIN)], &b);
+    let stone = ready(&vec![([0, 0, 0], STONE)], &b);
+    let mut r = Random::new(33);
+    for round in 0..300 {
+        let rot = random_rotation(&mut r);
+        let far = [r.range(-1 << 40, 1 << 40), r.range(-1 << 38, 1 << 38), r.range(-1 << 40, 1 << 40)];
+        let base = pose(far, rot);
+        // второй кубик приставлен к любой из шести сторон первого, повёрнутого как угодно
+        let (axis, up) = (round % 3, round % 2 == 0);
+        let mut side = [0; 3];
+        side[axis] = if up { BLOCK } else { -BLOCK };
+        let next = Frame { at: base.point(side), axes: base.axes };
+        for (one, other) in [(&honey, &stone), (&stone, &honey)] {
+            let list = touches(one, other, &Relative::still(&base, &next), &b, &[]);
+            let area = stuck(&list);
+            assert!((area - 1.0).abs() < 1e-9, "раунд {round}: площадь {area}");
+            let toward = if up { -ROT_ONE } else { ROT_ONE };
+            assert!(list.iter().filter(|t| t.area > 0).all(|t| (t.normal[axis] - toward).abs() < 16 && t.gap.abs() < 64), "раунд {round}");
+        }
+    }
+}

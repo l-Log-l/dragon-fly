@@ -1,0 +1,8 @@
+{
+	"density": 917,
+	"friction": 0.035,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 40,
+	"blocks": ["minecraft:ice", "minecraft:frosted_ice"]
+}

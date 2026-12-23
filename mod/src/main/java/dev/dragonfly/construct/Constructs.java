@@ -1,0 +1,199 @@
+package dev.dragonfly.construct;
+
+import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.entity.Visit;
+import dev.dragonfly.entity.Walking;
+import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+/** Конструкции одного измерения: по номеру, по месту во дворе и по месту в мире. */
+public abstract class Constructs<C extends Construct> {
+	private final Long2ObjectLinkedOpenHashMap<C> byId = new Long2ObjectLinkedOpenHashMap<>();
+	private final Int2ObjectOpenHashMap<C> byPlot = new Int2ObjectOpenHashMap<>();
+	/** Кто есть над каждым столбцом чанков мира. Существ рядом с конструкциями немного, остальным хватает одного взгляда сюда. */
+	private final Long2ObjectOpenHashMap<List<C>> byColumn = new Long2ObjectOpenHashMap<>();
+	/** Кто сейчас в гостях во дворе: почти всегда никто. */
+	private final List<Visit> visits = new ArrayList<>(2);
+
+	/** Для чужих миров — тех, что моды заводят для своих нужд: в них конструкций не бывает. */
+	private static final Constructs<Construct> NONE = new Constructs<>() {
+		@Override
+		public void changed(BlockPos pos) {
+		}
+
+		@Override
+		public @Nullable EngineWorld engine() {
+			return null;
+		}
+	};
+
+	/** Конструкции этого мира, на сервере или у клиента. */
+	public static Constructs<? extends Construct> of(Level level) {
+		return level instanceof Holder holder ? holder.dragonfly$constructs() : NONE;
+	}
+
+	/** Конструкция, которой принадлежит блок двора. {@code null} — это обычный блок мира. */
+	public static @Nullable Construct at(Level level, BlockPos pos) {
+		return Yard.contains(pos) ? of(level).at(pos.getX(), pos.getZ()) : null;
+	}
+
+	/** Конструкция, внутри места которой эта точка двора. */
+	public static @Nullable Construct at(Level level, double x, double z) {
+		return Yard.contains(x) ? of(level).at(Mth.floor(x), Mth.floor(z)) : null;
+	}
+
+	/** Место двора — где оно в мире. Остальные места и так в мире. */
+	public static Vec3 toWorld(Level level, double x, double y, double z) {
+		Construct construct = at(level, x, z);
+		return construct == null ? new Vec3(x, y, z) : construct.toWorld(x, y, z);
+	}
+
+	public static Vec3 toWorld(Level level, Vec3 at) {
+		return Yard.contains(at.x) ? toWorld(level, at.x, at.y, at.z) : at;
+	}
+
+	/** Квадрат расстояния между местами, одно из которых во дворе, а другое в мире. */
+	public static double across(Level level, double x, double y, double z, double toX, double toY, double toZ) {
+		return toWorld(level, x, y, z).distanceToSqr(toWorld(level, toX, toY, toZ));
+	}
+
+	/** В этом мире сменился блок: обычный или во дворе. */
+	public abstract void changed(BlockPos pos);
+
+	/** Движок, готовый отвечать; {@code null} — конструкций ещё не было. */
+	public abstract @Nullable EngineWorld engine();
+
+	/** Куда писать приказы. У клиента — {@code null}: он ничего не двигает. */
+	public @Nullable Orders orders() {
+		return null;
+	}
+
+	/** Ход существ среди этих конструкций; {@code null} — мир чужой. */
+	public @Nullable Walking walking() {
+		return null;
+	}
+
+	/** Приписан к {@code Level}. */
+	public interface Holder {
+		Constructs<? extends Construct> dragonfly$constructs();
+	}
+
+	/** Существа этого мира, которые сейчас стоят во дворе. */
+	public List<Visit> visits() {
+		return visits;
+	}
+
+	public boolean isEmpty() {
+		return byId.isEmpty();
+	}
+
+	public Collection<C> all() {
+		return byId.values();
+	}
+
+	public @Nullable C get(long id) {
+		return byId.get(id);
+	}
+
+	public @Nullable C at(int x, int z) {
+		return byPlot.get(Yard.plot(x, z));
+	}
+
+	public @Nullable C onPlot(int plot) {
+		return byPlot.get(plot);
+	}
+
+	protected void add(C construct) {
+		byId.put(construct.id, construct);
+		byPlot.put(construct.plot, construct);
+		track(construct);
+	}
+
+	protected void remove(C construct) {
+		byId.remove(construct.id);
+		byPlot.remove(construct.plot);
+		unlist(construct);
+	}
+
+	/** Звать, когда конструкция сдвинулась или выросла. */
+	protected void track(C construct) {
+		AABB box = construct.bounds();
+		int lowX = Mth.floor(box.minX) >> 4, lowZ = Mth.floor(box.minZ) >> 4, highX = Mth.floor(box.maxX) >> 4, highZ = Mth.floor(box.maxZ) >> 4;
+		if (lowX == construct.columnLowX && lowZ == construct.columnLowZ && highX == construct.columnHighX && highZ == construct.columnHighZ) {
+			return;
+		}
+		unlist(construct);
+		construct.columnLowX = lowX;
+		construct.columnLowZ = lowZ;
+		construct.columnHighX = highX;
+		construct.columnHighZ = highZ;
+		for (int x = lowX; x <= highX; x++) {
+			for (int z = lowZ; z <= highZ; z++) {
+				byColumn.computeIfAbsent(ChunkPos.asLong(x, z), key -> new ArrayList<>(2)).add(construct);
+			}
+		}
+	}
+
+	private void unlist(C construct) {
+		for (int x = construct.columnLowX; x <= construct.columnHighX; x++) {
+			for (int z = construct.columnLowZ; z <= construct.columnHighZ; z++) {
+				long key = ChunkPos.asLong(x, z);
+				List<C> here = byColumn.get(key);
+				if (here != null && here.remove(construct) && here.isEmpty()) {
+					byColumn.remove(key);
+				}
+			}
+		}
+		construct.columnHighX = Integer.MIN_VALUE;
+	}
+
+	/** Задевает ли эта коробка мира коробку хоть одной конструкции. */
+	public boolean touches(AABB box) {
+		for (C construct : near(box)) {
+			if (construct.frame().in(box).intersects(construct.box())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Конструкции, прямая коробка которых задевает эту коробку мира. */
+	public List<C> near(AABB box) {
+		if (byColumn.isEmpty()) {
+			return Collections.emptyList();
+		}
+		List<C> found = Collections.emptyList();
+		int highX = Mth.floor(box.maxX) >> 4, highZ = Mth.floor(box.maxZ) >> 4;
+		for (int x = Mth.floor(box.minX) >> 4; x <= highX; x++) {
+			for (int z = Mth.floor(box.minZ) >> 4; z <= highZ; z++) {
+				List<C> here = byColumn.get(ChunkPos.asLong(x, z));
+				if (here == null) {
+					continue;
+				}
+				for (C construct : here) {
+					if (construct.bounds().intersects(box) && !found.contains(construct)) {
+						if (found.isEmpty()) {
+							found = new ArrayList<>(4);
+						}
+						found.add(construct);
+					}
+				}
+			}
+		}
+		return found;
+	}
+}

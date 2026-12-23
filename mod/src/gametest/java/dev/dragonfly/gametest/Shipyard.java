@@ -1,0 +1,132 @@
+package dev.dragonfly.gametest;
+
+import com.mojang.authlib.GameProfile;
+import dev.dragonfly.construct.Assembly;
+import dev.dragonfly.construct.ServerConstruct;
+import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.gametest.mixin.ServerGamePacketListenerImplAccessor;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.UUID;
+import java.util.function.IntConsumer;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** Чем проверки строят и двигают конструкции. */
+final class Shipyard {
+	/** Столько тяготение отнимает у скорости за тик. */
+	private static final Vec3 LIFT = new Vec3(0, 9.81 * 0.05 * 0.5, 0);
+
+	private Shipyard() {
+	}
+
+	static void floor(GameTestHelper test) {
+		fill(test, 0, 0, 0, 7, 0, 7, Blocks.STONE);
+	}
+
+	static void fill(GameTestHelper test, int x1, int y1, int z1, int x2, int y2, int z2, Block block) {
+		for (BlockPos pos : BlockPos.betweenClosed(x1, y1, z1, x2, y2, z2)) {
+			test.setBlock(pos, block);
+		}
+	}
+
+	static ServerConstruct assemble(GameTestHelper test, int x1, int y1, int z1, int x2, int y2, int z2) {
+		BlockPos from = test.absolutePos(new BlockPos(x1, y1, z1)), to = test.absolutePos(new BlockPos(x2, y2, z2));
+		return Assembly.assemble(test.getLevel(), Assembly.box(test.getLevel(), from, to));
+	}
+
+	/** Задаёт скорости на ближайший шаг: если звать каждый тик, конструкция движется ровно и не падает. */
+	static void steer(GameTestHelper test, ServerConstruct construct, Vec3 velocity, Vec3 spin) {
+		ServerConstructs.of(test.getLevel()).launch(construct, velocity.add(LIFT), spin);
+	}
+
+	/**
+	 * Рейс: палуба стоит десять тиков, потом ходит взад и вперёд, кружится и качается.
+	 *
+	 * @param script что делать на каждом тике; первый — когда она родилась
+	 */
+	static void voyage(GameTestHelper test, ServerConstruct deck, IntConsumer script) {
+		live(test, deck, t -> {
+			double phase = (t - 10) * 0.1;
+			steer(test, deck, t > 10 ? new Vec3(2 * Math.cos(phase), Math.cos(phase * 2), 0) : Vec3.ZERO,
+					t > 10 ? new Vec3(0.3 * Math.cos(phase), 1, 0) : Vec3.ZERO);
+			script.accept(t);
+		});
+	}
+
+	/** Каждый тик с рождения конструкции и до первой неудачи: иначе причину заслонили бы её последствия. */
+	static void live(GameTestHelper test, ServerConstruct construct, IntConsumer script) {
+		int[] tick = {0};
+		test.onEachTick(() -> {
+			if (tick[0] >= 0 && born(construct)) {
+				int t = ++tick[0];
+				tick[0] = -1;
+				script.accept(t);
+				tick[0] = t;
+			}
+		});
+	}
+
+	static void check(GameTestHelper test, boolean good, String what, Object... parts) {
+		test.assertTrue(good, Component.literal(what.formatted(parts)));
+	}
+
+	static void near(GameTestHelper test, String what, double expected, double actual, double error) {
+		check(test, Math.abs(expected - actual) <= error, "%s: ждали %.4f, вышло %.4f", what, expected, actual);
+	}
+
+	static boolean born(ServerConstruct construct) {
+		return construct.box().getYsize() > 0;
+	}
+
+	/** Блок мира (от угла теста) → тот же блок во дворе, пока конструкция не сдвинулась. */
+	static BlockPos inYard(GameTestHelper test, ServerConstruct construct, int x, int y, int z) {
+		return BlockPos.containing(construct.toYard(Vec3.atCenterOf(test.absolutePos(new BlockPos(x, y, z)))));
+	}
+
+	/** Настоящий игрок на сервере, только без клиента. Пакеты за него шлёт проверка. */
+	static ServerPlayer guest(GameTestHelper test, GameType mode) {
+		MinecraftServer server = test.getLevel().getServer();
+		CommonListenerCookie cookie = CommonListenerCookie.createInitial(new GameProfile(UUID.randomUUID(), "guest"), false);
+		ServerPlayer player = new ServerPlayer(server, test.getLevel(), cookie.gameProfile(), cookie.clientInformation());
+		Connection connection = new Connection(PacketFlow.SERVERBOUND);
+		new EmbeddedChannel(connection);
+		server.getPlayerList().placeNewPlayer(connection, player, cookie);
+		player.setGameMode(mode);
+		player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+		return player;
+	}
+
+	/** Ставит игрока в точку мира и подтверждает это за его клиент. */
+	static void put(ServerPlayer player, Vec3 at) {
+		player.connection.teleport(at.x, at.y, at.z, player.getYRot(), player.getXRot());
+		accept(player);
+	}
+
+	static void accept(ServerPlayer player) {
+		player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(((ServerGamePacketListenerImplAccessor) player.connection).dragonfly$teleports()));
+	}
+
+	static void leave(ServerPlayer player) {
+		player.level().getServer().getPlayerList().remove(player);
+	}
+
+	/** На что игрок смотрит, если повернётся к этой точке мира. */
+	static BlockHitResult look(ServerPlayer player, Vec3 at) {
+		player.lookAt(EntityAnchorArgument.Anchor.EYES, at);
+		return (BlockHitResult) player.pick(player.blockInteractionRange(), 1, false);
+	}
+}

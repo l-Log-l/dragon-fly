@@ -1,0 +1,15 @@
+{
+	"density": 2900,
+	"friction": 0.65,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 1100,
+	"blocks": [
+		"minecraft:gilded_blackstone", "minecraft:chiseled_polished_blackstone", "minecraft:cracked_polished_blackstone_bricks",
+		"minecraft:polished_blackstone_pressure_plate", "minecraft:polished_blackstone_button", "minecraft:blackstone", "minecraft:blackstone_slab",
+		"minecraft:blackstone_stairs", "minecraft:blackstone_wall", "minecraft:polished_blackstone", "minecraft:polished_blackstone_slab",
+		"minecraft:polished_blackstone_stairs", "minecraft:polished_blackstone_wall", "minecraft:polished_blackstone_bricks",
+		"minecraft:polished_blackstone_brick_slab", "minecraft:polished_blackstone_brick_stairs", "minecraft:polished_blackstone_brick_wall"
+	],
+	"sounds": ["minecraft:block.gilded_blackstone.step"]
+}

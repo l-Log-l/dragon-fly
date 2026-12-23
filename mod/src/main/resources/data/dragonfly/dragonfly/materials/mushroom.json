@@ -1,0 +1,8 @@
+{
+	"density": 250,
+	"friction": 0.55,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 15,
+	"blocks": ["minecraft:brown_mushroom_block", "minecraft:red_mushroom_block", "minecraft:mushroom_stem"]
+}

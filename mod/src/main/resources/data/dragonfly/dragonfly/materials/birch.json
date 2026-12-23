@@ -1,0 +1,18 @@
+{
+	"density": 640,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 260,
+	"blocks": [
+		"minecraft:birch_log", "minecraft:stripped_birch_log", "minecraft:birch_wood", "minecraft:stripped_birch_wood", "minecraft:birch_planks",
+		"minecraft:birch_slab", "minecraft:birch_stairs", "minecraft:birch_fence", "minecraft:birch_fence_gate", "minecraft:birch_pressure_plate",
+		"minecraft:birch_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:birch_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:birch_wall_sign", "minecraft:birch_hanging_sign", "minecraft:birch_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:birch_door", "minecraft:birch_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:birch_sign"]}
+	]
+}

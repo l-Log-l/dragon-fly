@@ -1,0 +1,10 @@
+{
+	"density": 400,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 20,
+	"fill": 0.25,
+	"blocks": ["minecraft:scaffolding"],
+	"sounds": ["minecraft:block.scaffolding.step"]
+}

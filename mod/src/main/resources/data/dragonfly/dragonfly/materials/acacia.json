@@ -1,0 +1,18 @@
+{
+	"density": 800,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 360,
+	"blocks": [
+		"minecraft:acacia_log", "minecraft:stripped_acacia_log", "minecraft:acacia_wood", "minecraft:stripped_acacia_wood", "minecraft:acacia_planks",
+		"minecraft:acacia_slab", "minecraft:acacia_stairs", "minecraft:acacia_fence", "minecraft:acacia_fence_gate", "minecraft:acacia_pressure_plate",
+		"minecraft:acacia_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:acacia_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:acacia_wall_sign", "minecraft:acacia_hanging_sign", "minecraft:acacia_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:acacia_door", "minecraft:acacia_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:acacia_sign"]}
+	]
+}

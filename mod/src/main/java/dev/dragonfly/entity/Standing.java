@@ -1,0 +1,117 @@
+package dev.dragonfly.entity;
+
+import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Frame;
+import dev.dragonfly.net.StandPayload;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Игрок на конструкции, взгляд сервера. Клиент видит её там, где она была чуть раньше, поэтому шлёт место на ней, а не в мире;
+ * здесь оно становится местом в мире сервера, и дальше ванильные проверки работают как обычно.
+ */
+public final class Standing {
+	/** Насколько часы клиента и сервера могут разойтись, тиков. */
+	private static final double LATE = 20;
+	/** Поворот меньше этого — погрешность пакета, градусов. */
+	private static final float NOISE = 0.01f;
+
+	/** Соединение игрока. */
+	public interface Listener {
+		/** Где игрок на конструкции. Относится к ближайшему пакету движения. */
+		void dragonfly$stand(StandPayload stand);
+
+		/** Игрока или его транспорт перенесла конструкция: отсюда игра теперь отсчитывает его путь. */
+		void dragonfly$carried(Frame from, Frame to);
+	}
+
+	private Standing() {
+	}
+
+	/** @param yaw последний взгляд, о котором сказал клиент */
+	public static ServerboundMovePlayerPacket here(ServerPlayer player, ServerboundMovePlayerPacket packet, float yaw, @Nullable StandPayload stand) {
+		Construct host = host(player, stand);
+		Frame seen = host == null ? null : Frame.of(stand.at());
+		if (player.isPassenger() || !packet.hasPosition()) {
+			return host == null || !packet.hasRotation() ? packet
+					: new ServerboundMovePlayerPacket.Rot(yaw + turn(seen, host), packet.getXRot(0), packet.isOnGround(), packet.horizontalCollision());
+		}
+		Vec3 at = new Vec3(packet.getX(0), packet.getY(0), packet.getZ(0));
+		if (host != null) {
+			at = host.frame().out(seen.x, seen.y, seen.z);
+			packet = new ServerboundMovePlayerPacket.PosRot(at.x, at.y, at.z, yaw + turn(seen, host), packet.getXRot(player.getXRot()), packet.isOnGround(),
+					packet.horizontalCollision());
+		}
+		if (cross(player, host, at)) {
+			player.connection.resetPosition();
+		}
+		return packet;
+	}
+
+	/** @param crossed транспорт переставлен: отсчитывать путь от нового места */
+	public static ServerboundMoveVehiclePacket here(ServerPlayer player, ServerboundMoveVehiclePacket packet, @Nullable StandPayload stand, Runnable crossed) {
+		Entity vehicle = player.getRootVehicle();
+		if (vehicle == player || vehicle.getControllingPassenger() != player) {
+			return packet;
+		}
+		Construct host = host(player, stand);
+		if (host != null) {
+			Frame seen = Frame.of(stand.at());
+			packet = new ServerboundMoveVehiclePacket(host.frame().out(seen.x, seen.y, seen.z), packet.yRot() + turn(seen, host), packet.xRot(), packet.onGround());
+		}
+		if (cross(vehicle, host, packet.position())) {
+			crossed.run();
+		}
+		return packet;
+	}
+
+	/** Игрок использует предмет и говорит, куда смотрит. */
+	public static ServerboundUseItemPacket here(ServerPlayer player, ServerboundUseItemPacket packet, @Nullable StandPayload stand) {
+		Construct host = host(player, stand);
+		return host == null ? packet : new ServerboundUseItemPacket(packet.getHand(), packet.getSequence(), packet.getYRot() + turn(Frame.of(stand.at()), host), packet.getXRot());
+	}
+
+	private static @Nullable Construct host(ServerPlayer player, @Nullable StandPayload stand) {
+		return stand == null ? null : Constructs.of(player.level()).get(stand.host());
+	}
+
+	private static float turn(Frame seen, Construct host) {
+		float turn = seen.yawTo(host.frame());
+		return Math.abs(turn) < NOISE ? 0 : turn;
+	}
+
+	/**
+	 * Перешёл ли он на конструкцию или с неё. Часы разные, поэтому его место в мире сервера при этом прыгает — на столько, сколько
+	 * она успела пройти. Дальше этого прыгнуть нельзя.
+	 */
+	private static boolean cross(Entity who, @Nullable Construct host, Vec3 at) {
+		Constructs<?> constructs = Constructs.of(who.level());
+		Walking walking = constructs.walking();
+		long now = host == null ? 0 : host.id;
+		Ride ride = Ride.of(who);
+		if (walking == null || (ride == null ? 0 : ride.host) == now) {
+			return false;
+		}
+		ride = Ride.now(who);
+		double most = 1 + LATE * (speed(constructs.get(ride.host), who.position()) + speed(host, at));
+		ride.host = now;
+		walking.remember(who, ride);
+		Vec3 by = at.subtract(who.position());
+		if (by.length() > most || !who.level().noCollision(who, who.getBoundingBox().move(by).deflate(1e-3))) {
+			return false;
+		}
+		who.setPos(at.x, at.y, at.z);
+		return true;
+	}
+
+	/** Блоков за тик. */
+	private static double speed(@Nullable Construct construct, Vec3 at) {
+		return construct == null ? 0 : construct.ridden(at).distanceTo(at);
+	}
+}

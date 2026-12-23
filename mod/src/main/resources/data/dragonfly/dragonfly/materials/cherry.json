@@ -1,0 +1,18 @@
+{
+	"density": 580,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 250,
+	"blocks": [
+		"minecraft:cherry_log", "minecraft:stripped_cherry_log", "minecraft:cherry_wood", "minecraft:stripped_cherry_wood", "minecraft:cherry_planks",
+		"minecraft:cherry_slab", "minecraft:cherry_stairs", "minecraft:cherry_fence", "minecraft:cherry_fence_gate", "minecraft:cherry_pressure_plate",
+		"minecraft:cherry_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:cherry_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:cherry_wall_sign", "minecraft:cherry_hanging_sign", "minecraft:cherry_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:cherry_door", "minecraft:cherry_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:cherry_sign"]}
+	]
+}

@@ -1,0 +1,13 @@
+[package]
+name = "world"
+description = "Мир: тела, рельеф, группы, подшаги, шарниры, сон"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+kernel = { path = "../kernel" }
+solver = { path = "../solver" }
+
+[lints.rust]
+unsafe_code = "forbid"

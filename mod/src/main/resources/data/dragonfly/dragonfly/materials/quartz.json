@@ -1,0 +1,11 @@
+{
+	"density": 2650,
+	"friction": 0.65,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 800,
+	"blocks": [
+		"minecraft:quartz_block", "minecraft:chiseled_quartz_block", "minecraft:quartz_pillar", "minecraft:quartz_bricks", "minecraft:smooth_quartz",
+		"minecraft:quartz_slab", "minecraft:quartz_stairs", "minecraft:smooth_quartz_slab", "minecraft:smooth_quartz_stairs"
+	]
+}

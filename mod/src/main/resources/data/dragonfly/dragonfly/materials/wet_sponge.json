@@ -1,0 +1,9 @@
+{
+	"density": 900,
+	"friction": 0.6,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 60,
+	"blocks": ["minecraft:wet_sponge"],
+	"sounds": ["minecraft:block.wet_sponge.step"]
+}

@@ -1,0 +1,9 @@
+{
+	"density": 1050,
+	"friction": 0.35,
+	"bounce": 0.8,
+	"stick": 0,
+	"strength": 1500,
+	"blocks": ["minecraft:slime_block"],
+	"sounds": ["minecraft:block.slime_block.step"]
+}

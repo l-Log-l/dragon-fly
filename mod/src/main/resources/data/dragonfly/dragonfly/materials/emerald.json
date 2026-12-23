@@ -1,0 +1,9 @@
+{
+	"density": 2750,
+	"friction": 0.4,
+	"bounce": 0.1,
+	"stick": 0,
+	"strength": 6000,
+	"blocks": ["minecraft:emerald_block"],
+	"instruments": ["bit"]
+}

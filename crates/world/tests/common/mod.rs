@@ -1,0 +1,202 @@
+//! Сцены для тестов мира. Законы проверяются после каждого решения.
+#![allow(dead_code)]
+
+use kernel::fixed::{from_block, Point, BLOCK};
+use kernel::fluid::Fluid;
+use kernel::mass::PER_KILOGRAM;
+use kernel::rot::{Pose, Quat};
+use kernel::section::{cell, Block, Packed, Section, CELLS};
+use kernel::shape::{Shape, CUBE};
+use std::collections::BTreeMap;
+use world::body::Kind;
+use world::group::Material;
+use world::math::turn_by;
+use world::slots::Id;
+use world::{Settings, World};
+
+pub const AIR: u32 = 0;
+/// 1000 кг, трение 0,7.
+pub const STONE: u32 = 1;
+/// 1000 кг, скользкость 0,98.
+pub const ICE: u32 = 2;
+/// 1000 кг, возвращает 0,8 скорости.
+pub const SLIME: u32 = 3;
+/// 10 кг.
+pub const WOOL: u32 = 4;
+/// Полублок, 500 кг.
+pub const SLAB: u32 = 5;
+/// Стеклянная панель вдоль z: толщина 1/8.
+pub const PANE: u32 = 6;
+pub const WATER: u32 = 7;
+/// Падающая струя.
+pub const FALL: u32 = 9;
+/// Текущая вода: `STREAM + уровень`, 1..=7.
+pub const STREAM: u32 = 9;
+/// 500 кг.
+pub const PINE: u32 = 17;
+/// 3000 кг.
+pub const IRON: u32 = 18;
+/// 1000 кг, липнет с силой 40 кПа. Уже и ниже клетки на 1/16, как в игре.
+pub const HONEY: u32 = 19;
+/// Сколько держит одна грань мёда, Н: сверху и снизу она 14×14 шестнадцатых.
+pub const HOLD: f32 = 40_000.0 * 14.0 * 14.0 / 256.0;
+
+/// 1000 кг, ломается от 12 кДж. Остальные блоки, кроме кирпича, не ломаются.
+pub const GLASS: u32 = 20;
+/// 1000 кг, ломается от 100 кДж.
+pub const BRICK: u32 = 21;
+
+/// Поверхность воды над низом своей клетки.
+pub const SURFACE: f64 = 228.0 / 256.0;
+
+pub const TICK: f32 = 0.05;
+
+pub fn new_world() -> World {
+    scene_world(Settings { laws: true, ..Settings::default() })
+}
+
+pub fn scene_world(settings: Settings) -> World {
+    let mut w = World::new(settings);
+    let slab = w.blocks_mut().add_shape(Shape::from_boxes(&[[0, 0, 0, 256, 128, 256]]).unwrap());
+    let pane = w.blocks_mut().add_shape(Shape::from_boxes(&[[112, 0, 0, 144, 256, 256]]).unwrap());
+    let honey = w.blocks_mut().add_shape(Shape::from_boxes(&[[16, 0, 16, 240, 240, 240]]).unwrap());
+    let table = [
+        (STONE, CUBE, 0, 1000.0),
+        (ICE, CUBE, 1, 1000.0),
+        (SLIME, CUBE, 2, 1000.0),
+        (WOOL, CUBE, 0, 10.0),
+        (SLAB, slab, 0, 500.0),
+        (PANE, pane, 0, 100.0),
+        (PINE, CUBE, 0, 500.0),
+        (IRON, CUBE, 0, 3000.0),
+        (HONEY, honey, 3, 1000.0),
+        (GLASS, CUBE, 4, 1000.0),
+        (BRICK, CUBE, 5, 1000.0),
+    ];
+    for (state, shape, material, kg) in table {
+        w.blocks_mut().set_state(state, Block { shape, material, solid: true, sticky: state == HONEY, ..Block::default() });
+        let form = Shape::from_boxes(&[[0, 0, 0, 256, if shape == slab { 128 } else { 256 }, 256]]).unwrap();
+        w.weights_mut().set(state, (kg * PER_KILOGRAM as f64) as i64, &form);
+    }
+    w.blocks_mut().set_state(WATER, Block { fluid: Fluid::source(1), ..Block::default() });
+    w.blocks_mut().set_state(FALL, Block { fluid: Fluid { kind: 1, amount: 8, falling: true }, ..Block::default() });
+    for amount in 1..8 {
+        w.blocks_mut().set_state(STREAM + amount as u32, Block { fluid: Fluid { kind: 1, amount, falling: false }, ..Block::default() });
+    }
+    w.set_material(1, Material { friction: 0.7 * 0.02 / 0.4, ..Material::default() });
+    w.set_material(2, Material { bounce: 0.8, ..Material::default() });
+    w.set_material(3, Material { stick: 40.0, ..Material::default() });
+    w.set_material(4, Material { strength: 12.0, ..Material::default() });
+    w.set_material(5, Material { strength: 100.0, ..Material::default() });
+    w
+}
+
+pub fn section(w: &World, states: &[u32]) -> Section {
+    let mut words = vec![0u64; CELLS.div_ceil(12)];
+    for (i, state) in states.iter().enumerate() {
+        words[i / 12] |= (*state as u64) << (i % 12 * 5);
+    }
+    Section::new(Packed::new(5, (0..32).collect(), words).unwrap(), Vec::new(), w.blocks())
+}
+
+fn split(cells: impl IntoIterator<Item = ([i32; 3], u32)>) -> BTreeMap<[i32; 3], Vec<u32>> {
+    let mut out: BTreeMap<[i32; 3], Vec<u32>> = BTreeMap::new();
+    for (at, state) in cells {
+        let states = out.entry(at.map(|c| c >> 4)).or_insert_with(|| vec![AIR; CELLS]);
+        states[cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize)] = state;
+    }
+    out
+}
+
+/// Пол из `state`, верх — на высоте 0, `half` секций в каждую сторону от `middle`. Остальное — загруженный воздух.
+pub fn floor(w: &mut World, middle: [i32; 2], half: i32, state: u32) {
+    let solid = vec![state; CELLS];
+    for x in -half..half {
+        for z in -half..half {
+            for y in -4..8 {
+                let s = if y == -1 { section(w, &solid) } else { Section::new(Packed::single(AIR), Vec::new(), w.blocks()) };
+                w.put_terrain([middle[0] + x, y, middle[1] + z], s);
+            }
+        }
+    }
+}
+
+/// Озеро: дно — на высоте `-16·deep`, поверхность — в верхнем ряду клеток под нулём, `half` секций в каждую сторону.
+pub fn lake(w: &mut World, middle: [i32; 2], half: i32, deep: i32) {
+    for x in -half..half {
+        for z in -half..half {
+            for y in -deep - 1..8 {
+                let states = vec![if y < -deep { STONE } else if y < 0 { WATER } else { AIR }; CELLS];
+                let s = section(w, &states);
+                w.put_terrain([middle[0] + x, y, middle[1] + z], s);
+            }
+        }
+    }
+}
+
+/// Высота поверхности озера.
+pub const LEVEL: f64 = SURFACE - 1.0;
+
+/// Рельеф из отдельных блоков поверх уже загруженного воздуха.
+pub fn build(w: &mut World, cells: impl IntoIterator<Item = ([i32; 3], u32)>) {
+    for (at, states) in split(cells) {
+        let s = section(w, &states);
+        w.put_terrain(at, s);
+    }
+}
+
+pub fn brick(size: [i32; 3], state: u32) -> Vec<([i32; 3], u32)> {
+    let mut out = Vec::new();
+    for y in 0..size[1] {
+        for z in 0..size[2] {
+            for x in 0..size[0] {
+                out.push(([x, y, z], state));
+            }
+        }
+    }
+    out
+}
+
+/// Свободное тело; `at` — где его нулевой угол.
+pub fn body(w: &mut World, cells: &[([i32; 3], u32)], at: Point, rot: Quat) -> Id {
+    let id = w.add_body(Kind::Free, Pose { at, rot });
+    for (place, states) in split(cells.iter().copied()) {
+        let s = section(w, &states);
+        assert!(w.put_section(id, place, s, &[]));
+    }
+    id
+}
+
+pub fn at(x: f64, y: f64, z: f64) -> Point {
+    [x, y, z].map(|c| (c * BLOCK as f64) as i64)
+}
+
+pub fn far(p: Point, by: [i32; 3]) -> Point {
+    [0, 1, 2].map(|i| p[i] + from_block(by[i]))
+}
+
+pub fn turned(axis: [f32; 3], degrees: f32) -> Quat {
+    turn_by(&axis.map(|c| c * degrees.to_radians()))
+}
+
+pub fn height(w: &World, id: Id) -> f64 {
+    w.body(id).unwrap().center_in_world()[1] as f64 / BLOCK as f64
+}
+
+pub fn center(w: &World, id: Id) -> [f64; 3] {
+    w.body(id).unwrap().center_in_world().map(|c| c as f64 / BLOCK as f64)
+}
+
+pub fn speed(w: &World, id: Id) -> f32 {
+    let v = w.body(id).unwrap().velocity;
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+/// Шаги с проверкой законов.
+pub fn run(w: &mut World, ticks: usize) {
+    for tick in 0..ticks {
+        w.step(TICK);
+        let t = w.stats().tally;
+        assert_eq!((t.unsolved, t.broken), (0, 0), "тик {tick}: {t:?}");
+    }
+}

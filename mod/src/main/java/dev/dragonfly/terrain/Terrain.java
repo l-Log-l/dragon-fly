@@ -1,0 +1,109 @@
+package dev.dragonfly.terrain;
+
+import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.engine.protocol.CellShapes;
+import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.engine.protocol.States;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+
+/**
+ * Рельеф для движка. Он сам просит секции, рядом с которыми скоро окажется тело, и сам забывает лишние; здесь помнят, какие у него
+ * есть, и присылают изменённые — целиком и не чаще раза в тик. Пока чанк не загружен, тело у его края ждёт.
+ */
+public final class Terrain {
+	private final ServerLevel level;
+	private final Orders orders;
+	private final BlockBook book;
+	private final LongOpenHashSet present = new LongOpenHashSet();
+	private final LongOpenHashSet asked = new LongOpenHashSet();
+	private final LongOpenHashSet restless = new LongOpenHashSet();
+
+	public Terrain(ServerLevel level, Orders orders, BlockBook book) {
+		this.level = level;
+		this.orders = orders;
+		this.book = book;
+	}
+
+	/** Движку нужна эта секция. */
+	public void want(int x, int y, int z) {
+		asked.add(SectionPos.asLong(x, y, z));
+	}
+
+	/** Движок её забыл. */
+	public void forgotten(int x, int y, int z) {
+		long key = SectionPos.asLong(x, y, z);
+		present.remove(key);
+		restless.remove(key);
+	}
+
+	/** Движок новый и не знает ничего. */
+	public void reset() {
+		present.clear();
+		asked.clear();
+		restless.clear();
+	}
+
+	/** В секции сменился блок. */
+	public void changed(long section) {
+		if (present.contains(section)) {
+			asked.add(section);
+		}
+	}
+
+	public void unloaded(ChunkPos chunk) {
+		if (present.isEmpty()) {
+			return;
+		}
+		for (int y = level.getMinSectionY(); y <= level.getMaxSectionY(); y++) {
+			long key = SectionPos.asLong(chunk.x, y, chunk.z);
+			if (present.remove(key)) {
+				restless.remove(key);
+				orders.forget(chunk.x, y, chunk.z);
+			}
+		}
+	}
+
+	/** Приказывает всё, что движку нужно знать к ближайшему шагу. */
+	public void tell() {
+		asked.addAll(restless);
+		for (LongIterator i = asked.iterator(); i.hasNext(); ) {
+			long key = i.nextLong();
+			SectionPos at = SectionPos.of(key);
+			LevelChunk chunk = level.getChunkSource().getChunkNow(at.x(), at.z());
+			if (chunk != null) {
+				i.remove();
+				tell(key, at, chunk);
+			}
+		}
+	}
+
+	private void tell(long key, SectionPos at, LevelChunk chunk) {
+		int index = level.getSectionIndexFromSectionY(at.y());
+		if (index < 0 || index >= chunk.getSectionsCount()) {
+			return;
+		}
+		var section = chunk.getSection(index);
+		States states = book.states(section);
+		CellShapes shapes = book.shapes(section, states, at);
+		orders.terrain(at.x(), at.y(), at.z(), states, shapes);
+		present.add(key);
+		if (book.restless()) {
+			restless.add(key);
+		} else {
+			restless.remove(key);
+		}
+	}
+
+	public int size() {
+		return present.size();
+	}
+
+	public int waiting() {
+		return asked.size();
+	}
+}

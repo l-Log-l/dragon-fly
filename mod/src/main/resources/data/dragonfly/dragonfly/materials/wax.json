@@ -1,0 +1,15 @@
+{
+	"density": 950,
+	"friction": 0.35,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 40,
+	"blocks": [
+		"minecraft:honeycomb_block", "minecraft:candle", "minecraft:white_candle", "minecraft:orange_candle", "minecraft:magenta_candle",
+		"minecraft:light_blue_candle", "minecraft:yellow_candle", "minecraft:lime_candle", "minecraft:pink_candle", "minecraft:gray_candle",
+		"minecraft:light_gray_candle", "minecraft:cyan_candle", "minecraft:purple_candle", "minecraft:blue_candle", "minecraft:brown_candle",
+		"minecraft:green_candle", "minecraft:red_candle", "minecraft:black_candle", "minecraft:ochre_froglight", "minecraft:verdant_froglight",
+		"minecraft:pearlescent_froglight"
+	],
+	"sounds": ["minecraft:block.candle.step", "minecraft:block.froglight.step"]
+}

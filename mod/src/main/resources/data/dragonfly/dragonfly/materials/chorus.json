@@ -1,0 +1,8 @@
+{
+	"density": 300,
+	"friction": 0.5,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 10,
+	"blocks": ["minecraft:chorus_plant", "minecraft:chorus_flower"]
+}

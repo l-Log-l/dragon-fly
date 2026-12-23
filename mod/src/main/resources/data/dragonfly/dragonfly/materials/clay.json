@@ -1,0 +1,8 @@
+{
+	"density": 1900,
+	"friction": 0.45,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 180,
+	"blocks": ["minecraft:clay"]
+}

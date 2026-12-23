@@ -1,0 +1,13 @@
+{
+	"density": 800,
+	"friction": 0.5,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 15,
+	"blocks": ["minecraft:melon"],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:pumpkin"]},
+		{"fill": 0.4, "blocks": ["minecraft:carved_pumpkin", "minecraft:jack_o_lantern"]}
+	],
+	"instruments": ["didgeridoo"]
+}

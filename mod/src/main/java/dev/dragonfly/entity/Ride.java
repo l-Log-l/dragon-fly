@@ -1,0 +1,299 @@
+package dev.dragonfly.entity;
+
+import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Frame;
+import dev.dragonfly.engine.protocol.Footing;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.InterpolationHandler;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Как существо связано с конструкциями: на чём стоит, с кем едет и куда его несёт. Есть только у тех, кто хоть раз их коснулся.
+ *
+ * <p>Скорость существа в игре отсчитывается от опоры: стоящий на летящем корабле для игры стоит. Вместе с кораблём его
+ * переставляют раз в тик, со всей предысторией, поэтому игра этого движения не видит: ноги не перебирают, падение не копится.
+ */
+public final class Ride {
+	/** Есть у каждого существа. */
+	public interface Holder {
+		@Nullable Ride dragonfly$ride();
+
+		void dragonfly$ride(Ride ride);
+	}
+
+	/** Опора под ногами, какой её помнит движок. */
+	final Footing footing = new Footing();
+	/** Конструкция, с которой оно живёт: стоит на ней, держится за неё или только что подпрыгнуло. 0 — с миром. */
+	long host;
+	/** Стоит не на самой конструкции, а на том, кто на ней едет: на лодке, на шалкере. */
+	boolean perched;
+	/** Куда его несёт, блоков за тик сервера: стоящего — опора, а в воздухе — разгон, с которым оно от неё оторвалось. */
+	Vec3 drift = Vec3.ZERO;
+	/** Чем перенос за этот тик отличился от движения самой конструкции: кадры между тиками это сглаживают. */
+	private Vec3 slip = Vec3.ZERO;
+	/** Конструкция, о которой сервер сказал игрокам: от неё отсчитаны места существа в пакетах. */
+	long told;
+
+	// итог последнего хода: по нему игра решает, упёрлось ли существо и стоит ли
+
+	/** Ход считал движок; иначе — сама игра. */
+	boolean walked;
+	/** Стены, в которые упёрлось: направления от них. */
+	final List<Vec3> walls = new ArrayList<>(4);
+	/** Где оно в последний раз надавило весом, в координатах конструкции. */
+	@Nullable Vec3 pressed;
+
+	public static @Nullable Ride of(Entity entity) {
+		return ((Holder) entity).dragonfly$ride();
+	}
+
+	static Ride now(Entity entity) {
+		Ride ride = of(entity);
+		if (ride == null) {
+			ride = new Ride();
+			((Holder) entity).dragonfly$ride(ride);
+		}
+		return ride;
+	}
+
+	/** Конструкция, с которой существо едет: сидящее едет туда же, куда его транспорт. */
+	public static @Nullable Construct host(Entity entity) {
+		Ride ride = of(entity.getRootVehicle());
+		return ride == null || ride.host == 0 ? null : Constructs.of(entity.level()).get(ride.host);
+	}
+
+	/** Номер конструкции, с которой существо едет по словам сервера; 0 — ни с какой. */
+	public static long told(Entity entity) {
+		Ride ride = of(entity.getRootVehicle());
+		return ride == null ? 0 : ride.told;
+	}
+
+	/** Конструкция, от которой сервер отсчитывает места существа в пакетах. */
+	private static @Nullable Construct origin(Entity entity) {
+		Ride ride = of(entity.getRootVehicle());
+		return ride == null || ride.told == 0 ? null : Constructs.of(entity.level()).get(ride.told);
+	}
+
+	/** Место из пакета — где оно у игрока: конструкция у него чуть позади той, что на сервере. */
+	public static Vec3 seen(Entity entity, Vec3 at) {
+		Construct origin = origin(entity);
+		return origin == null ? at : moved(at, origin.known(), origin.frame());
+	}
+
+	/** То же для взгляда по компасу. */
+	public static float seen(Entity entity, float yaw) {
+		Construct origin = origin(entity);
+		return origin == null ? yaw : yaw + origin.known().yawTo(origin.frame());
+	}
+
+	public long host() {
+		return host;
+	}
+
+	/** Больше ни на чём не стоит и ни с кем не едет. */
+	void leave() {
+		host = 0;
+		drift = Vec3.ZERO;
+		footing.on = 0;
+		perched = false;
+	}
+
+	// что нужно ходу игры
+
+	/** Считал ли последний ход движок. */
+	public boolean walked() {
+		return walked;
+	}
+
+	/** Стоит ли оно после этого хода. */
+	public boolean grounded() {
+		return footing.on != 0;
+	}
+
+	public boolean onConstruct() {
+		return footing.on == 2;
+	}
+
+	/** Упёрлось ли в стену. */
+	public boolean blocked() {
+		return !walls.isEmpty();
+	}
+
+	/** Скорость без той части, что ведёт в стены: вдоль повёрнутой стены существо скользит так же, как вдоль прямой. */
+	public Vec3 clip(Vec3 velocity) {
+		for (Vec3 wall : walls) {
+			double into = velocity.dot(wall);
+			if (into < 0) {
+				velocity = velocity.subtract(wall.scale(into));
+			}
+		}
+		return velocity;
+	}
+
+	public Footing footing() {
+		return footing;
+	}
+
+	void footing(Footing now) {
+		if (now.on != 2 || now.body != footing.body) {
+			pressed = null;
+		}
+		copy(now, footing);
+	}
+
+	static void copy(Footing from, Footing to) {
+		to.on = from.on;
+		to.body = from.body;
+		to.blockX = from.blockX;
+		to.blockY = from.blockY;
+		to.blockZ = from.blockZ;
+		to.normalX = from.normalX;
+		to.normalY = from.normalY;
+		to.normalZ = from.normalZ;
+		to.localX = from.localX;
+		to.localY = from.localY;
+		to.localZ = from.localZ;
+	}
+
+	/**
+	 * Ход окончен: опора могла смениться, а с нею и то, от чего отсчитывается скорость.
+	 *
+	 * @param with конструкция, вместе с которой движется опора; {@code null} — опора стоит в мире
+	 */
+	void stand(Entity entity, Footing now, @Nullable Construct with) {
+		if (now.on != 0) {
+			Vec3 under = with == null ? Vec3.ZERO : with.speed(entity.position());
+			long next = with == null ? 0 : with.id;
+			if (footing.on == 0 || host != next) {
+				rebase(entity, under);
+			}
+			drift = under;
+			host = next;
+		}
+		footing(now);
+	}
+
+	/** Скорость существа теперь отсчитывается от того, что само движется на {@code under} за тик; своя скорость в мире у него прежняя. */
+	void rebase(Entity entity, Vec3 under) {
+		Vec3 change = drift.subtract(under);
+		if (change.horizontalDistanceSqr() > 1e-8) {
+			entity.setDeltaMovement(entity.getDeltaMovement().add(change.x, 0, change.z));
+		}
+		drift = under;
+	}
+
+	/** Чем перенос отличился от движения конструкции. */
+	public Vec3 slip() {
+		return slip;
+	}
+
+	void slip(Vec3 slip) {
+		this.slip = slip;
+	}
+
+	// переезд вместе с конструкцией
+
+	/** Переносит существо и всех, кто на нём, так, как сдвинулась конструкция: место, взгляд и то, к чему оно плавно идёт. */
+	public static void shift(Entity entity, Frame from, Frame to) {
+		if (from == to) {
+			return;
+		}
+		InterpolationHandler way = entity.getInterpolation();
+		if (way != null) {
+			way.interpolationData.position = moved(way.interpolationData.position, from, to);
+			if (way.previousTickPosition != null) {
+				way.previousTickPosition = moved(way.previousTickPosition, from, to);
+			}
+		}
+		Vec3 at = moved(entity.position(), from, to);
+		entity.setPos(at.x, at.y, at.z);
+		old(entity, from, to);
+		if (entity instanceof Projectile) {
+			point(entity, from, to);
+		} else {
+			turn(entity, from.yawTo(to));
+		}
+		for (Entity passenger : entity.getPassengers()) {
+			shift(passenger, from, to);
+		}
+		if (entity instanceof ServerPlayer player) {
+			((Standing.Listener) player.connection).dragonfly$carried(from, to);
+		}
+	}
+
+	/** Переносит только то, к чему существо плавно идёт: видно его там же, где было. */
+	static void aim(Entity entity, Frame from, Frame to) {
+		InterpolationHandler way = entity.getInterpolation();
+		if (way != null && way.hasActiveInterpolation()) {
+			way.interpolationData.position = moved(way.interpolationData.position, from, to);
+			way.interpolationData.yRot += from.yawTo(to);
+		}
+		if (entity instanceof LivingEntity living) {
+			living.lerpYHeadRot += from.yawTo(to);
+		}
+	}
+
+	/** Место прошлого тика: от него игра рисует существо между тиками и по нему решает, шло ли оно. */
+	static void old(Entity entity, Frame from, Frame to) {
+		Vec3 old = moved(new Vec3(entity.xo, entity.yo, entity.zo), from, to);
+		entity.xo = entity.xOld = old.x;
+		entity.yo = entity.yOld = old.y;
+		entity.zo = entity.zOld = old.z;
+	}
+
+	static void old(Entity entity, Vec3 by) {
+		entity.xo = entity.xOld += by.x;
+		entity.yo = entity.yOld += by.y;
+		entity.zo = entity.zOld += by.z;
+	}
+
+	/** Поворачивает по компасу взгляд, тело и скорость. */
+	static void turn(Entity entity, float degrees) {
+		if (degrees == 0) {
+			return;
+		}
+		entity.setYRot(entity.getYRot() + degrees);
+		entity.yRotO += degrees;
+		entity.setDeltaMovement(entity.getDeltaMovement().yRot(-degrees * Mth.DEG_TO_RAD));
+		InterpolationHandler way = entity.getInterpolation();
+		if (way != null) {
+			way.interpolationData.yRot += degrees;
+			if (way.previousTickRot != null) {
+				way.previousTickRot = new Vec2(way.previousTickRot.x, way.previousTickRot.y + degrees);
+			}
+		}
+		if (entity instanceof LivingEntity living) {
+			living.yBodyRot += degrees;
+			living.yBodyRotO += degrees;
+			living.yHeadRot += degrees;
+			living.yHeadRotO += degrees;
+			living.lerpYHeadRot += degrees;
+		}
+	}
+
+	/** Застрявшая стрела поворачивается вместе с блоком во все стороны. Углы у снарядов свои: не взгляда, а полёта. */
+	static void point(Entity entity, Frame from, Frame to) {
+		double yaw = entity.getYRot() * Mth.DEG_TO_RAD, pitch = entity.getXRot() * Mth.DEG_TO_RAD;
+		Vec3 way = to.turnOut(from.turnIn(new Vec3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))));
+		float side = Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(way.x, way.z)) - entity.getYRot());
+		float up = (float) Math.toDegrees(Math.atan2(way.y, way.horizontalDistance())) - entity.getXRot();
+		entity.setYRot(entity.getYRot() + side);
+		entity.yRotO += side;
+		entity.setXRot(entity.getXRot() + up);
+		entity.xRotO += up;
+	}
+
+	public static Vec3 moved(Vec3 at, Frame from, Frame to) {
+		Vec3 local = from.in(at.x, at.y, at.z);
+		return to.out(local.x, local.y, local.z);
+	}
+}

@@ -1,0 +1,157 @@
+//! Шарниры: что одно тело может делать относительно другого.
+//!
+//! У каждого конца — точка и поворот на своём теле (или в мире). Движение второго конца меряется в осях первого: три сдвига и
+//! три поворота. Каждое из шести либо свободно, либо заперто, либо ходит в пределах, и на любое свободное можно поставить
+//! привод. Подшипник, поршень, петля, сварка, пружина — разные наборы одних и тех же настроек.
+
+use crate::math::{atan2, blocks3, columns, conjugate, PI};
+use crate::slots::Id;
+use kernel::fixed::{sub, Point};
+use kernel::rot::{Frame, Quat, ROT_ONE};
+use solver::small::{cross, dot3, scaled, V3};
+
+/// Конец шарнира. Без тела точка и поворот — мировые.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct End {
+    pub body: Option<Id>,
+    pub point: Point,
+    pub turn: Quat,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Axis {
+    Free,
+    Locked,
+    /// Блоки для сдвига, радианы для поворота.
+    Range { low: f32, high: f32 },
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Drive {
+    /// Держать скорость, не прикладывая больше силы `most` (Н или Н·м).
+    Speed { speed: f32, most: f32 },
+    /// Пружина к положению `to`: `stiffness` — Н/блок, `damping` — Н·с/блок (для поворота — на радиан).
+    Spring { to: f32, stiffness: f32, damping: f32, most: f32 },
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Joint {
+    pub a: End,
+    pub b: End,
+    /// Сдвиги по осям x, y, z первого конца, затем повороты вокруг них.
+    pub axes: [Axis; 6],
+    pub drives: [Option<Drive>; 6],
+    /// Сталкиваются ли соединённые тела друг с другом.
+    pub collide: bool,
+    /// Шарнир ломается от большей силы (Н) и большего момента (Н·м).
+    pub strength: [f32; 2],
+    /// Полные обороты единственной вращающейся оси.
+    pub(crate) turns: i32,
+    /// Импульсы прошлого подшага: замки, нижние пределы, верхние пределы, приводы; и его длина.
+    pub(crate) pushes: [[f32; 6]; 4],
+    pub(crate) time: f32,
+    /// Где второй конец относительно первого и с какой силой шарнир держит второе тело, в осях мира.
+    pub place: [f32; 6],
+    pub force: V3,
+    pub torque: V3,
+}
+
+impl Joint {
+    pub fn new(a: End, b: End, axes: [Axis; 6]) -> Joint {
+        Joint {
+            a,
+            b,
+            axes,
+            drives: [None; 6],
+            collide: false,
+            strength: [f32::INFINITY; 2],
+            turns: 0,
+            pushes: [[0.0; 6]; 4],
+            time: 0.0,
+            place: [0.0; 6],
+            force: [0.0; 3],
+            torque: [0.0; 3],
+        }
+    }
+
+    /// Намертво.
+    pub fn weld(a: End, b: End) -> Joint {
+        Joint::new(a, b, [Axis::Locked; 6])
+    }
+
+    /// Вращение вокруг оси x первого конца.
+    pub fn hinge(a: End, b: End) -> Joint {
+        let mut axes = [Axis::Locked; 6];
+        axes[3] = Axis::Free;
+        Joint::new(a, b, axes)
+    }
+
+    /// Сдвиг вдоль оси x первого конца.
+    pub fn slider(a: End, b: End) -> Joint {
+        let mut axes = [Axis::Locked; 6];
+        axes[0] = Axis::Free;
+        Joint::new(a, b, axes)
+    }
+
+    pub fn ball(a: End, b: End) -> Joint {
+        let mut axes = [Axis::Free; 6];
+        axes[..3].fill(Axis::Locked);
+        Joint::new(a, b, axes)
+    }
+}
+
+/// Шарнир при нынешних позах.
+pub(crate) struct Stance {
+    /// Оси первого конца в мире.
+    pub axes: [V3; 3],
+    /// Точка второго конца в мире.
+    pub point: Point,
+    /// Где второй конец, а для запертых осей — насколько он не на месте.
+    pub place: [f32; 6],
+}
+
+impl Joint {
+    /// `a` и `b` — позы тел и их повороты; у конца без тела — сам мир.
+    pub(crate) fn stance(&mut self, a: (&Frame, &Quat), b: (&Frame, &Quat)) -> Stance {
+        let (turn_a, turn_b) = (a.1.after(self.a.turn), b.1.after(self.b.turn));
+        let (from, point) = (a.0.point(self.a.point), b.0.point(self.b.point));
+        let axes = columns(&turn_a.matrix());
+        let away = blocks3(sub(point, from));
+        let mut place = [0.0; 6];
+        for i in 0..3 {
+            place[i] = dot3(&axes[i], &away);
+        }
+        let q = conjugate(&turn_a).after(turn_b);
+        let sign = if q.w < 0 { -1.0 } else { 1.0 };
+        let v = [q.x, q.y, q.z].map(|c| sign * c as f32 / ROT_ONE as f32);
+        let w = sign * q.w as f32 / ROT_ONE as f32;
+        let loose = |i: usize| self.axes[i + 3] != Axis::Locked;
+        match (0..3).filter(|&i| loose(i)).count() {
+            0 => place[3..].copy_from_slice(&scaled(&v, 2.0)),
+            1 => {
+                let k = (0..3).find(|&i| loose(i)).unwrap_or(0);
+                // остальные оси: насколько ось второго конца ушла от оси первого
+                let lean = cross(&axes[k], &columns(&turn_b.matrix())[k]);
+                for i in 0..3 {
+                    place[i + 3] = dot3(&lean, &axes[i]);
+                }
+                // угол непрерывен: полный оборот не возвращает его к нулю
+                let angle = 2.0 * atan2(v[k], w);
+                let last = self.place[k + 3] - self.turns as f32 * 2.0 * PI;
+                if angle - last > PI {
+                    self.turns -= 1;
+                } else if angle - last < -PI {
+                    self.turns += 1;
+                }
+                place[k + 3] = angle + self.turns as f32 * 2.0 * PI;
+            }
+            _ => {
+                let size = dot3(&v, &v).sqrt();
+                let scale = if size > 1e-6 { 2.0 * atan2(size, w) / size } else { 2.0 };
+                place[3..].copy_from_slice(&scaled(&v, scale));
+            }
+        }
+        self.place = place;
+        Stance { axes, point, place }
+    }
+}

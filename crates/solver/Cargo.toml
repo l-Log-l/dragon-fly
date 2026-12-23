@@ -1,0 +1,9 @@
+[package]
+name = "solver"
+description = "Скорости тел: контакты, шарниры и моторы — одна выпуклая задача"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

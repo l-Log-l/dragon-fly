@@ -1,0 +1,248 @@
+package dev.dragonfly.client;
+
+import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Frame;
+import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.Settings;
+import dev.dragonfly.entity.Ride;
+import dev.dragonfly.entity.Walking;
+import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.MotionPayload;
+import dev.dragonfly.net.RidePayload;
+import dev.dragonfly.net.VanishPayload;
+import dev.dragonfly.yard.Yard;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
+import org.jspecify.annotations.Nullable;
+
+/** Конструкции, которые видит игрок. */
+public final class ClientConstructs extends Constructs<ClientConstruct> implements AutoCloseable {
+	private final ClientLevel level;
+	private final Clock clock = new Clock();
+	private final Walking walking;
+	/** Чанки двора: у самой игры есть место только для чанков вокруг игрока. Цвет травы здесь спрашивают и фоновые потоки. */
+	private final Map<Long, LevelChunk> chunks = new ConcurrentHashMap<>();
+	/** Мир движка: он знает формы и позы конструкций, но сам ничего не двигает. */
+	private @Nullable EngineWorld world;
+	private @Nullable BlockBook book;
+
+	public ClientConstructs(ClientLevel level) {
+		this.level = level;
+		walking = new Walking(level, this) {
+			@Override
+			protected boolean waits(Entity entity) {
+				return entity instanceof LocalPlayer player && !player.connection.hasClientLoaded();
+			}
+		};
+	}
+
+	public static ClientConstructs of(ClientLevel level) {
+		return (ClientConstructs) ((Holder) level).dragonfly$constructs();
+	}
+
+	public ClientLevel level() {
+		return level;
+	}
+
+	// вести с сервера
+
+	void appear(AppearPayload payload) {
+		clock.heard(payload.step());
+		ClientConstruct old = get(payload.id());
+		if (old != null) {
+			drop(old);
+		}
+		ClientConstruct construct = new ClientConstruct(this, payload.id(), payload.plot(), payload.step(), payload.chunks(), Frame.of(payload.pose()));
+		add(construct);
+		for (LevelChunk chunk : chunks.values()) {
+			if (Yard.plotOfChunk(chunk.getPos().x, chunk.getPos().z) == construct.plot) {
+				construct.changedColumn(chunk.getPos().x, chunk.getPos().z);
+			}
+		}
+	}
+
+	void motion(MotionPayload payload) {
+		clock.heard(payload.step());
+		for (MotionPayload.Motion motion : payload.motions()) {
+			ClientConstruct construct = get(motion.id());
+			if (construct != null) {
+				construct.heard(payload.step(), Frame.of(motion.pose()), motion.velocity(), motion.spin());
+			}
+		}
+	}
+
+	void vanish(VanishPayload payload) {
+		ClientConstruct construct = get(payload.id());
+		if (construct != null) {
+			drop(construct);
+		}
+	}
+
+	/** Существо едет с конструкцией. */
+	void ride(RidePayload payload) {
+		Entity entity = level.getEntity(payload.entity());
+		if (entity != null) {
+			walking.told(entity, payload.host(), payload.fresh());
+		}
+	}
+
+	/** Пора ли игроку ожить: корабль, на котором он появился, уже под ним. */
+	public boolean ready(LocalPlayer player) {
+		long id = Ride.told(player);
+		ClientConstruct construct = get(id);
+		return id == 0 || construct != null && construct.whole();
+	}
+
+	private void drop(ClientConstruct construct) {
+		construct.model.close();
+		if (world != null) {
+			world.orders().remove(construct.id);
+		}
+		remove(construct);
+	}
+
+	// тик
+
+	/** Начало тика, раньше всех существ: они пойдут уже по новым позам. */
+	void tick() {
+		clock.tick();
+		if (isEmpty()) {
+			return;
+		}
+		EngineWorld world = world();
+		world.follow();
+		for (ClientConstruct construct : all()) {
+			construct.advance(clock.was(), clock.now());
+			construct.tell(world.orders(), book);
+			track(construct);
+		}
+		world.obey();
+		walking.carry();
+	}
+
+	@Override
+	public Walking walking() {
+		return walking;
+	}
+
+	@Override
+	public @Nullable EngineWorld engine() {
+		return world;
+	}
+
+	// кадр
+
+	/** Начался кадр между тиками: конструкции встают туда, где их сейчас видно. */
+	void show(float part) {
+		for (ClientConstruct construct : all()) {
+			construct.show(part);
+			track(construct);
+		}
+	}
+
+	void hide() {
+		for (ClientConstruct construct : all()) {
+			construct.hide();
+			track(construct);
+		}
+	}
+
+	private EngineWorld world() {
+		if (world == null) {
+			Settings settings = new Settings();
+			settings.bottom = level.getMinSectionY();
+			settings.top = level.getMaxSectionY() + 1;
+			settings.threads = 1;
+			world = new EngineWorld(settings, this::introduce);
+			introduce();
+		}
+		return world;
+	}
+
+	/** Рассказывает пустому миру движка обо всём, что есть. */
+	private void introduce() {
+		book = new BlockBook(level, world.orders());
+		all().forEach(ClientConstruct::disembody);
+		for (LevelChunk chunk : chunks.values()) {
+			changedColumn(chunk.getPos().x, chunk.getPos().z);
+		}
+	}
+
+	// чанки двора
+
+	public @Nullable LevelChunk chunk(int x, int z) {
+		return chunks.get(ChunkPos.asLong(x, z));
+	}
+
+	int chunksOf(int plot) {
+		int count = 0;
+		for (LevelChunk chunk : chunks.values()) {
+			count += Yard.plotOfChunk(chunk.getPos().x, chunk.getPos().z) == plot ? 1 : 0;
+		}
+		return count;
+	}
+
+	/** Пришёл чанк двора — тот же пакет, что и для обычных. */
+	public LevelChunk receive(int x, int z, FriendlyByteBuf blocks, Map<Heightmap.Types, long[]> heights,
+			Consumer<ClientboundLevelChunkPacketData.BlockEntityTagOutput> blockEntities) {
+		ChunkPos pos = new ChunkPos(x, z);
+		LevelChunk chunk = chunk(x, z);
+		if (chunk == null) {
+			chunk = new LevelChunk(level, pos);
+			chunk.replaceWithPacketData(blocks, heights, blockEntities);
+			chunks.put(pos.toLong(), chunk);
+		} else {
+			chunk.replaceWithPacketData(blocks, heights, blockEntities);
+		}
+		level.onChunkLoaded(pos);
+		changedColumn(x, z);
+		return chunk;
+	}
+
+	public void drop(ChunkPos pos) {
+		LevelChunk chunk = chunks.remove(pos.toLong());
+		if (chunk != null) {
+			level.unload(chunk);
+			changedColumn(pos.x, pos.z);
+		}
+	}
+
+	private void changedColumn(int x, int z) {
+		ClientConstruct construct = onPlot(Yard.plotOfChunk(x, z));
+		if (construct != null) {
+			construct.changedColumn(x, z);
+		}
+	}
+
+	@Override
+	public void changed(BlockPos pos) {
+		if (Yard.contains(pos)) {
+			ClientConstruct construct = at(pos.getX(), pos.getZ());
+			if (construct != null) {
+				construct.changed(SectionPos.asLong(pos));
+			}
+		}
+	}
+
+	/** Игрок ушёл из этого мира. */
+	@Override
+	public void close() {
+		all().forEach(construct -> construct.model.close());
+		if (world != null) {
+			world.close();
+			world = null;
+		}
+	}
+}

@@ -1,0 +1,20 @@
+package dev.dragonfly.client.mixin;
+
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.dragonfly.client.Mote;
+import net.minecraft.client.particle.Particle;
+import net.minecraft.client.particle.ParticleGroup;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+
+@Mixin(ParticleGroup.class)
+abstract class ParticleGroupMixin {
+	@WrapOperation(method = "tickParticle", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/particle/Particle;tick()V"))
+	private void dragonfly$tick(Particle particle, Operation<Void> original) {
+		Mote mote = Mote.of(particle);
+		mote.dragonfly$leave();
+		original.call(particle);
+		mote.dragonfly$settle();
+	}
+}

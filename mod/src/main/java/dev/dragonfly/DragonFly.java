@@ -1,0 +1,70 @@
+package dev.dragonfly;
+
+import dev.dragonfly.block.BlockTraits;
+import dev.dragonfly.block.Materials;
+import dev.dragonfly.command.ConstructCommand;
+import dev.dragonfly.command.EngineCommand;
+import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.construct.Tickets;
+import dev.dragonfly.engine.Engines;
+import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.entity.Standing;
+import dev.dragonfly.net.MotionPayload;
+import dev.dragonfly.net.RidePayload;
+import dev.dragonfly.net.StandPayload;
+import dev.dragonfly.net.VanishPayload;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+
+public final class DragonFly implements ModInitializer {
+	public static final String ID = "dragonfly";
+
+	public static Identifier id(String path) {
+		return Identifier.fromNamespaceAndPath(ID, path);
+	}
+
+	@Override
+	public void onInitialize() {
+		Engines.start(FabricLoader.getInstance().getGameDir().resolve("dragonfly/engine"));
+		Tickets.register();
+
+		PayloadTypeRegistry.playS2C().register(AppearPayload.TYPE, AppearPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(VanishPayload.TYPE, VanishPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(MotionPayload.TYPE, MotionPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(RidePayload.TYPE, RidePayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(StandPayload.TYPE, StandPayload.CODEC);
+		ServerPlayNetworking.registerGlobalReceiver(StandPayload.TYPE, (payload, context) -> ((Standing.Listener) context.player().connection).dragonfly$stand(payload));
+
+		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("materials"), new Materials());
+		CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> {
+			if (!client) {
+				Materials.resolve();
+			}
+			BlockTraits.forget();
+		});
+		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).refresh()));
+
+		ServerTickEvents.START_WORLD_TICK.register(level -> ServerConstructs.of(level).begin());
+		ServerTickEvents.END_WORLD_TICK.register(level -> ServerConstructs.of(level).end());
+		ServerTickEvents.END_SERVER_TICK.register(server -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).start()));
+		ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> ServerConstructs.of(level).unloaded(chunk.getPos()));
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).stop()));
+		ServerWorldEvents.UNLOAD.register((server, level) -> ServerConstructs.of(level).close());
+
+		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> {
+			EngineCommand.register(dispatcher);
+			ConstructCommand.register(dispatcher);
+		});
+	}
+}

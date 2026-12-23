@@ -1,0 +1,18 @@
+{
+	"density": 620,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 240,
+	"blocks": [
+		"minecraft:pale_oak_log", "minecraft:stripped_pale_oak_log", "minecraft:pale_oak_wood", "minecraft:stripped_pale_oak_wood",
+		"minecraft:pale_oak_planks", "minecraft:pale_oak_slab", "minecraft:pale_oak_stairs", "minecraft:pale_oak_fence", "minecraft:pale_oak_fence_gate",
+		"minecraft:pale_oak_pressure_plate", "minecraft:pale_oak_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:pale_oak_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:pale_oak_wall_sign", "minecraft:pale_oak_hanging_sign", "minecraft:pale_oak_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:pale_oak_door", "minecraft:pale_oak_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:pale_oak_sign"]}
+	]
+}

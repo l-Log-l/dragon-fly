@@ -1,0 +1,9 @@
+{
+	"density": 120,
+	"friction": 0.7,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 150,
+	"blocks": ["minecraft:hay_block", "minecraft:target"],
+	"instruments": ["banjo"]
+}

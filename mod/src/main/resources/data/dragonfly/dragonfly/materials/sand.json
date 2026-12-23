@@ -1,0 +1,10 @@
+{
+	"density": 1600,
+	"friction": 0.6,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 100,
+	"blocks": ["minecraft:sand", "minecraft:red_sand", "minecraft:suspicious_sand"],
+	"sounds": ["minecraft:block.sand.step", "minecraft:block.suspicious_sand.step"],
+	"instruments": ["snare"]
+}

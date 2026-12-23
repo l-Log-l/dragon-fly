@@ -1,0 +1,350 @@
+package dev.dragonfly.engine.protocol;
+
+import java.nio.ByteBuffer;
+
+// Файл создан по crates/bridge/src/protocol.rs командой `cargo run -p bridge --bin java`. Руками не править.
+
+/** Приказы миру: движок исполнит их по порядку. */
+public final class Orders extends Messages {
+
+	/**
+	 * Что движок знает о состоянии блока. Приходит раньше первой секции с ним.
+	 *
+	 * @param state Номер в {@code Block.BLOCK_STATE_REGISTRY}.
+	 * @param friction Трение; у пары блоков — меньшее из двух.
+	 * @param bounce Доля скорости, которую возвращает удар; у пары — большая.
+	 * @param stick Сколько держит липкая грань, кПа; у пары — большее. 0 — не липнет.
+	 * @param strength кДж, которые поглощает блок, разрушаясь.
+	 * @param mass кг
+	 * @param fluid Вид жидкости, 0 — нет.
+	 * @param amount {@code FluidState.getAmount}.
+	 * @param falling {@code FlowingFluid.FALLING}.
+	 * @param solid {@code BlockState.blocksMotion}.
+	 * @param tight Жидкость сюда не заходит, хотя форма пропустила бы.
+	 */
+	public void state(int state, Boxes boxes, float friction, float bounce, float stick, float strength, float mass, int fluid, int amount, boolean falling, boolean solid, boolean tight) {
+		ByteBuffer bytes = begin(1, 29 + boxes.size());
+		bytes.putInt(state);
+		boxes.write(bytes);
+		bytes.putFloat(friction);
+		bytes.putFloat(bounce);
+		bytes.putFloat(stick);
+		bytes.putFloat(strength);
+		bytes.putFloat(mass);
+		bytes.put((byte) fluid);
+		bytes.put((byte) amount);
+		bytes.put((byte) (falling ? 1 : 0));
+		bytes.put((byte) (solid ? 1 : 0));
+		bytes.put((byte) (tight ? 1 : 0));
+	}
+
+	/**
+	 * Жидкость номер {@code kind}.
+	 *
+	 * @param density кг в блоке
+	 * @param drag Во сколько раз тормозит сильнее обычной жидкости той же плотности.
+	 * @param flow Скорость течения, блоков/с.
+	 * @param calm Медленнее этого тормозит как вязкая, блоков/с.
+	 */
+	public void liquid(int kind, float density, float drag, float flow, float calm) {
+		ByteBuffer bytes = begin(2, 17);
+		bytes.put((byte) kind);
+		bytes.putFloat(density);
+		bytes.putFloat(drag);
+		bytes.putFloat(flow);
+		bytes.putFloat(calm);
+	}
+
+	/**
+	 * Воздух измерения.
+	 *
+	 * @param density кг в блоке на высоте {@code sea}; 0 — воздуха нет.
+	 * @param thinning Доля плотности, теряемая на блок высоты.
+	 * @param windX Блоков в секунду.
+	 */
+	public void air(float density, float drag, float sea, float thinning, float windX, float windY, float windZ) {
+		ByteBuffer bytes = begin(3, 28);
+		bytes.putFloat(density);
+		bytes.putFloat(drag);
+		bytes.putFloat(sea);
+		bytes.putFloat(thinning);
+		bytes.putFloat(windX);
+		bytes.putFloat(windY);
+		bytes.putFloat(windZ);
+	}
+
+	/** Тяготение, блоков/с². */
+	public void gravity(float value) {
+		ByteBuffer bytes = begin(4, 4);
+		bytes.putFloat(value);
+	}
+
+	/** Таблица блоков сменилась посреди игры: пересчитать все секции. Секции с особыми массами прислать следом. */
+	public void refresh() {
+		begin(5, 0);
+	}
+
+	/** Ломаются ли блоки от ударов. */
+	public void breaks(boolean on) {
+		ByteBuffer bytes = begin(6, 1);
+		bytes.put((byte) (on ? 1 : 0));
+	}
+
+	/**
+	 * Секция рельефа.
+	 *
+	 * @param atX Номер секции, {@code SectionPos}.
+	 */
+	public void terrain(int atX, int atY, int atZ, States states, CellShapes placed) {
+		ByteBuffer bytes = begin(10, 12 + states.size() + placed.size());
+		bytes.putInt(atX);
+		bytes.putInt(atY);
+		bytes.putInt(atZ);
+		states.write(bytes);
+		placed.write(bytes);
+	}
+
+	/** Секции рельефа больше нет: чанк выгружен. */
+	public void forget(int atX, int atY, int atZ) {
+		ByteBuffer bytes = begin(11, 12);
+		bytes.putInt(atX);
+		bytes.putInt(atY);
+		bytes.putInt(atZ);
+	}
+
+	/**
+	 * Новое тело. Номер выдаёт Java: поколение в старших 32 битах, место в младших.
+	 *
+	 * @param free Двигают ли его силы; иначе только игра.
+	 * @param pose Где в мире его нулевой угол.
+	 */
+	public void body(long body, boolean free, Pose pose) {
+		ByteBuffer bytes = begin(20, 49);
+		bytes.putLong(body);
+		bytes.put((byte) (free ? 1 : 0));
+		pose.write(bytes);
+	}
+
+	public void remove(long body) {
+		ByteBuffer bytes = begin(21, 8);
+		bytes.putLong(body);
+	}
+
+	/** Секция тела; {@code at} — её номер от нуля тела. Пустая секция просто исчезает. */
+	public void section(long body, int atX, int atY, int atZ, States states, CellShapes placed, CellMasses masses) {
+		ByteBuffer bytes = begin(22, 20 + states.size() + placed.size() + masses.size());
+		bytes.putLong(body);
+		bytes.putInt(atX);
+		bytes.putInt(atY);
+		bytes.putInt(atZ);
+		states.write(bytes);
+		placed.write(bytes);
+		masses.write(bytes);
+	}
+
+	/** Поставить тело в другое место. Пути между местами нет, стоящие на нём не едут. */
+	public void place(long body, Pose pose) {
+		ByteBuffer bytes = begin(23, 48);
+		bytes.putLong(body);
+		pose.write(bytes);
+	}
+
+	/** Перевести тело в новую позу за тик: стоящие на нём едут, стены толкают. */
+	public void move(long body, Pose pose) {
+		ByteBuffer bytes = begin(24, 48);
+		bytes.putLong(body);
+		pose.write(bytes);
+	}
+
+	/** Задать скорости: блоков/с и радиан/с. */
+	public void motion(long body, float velocityX, float velocityY, float velocityZ, float spinX, float spinY, float spinZ) {
+		ByteBuffer bytes = begin(25, 32);
+		bytes.putLong(body);
+		bytes.putFloat(velocityX);
+		bytes.putFloat(velocityY);
+		bytes.putFloat(velocityZ);
+		bytes.putFloat(spinX);
+		bytes.putFloat(spinY);
+		bytes.putFloat(spinZ);
+	}
+
+	/** Сменить, кто двигает тело. */
+	public void free(long body, boolean free) {
+		ByteBuffer bytes = begin(26, 9);
+		bytes.putLong(body);
+		bytes.put((byte) (free ? 1 : 0));
+	}
+
+	/** Удар: импульс, кг·блок/с, в точке мира. */
+	public void strike(long body, float impulseX, float impulseY, float impulseZ, long pointX, long pointY, long pointZ) {
+		ByteBuffer bytes = begin(27, 44);
+		bytes.putLong(body);
+		bytes.putFloat(impulseX);
+		bytes.putFloat(impulseY);
+		bytes.putFloat(impulseZ);
+		bytes.putLong(pointX);
+		bytes.putLong(pointY);
+		bytes.putLong(pointZ);
+	}
+
+	/** Сила, Н, в точке мира на весь ближайший тик. */
+	public void push(long body, float forceX, float forceY, float forceZ, long pointX, long pointY, long pointZ) {
+		ByteBuffer bytes = begin(28, 44);
+		bytes.putLong(body);
+		bytes.putFloat(forceX);
+		bytes.putFloat(forceY);
+		bytes.putFloat(forceZ);
+		bytes.putLong(pointX);
+		bytes.putLong(pointY);
+		bytes.putLong(pointZ);
+	}
+
+	/** Момент, Н·м, на весь ближайший тик. */
+	public void twist(long body, float torqueX, float torqueY, float torqueZ) {
+		ByteBuffer bytes = begin(29, 20);
+		bytes.putLong(body);
+		bytes.putFloat(torqueX);
+		bytes.putFloat(torqueY);
+		bytes.putFloat(torqueZ);
+	}
+
+	/** Множитель тяготения тела. */
+	public void weight(long body, float gravity) {
+		ByteBuffer bytes = begin(30, 12);
+		bytes.putLong(body);
+		bytes.putFloat(gravity);
+	}
+
+	/** Налить в отсек или откачать: сколько блоков жидкости там станет. */
+	public void pour(long body, int room, int kind, float water) {
+		ByteBuffer bytes = begin(31, 17);
+		bytes.putLong(body);
+		bytes.putInt(room);
+		bytes.put((byte) kind);
+		bytes.putFloat(water);
+	}
+
+	/** Существо массой {@code mass} кг шло со скоростью {@code velocity} и остановилось о блок с нормалью {@code normal}. */
+	public void tread(long body, long pointX, long pointY, long pointZ, float normalX, float normalY, float normalZ, float velocityX, float velocityY, float velocityZ, float mass) {
+		ByteBuffer bytes = begin(32, 60);
+		bytes.putLong(body);
+		bytes.putLong(pointX);
+		bytes.putLong(pointY);
+		bytes.putLong(pointZ);
+		bytes.putFloat(normalX);
+		bytes.putFloat(normalY);
+		bytes.putFloat(normalZ);
+		bytes.putFloat(velocityX);
+		bytes.putFloat(velocityY);
+		bytes.putFloat(velocityZ);
+		bytes.putFloat(mass);
+	}
+
+	/** Остановить тело или отпустить. Остановленное стоит, где стоит, а скорость помнит. */
+	public void hold(long body, boolean held) {
+		ByteBuffer bytes = begin(33, 9);
+		bytes.putLong(body);
+		bytes.put((byte) (held ? 1 : 0));
+	}
+
+	/** Тело — кусок, отвалившийся от {@code from}: каждый его блок летит дальше, как летел. Давать после его секций. */
+	public void inherit(long body, long from) {
+		ByteBuffer bytes = begin(34, 16);
+		bytes.putLong(body);
+		bytes.putLong(from);
+	}
+
+	/** Проверить, не распалось ли тело, даже если блоков из него не вынимали. */
+	public void doubt(long body) {
+		ByteBuffer bytes = begin(35, 8);
+		bytes.putLong(body);
+	}
+
+	/**
+	 * Новый шарнир. Номер выдаёт Java, как у тел.
+	 *
+	 * @param a Тело первого конца; 0 — мир.
+	 * @param aPointX Точка и поворот на нём.
+	 * @param loose Свободные оси: биты сдвигов x, y, z и поворотов x, y, z первого конца. Остальные заперты.
+	 * @param collide Сталкиваются ли соединённые тела.
+	 */
+	public void joint(long joint, long a, long aPointX, long aPointY, long aPointZ, int aTurnX, int aTurnY, int aTurnZ, int aTurnW, long b, long bPointX, long bPointY, long bPointZ, int bTurnX, int bTurnY, int bTurnZ, int bTurnW, int loose, boolean collide) {
+		ByteBuffer bytes = begin(40, 106);
+		bytes.putLong(joint);
+		bytes.putLong(a);
+		bytes.putLong(aPointX);
+		bytes.putLong(aPointY);
+		bytes.putLong(aPointZ);
+		bytes.putInt(aTurnX);
+		bytes.putInt(aTurnY);
+		bytes.putInt(aTurnZ);
+		bytes.putInt(aTurnW);
+		bytes.putLong(b);
+		bytes.putLong(bPointX);
+		bytes.putLong(bPointY);
+		bytes.putLong(bPointZ);
+		bytes.putInt(bTurnX);
+		bytes.putInt(bTurnY);
+		bytes.putInt(bTurnZ);
+		bytes.putInt(bTurnW);
+		bytes.put((byte) loose);
+		bytes.put((byte) (collide ? 1 : 0));
+	}
+
+	/** Пределы оси: блоков или радиан. */
+	public void limit(long joint, int axis, float low, float high) {
+		ByteBuffer bytes = begin(41, 17);
+		bytes.putLong(joint);
+		bytes.put((byte) axis);
+		bytes.putFloat(low);
+		bytes.putFloat(high);
+	}
+
+	/** Отпустить или запереть ось. */
+	public void loose(long joint, int axis, boolean free) {
+		ByteBuffer bytes = begin(42, 10);
+		bytes.putLong(joint);
+		bytes.put((byte) axis);
+		bytes.put((byte) (free ? 1 : 0));
+	}
+
+	/** Мотор: держит скорость оси, не прикладывая больше {@code most} (Н или Н·м). */
+	public void motor(long joint, int axis, float speed, float most) {
+		ByteBuffer bytes = begin(43, 17);
+		bytes.putLong(joint);
+		bytes.put((byte) axis);
+		bytes.putFloat(speed);
+		bytes.putFloat(most);
+	}
+
+	/** Пружина к положению {@code to}. */
+	public void spring(long joint, int axis, float to, float stiffness, float damping, float most) {
+		ByteBuffer bytes = begin(44, 25);
+		bytes.putLong(joint);
+		bytes.put((byte) axis);
+		bytes.putFloat(to);
+		bytes.putFloat(stiffness);
+		bytes.putFloat(damping);
+		bytes.putFloat(most);
+	}
+
+	/** Снять привод с оси. */
+	public void idle(long joint, int axis) {
+		ByteBuffer bytes = begin(45, 9);
+		bytes.putLong(joint);
+		bytes.put((byte) axis);
+	}
+
+	/** От какой силы (Н) и какого момента (Н·м) шарнир ломается. */
+	public void strength(long joint, float force, float torque) {
+		ByteBuffer bytes = begin(46, 16);
+		bytes.putLong(joint);
+		bytes.putFloat(force);
+		bytes.putFloat(torque);
+	}
+
+	public void detach(long joint) {
+		ByteBuffer bytes = begin(47, 8);
+		bytes.putLong(joint);
+	}
+}

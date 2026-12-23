@@ -1,0 +1,681 @@
+package dev.dragonfly.entity;
+
+import dev.dragonfly.DragonFly;
+import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Frame;
+import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.BodyView;
+import dev.dragonfly.engine.protocol.Bump;
+import dev.dragonfly.engine.protocol.Footing;
+import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.engine.protocol.Pose;
+import dev.dragonfly.engine.protocol.Solids;
+import dev.dragonfly.engine.protocol.Tread;
+import dev.dragonfly.engine.protocol.Walker;
+import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.objects.Reference2DoubleMap;
+import it.unimi.dsi.fastutil.objects.Reference2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.decoration.BlockAttachedEntity;
+import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Ход существ среди конструкций одного измерения: свой шаг, езда на палубе, толчки стен и полёт по инерции. Считает его движок,
+ * один и тот же на сервере и у игрока; здесь — только разговор с ним. Кого конструкции не коснулись, того ведёт сама игра.
+ */
+public class Walking {
+	/** Кто живёт во дворе вместе с блоками, кроме рамок и картин. */
+	public static final TagKey<EntityType<?>> STAYS = TagKey.create(Registries.ENTITY_TYPE, DragonFly.id("stays_in_yard"));
+
+	/** Путь вдоль стены или склона длиннее прямого во столько раз, не больше. */
+	private static final double SPREAD = 1.6;
+	private static final double SKIN = 0.1;
+	private static final double TOUCH = 0.02;
+	/** Насколько близко к конструкции воздух движется вместе с ней, блоков, и какую долю отставания он отнимает за тик. */
+	private static final double REACH = 3, AIR = 0.1;
+	/** Торможение в открытом воздухе, доля на блок пути: на предельной скорости падения оно равно тяготению игры. */
+	private static final double DRAG = 0.0052;
+	/** Насколько ниже подошвы ищется опора того, кто прислал только своё место, блоков. */
+	private static final float PROBE = 1 / 16f;
+	/** Медленнее этого уже не несёт, блоков за тик. */
+	private static final double STILL = 1e-4;
+	/** С такой силой существо давит плечом: сколько даёт трение его ног. */
+	private static final float PUSH = 0.7f;
+	/** Тяготение у конструкций и у существ, блоков/с². Прыгают существа выше, чем позволил бы их вес: толчок приводится к нему. */
+	private static final float GRAVITY = 9.81f, FALLING = 32;
+	private static final float TICKS = 20;
+
+	private final Level level;
+	private final Constructs<?> constructs;
+	/** Все, кто сейчас на конструкциях или летит, сорвавшись с них. */
+	private final Set<Entity> riders = new ReferenceOpenHashSet<>();
+	/** Кого перенесли в этом тике. */
+	private final List<Entity> carried = new ArrayList<>();
+	/** У кого сменилась конструкция, а игроки об этом ещё не знают. */
+	private final Set<Entity> changed = new ReferenceOpenHashSet<>();
+	/** Кого перенос может задеть и как далеко конструкция сдвинулась в том месте. */
+	private final Reference2DoubleOpenHashMap<Entity> near = new Reference2DoubleOpenHashMap<>();
+
+	private final Walker walker = new Walker();
+	private final Tread tread = new Tread();
+	private final Bump bump = new Bump();
+	private final Solids solids = new Solids();
+	private double baseX, baseY, baseZ;
+
+	public Walking(Level level, Constructs<?> constructs) {
+		this.level = level;
+		this.constructs = constructs;
+	}
+
+	public Set<Entity> riders() {
+		return riders;
+	}
+
+	/** Кого перенесли в этом тике: в кадрах между тиками их показывают на пути. */
+	public List<Entity> carried() {
+		return carried;
+	}
+
+	/** Двигают ли конструкции такое существо. Снаряды летят сами: конструкция для них — цель, пока они в ней не застрянут. */
+	private static boolean rides(Entity entity) {
+		return !entity.noPhysics && !entity.isPassenger() && (!(entity instanceof BlockAttachedEntity) || entity instanceof LeashFenceKnotEntity && Ride.of(entity) != null)
+				&& (!(entity instanceof Projectile) || stuck(entity));
+	}
+
+	/** Сидит ли оно на месте намертво: застрявшая стрела, узел поводка, кристалл, стойка без веса. Такое едет вместе с блоками, как приклеенное. */
+	private static boolean stuck(Entity entity) {
+		return entity instanceof Projectile ? entity instanceof AbstractArrow arrow && arrow.isInGround() : !(entity instanceof LivingEntity) && entity.getGravity() == 0;
+	}
+
+	/** Движется ли существо здесь само. Остальных ведёт другая сторона: игроков — их клиент, а у клиента — сервер. */
+	private boolean own(Entity entity) {
+		return entity.isLocalInstanceAuthoritative() || level.isClientSide() && entity.getInterpolation() == null;
+	}
+
+	/** Замерло ли оно, пока ему не на что ступить: конструкция уже едет, а блоки её ещё не пришли. */
+	protected boolean waits(Entity entity) {
+		return false;
+	}
+
+	// свой шаг
+
+	/** Шаг существа. {@code null} — конструкции ни при чём, решит сама игра. */
+	public @Nullable Vec3 walk(Entity entity, Vec3 motion) {
+		Ride ride = Ride.of(entity);
+		if (Yard.contains(entity.getX())) {
+			// в гостях: вокруг него обычные блоки двора, справится игра
+			if (ride != null) {
+				ride.walked = false;
+			}
+			return null;
+		}
+		double far = motion.length() * SPREAD + SKIN;
+		AABB space = entity.getBoundingBox().inflate(far, far + entity.maxUpStep(), far);
+		EngineWorld engine = constructs.touches(space) ? constructs.engine() : null;
+		if (engine == null) {
+			if (ride != null) {
+				ride.walked = ride.perched = false;
+				ride.footing.on = 0;
+			}
+			return null;
+		}
+		ride = Ride.now(entity);
+		prepare(entity, ride, space);
+		level.getEntityCollisions(entity, space).forEach(this::add);
+		engine.questions().walk(walker, (float) motion.x, (float) motion.y, (float) motion.z, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids);
+		ByteBuffer answer = engine.ask();
+		tread.read(answer);
+		boolean touched = tread.footing.on == 2;
+		ride.walls.clear();
+		for (int i = answer.getInt(); i > 0; i--) {
+			bump.read(answer);
+			Vec3 normal = new Vec3(bump.normalX, bump.normalY, bump.normalZ);
+			ride.walls.add(normal);
+			if (bump.body != 0) {
+				touched = true;
+				if (normal.dot(motion) < -1e-3) {
+					lean(entity, normal, bump.body);
+				}
+			}
+		}
+		Vec3 way = way(entity, motion);
+		boolean own = own(entity);
+		if (!own && tread.footing.on == 0) {
+			// место игрока пришло готовым, без падения: стоит ли он, видно, если опустить его ещё чуть-чуть
+			walker.feetX = tread.feetX;
+			walker.feetY = tread.feetY;
+			walker.feetZ = tread.feetZ;
+			engine.questions().walk(walker, 0, -PROBE, 0, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids);
+			tread.read(engine.ask());
+			touched |= tread.footing.on == 2;
+		}
+		Construct perch = tread.footing.on == 1 ? perch(entity, Pose.blocks(tread.feetY)) : null;
+		ride.walked = touched;
+		ride.perched = perch != null;
+		if (!touched && perch == null) {
+			ride.footing.on = 0;
+			return null;
+		}
+		press(entity, ride, motion, own);
+		if (own) {
+			ride.stand(entity, tread.footing, tread.footing.on == 2 ? constructs.get(tread.footing.body) : perch);
+			remember(entity, ride);
+		} else {
+			ride.footing(tread.footing);
+		}
+		return touched ? way : null;
+	}
+
+	/** Конструкция, на которой едет то существо, на чью спину или палубу встало это. */
+	private @Nullable Construct perch(Entity entity, double feet) {
+		AABB sole = entity.getBoundingBox();
+		sole = new AABB(sole.minX, feet - TOUCH, sole.minZ, sole.maxX, feet + TOUCH, sole.maxZ);
+		for (Entity other : level.getEntities(entity, sole, entity::canCollideWith)) {
+			if (Math.abs(other.getBoundingBox().maxY - feet) < TOUCH) {
+				return Ride.host(other);
+			}
+		}
+		return null;
+	}
+
+	/** Насколько существо сдвинулось. Там, где ничто не помешало, — ровно на сколько просили: по равенству игра судит, упёрлось ли оно. */
+	private Vec3 way(Entity entity, Vec3 motion) {
+		double x = Pose.blocks(tread.feetX - walker.feetX), y = Pose.blocks(tread.feetY - walker.feetY), z = Pose.blocks(tread.feetZ - walker.feetZ);
+		x = Math.abs(x - motion.x) < 1e-5 ? motion.x : x;
+		z = Math.abs(z - motion.z) < 1e-5 ? motion.z : z;
+		if (tread.footing.on == 0) {
+			y = Math.abs(y - motion.y) < 1e-5 ? motion.y : y;
+		} else if (y == motion.y) {
+			y = Math.nextUp(y);
+		}
+		WorldBorder border = level.getWorldBorder();
+		AABB box = entity.getBoundingBox();
+		if (border.isInsideCloseToBorder(entity, box.expandTowards(x, y, z))) {
+			List<VoxelShape> edge = List.of(border.getCollisionShape());
+			x = Shapes.collide(Direction.Axis.X, box.move(0, y, 0), edge, x);
+			z = Shapes.collide(Direction.Axis.Z, box.move(x, y, 0), edge, z);
+		}
+		return new Vec3(x, y, z);
+	}
+
+	/** Описывает существо и рельеф вокруг него: форма части блоков зависит от того, кто идёт, поэтому собирает её игра. */
+	private void prepare(Entity entity, @Nullable Ride ride, AABB space) {
+		AABB box = entity.getBoundingBox();
+		walker.feetX = Pose.fixed((box.minX + box.maxX) / 2);
+		walker.feetY = Pose.fixed(box.minY);
+		walker.feetZ = Pose.fixed((box.minZ + box.maxZ) / 2);
+		walker.width = (float) box.getXsize();
+		walker.height = (float) box.getYsize();
+		walker.step = entity.maxUpStep();
+		if (ride == null) {
+			walker.footing.on = 0;
+		} else {
+			Ride.copy(ride.footing, walker.footing);
+		}
+		baseX = Math.floor(box.minX);
+		baseY = Math.floor(box.minY);
+		baseZ = Math.floor(box.minZ);
+		solids.clear();
+		for (VoxelShape shape : level.getBlockCollisions(entity, space)) {
+			add(shape);
+		}
+	}
+
+	private void add(VoxelShape shape) {
+		shape.forAllBoxes((lowX, lowY, lowZ, highX, highY, highZ) ->
+				solids.add(lowX - baseX, lowY - baseY, lowZ - baseZ, highX - baseX, highY - baseY, highZ - baseZ));
+	}
+
+	// перенос
+
+	/** Конструкции сдвинулись: кто-то едет на них, кого-то они толкнули, а кого-то несёт по воздуху. Раз в тик, раньше их хода. */
+	public void carry() {
+		carried.clear();
+		near.clear();
+		for (Construct construct : constructs.all()) {
+			if (construct.moving()) {
+				AABB space = construct.before().out(construct.box()).minmax(construct.bounds()).inflate(REACH);
+				for (Entity entity : level.getEntities((Entity) null, space, Walking::rides)) {
+					near.mergeDouble(entity, construct.ridden(entity.position()).distanceTo(entity.position()), Math::max);
+				}
+			}
+		}
+		for (Iterator<Entity> i = riders.iterator(); i.hasNext(); ) {
+			Entity entity = i.next();
+			if (entity.isRemoved() || entity.level() != level) {
+				i.remove();
+			} else if (rides(entity)) {
+				near.putIfAbsent(entity, 0);
+			}
+		}
+		for (Reference2DoubleMap.Entry<Entity> entry : near.reference2DoubleEntrySet()) {
+			carry(entry.getKey(), entry.getDoubleValue());
+		}
+	}
+
+	private void carry(Entity entity, double moved) {
+		Ride ride = Ride.of(entity);
+		Construct host = ride == null ? null : constructs.get(ride.host);
+		if (!own(entity) || stuck(entity) || waits(entity)) {
+			if (host != null) {
+				ride.slip(Vec3.ZERO);
+				Ride.shift(entity, host.before(), host.frame());
+				ride.drift = host.speed(entity.position());
+				carried.add(entity);
+			} else if (ride != null) {
+				riders.remove(entity);
+			}
+			return;
+		}
+		Vec3 old = entity.position();
+		Vec3 way = Vec3.ZERO;
+		if (ride != null && !ride.onConstruct()) {
+			fly(entity, ride, host);
+			host = constructs.get(ride.host);
+			way = ride.drift.scale(pace(host));
+		}
+		EngineWorld engine = moved == 0 && still(way) ? null : constructs.engine();
+		if (engine == null) {
+			if (ride != null) {
+				remember(entity, ride);
+			}
+			return;
+		}
+		double far = Math.max(moved, way.length()) * SPREAD + SKIN;
+		prepare(entity, ride, entity.getBoundingBox().inflate(far));
+		engine.questions().carry(walker, (float) way.x, (float) way.y, (float) way.z, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids);
+		tread.read(engine.ask());
+		boolean still = tread.feetX == walker.feetX && tread.feetY == walker.feetY && tread.feetZ == walker.feetZ;
+		if (ride == null) {
+			if (still && tread.footing.on != 2) {
+				return;
+			}
+			ride = Ride.now(entity);
+		}
+		ride.footing(tread.footing);
+		Vec3 now = still ? old : old.add(Pose.blocks(tread.feetX - walker.feetX), Pose.blocks(tread.feetY - walker.feetY), Pose.blocks(tread.feetZ - walker.feetZ));
+		if (ride.onConstruct()) {
+			ride.host = ride.footing.body;
+			host = constructs.get(ride.host);
+			ride.drift = host == null ? Vec3.ZERO : host.speed(now);
+		} else if (entity.onGround() && !ride.perched) {
+			ride.leave();
+			host = null;
+		} else if (pace(host) > 0) {
+			ride.drift = new Vec3(tread.driftX, tread.driftY, tread.driftZ).scale(1 / pace(host));
+		}
+		entity.setPos(now.x, now.y, now.z);
+		if (host != null && host.moving()) {
+			Ride.old(entity, host.before(), host.frame());
+			Ride.turn(entity, host.before().yawTo(host.frame()));
+			ride.slip(old.subtract(Ride.moved(now, host.frame(), host.before())));
+			for (Entity passenger : entity.getIndirectPassengers()) {
+				Ride.old(passenger, host.before(), host.frame());
+				Ride.turn(passenger, host.before().yawTo(host.frame()));
+			}
+		} else {
+			Vec3 by = now.subtract(old);
+			Ride.old(entity, by);
+			ride.slip(old.subtract(now));
+			entity.getIndirectPassengers().forEach(passenger -> Ride.old(passenger, by));
+		}
+		entity.getPassengers().forEach(entity::positionRider);
+		remember(entity, ride);
+		carried.add(entity);
+	}
+
+	private static double pace(@Nullable Construct host) {
+		return host == null ? 1 : host.pace();
+	}
+
+	/** Куда теперь несёт того, кто не стоит на конструкции. */
+	private void fly(Entity entity, Ride ride, @Nullable Construct host) {
+		if (ride.perched && host != null) {
+			ride.drift = host.speed(host.ridden(entity.position()));
+			return;
+		}
+		boolean glides = entity instanceof LivingEntity living && living.isFallFlying();
+		if (entity.onGround() || glides || entity.isInWater() || entity.isInLava()) {
+			// сел на землю, упал в воду или раскрыл крылья: разгон становится его собственной скоростью
+			ride.rebase(entity, Vec3.ZERO);
+			ride.host = 0;
+			return;
+		}
+		Vec3 at = entity.position();
+		if (host != null && !host.box().inflate(REACH).contains(host.before().in(at.x, at.y, at.z))) {
+			host = null;
+		}
+		if (host == null) {
+			ride.host = 0;
+			double keeps = entity instanceof Player player && player.getAbilities().flying ? 1 - AIR : 1 - Math.min(DRAG * ride.drift.length(), 1);
+			ride.drift = ride.drift.scale(keeps);
+		} else {
+			ride.drift = ride.drift.lerp(host.speed(host.ridden(at)), held(entity) ? 1 : AIR);
+		}
+	}
+
+	/** Держит ли его конструкция без опоры под ногами: на лестнице, во сне, в воздухе без тяготения, без своей воли. Остальных только обдувает. */
+	private static boolean held(Entity entity) {
+		return entity.isNoGravity() || entity instanceof LivingEntity living && (living.onClimbable() || living.isSleeping()) || entity instanceof Mob mob && mob.isNoAi();
+	}
+
+	private static boolean still(Vec3 drift) {
+		return drift.lengthSqr() < STILL * STILL;
+	}
+
+	/** Едет ли оно ещё с кем-то или куда-то. */
+	void remember(Entity entity, Ride ride) {
+		if (ride.host != 0 || !still(ride.drift)) {
+			riders.add(entity);
+		} else {
+			riders.remove(entity);
+		}
+		if (ride.host != ride.told && !level.isClientSide()) {
+			changed.add(entity);
+		}
+	}
+
+	/** Отдаёт тех, у кого сменилась конструкция: об этом пора сказать игрокам. */
+	public List<Entity> changed() {
+		if (changed.isEmpty()) {
+			return List.of();
+		}
+		List<Entity> all = new ArrayList<>(changed.size());
+		for (Entity entity : changed) {
+			Ride ride = Ride.of(entity);
+			if (!entity.isRemoved() && ride.host != ride.told) {
+				ride.told = ride.host;
+				all.add(entity);
+			}
+		}
+		changed.clear();
+		return all;
+	}
+
+	/** Место существа — во дворе, у его блоков: рамка, картина. */
+	public static boolean stays(Entity entity) {
+		return entity instanceof BlockAttachedEntity && !(entity instanceof LeashFenceKnotEntity) || entity.getType().is(STAYS);
+	}
+
+	/**
+	 * Двор — место блоков. Что бы ни родилось у них — выпавший предмет, стрела из раздатчика, вагонетка, — оно выходит в мир, туда, где
+	 * этот блок видно, и летит, куда летело.
+	 */
+	public void release(Entity entity) {
+		if (!Yard.contains(entity.getX()) || stays(entity) || entity.isPassenger() || Visit.of(entity) != null) {
+			return;
+		}
+		Construct construct = constructs.at(entity.getBlockX(), entity.getBlockZ());
+		if (construct == null) {
+			return;
+		}
+		if (entity instanceof ServerPlayer player) {
+			Vec3 at = construct.toWorld(entity.position());
+			player.connection.teleport(at.x, at.y, at.z, player.getYRot(), player.getXRot());
+			return;
+		}
+		BlockPos zero = construct.zero;
+		Vec3 velocity = construct.frame().turnOut(entity.getDeltaMovement());
+		Ride.shift(entity, Frame.at(zero.getX(), zero.getY(), zero.getZ()), construct.frame());
+		entity.setDeltaMovement(velocity);
+		entity.setOldPosAndRot();
+	}
+
+	/** Существо появилось на конструкции или рядом: оно уже движется вместе с ней. */
+	public void born(Entity entity) {
+		if (constructs.isEmpty() || Ride.of(entity) != null) {
+			return;
+		}
+		if (entity instanceof BlockAttachedEntity attached) {
+			Construct construct = Attached.onShip(entity) ? Constructs.at(level, attached.getPos()) : null;
+			if (construct != null) {
+				join(entity, construct);
+			}
+			return;
+		}
+		Vec3 at = entity.position();
+		for (Construct construct : constructs.near(entity.getBoundingBox().inflate(1))) {
+			if (construct.box().inflate(1).contains(construct.frame().in(at.x, at.y, at.z))) {
+				join(entity, construct);
+				return;
+			}
+		}
+	}
+
+	/** Существо переставили: с какой конструкцией оно теперь, решает место. */
+	public void placed(Entity entity) {
+		Ride ride = Ride.of(entity);
+		Construct host = ride == null ? null : constructs.get(ride.host);
+		Vec3 at = entity.position();
+		if (host != null && host.box().inflate(REACH).contains(host.frame().in(at.x, at.y, at.z))) {
+			return;
+		}
+		for (Construct construct : constructs.near(entity.getBoundingBox().inflate(1))) {
+			if (construct.box().inflate(1).contains(construct.frame().in(at.x, at.y, at.z))) {
+				join(entity, construct);
+				return;
+			}
+		}
+		if (ride != null) {
+			ride.leave();
+			remember(entity, ride);
+		}
+	}
+
+	/** Стрела застряла в блоке, узел завязан на заборе: в мире — сами по себе, на конструкции — вместе с ней. */
+	public void stick(Entity entity, @Nullable Construct construct) {
+		if (construct != null) {
+			join(entity, construct);
+		} else {
+			leave(entity);
+		}
+	}
+
+	/** Больше оно ни с кем не едет. */
+	void leave(Entity entity) {
+		Ride ride = Ride.of(entity);
+		if (ride != null) {
+			ride.leave();
+			remember(entity, ride);
+		}
+	}
+
+	/** Блок под стрелой исчез: дальше она летит сама, со скоростью конструкции. */
+	public void slip(Entity entity) {
+		Ride ride = Ride.of(entity);
+		Construct host = ride == null ? null : constructs.get(ride.host);
+		if (host != null) {
+			entity.setDeltaMovement(entity.getDeltaMovement().add(host.speed(entity.position())));
+			leave(entity);
+		}
+	}
+
+	/** Дальше существо движется вместе с этой конструкцией. Снаряду достаётся её скорость: он летит сам. */
+	public void join(Entity entity, Construct construct) {
+		Vec3 drift = construct.speed(entity.position());
+		if (entity instanceof Projectile && !stuck(entity)) {
+			entity.setDeltaMovement(entity.getDeltaMovement().add(drift));
+			return;
+		}
+		Ride ride = Ride.now(entity);
+		ride.host = construct.id;
+		ride.drift = drift;
+		remember(entity, ride);
+	}
+
+	// что сказал сервер
+
+	/**
+	 * Сервер назвал конструкцию, с которой едет существо: от неё отсчитаны места в его следующих пакетах.
+	 *
+	 * @param fresh существо только что появилось и стоит там, где его видит сервер
+	 */
+	public void told(Entity entity, long id, boolean fresh) {
+		Ride ride = Ride.now(entity);
+		Construct was = constructs.get(ride.told), now = constructs.get(id);
+		ride.told = id;
+		if (waits(entity)) {
+			// игрок только появляется, и место его уже отсчитано от этой конструкции
+			follow(entity);
+			return;
+		}
+		if (entity.isLocalInstanceAuthoritative()) {
+			return;
+		}
+		if (fresh && now != null && Attached.onShip(entity)) {
+			// узел знает свой забор и сам встаёт у него
+			BlockPos fence = ((BlockAttachedEntity) entity).getPos();
+			entity.setPos(fence.getX(), fence.getY(), fence.getZ());
+		} else if (fresh && now != null) {
+			Ride.shift(entity, now.known(), now.frame());
+		} else {
+			if (was != null) {
+				Ride.aim(entity, was.frame(), was.known());
+			}
+			if (now != null) {
+				Ride.aim(entity, now.known(), now.frame());
+			}
+		}
+		if (fresh || !own(entity)) {
+			follow(entity, ride);
+		}
+	}
+
+	/** Сервер переставил существо: дальше оно едет с той конструкцией, которую он назвал. */
+	public void follow(Entity entity) {
+		Ride ride = Ride.of(entity);
+		if (ride != null && ride.host != ride.told) {
+			follow(entity, ride);
+		}
+	}
+
+	private void follow(Entity entity, Ride ride) {
+		Construct now = constructs.get(ride.told);
+		ride.leave();
+		ride.host = ride.told;
+		ride.drift = now == null ? Vec3.ZERO : now.speed(entity.position());
+		remember(entity, ride);
+	}
+
+	// что достаётся конструкции
+
+	/** Существо упёрлось в стену: давит на неё, пока идёт. */
+	private void lean(Entity entity, Vec3 normal, long body) {
+		Orders orders = constructs.orders();
+		if (orders != null && Math.abs(normal.y) < 0.7) {
+			float force = Weight.of(entity) * GRAVITY * PUSH;
+			AABB box = entity.getBoundingBox();
+			orders.push(body, (float) -normal.x * force, (float) -normal.y * force, (float) -normal.z * force,
+					Pose.fixed(entity.getX()), Pose.fixed((box.minY + box.maxY) / 2), Pose.fixed(entity.getZ()));
+		}
+	}
+
+	/**
+	 * Поводок тянет обоих: привязанного — к узлу, а корабль — к привязанному. Лёгкий корабль тяжёлому зверю уступает, но дальше самого
+	 * зверя не отлетит.
+	 *
+	 * @param pull на сколько сменилась скорость привязанного
+	 */
+	public void tug(Entity tied, Entity holder, Vec3 pull) {
+		Orders orders = constructs.orders();
+		Construct ship = holder instanceof LeashFenceKnotEntity ? Ride.host(holder) : null;
+		if (orders == null || ship == null || Ride.host(tied) == ship) {
+			return;
+		}
+		EngineWorld engine = constructs.engine();
+		engine.questions().body(ship.id);
+		ByteBuffer answer = engine.ask();
+		if (answer.get() == 0) {
+			return;
+		}
+		BodyView body = new BodyView();
+		body.read(answer);
+		double impulse = Math.min(Weight.of(tied) * GRAVITY / FALLING, body.mass) * TICKS;
+		orders.strike(ship.id, (float) (-pull.x * impulse), (float) (-pull.y * impulse), (float) (-pull.z * impulse),
+				Pose.fixed(holder.getX()), Pose.fixed(holder.getY()), Pose.fixed(holder.getZ()));
+	}
+
+	/** Прыжок отталкивает палубу вниз, приземление бьёт по ней. */
+	private void press(Entity entity, Ride ride, Vec3 motion, boolean own) {
+		Orders orders = constructs.orders();
+		if (orders == null) {
+			return;
+		}
+		Footing on = tread.footing;
+		float scale = TICKS * GRAVITY / FALLING;
+		if (on.on == 2 && !ride.onConstruct()) {
+			// место игрока отсчитано от палубы и у неё обрезано: скорость удара помнит его прошлый шаг
+			Vec3 under = new Vec3(tread.driftX, tread.driftY, tread.driftZ);
+			Vec3 hit = own ? motion.add(ride.drift).subtract(under) : new Vec3(motion.x, Math.min(motion.y, entity.getKnownMovement().y), motion.z);
+			// разгон самой опоры движок знает и вычтет: к весу приводится только удар
+			Vec3 speed = under.scale(TICKS).add(hit.scale(scale));
+			orders.tread(on.body, tread.feetX, tread.feetY, tread.feetZ, on.normalX, on.normalY, on.normalZ, (float) speed.x, (float) speed.y, (float) speed.z, Weight.of(entity));
+		} else if (ride.onConstruct() && on.on != 2 && motion.y > 0) {
+			orders.strike(ride.footing.body, 0, (float) -motion.y * scale * Weight.of(entity), 0, walker.feetX, walker.feetY, walker.feetZ);
+		}
+	}
+
+	/** Конец тика: стоящие давят весом. Спящую конструкцию будит только тот, кто перешёл на другое место. */
+	public void weigh(Orders orders) {
+		for (Entity entity : riders) {
+			Ride ride = Ride.of(entity);
+			Construct host = ride == null || !ride.onConstruct() && !ride.perched ? null : constructs.get(ride.onConstruct() ? ride.footing.body : ride.host);
+			if (host == null || entity.isRemoved()) {
+				continue;
+			}
+			Vec3 at = entity.position();
+			Vec3 local = host.frame().in(at.x, at.y, at.z);
+			if (!host.asleep() || ride.pressed == null || ride.pressed.distanceToSqr(local) > 0.25) {
+				ride.pressed = local;
+				float weight = Weight.of(entity);
+				for (Entity passenger : entity.getIndirectPassengers()) {
+					weight += Weight.of(passenger);
+				}
+				orders.push(host.id, 0, -weight * GRAVITY, 0, Pose.fixed(at.x), Pose.fixed(at.y), Pose.fixed(at.z));
+			}
+		}
+	}
+
+	// что нужно игре
+
+	/** Нет ли в этой коробке мира блоков конструкций. */
+	public boolean fits(AABB box) {
+		EngineWorld engine = constructs.touches(box) ? constructs.engine() : null;
+		if (engine == null) {
+			return true;
+		}
+		engine.questions().fits(Pose.fixed(box.minX), Pose.fixed(box.minY), Pose.fixed(box.minZ), Pose.fixed(box.maxX), Pose.fixed(box.maxY), Pose.fixed(box.maxZ));
+		return engine.ask().get() != 0;
+	}
+
+	/** Скорость, с которой существо несёт опора, блоков за тик сервера. */
+	public static Vec3 drift(Entity entity) {
+		Ride ride = Ride.of(entity.getRootVehicle());
+		return ride == null ? Vec3.ZERO : ride.drift;
+	}
+}

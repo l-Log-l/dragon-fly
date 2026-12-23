@@ -1,0 +1,27 @@
+package dev.dragonfly.net;
+
+import dev.dragonfly.engine.protocol.Pose;
+import io.netty.buffer.ByteBuf;
+import java.util.List;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
+
+/** Где конструкции на шаге физики {@code step}. Кого здесь нет, тот с прошлого шага не двигался. */
+public record MotionPayload(int step, List<Motion> motions) implements CustomPacketPayload {
+	public record Motion(long id, Pose pose, Vec3 velocity, Vec3 spin) {
+		static final StreamCodec<ByteBuf, Motion> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_LONG, Motion::id, PoseCodec.POSE, Motion::pose, PoseCodec.RATE,
+				Motion::velocity, PoseCodec.RATE, Motion::spin, Motion::new);
+	}
+
+	public static final Type<MotionPayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("dragonfly", "motion"));
+	public static final StreamCodec<ByteBuf, MotionPayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT, MotionPayload::step,
+			Motion.CODEC.apply(ByteBufCodecs.list()), MotionPayload::motions, MotionPayload::new);
+
+	@Override
+	public Type<MotionPayload> type() {
+		return TYPE;
+	}
+}

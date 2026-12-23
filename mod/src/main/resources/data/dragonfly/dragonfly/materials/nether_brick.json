@@ -1,0 +1,13 @@
+{
+	"density": 2100,
+	"friction": 0.65,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 1000,
+	"blocks": [
+		"minecraft:cracked_nether_bricks", "minecraft:chiseled_nether_bricks", "minecraft:nether_bricks", "minecraft:nether_brick_slab",
+		"minecraft:nether_brick_stairs", "minecraft:nether_brick_wall", "minecraft:nether_brick_fence", "minecraft:red_nether_bricks",
+		"minecraft:red_nether_brick_slab", "minecraft:red_nether_brick_stairs", "minecraft:red_nether_brick_wall"
+	],
+	"sounds": ["minecraft:block.nether_bricks.step"]
+}

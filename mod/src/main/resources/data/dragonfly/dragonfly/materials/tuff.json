@@ -1,0 +1,13 @@
+{
+	"density": 1900,
+	"friction": 0.65,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 500,
+	"blocks": [
+		"minecraft:chiseled_tuff", "minecraft:chiseled_tuff_bricks", "minecraft:tuff", "minecraft:tuff_slab", "minecraft:tuff_stairs", "minecraft:tuff_wall",
+		"minecraft:polished_tuff", "minecraft:polished_tuff_slab", "minecraft:polished_tuff_stairs", "minecraft:polished_tuff_wall", "minecraft:tuff_bricks",
+		"minecraft:tuff_brick_slab", "minecraft:tuff_brick_stairs", "minecraft:tuff_brick_wall"
+	],
+	"sounds": ["minecraft:block.tuff.step", "minecraft:block.tuff_bricks.step", "minecraft:block.polished_tuff.step"]
+}

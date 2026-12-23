@@ -1,0 +1,9 @@
+[package]
+name = "kernel"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Целочисленное ядро движка: координаты, повороты, секции, формы, маски, масса, контакты"
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,77 @@
+package dev.dragonfly.mixin;
+
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.entity.Aboard;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ServerExplosion;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+@Mixin(ServerExplosion.class)
+abstract class ServerExplosionMixin {
+	/** Луч взрыва слабеет даже в пустоте и дальше этого не дойдёт, радиусов. */
+	@Unique
+	private static final double dragonfly$REACH = 1.8;
+
+	@Shadow
+	@Final
+	private ServerLevel level;
+	@Shadow
+	@Final
+	private Vec3 center;
+	@Shadow
+	@Final
+	private float radius;
+	@Shadow
+	@Final
+	private boolean fire;
+
+	@Unique
+	private List<? extends Construct> dragonfly$near = List.of();
+
+	/** Рамки и картины конструкций взрыв срывает, как и любые другие. */
+	@ModifyExpressionValue(method = "hurtEntities", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/server/level/ServerLevel;getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"))
+	private List<Entity> dragonfly$frames(List<Entity> near) {
+		double reach = radius * 4 + 2;
+		List<Entity> all = new ArrayList<>(near);
+		Aboard.fixed(level, AABB.ofSize(center, reach, reach, reach), all::add);
+		return all;
+	}
+
+	@Inject(method = "calculateExplodedPositions", at = @At("HEAD"))
+	private void dragonfly$whoIsNear(CallbackInfoReturnable<List<BlockPos>> result) {
+		double reach = radius * dragonfly$REACH * 2;
+		dragonfly$near = Constructs.of(level).near(AABB.ofSize(center, reach, reach, reach));
+	}
+
+	/** Луч взрыва идёт и сквозь мир, и сквозь конструкции: блок двора в этой точке встречает его так же, как блок мира. */
+	@WrapOperation(method = "calculateExplodedPositions", at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;containing(DDD)Lnet/minecraft/core/BlockPos;"))
+	private BlockPos dragonfly$through(double x, double y, double z, Operation<BlockPos> original) {
+		BlockPos here = original.call(x, y, z);
+		if (!dragonfly$near.isEmpty() && level.getBlockState(here).isAir()) {
+			for (Construct construct : dragonfly$near) {
+				BlockPos there = BlockPos.containing(construct.toYard(x, y, z));
+				if (!level.getBlockState(there).isAir() || fire && level.getBlockState(there.below()).isSolidRender()) {
+					return there;
+				}
+			}
+		}
+		return here;
+	}
+}

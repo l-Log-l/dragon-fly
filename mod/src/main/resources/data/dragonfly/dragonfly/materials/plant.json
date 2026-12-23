@@ -1,0 +1,34 @@
+{
+	"density": 400,
+	"friction": 0.5,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 1,
+	"fill": 0.02,
+	"passable": true,
+	"blocks": [
+		"minecraft:oak_sapling", "minecraft:spruce_sapling", "minecraft:birch_sapling", "minecraft:jungle_sapling", "minecraft:acacia_sapling",
+		"minecraft:cherry_sapling", "minecraft:dark_oak_sapling", "minecraft:pale_oak_sapling", "minecraft:bamboo_sapling", "minecraft:mangrove_propagule",
+		"minecraft:cobweb", "minecraft:short_grass", "minecraft:fern", "minecraft:dead_bush", "minecraft:bush", "minecraft:short_dry_grass",
+		"minecraft:tall_dry_grass", "minecraft:seagrass", "minecraft:tall_seagrass", "minecraft:dandelion", "minecraft:torchflower", "minecraft:poppy",
+		"minecraft:blue_orchid", "minecraft:allium", "minecraft:azure_bluet", "minecraft:red_tulip", "minecraft:orange_tulip", "minecraft:white_tulip",
+		"minecraft:pink_tulip", "minecraft:oxeye_daisy", "minecraft:cornflower", "minecraft:wither_rose", "minecraft:lily_of_the_valley",
+		"minecraft:brown_mushroom", "minecraft:red_mushroom", "minecraft:wheat", "minecraft:cactus_flower", "minecraft:sugar_cane",
+		"minecraft:attached_pumpkin_stem", "minecraft:attached_melon_stem", "minecraft:pumpkin_stem", "minecraft:melon_stem", "minecraft:vine",
+		"minecraft:glow_lichen", "minecraft:lily_pad", "minecraft:nether_wart", "minecraft:cocoa", "minecraft:carrots", "minecraft:potatoes",
+		"minecraft:sunflower", "minecraft:lilac", "minecraft:rose_bush", "minecraft:peony", "minecraft:tall_grass", "minecraft:large_fern",
+		"minecraft:torchflower_crop", "minecraft:pitcher_crop", "minecraft:pitcher_plant", "minecraft:beetroots", "minecraft:kelp", "minecraft:kelp_plant",
+		"minecraft:sea_pickle", "minecraft:sweet_berry_bush", "minecraft:warped_fungus", "minecraft:warped_roots", "minecraft:crimson_fungus",
+		"minecraft:crimson_roots", "minecraft:nether_sprouts", "minecraft:weeping_vines", "minecraft:weeping_vines_plant", "minecraft:twisting_vines",
+		"minecraft:twisting_vines_plant", "minecraft:cave_vines", "minecraft:cave_vines_plant", "minecraft:spore_blossom", "minecraft:pink_petals",
+		"minecraft:wildflowers", "minecraft:leaf_litter", "minecraft:big_dripleaf", "minecraft:big_dripleaf_stem", "minecraft:small_dripleaf",
+		"minecraft:hanging_roots", "minecraft:pale_hanging_moss", "minecraft:open_eyeblossom", "minecraft:closed_eyeblossom", "minecraft:firefly_bush",
+		"minecraft:tripwire"
+	],
+	"sounds": [
+		"minecraft:block.grass.step", "minecraft:block.vine.step", "minecraft:block.nether_sprouts.step", "minecraft:block.roots.step",
+		"minecraft:block.fungus.step", "minecraft:block.weeping_vines.step", "minecraft:block.cave_vines.step", "minecraft:block.spore_blossom.step",
+		"minecraft:block.big_dripleaf.step", "minecraft:block.small_dripleaf.step", "minecraft:block.hanging_roots.step", "minecraft:block.wet_grass.step",
+		"minecraft:block.cherry_sapling.step", "minecraft:block.pink_petals.step", "minecraft:block.leaf_litter.step", "minecraft:block.cobweb.step"
+	]
+}

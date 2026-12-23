@@ -1,0 +1,13 @@
+{
+	"density": 200,
+	"friction": 0.7,
+	"bounce": 0.5,
+	"stick": 0,
+	"strength": 100,
+	"fill": 0.7,
+	"blocks": [
+		"minecraft:white_bed", "minecraft:orange_bed", "minecraft:magenta_bed", "minecraft:light_blue_bed", "minecraft:yellow_bed", "minecraft:lime_bed",
+		"minecraft:pink_bed", "minecraft:gray_bed", "minecraft:light_gray_bed", "minecraft:cyan_bed", "minecraft:purple_bed", "minecraft:blue_bed",
+		"minecraft:brown_bed", "minecraft:green_bed", "minecraft:red_bed", "minecraft:black_bed", "#minecraft:beds"
+	]
+}

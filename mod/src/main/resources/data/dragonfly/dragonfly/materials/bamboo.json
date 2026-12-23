@@ -1,0 +1,18 @@
+{
+	"density": 400,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 220,
+	"blocks": [
+		"minecraft:bamboo_block", "minecraft:stripped_bamboo_block", "minecraft:bamboo_planks", "minecraft:bamboo_mosaic", "minecraft:bamboo_mosaic_slab",
+		"minecraft:bamboo_mosaic_stairs", "minecraft:bamboo_slab", "minecraft:bamboo_stairs", "minecraft:bamboo_fence", "minecraft:bamboo_fence_gate",
+		"minecraft:bamboo_pressure_plate", "minecraft:bamboo_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:bamboo_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:bamboo_wall_sign", "minecraft:bamboo_hanging_sign", "minecraft:bamboo_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:bamboo_door", "minecraft:bamboo_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:bamboo_sign", "minecraft:bamboo"]}
+	]
+}

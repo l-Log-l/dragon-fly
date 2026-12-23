@@ -1,0 +1,18 @@
+{
+	"density": 430,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 200,
+	"blocks": [
+		"minecraft:spruce_log", "minecraft:stripped_spruce_log", "minecraft:spruce_wood", "minecraft:stripped_spruce_wood", "minecraft:spruce_planks",
+		"minecraft:spruce_slab", "minecraft:spruce_stairs", "minecraft:spruce_fence", "minecraft:spruce_fence_gate", "minecraft:spruce_pressure_plate",
+		"minecraft:spruce_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:spruce_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:spruce_wall_sign", "minecraft:spruce_hanging_sign", "minecraft:spruce_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:spruce_door", "minecraft:spruce_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:spruce_sign"]}
+	]
+}

@@ -1,0 +1,37 @@
+accessWidener v2 named
+
+accessible class net/minecraft/world/level/chunk/PalettedContainer$Data
+accessible field net/minecraft/world/level/chunk/PalettedContainer data Lnet/minecraft/world/level/chunk/PalettedContainer$Data;
+accessible method net/minecraft/world/level/material/FlowingFluid canHoldAnyFluid (Lnet/minecraft/world/level/block/state/BlockState;)Z
+accessible field net/minecraft/server/level/ServerChunkCache mainThreadProcessor Lnet/minecraft/server/level/ServerChunkCache$MainThreadExecutor;
+accessible class net/minecraft/server/level/ServerChunkCache$MainThreadExecutor
+
+accessible class net/minecraft/world/entity/InterpolationHandler$InterpolationData
+accessible field net/minecraft/world/entity/InterpolationHandler interpolationData Lnet/minecraft/world/entity/InterpolationHandler$InterpolationData;
+accessible field net/minecraft/world/entity/InterpolationHandler previousTickPosition Lnet/minecraft/world/phys/Vec3;
+accessible field net/minecraft/world/entity/InterpolationHandler previousTickRot Lnet/minecraft/world/phys/Vec2;
+accessible field net/minecraft/world/entity/InterpolationHandler$InterpolationData position Lnet/minecraft/world/phys/Vec3;
+accessible field net/minecraft/world/entity/InterpolationHandler$InterpolationData yRot F
+accessible field net/minecraft/world/entity/LivingEntity lerpYHeadRot D
+accessible field net/minecraft/world/entity/Entity position Lnet/minecraft/world/phys/Vec3;
+accessible field net/minecraft/world/entity/Entity bb Lnet/minecraft/world/phys/AABB;
+accessible field net/minecraft/world/entity/Entity yRot F
+accessible field net/minecraft/world/entity/Entity xRot F
+accessible field net/minecraft/world/entity/Entity deltaMovement Lnet/minecraft/world/phys/Vec3;
+accessible field net/minecraft/world/entity/Entity blockPosition Lnet/minecraft/core/BlockPos;
+accessible field net/minecraft/world/entity/Entity chunkPosition Lnet/minecraft/world/level/ChunkPos;
+accessible field net/minecraft/world/entity/Entity inBlockState Lnet/minecraft/world/level/block/state/BlockState;
+accessible field net/minecraft/world/entity/Entity levelCallback Lnet/minecraft/world/level/entity/EntityInLevelCallback;
+accessible field net/minecraft/world/entity/Entity movementThisTick Ljava/util/ArrayDeque;
+accessible class net/minecraft/world/entity/Entity$Movement
+accessible method net/minecraft/world/entity/Entity onInsideBlock (Lnet/minecraft/world/level/block/state/BlockState;)V
+accessible method net/minecraft/world/entity/projectile/arrow/AbstractArrow isInGround ()Z
+
+accessible field net/minecraft/world/level/ClipContext block Lnet/minecraft/world/level/ClipContext$Block;
+accessible field net/minecraft/world/level/ClipContext fluid Lnet/minecraft/world/level/ClipContext$Fluid;
+accessible field net/minecraft/world/level/ClipContext collisionContext Lnet/minecraft/world/phys/shapes/CollisionContext;
+
+accessible field net/minecraft/world/entity/decoration/BlockAttachedEntity pos Lnet/minecraft/core/BlockPos;
+accessible class net/minecraft/server/level/ChunkMap$TrackedEntity
+accessible field net/minecraft/server/level/ChunkMap entityMap Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;
+accessible field net/minecraft/world/level/chunk/storage/EntityStorage level Lnet/minecraft/server/level/ServerLevel;

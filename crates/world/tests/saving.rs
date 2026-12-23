@@ -1,0 +1,212 @@
+//! Снимок мира: мир после него и мир, поднятый из него, дальше неотличимы.
+
+mod common;
+use common::*;
+use kernel::check::{in_parallel, Random};
+use kernel::rot::{Pose, Quat};
+use kernel::section::{cell, CELLS};
+use world::body::Kind;
+use world::joint::{Axis, Drive, End, Joint};
+use world::medium::Air;
+use world::save::Torn;
+use world::World;
+
+fn below(r: &mut Random, n: usize) -> usize {
+    (r.next() % n as u64) as usize
+}
+
+/// Поднимает мир из снимка и ведёт оба дальше, сравнивая их целиком после каждого тика.
+fn stays_the_same(mut w: World, ticks: usize, name: &str) {
+    let first = w.save();
+    let mut copy = World::load(&first, 3).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    assert!(copy.save() == first, "{name}: поднятый мир не тот, что записан");
+    for tick in 0..ticks {
+        w.step(TICK);
+        copy.step(TICK);
+        assert_eq!(w.stats(), copy.stats(), "{name}, тик {tick}");
+        assert_eq!(w.hits(), copy.hits(), "{name}, тик {tick}");
+        assert_eq!((w.smashed(), w.cracked(), w.loose()), (copy.smashed(), copy.cracked(), copy.loose()), "{name}, тик {tick}");
+        if tick % 5 == 0 || tick + 1 == ticks {
+            assert!(w.save() == copy.save(), "{name}: миры разошлись к тику {tick}");
+        }
+    }
+}
+
+/// Куча падающих ящиков на разных стадиях: в полёте, при ударе, на пути ко сну и уснувшая.
+#[test]
+fn a_pile_goes_on_from_a_snapshot() {
+    in_parallel(6, |round| {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 2, STONE);
+        let mut r = Random::new(60 + round as u64);
+        for i in 0..24 {
+            let size = [1 + below(&mut r, 3) as i32, 1 + below(&mut r, 2) as i32, 1 + below(&mut r, 3) as i32];
+            let state = [STONE, WOOL, SLAB, SLIME, ICE][below(&mut r, 5)];
+            let rot = turned([r.signed() as f32, r.signed() as f32, r.signed() as f32 + 0.1], r.signed() as f32 * 90.0);
+            body(&mut w, &brick(size, state), at(r.signed() * 3.0, 1.0 + i as f64 * 1.5, r.signed() * 3.0), rot);
+        }
+        for _ in 0..[2, 15, 40, 80, 160, 400][round] {
+            w.step(TICK);
+        }
+        stays_the_same(w, 60, &format!("куча {round}"));
+    });
+}
+
+/// Шарниры с моторами, пружинами и пределами: сила прошлого шага и счёт оборотов тоже часть мира.
+#[test]
+fn joints_go_on_from_a_snapshot() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 2, STONE);
+    let mut last = None;
+    for i in 0..8 {
+        let id = body(&mut w, &brick([1, 1, 1], if i == 7 { IRON } else { WOOL }), at(i as f64, 12.0, 0.0), Quat::IDENTITY);
+        let end = |body, x: f64| End { body, point: at(x, 0.5, 0.5), turn: Quat::IDENTITY };
+        let hold = last.map_or(End { body: None, point: at(0.0, 12.5, 0.5), turn: Quat::IDENTITY }, |b| end(Some(b), 1.0));
+        w.add_joint(Joint::ball(hold, end(Some(id), 0.0)));
+        last = Some(id);
+    }
+    let base = body(&mut w, &brick([4, 1, 4], STONE), at(8.0, 1.0, 8.0), Quat::IDENTITY);
+    for (n, drive) in [Drive::Speed { speed: 9.0, most: 4000.0 }, Drive::Spring { to: 2.0, stiffness: 900.0, damping: 60.0, most: 1e5 }].into_iter().enumerate() {
+        let arm = body(&mut w, &brick([1, 3, 1], PINE), at(9.0 + n as f64, 2.0, 9.0), Quat::IDENTITY);
+        let mut joint = Joint::hinge(
+            End { body: Some(base), point: at(1.5 + n as f64, 1.0, 1.5), turn: turned([0.0, 0.0, 1.0], 90.0) },
+            End { body: Some(arm), point: at(0.5, 0.0, 0.5), turn: turned([0.0, 0.0, 1.0], 90.0) },
+        );
+        joint.drives[3] = Some(drive);
+        if n == 1 {
+            joint.axes[3] = Axis::Range { low: -1.0, high: 1.5 };
+            joint.strength = [1e6, 1e6];
+        }
+        w.add_joint(joint).unwrap();
+    }
+    for _ in 0..70 {
+        w.step(TICK);
+    }
+    stays_the_same(w, 80, "шарниры");
+}
+
+/// Лодки с пробоиной и водой в трюме, река, ветер: увлечённая вода и корпус переживают снимок.
+#[test]
+fn water_goes_on_from_a_snapshot() {
+    let boat = |hole: bool| {
+        let mut cells = Vec::new();
+        for (at, state) in brick([5, 4, 9], PINE) {
+            let inside = (1..4).contains(&at[0]) && at[1] > 0 && (1..8).contains(&at[2]);
+            if !inside && !(hole && at == [0, 1, 4]) {
+                cells.push((at, state));
+            }
+        }
+        cells
+    };
+    for (round, ticks) in [1usize, 25, 200].into_iter().enumerate() {
+        let mut w = new_world();
+        lake(&mut w, [0, 0], 3, 2);
+        w.set_air(Air { density: 1.2, wind: [6.0, 0.0, 2.0], ..Air::default() });
+        body(&mut w, &boat(false), at(-20.0, -1.0, 0.0), turned([0.0, 1.0, 0.3], 20.0));
+        let leaky = body(&mut w, &boat(false), at(6.0, -1.5, -8.0), turned([0.1, 1.0, 0.0], 70.0));
+        let full = body(&mut w, &boat(false), at(20.0, 0.5, 12.0), Quat::IDENTITY);
+        assert!(w.fill_room(full, 0, 1, 20.0));
+        body(&mut w, &brick([2, 2, 2], PINE), at(0.0, 6.0, 20.0), Quat::IDENTITY);
+        for _ in 0..30 {
+            w.step(TICK);
+        }
+        // борт пробит уже на плаву: отсек держится только памятью корпуса
+        let mut states = vec![AIR; CELLS];
+        boat(true).into_iter().for_each(|(at, state)| states[cell(at[0] as usize, at[1] as usize, at[2] as usize)] = state);
+        let holed = section(&w, &states);
+        assert!(w.put_section(leaky, [0; 3], holed, &[]));
+        for _ in 0..ticks {
+            w.step(TICK);
+        }
+        let rooms = w.rooms(leaky);
+        println!("вода {round}: {rooms:?}");
+        assert!(round == 2 || rooms.iter().any(|r| r.leaky && r.water > 0.0), "{round}: {rooms:?}");
+        stays_the_same(w, 60, &format!("вода {round}"));
+    }
+}
+
+/// Снимок посреди крушения: трещины ещё не зажили, а о вынутых блоках ещё не спросили, не распалось ли тело.
+#[test]
+fn breaking_goes_on_from_a_snapshot() {
+    in_parallel(6, |round| {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 3, STONE);
+        build(&mut w, (0..12).flat_map(|z| (0..8).map(move |y| ([10, y, z], if (y + z) % 3 == 0 { BRICK } else { GLASS }))));
+        let ship: Vec<_> = brick([7, 2, 3], BRICK).into_iter().map(|(c, s)| (c, if c[0] == 3 { GLASS } else { s })).collect();
+        let ids: Vec<_> = (0..3).map(|i| body(&mut w, &ship, at(-8.0 - 9.0 * i as f64, 1.5 + i as f64, 1.0 + 3.0 * i as f64), turned([0.0, 1.0, 0.2], 11.0 * round as f32))).collect();
+        ids.iter().for_each(|&id| w.body_mut(id).unwrap().velocity = [16.0, 2.0, 0.0]);
+        let (mut cracked, mut smashed) = (0, 0);
+        for _ in 0..[14, 18, 22, 26, 34, 60][round] {
+            w.step(TICK);
+            cracked += w.cracked().len();
+            smashed += w.smashed().len();
+        }
+        println!("крушение {round}: треснуло {cracked}, сломано {smashed}");
+        // игрок вынул блок, и тут же снимок
+        let mut states = vec![AIR; CELLS];
+        ship.iter().filter(|(c, _)| c[0] != 3).for_each(|(c, s)| states[cell(c[0] as usize, c[1] as usize, c[2] as usize)] = *s);
+        let cut = section(&w, &states);
+        w.put_section(ids[2], [0; 3], cut, &[]);
+        stays_the_same(w, 60, &format!("крушение {round}"));
+    });
+}
+
+/// Приказы после снимка тоже дают одно и то же: номера тел, правка блоков, удары.
+#[test]
+fn orders_after_a_snapshot_agree() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, STONE);
+    let ids: Vec<_> = (0..6).map(|i| body(&mut w, &brick([1, 1, 1], STONE), at(i as f64 * 2.0 - 6.0, 0.0, 0.0), Quat::IDENTITY)).collect();
+    w.remove_body(ids[2]);
+    w.remove_body(ids[4]);
+    let data = w.save();
+    let mut copy = World::load(&data, 1).unwrap();
+    let orders = |w: &mut World| {
+        let a = body(w, &brick([2, 1, 1], WOOL), at(0.0, 4.0, 0.0), Quat::IDENTITY);
+        let b = body(w, &brick([1, 2, 1], PINE), at(3.0, 5.0, 0.0), Quat::IDENTITY);
+        w.body_mut(ids[0]).unwrap().strike([300.0, 900.0, 50.0], at(-6.0, 0.5, 0.0));
+        assert!(w.body(ids[2]).is_none());
+        w.body_mut(ids[1]).unwrap().kind = Kind::Driven;
+        w.body_mut(ids[1]).unwrap().drive(Pose { at: at(-4.0, 2.0, 1.0), rot: turned([0.0, 1.0, 0.0], 30.0) });
+        for _ in 0..50 {
+            w.step(TICK);
+        }
+        (a, b, w.save())
+    };
+    let (first, second) = (orders(&mut w), orders(&mut copy));
+    assert_eq!((first.0, first.1), (second.0, second.1));
+    assert!(first.2 == second.2);
+}
+
+/// Обрезанный, чужой и испорченный снимок — отказ без паники и без гигабайтов памяти.
+#[test]
+fn a_damaged_snapshot_is_refused() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, STONE);
+    let a = body(&mut w, &brick([2, 1, 2], STONE), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+    let b = body(&mut w, &brick([1, 1, 1], WOOL), at(0.0, 1.0, 0.0), Quat::IDENTITY);
+    let end = |body| End { body: Some(body), point: at(0.5, 0.5, 0.5), turn: Quat::IDENTITY };
+    w.add_joint(Joint::weld(end(a), end(b))).unwrap();
+    for _ in 0..5 {
+        w.step(TICK);
+    }
+    let data = w.save();
+    assert_eq!(World::load(&[], 1).err(), Some(Torn::Foreign));
+    assert_eq!(World::load(b"something else entirely", 1).err(), Some(Torn::Foreign));
+    in_parallel(16, |round| {
+        let mut r = Random::new(round as u64);
+        for _ in 0..12 {
+            let cut = below(&mut r, data.len());
+            assert!(World::load(&data[..cut], 1).is_err());
+            let mut other = data.clone();
+            for _ in 0..=below(&mut r, 3) {
+                let i = below(&mut r, data.len());
+                other[i] = below(&mut r, 256) as u8;
+            }
+            // испорченное может случайно оказаться верным миром: тогда он просто обязан жить дальше
+            if let Ok(mut world) = World::load(&other, 1) {
+                world.step(TICK);
+            }
+        }
+    });
+}

@@ -1,0 +1,12 @@
+{
+	"density": 1150,
+	"friction": 0.65,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 500,
+	"blocks": [
+		"minecraft:chiseled_resin_bricks", "minecraft:resin_bricks", "minecraft:resin_brick_slab", "minecraft:resin_brick_stairs",
+		"minecraft:resin_brick_wall"
+	],
+	"sounds": ["minecraft:block.resin_bricks.step"]
+}

@@ -1,0 +1,128 @@
+package dev.dragonfly.construct;
+
+import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.Head;
+import dev.dragonfly.engine.protocol.Moved;
+import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.engine.protocol.Settings;
+import dev.dragonfly.engine.protocol.Snapped;
+import dev.dragonfly.engine.protocol.Struck;
+import dev.dragonfly.terrain.Terrain;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Физика одного измерения: мир движка, рельеф для него и разговор с ним раз в тик. */
+public final class Physics implements AutoCloseable {
+	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/physics");
+	/** Игровых секунд в тике. От {@code /tick rate} не зависит: замедлилась игра — замедлилась и физика. */
+	private static final float TICK = 0.05f;
+	private static final float GRAVITY = 9.81f;
+	/** Воздух у поверхности, кг в блоке, и какую его долю теряет каждый блок высоты. */
+	private static final float AIR = 1.225f, THINNING = 0.00012f;
+
+	private final ServerLevel level;
+	private final ServerConstructs constructs;
+	private final EngineWorld world;
+	private BlockBook book;
+	private Terrain terrain;
+
+	private final Head head = new Head();
+	private final Moved moved = new Moved();
+	private final Struck struck = new Struck();
+	private final Snapped snapped = new Snapped();
+
+	Physics(ServerLevel level, ServerConstructs constructs) {
+		this.level = level;
+		this.constructs = constructs;
+		Settings settings = new Settings();
+		settings.gravity = GRAVITY;
+		settings.bottom = level.getMinSectionY();
+		settings.top = level.getMaxSectionY() + 1;
+		settings.laws = FabricLoader.getInstance().isDevelopmentEnvironment();
+		world = new EngineWorld(settings, this::introduce);
+		introduce();
+	}
+
+	/** Рассказывает пустому миру движка об измерении. */
+	private void introduce() {
+		Orders orders = world.orders();
+		orders.air(AIR, 1, level.getSeaLevel(), THINNING, 0, 0, 0);
+		book = new BlockBook(level, orders);
+		terrain = new Terrain(level, orders, book);
+		constructs.all().forEach(ServerConstruct::disembody);
+	}
+
+	EngineWorld world() {
+		return world;
+	}
+
+	Orders orders() {
+		return world.orders();
+	}
+
+	BlockBook book() {
+		return book;
+	}
+
+	Terrain terrain() {
+		return terrain;
+	}
+
+	/** Итоги последнего шага. */
+	public Head head() {
+		return head;
+	}
+
+	/** Забирает посчитанный шаг: новые позы, удары, просьбы движка. */
+	boolean settle() {
+		ByteBuffer report = world.finish();
+		if (report == null) {
+			return false;
+		}
+		head.read(report);
+		for (int i = report.getInt(); i > 0; i--) {
+			moved.read(report);
+			constructs.moved(moved);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			struck.read(report);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			snapped.read(report);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			terrain.want(report.getInt(), report.getInt(), report.getInt());
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			terrain.forgotten(report.getInt(), report.getInt(), report.getInt());
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			int size = report.getInt();
+			String text = StandardCharsets.UTF_8.decode(report.slice(report.position(), size)).toString();
+			report.position(report.position() + size);
+			LOG.warn("{}: {}", level.dimension().identifier(), text);
+		}
+		return true;
+	}
+
+	/** Отдаёт накопленное за тик и начинает шаг; считается он в фоне. */
+	void start() {
+		terrain.tell();
+		world.start(TICK);
+	}
+
+	void unloaded(ChunkPos chunk) {
+		terrain.unloaded(chunk);
+	}
+
+	@Override
+	public void close() {
+		world.close();
+	}
+}

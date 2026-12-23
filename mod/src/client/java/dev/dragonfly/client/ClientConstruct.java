@@ -1,0 +1,184 @@
+package dev.dragonfly.client;
+
+import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.client.render.ConstructModel;
+import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.Frame;
+import dev.dragonfly.engine.protocol.Orders;
+import java.util.ArrayDeque;
+import java.util.Iterator;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+/** Конструкция у игрока: позы приходят с сервера, а показывается она плавно, между двумя известными. */
+public final class ClientConstruct extends Construct {
+	private record Moment(int step, Frame frame) {
+	}
+
+	private final ClientConstructs home;
+	/** Известные позы: от той, что показывают сейчас, до последней пришедшей. */
+	private final ArrayDeque<Moment> moments = new ArrayDeque<>();
+	/** Поза этого тика, пока рисуется кадр между тиками. */
+	private @Nullable Frame exact;
+	/** Поза в последнем нарисованном кадре. */
+	private Frame shown;
+	/** Двигалась ли она в прошлом тике. */
+	private boolean moved;
+	private double pace = 1;
+	/** Последний её путь: из какой позы в какую и за сколько тиков сервера. */
+	private Frame from, to;
+	private double took = 1;
+	private Vec3 velocity = Vec3.ZERO, spin = Vec3.ZERO;
+	/** Сколько её чанков обещал сервер. */
+	private final int chunks;
+	/** Есть ли её тело в движке клиента. */
+	private boolean embodied;
+	public final ConstructModel model;
+
+	ClientConstruct(ClientConstructs home, long id, int plot, int step, int chunks, Frame frame) {
+		super(home.level(), id, plot, frame);
+		this.home = home;
+		this.chunks = chunks;
+		moments.add(new Moment(step, frame));
+		from = to = shown = frame;
+		model = new ConstructModel(this);
+	}
+
+	@Override
+	public @Nullable LevelChunk chunk(int x, int z) {
+		return home.chunk(x, z);
+	}
+
+	/** Скорость центра масс, блоков в секунду. */
+	public Vec3 velocity() {
+		return velocity;
+	}
+
+	/** Угловая скорость, радиан в секунду, в осях мира. */
+	public Vec3 spin() {
+		return spin;
+	}
+
+	void heard(int step, Frame frame, Vec3 velocity, Vec3 spin) {
+		Moment last = moments.getLast();
+		if (step <= last.step) {
+			return;
+		}
+		if (step > last.step + 1) {
+			// между ними она стояла: о тех, кто не двигался, сервер молчит
+			moments.add(new Moment(step - 1, last.frame));
+		}
+		moments.add(new Moment(step, frame));
+		this.velocity = velocity;
+		this.spin = spin;
+	}
+
+	/** Новый тик: встаёт туда, где была на сервере в миг {@code now}; прошлый тик показывал миг {@code was}. */
+	void advance(double was, double now) {
+		int last = moments.getLast().step;
+		pace = Math.max(Math.min(now, last) - Math.min(was, last), 0);
+		advance(at(now));
+		boolean rests = velocity.equals(Vec3.ZERO) && spin.equals(Vec3.ZERO);
+		if (pace > 0 || rests) {
+			// иначе её пакеты опоздали: на экране она замерла, но скорость у неё прежняя
+			from = before();
+			to = frame();
+			took = pace = pace > 0 ? pace : 1;
+		}
+	}
+
+	@Override
+	public double pace() {
+		return pace;
+	}
+
+	@Override
+	public Vec3 speed(Vec3 at) {
+		return speed(at, from, to, took);
+	}
+
+	@Override
+	public Frame known() {
+		return moments.getLast().frame;
+	}
+
+	private Frame at(double now) {
+		while (moments.size() > 1) {
+			Iterator<Moment> known = moments.iterator();
+			Moment from = known.next(), to = known.next();
+			if (now < to.step) {
+				return from.frame.toward(to.frame, (now - from.step) / (to.step - from.step), middle());
+			}
+			moments.removeFirst();
+		}
+		return moments.getFirst().frame;
+	}
+
+	private Vec3 middle() {
+		return box().getCenter();
+	}
+
+	/** Начался кадр: она встаёт туда, где её видно, — между прошлым тиком и нынешним, как и существа. */
+	void show(float part) {
+		if (moving()) {
+			exact = frame();
+			place(before().toward(exact, part, middle()));
+		}
+		shown = frame();
+	}
+
+	/** Кадр нарисован. */
+	void hide() {
+		if (exact != null) {
+			place(exact);
+			exact = null;
+		}
+	}
+
+	/** Где игрок сейчас видит эту точку двора. */
+	public Vec3 shown(double x, double y, double z) {
+		return shown.out(x - zero.getX(), y - zero.getY(), z - zero.getZ());
+	}
+
+	/** Поза этого тика, даже пока рисуется кадр. */
+	Frame exact() {
+		return exact == null ? frame() : exact;
+	}
+
+	@Override
+	public boolean moving() {
+		return before() != exact();
+	}
+
+	@Override
+	protected void changedColumn(int chunkX, int chunkZ) {
+		super.changedColumn(chunkX, chunkZ);
+	}
+
+	@Override
+	protected void tell(Orders orders, BlockBook book) {
+		if (!embodied) {
+			orders.body(id, false, frame().pose());
+			embodied = true;
+		} else if (moving() || moved) {
+			// остановилась — сказать и об этом: иначе движок вёз бы стоящих на ней и дальше
+			orders.move(id, frame().pose());
+		}
+		moved = moving();
+		if (hasNews()) {
+			super.tell(orders, book);
+		}
+	}
+
+	/** Пришла ли она целиком: на неё можно ступить. */
+	boolean whole() {
+		return embodied && home.chunksOf(plot) >= chunks;
+	}
+
+	/** Движок сменился: рассказать ему всё заново. */
+	void disembody() {
+		embodied = false;
+		forgetBlocks();
+	}
+}

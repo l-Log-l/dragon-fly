@@ -1,0 +1,96 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+}
+
+base.archivesName = 'dragonfly'
+
+// Движок лежит в корне проекта, рядом с модом.
+def engine = rootDir.parentFile
+
+loom {
+	splitEnvironmentSourceSets()
+	accessWidenerPath = file('src/main/resources/dragonfly.accesswidener')
+	mods {
+		dragonfly {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+	runs {
+		configureEach {
+			// из этой папки движок берётся при разработке, сюда же смотрит /dragonengine reloadbuild
+			vmArg "-Ddragonfly.engine=${engine}"
+			vmArg "-Djava.io.tmpdir=${engine}/.cache/tmp"
+			vmArg '-Xmx2G'
+			// какие проверки с окном запускать: -Pshow=board
+			vmArg "-Ddragonfly.tests=${findProperty('show') ?: ''}"
+		}
+	}
+}
+
+fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = 'dragonfly-test'
+		enableClientGameTests = true
+		eula = true
+	}
+}
+
+dependencies {
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+}
+
+java {
+	withSourcesJar()
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+	options.release = 21
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+	dependsOn 'cargo'
+	systemProperty 'dragonfly.engine', engine
+	systemProperty 'java.io.tmpdir', "${engine}/.cache/tmp"
+}
+
+// Библиотеки движка для этой машины. Готовые для других систем кладутся в natives/ заранее.
+def cargo = tasks.register('cargo', Exec) {
+	workingDir = engine
+	environment 'CARGO_HOME', "${engine}/.cache/cargo"
+	environment 'CARGO_TARGET_DIR', "${engine}/target"
+	commandLine 'cargo', 'build', '--release', '--quiet', '-p', 'bridge', '-p', 'loader'
+	inputs.files fileTree(engine) {
+		include 'crates/**/*.rs', '**/Cargo.toml', 'Cargo.lock'
+		exclude 'target', '.cache', 'mod'
+	}
+	outputs.files "${engine}/target/release/dragonfly_engine.dll", "${engine}/target/release/dragonfly_loader.dll"
+}
+
+def values = [version: project.version, minecraft: minecraft_version, loader: loader_version]
+
+tasks.named('processResources') {
+	inputs.properties values
+	filesMatching('fabric.mod.json') { expand values }
+}
+
+tasks.named('jar') {
+	from(cargo) { into 'natives/windows-amd64' }
+}
+
+tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn cargo }
+
+// Каждая проверка чистит только свою папку: их можно пускать одновременно.
+def mine = gradle.startParameter.taskNames.any { it.contains('ClientGameTest') } ? 'clientGameTest' : 'gameTest'
+tasks.named('deleteGameTestRunDir') { delete = [layout.buildDirectory.dir("run/${mine}")] }

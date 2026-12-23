@@ -1,0 +1,12 @@
+{
+	"density": 1050,
+	"friction": 0.4,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 2,
+	"blocks": ["minecraft:turtle_egg", "minecraft:sniffer_egg"],
+	"hollow": [
+		{"fill": 0.3, "blocks": ["minecraft:dried_ghast"]},
+		{"fill": 0.1, "blocks": ["minecraft:frogspawn"]}
+	]
+}

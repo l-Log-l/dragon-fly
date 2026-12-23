@@ -1,0 +1,9 @@
+{
+	"density": 920,
+	"friction": 0.035,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 80,
+	"blocks": ["minecraft:packed_ice"],
+	"instruments": ["chime"]
+}

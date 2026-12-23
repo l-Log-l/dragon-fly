@@ -1,0 +1,12 @@
+{
+	"density": 19300,
+	"friction": 0.4,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 2000,
+	"blocks": ["minecraft:gold_block"],
+	"hollow": [
+		{"fill": 0.1, "blocks": ["minecraft:light_weighted_pressure_plate"]}
+	],
+	"instruments": ["bell"]
+}

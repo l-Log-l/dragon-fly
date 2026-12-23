@@ -1,0 +1,159 @@
+//! Сколько стоит тик. `cargo run --release -p world --example speed`
+//!
+//! Ни одно тело не спит: измеряется худший случай, а не средний.
+
+#[path = "../tests/common/mod.rs"]
+mod common;
+use common::*;
+use kernel::rot::Quat;
+use std::time::Instant;
+use world::joint::{Drive, End, Joint};
+use world::{Settings, World};
+
+fn world(threads: usize) -> World {
+    scene_world(Settings { threads, ..Settings::default() })
+}
+
+/// Отдельные корабли на полу: много независимых групп.
+fn ships(threads: usize) -> World {
+    let mut w = world(threads);
+    floor(&mut w, [0, 0], 8, STONE);
+    for i in 0..64 {
+        body(&mut w, &brick([12, 4, 8], STONE), at((i % 8) as f64 * 16.0 - 62.0, 0.0, (i / 8) as f64 * 16.0 - 60.0), Quat::IDENTITY);
+    }
+    w
+}
+
+/// Те же корабли, но в воздухе: сколько стоит он сам.
+fn windy(threads: usize) -> World {
+    let mut w = ships(threads);
+    w.set_air(world::medium::Air { density: 1.2, wind: [3.0, 0.0, 0.0], ..Default::default() });
+    w
+}
+
+/// Одна куча: 200 ящиков, все касаются друг друга.
+fn heap(threads: usize) -> World {
+    let mut w = world(threads);
+    floor(&mut w, [0, 0], 2, STONE);
+    for i in 0..200 {
+        let (x, z, y) = (i % 5, i / 5 % 5, i / 25);
+        let turn = turned([0.3, 1.0, 0.2], (i * 37 % 50) as f32);
+        body(&mut w, &brick([2, 2, 2], STONE), at(x as f64 * 2.9 - 7.0, y as f64 * 3.2 + 1.0, z as f64 * 2.9 - 7.0), turn);
+    }
+    w
+}
+
+/// Машины: корпус и четыре колеса на моторах.
+fn cars(threads: usize) -> World {
+    let mut w = world(threads);
+    floor(&mut w, [0, 0], 8, STONE);
+    for i in 0..20 {
+        let base = [(i % 5) as f64 * 24.0 - 55.0, 0.0, (i / 5) as f64 * 24.0 - 45.0];
+        let hull = body(&mut w, &brick([10, 2, 5], STONE), at(base[0], 1.5, base[2]), Quat::IDENTITY);
+        let across = turned([0.0, 1.0, 0.0], 90.0);
+        for (x, z) in [(1.5, -1.6), (8.5, -1.6), (1.5, 5.6), (8.5, 5.6)] {
+            let wheel = body(&mut w, &brick([3, 3, 1], WOOL), at(base[0] + x - 1.5, 0.0, base[2] + z), Quat::IDENTITY);
+            let point = at(x, 0.0, z + 0.5);
+            let mut hinge = Joint::hinge(End { body: Some(hull), point, turn: across }, End { body: Some(wheel), point: at(1.5, 1.5, 0.5), turn: across });
+            hinge.drives[3] = Some(Drive::Speed { speed: 2.0, most: 4e4 });
+            w.add_joint(hinge).unwrap();
+        }
+    }
+    w
+}
+
+/// Кузов без верха с палубами-перегородками.
+fn vessel(size: [i32; 3], step: i32) -> Vec<([i32; 3], u32)> {
+    let wall = |c: i32, n: i32| c == 0 || c == n - 1;
+    brick(size, PINE).into_iter().filter(|([x, y, z], _)| *y == 0 || wall(*x, size[0]) || wall(*z, size[2]) || *z % step == 0).collect()
+}
+
+/// Лодки качаются в озере: 240 блоков каждая.
+fn boats(threads: usize) -> World {
+    let mut w = world(threads);
+    lake(&mut w, [0, 0], 6, 1);
+    for i in 0..64 {
+        let place = at((i % 8) as f64 * 20.0 - 76.0, -2.5, (i / 8) as f64 * 20.0 - 76.0);
+        body(&mut w, &vessel([7, 5, 12], 20), place, turned([0.2, 0.0, 1.0], 10.0));
+    }
+    w
+}
+
+/// Один большой корабль с переборками идёт по морю.
+fn liner(threads: usize) -> World {
+    let mut w = world(threads);
+    lake(&mut w, [0, 0], 8, 2);
+    let id = body(&mut w, &vessel([24, 16, 120], 12), at(-12.0, -6.0, -100.0), turned([0.0, 0.0, 1.0], 6.0));
+    w.body_mut(id).unwrap().velocity = [0.0, 0.0, 8.0];
+    w
+}
+
+/// Обломки в реке: у каждой клетки свой уровень и течение.
+fn river(threads: usize) -> World {
+    let mut w = world(threads);
+    for x in -4..5 {
+        for z in -2..3 {
+            let states: Vec<u32> = (0..kernel::section::CELLS).map(|i| if i >> 8 == 0 { STONE } else if i >> 8 < 7 { WATER } else if i >> 8 == 7 { STREAM + 7 - (i & 15) as u32 % 7 } else { AIR }).collect();
+            for y in -4..4 {
+                let own = if y == 0 { states.clone() } else { vec![if y < 0 { STONE } else { AIR }; states.len()] };
+                let s = section(&w, &own);
+                w.put_terrain([x, y, z], s);
+            }
+        }
+    }
+    for i in 0..64 {
+        body(&mut w, &brick([3, 1, 2], PINE), at((i % 8) as f64 * 7.0 - 30.0, 7.0, (i / 8) as f64 * 7.0 - 26.0), Quat::IDENTITY);
+    }
+    w
+}
+
+/// Сколько стоит шаг существа по наклонной палубе большого корабля.
+fn strolls() {
+    let mut w = world(1);
+    let id = body(&mut w, &vessel([24, 16, 120], 12), at(0.0, 0.0, 0.0), turned([0.3, 1.0, 0.2], 40.0));
+    w.body_mut(id).unwrap().kind = world::body::Kind::Driven;
+    for (name, motion) in [("стоит", [0.0, -0.0784, 0.0]), ("идёт", [0.15, -0.0784, 0.1]), ("падает быстро", [0.5, -3.9, 0.5])] {
+        let middle = w.body(id).unwrap().center_in_world();
+        let mut who = world::walk::Walker { feet: middle, width: 0.6, height: 1.8, step: 0.6, footing: None };
+        for _ in 0..200 {
+            let walk = w.walk(&who, [0.0, -0.1, 0.0], &Default::default());
+            (who.feet, who.footing) = (walk.feet, walk.footing);
+        }
+        let start = Instant::now();
+        let mut bumps = 0;
+        for _ in 0..20_000 {
+            bumps += w.walk(&who, motion, &Default::default()).bumps.len();
+        }
+        println!("существо {name}: {:.2} мкс на шаг, задето стен {bumps}, под ногами {}", start.elapsed().as_secs_f64() * 1e6 / 20_000.0, who.footing.is_some());
+    }
+}
+
+fn main() {
+    let most = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let scenes: [(&str, fn(usize) -> World); 7] = [("64 корабля", ships), ("те же в воздухе", windy), ("куча из 200", heap), ("20 машин", cars), ("64 лодки", boats), ("лайнер", liner), ("река", river)];
+    let only: Vec<String> = std::env::args().skip(1).collect();
+    if only.is_empty() || only.iter().any(|o| o == "существо") {
+        strolls();
+    }
+    for (name, scene) in scenes.into_iter().filter(|(name, _)| only.is_empty() || only.iter().any(|o| name.contains(o.as_str()))) {
+        for threads in [1, 2, 4, 8].into_iter().filter(|&t| t <= most) {
+            let mut w = scene(threads);
+            let ids: Vec<_> = w.bodies().map(|(id, _)| id).collect();
+            let mut times = Vec::new();
+            for tick in 0..120 {
+                ids.iter().for_each(|&id| w.wake(id));
+                let start = Instant::now();
+                w.step(TICK);
+                if tick >= 40 {
+                    times.push(start.elapsed().as_secs_f64() * 1e3);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            let s = w.stats();
+            println!(
+                "{name}, потоков {threads}: тик {:.3} мс (худший {:.3}); групп {}, касаний {}, решений {}, разложений {}, догадок {}, не сошлось {}",
+                times[times.len() / 2], times[times.len() - 1], s.groups, s.tally.contacts, s.tally.solves, s.tally.factorings, s.tally.guesses, s.tally.unsolved
+            );
+        }
+    }
+}

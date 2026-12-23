@@ -1,0 +1,9 @@
+{
+	"density": 1700,
+	"friction": 0.65,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 120,
+	"blocks": ["minecraft:gravel", "minecraft:suspicious_gravel"],
+	"sounds": ["minecraft:block.gravel.step", "minecraft:block.suspicious_gravel.step"]
+}

@@ -1,0 +1,13 @@
+{
+	"density": 2450,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 60000,
+	"blocks": [
+		"minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:respawn_anchor", "minecraft:enchanting_table", "minecraft:dragon_egg"
+	],
+	"hollow": [
+		{"fill": 0.3, "blocks": ["minecraft:ender_chest"]}
+	]
+}

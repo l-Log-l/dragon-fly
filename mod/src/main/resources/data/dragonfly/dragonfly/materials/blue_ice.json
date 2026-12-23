@@ -1,0 +1,8 @@
+{
+	"density": 930,
+	"friction": 0.02,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 160,
+	"blocks": ["minecraft:blue_ice"]
+}

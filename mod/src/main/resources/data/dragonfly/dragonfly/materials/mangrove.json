@@ -1,0 +1,18 @@
+{
+	"density": 950,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 400,
+	"blocks": [
+		"minecraft:mangrove_log", "minecraft:stripped_mangrove_log", "minecraft:mangrove_wood", "minecraft:stripped_mangrove_wood",
+		"minecraft:mangrove_planks", "minecraft:mangrove_slab", "minecraft:mangrove_stairs", "minecraft:mangrove_fence", "minecraft:mangrove_fence_gate",
+		"minecraft:mangrove_pressure_plate", "minecraft:mangrove_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:mangrove_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:mangrove_wall_sign", "minecraft:mangrove_hanging_sign", "minecraft:mangrove_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:mangrove_door", "minecraft:mangrove_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:mangrove_sign"]}
+	]
+}

@@ -1,0 +1,76 @@
+package dev.dragonfly.mixin;
+
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.entity.Ride;
+import dev.dragonfly.entity.Visit;
+import dev.dragonfly.entity.Walking;
+import java.util.Optional;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+
+/** Игра сама ставит существо на место рядом с блоком: в кровать, из кровати, из лодки. */
+@Mixin(LivingEntity.class)
+abstract class LivingEntityYardMixin extends Entity {
+	private LivingEntityYardMixin(EntityType<?> type, Level level) {
+		super(type, level);
+	}
+
+	@Shadow
+	public abstract Optional<BlockPos> getSleepingPos();
+
+	/** Кровать во дворе, а спит он в мире. */
+	@WrapOperation(method = "setPosToBed", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/LivingEntity;setPos(DDD)V"))
+	private void dragonfly$lieDown(LivingEntity self, double x, double y, double z, Operation<Void> original) {
+		Construct construct = Constructs.at(level(), x, z);
+		if (construct == null) {
+			original.call(self, x, y, z);
+			return;
+		}
+		Visit visit = Visit.of(self);
+		if (visit != null) {
+			visit.close();
+		}
+		Vec3 at = construct.toWorld(x, y, z);
+		original.call(self, at.x, at.y, at.z);
+		Walking walking = Constructs.of(level()).walking();
+		if (walking != null) {
+			walking.placed(self);
+		}
+	}
+
+	@WrapMethod(method = "stopSleeping")
+	private void dragonfly$getUp(Operation<Void> original) {
+		BlockPos bed = getSleepingPos().orElse(null);
+		try (Visit visit = bed == null ? null : Visit.reach(this, bed)) {
+			original.call();
+		}
+	}
+
+	/** Место, куда выйти, ищется на той же палубе, где стоит транспорт; нет такого — рядом в мире. */
+	@WrapOperation(method = "dismountVehicle", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/entity/Entity;getDismountLocationForPassenger(Lnet/minecraft/world/entity/LivingEntity;)Lnet/minecraft/world/phys/Vec3;"))
+	private Vec3 dragonfly$stepOut(Entity vehicle, LivingEntity self, Operation<Vec3> original) {
+		Construct host = Ride.host(vehicle);
+		if (host == null) {
+			return original.call(vehicle, self);
+		}
+		Vec3 place;
+		boolean nowhere;
+		try (Visit parked = Visit.stand(vehicle, host); Visit rider = Visit.stand(self, host)) {
+			place = original.call(vehicle, self);
+			nowhere = place.x == vehicle.getX() && place.z == vehicle.getZ();
+		}
+		return nowhere ? original.call(vehicle, self) : host.toWorld(place);
+	}
+}

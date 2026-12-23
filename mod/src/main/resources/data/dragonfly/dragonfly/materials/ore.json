@@ -1,0 +1,11 @@
+{
+	"density": 3100,
+	"friction": 0.65,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 1200,
+	"blocks": [
+		"minecraft:gold_ore", "minecraft:iron_ore", "minecraft:coal_ore", "minecraft:lapis_ore", "minecraft:diamond_ore", "minecraft:redstone_ore",
+		"minecraft:emerald_ore", "minecraft:copper_ore"
+	]
+}

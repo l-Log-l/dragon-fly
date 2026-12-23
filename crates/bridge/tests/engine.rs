@@ -1,0 +1,551 @@
+//! Движок целиком через единственный вход: так его видит Java.
+
+use dragonfly_engine::engine::{function, Engine, FAILED, SHORT};
+use dragonfly_engine::protocol::*;
+use dragonfly_engine::record::play;
+use dragonfly_engine::wire::{Boxes, Cells, Reader, Wire};
+use kernel::check::{in_parallel, Random};
+use kernel::fixed::Point;
+use kernel::rot::{Pose, Quat};
+use kernel::section::{cell, Packed, CELLS};
+use std::sync::Mutex;
+
+const STONE: u32 = 1;
+const WOOD: u32 = 2;
+const WATER: u32 = 3;
+/// Ломается от 5 кДж.
+const GLASS: u32 = 4;
+const TICK: f32 = 0.05;
+
+fn at(x: f64, y: f64, z: f64) -> Point {
+    [x, y, z].map(|c| (c * 4294967296.0) as i64)
+}
+
+fn pose(x: f64, y: f64, z: f64) -> Pose {
+    Pose { at: at(x, y, z), rot: Quat::IDENTITY }
+}
+
+fn body_id(place: u64) -> u64 {
+    1 << 32 | place
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Report {
+    tick: u64,
+    awake: u32,
+    asleep: u32,
+    waiting: u32,
+    moved: Vec<Moved>,
+    struck: Vec<Struck>,
+    smashed: Vec<Smashed>,
+    cracked: Vec<Cracked>,
+    loose: Vec<(Loose, Vec<[i32; 3]>)>,
+    snapped: Vec<Snapped>,
+    wanted: Vec<[i32; 3]>,
+    forgotten: Vec<[i32; 3]>,
+    troubles: Vec<String>,
+}
+
+/// Игра: копит приказы и читает отчёты.
+struct Game<'a> {
+    engine: &'a Engine,
+    world: u64,
+    orders: Vec<u8>,
+}
+
+impl<'a> Game<'a> {
+    fn new(engine: &'a Engine) -> Game<'a> {
+        let mut input = Vec::new();
+        Settings { gravity: 10.0, bottom: -4, top: 20, laws: true, breaks: true, threads: 2 }.write(&mut input);
+        let world = engine.call(function::OPEN, 0, &input, &mut []);
+        assert!(world > 0, "{}", fault(engine));
+        let mut game = Game { engine, world: world as u64, orders: Vec::new() };
+        let whole = Boxes(vec![[0, 0, 0, 256, 256, 256]]);
+        let block = |state, mass, strength| Order::State { state, boxes: whole.clone(), friction: 0.7, bounce: 0.0, stick: 0.0, strength, mass, fluid: 0, amount: 0, falling: false, solid: true, tight: false };
+        game.order(block(STONE, 2000.0, 1e6));
+        game.order(block(WOOD, 500.0, 1e6));
+        game.order(block(GLASS, 1000.0, 5.0));
+        game.order(Order::State { state: WATER, boxes: Boxes::default(), friction: 0.0, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 0.0, fluid: 1, amount: 8, falling: false, solid: false, tight: false });
+        game.order(Order::Liquid { kind: 1, density: 1000.0, drag: 1.0, flow: 1.0, calm: 0.05 });
+        game
+    }
+
+    fn order(&mut self, order: Order) {
+        order.write(&mut self.orders);
+    }
+
+    /// Вызов с любым ответом: не поместился — забирается вторым вызовом.
+    fn call(&self, function: u32, input: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = vec![0; 256];
+        let mut size = self.engine.call(function, self.world, input, &mut out);
+        if size <= SHORT {
+            out = vec![0; (SHORT - size) as usize];
+            size = self.engine.call(function::REST, self.world, &[], &mut out);
+        }
+        if size == FAILED {
+            return Err(fault(self.engine));
+        }
+        out.truncate(size as usize);
+        Ok(out)
+    }
+
+    fn tick(&mut self) -> Report {
+        let orders = std::mem::take(&mut self.orders);
+        self.call(function::ORDERS, &orders).unwrap();
+        self.call(function::START, &TICK.to_le_bytes()).unwrap();
+        read_report(&self.call(function::FINISH, &[]).unwrap())
+    }
+
+    fn ask(&self, question: Question) -> Vec<u8> {
+        let mut input = Vec::new();
+        question.write(&mut input);
+        self.call(function::ASK, &input).unwrap()
+    }
+
+    /// Пол из камня, верх на высоте 0, вокруг воздух.
+    fn floor(&mut self, half: i32) {
+        for x in -half..half {
+            for z in -half..half {
+                for y in -4..6 {
+                    self.order(Order::Terrain { at: [x, y, z], states: Packed::single(if y == -1 { STONE } else { 0 }), placed: Cells::default() });
+                }
+            }
+        }
+    }
+
+    /// Брусок `size` из `state`.
+    fn brick(&mut self, id: u64, size: [usize; 3], state: u32, pose: Pose) {
+        let mut words = vec![0u64; CELLS.div_ceil(16)];
+        for y in 0..size[1] {
+            for z in 0..size[2] {
+                for x in 0..size[0] {
+                    let i = cell(x, y, z);
+                    words[i / 16] |= 1 << (i % 16 * 4);
+                }
+            }
+        }
+        let mut palette = vec![0; 16];
+        palette[1] = state;
+        self.order(Order::Body { body: id, free: true, pose });
+        self.order(Order::Section { body: id, at: [0; 3], states: Packed::new(4, palette, words).unwrap(), placed: Cells::default(), masses: Cells::default() });
+    }
+}
+
+fn fault(engine: &Engine) -> String {
+    let mut out = vec![0; 4096];
+    let size = engine.call(function::FAULT, 0, &[], &mut out);
+    String::from_utf8(out[..size as usize].to_vec()).unwrap()
+}
+
+fn list<T>(from: &mut Reader, mut one: impl FnMut(&mut Reader) -> T) -> Vec<T> {
+    (0..u32::read(from).unwrap()).map(|_| one(from)).collect()
+}
+
+fn read_report(bytes: &[u8]) -> Report {
+    let from = &mut Reader::new(bytes);
+    let head = Head::read(from).unwrap();
+    let report = Report {
+        tick: head.tick,
+        awake: head.awake,
+        asleep: head.asleep,
+        waiting: head.waiting,
+        moved: list(from, |f| Moved::read(f).unwrap()),
+        struck: list(from, |f| Struck::read(f).unwrap()),
+        smashed: list(from, |f| Smashed::read(f).unwrap()),
+        cracked: list(from, |f| Cracked::read(f).unwrap()),
+        loose: list(from, |f| {
+            let head = Loose::read(f).unwrap();
+            let mut cells = Vec::new();
+            for _ in 0..head.parts {
+                let at: [i32; 3] = Wire::read(f).unwrap();
+                for row in 0..256 {
+                    let bits = u16::read(f).unwrap();
+                    cells.extend((0..16).filter(|x| bits >> x & 1 == 1).map(|x| [at[0] * 16 + x, at[1] * 16 + (row >> 4), at[2] * 16 + (row & 15)]));
+                }
+            }
+            (head, cells)
+        }),
+        snapped: list(from, |f| Snapped::read(f).unwrap()),
+        wanted: list(from, |f| Wire::read(f).unwrap()),
+        forgotten: list(from, |f| Wire::read(f).unwrap()),
+        troubles: list(from, |f| {
+            let size = u32::read(f).unwrap();
+            String::from_utf8(f.slice(size as usize).unwrap().to_vec()).unwrap()
+        }),
+    };
+    assert!(from.is_empty(), "лишние байты в отчёте");
+    assert_eq!(head.failed, 0);
+    report
+}
+
+/// Ящик падает, ударяется, засыпает — и после этого игра больше ничего о нём не слышит.
+#[test]
+fn a_box_falls_hits_and_goes_quiet() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    game.floor(2);
+    let id = body_id(0);
+    game.brick(id, [2, 1, 1], WOOD, pose(1.0, 2.0, 3.0));
+    let mut hits = Vec::new();
+    let mut last = None;
+    let mut quiet = 0;
+    for tick in 1..=80 {
+        let report = game.tick();
+        assert_eq!((report.tick, report.troubles, report.waiting), (tick, vec![], 0));
+        hits.extend(report.struck);
+        quiet = if report.moved.is_empty() { quiet + 1 } else { 0 };
+        last = report.moved.into_iter().last().or(last);
+    }
+    let last = last.unwrap();
+    assert!(last.asleep && last.body == id && last.velocity == [0.0; 3]);
+    assert!((last.pose.at[1] as f64 / 4294967296.0).abs() < 1e-3 && quiet > 20, "{last:?}, тишина {quiet}");
+    // удар о пол: скорость падения с двух блоков, импульс — вся масса; блоки названы настоящие
+    let speed: f32 = hits.iter().map(|h| h.speed).fold(0.0, f32::max);
+    let push: f32 = hits.iter().map(|h| h.impulse).sum();
+    assert!((speed - 40f32.sqrt()).abs() < 0.3, "{speed}");
+    // к удару добавляется опора за один подшаг
+    assert!((push - 1000.0 * speed).abs() < 130.0, "{push}");
+    assert!(hits.iter().all(|h| h.a == id && h.b == 0 && h.block_b[1] == -1 && (0..2).contains(&h.block_a[0]) && h.normal[1] > 0.99), "{hits:?}");
+}
+
+/// Поломка, трещины и раскол видны игре, а не согласная с ними игра всё возвращает.
+#[test]
+fn broken_blocks_and_loose_pieces_are_told() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    game.floor(2);
+    game.order(Order::Gravity { value: 0.0 });
+    // камень, стекло, камень в ряд; в стекло летит дерево
+    let (ship, shot) = (body_id(0), body_id(1));
+    let row = |middle: u32| {
+        let mut palette = vec![0; 16];
+        (palette[1], palette[2]) = (STONE, middle);
+        let mut words = vec![0u64; CELLS / 16];
+        words[0] = 0x1121;
+        Order::Section { body: ship, at: [0; 3], states: Packed::new(4, palette, words).unwrap(), placed: Cells::default(), masses: Cells::default() }
+    };
+    game.order(Order::Body { body: ship, free: true, pose: pose(0.0, 4.0, 0.0) });
+    game.order(row(GLASS));
+    game.brick(shot, [1, 1, 1], WOOD, pose(1.0, 4.0, -3.0));
+    // слабый удар: 500 кг на 3 блоках/с — два с четвертью килоджоуля на двоих
+    game.order(Order::Motion { body: shot, velocity: [0.0, 0.0, 3.0], spin: [0.0; 3] });
+    let mut seen = Report::default();
+    let mut fly = |game: &mut Game, ticks: usize| {
+        for _ in 0..ticks {
+            let report = game.tick();
+            assert_eq!(report.troubles, Vec::<String>::new());
+            seen.smashed.extend(report.smashed);
+            seen.cracked.extend(report.cracked);
+            seen.loose.extend(report.loose);
+        }
+        std::mem::take(&mut seen)
+    };
+    let weak = fly(&mut game, 30);
+    assert!(weak.smashed.is_empty() && weak.loose.is_empty());
+    assert!(weak.cracked.iter().all(|c| (c.body, c.block) == (ship, [1, 0, 0]) && c.part > 0.1 && c.part < 1.0) && !weak.cracked.is_empty(), "{:?}", weak.cracked);
+
+    let hit = |game: &mut Game| {
+        game.order(Order::Place { body: ship, pose: pose(0.0, 4.0, 0.0) });
+        game.order(Order::Motion { body: ship, velocity: [0.0; 3], spin: [0.0; 3] });
+        game.order(Order::Place { body: shot, pose: pose(1.0, 4.0, -3.0) });
+        game.order(Order::Motion { body: shot, velocity: [0.0, 0.0, 12.0], spin: [0.0; 3] });
+    };
+    hit(&mut game);
+    let strong = fly(&mut game, 30);
+    assert_eq!(strong.smashed.iter().map(|s| (s.body, s.block, s.by)).collect::<Vec<_>>(), [(ship, [1, 0, 0], shot)]);
+    assert!((strong.smashed[0].speed - 12.0).abs() < 0.1, "{:?}", strong.smashed);
+    // камень слева и два справа: отвалился тот, что один
+    assert_eq!(strong.loose, [(Loose { body: ship, count: 1, parts: 1 }, vec![[0, 0, 0]])]);
+
+    // игра не согласна: блок на месте, и корабль снова целый
+    game.order(row(GLASS));
+    game.order(Order::Doubt { body: ship });
+    assert!(fly(&mut game, 1).loose.is_empty());
+    // а с выключенной поломкой цел остаётся и сам
+    game.order(Order::Breaks { on: false });
+    hit(&mut game);
+    let off = fly(&mut game, 30);
+    assert!(off.smashed.is_empty() && off.cracked.is_empty());
+
+    // кусок летит, как летел: вращался вместе с телом — получил скорость своего места
+    game.order(Order::Motion { body: ship, velocity: [1.0, 0.0, 0.0], spin: [0.0, 0.0, 2.0] });
+    game.order(Order::Place { body: ship, pose: pose(0.0, 10.0, 0.0) });
+    let piece = body_id(2);
+    game.brick(piece, [1, 1, 1], STONE, pose(0.0, 10.0, 0.0));
+    game.order(Order::Inherit { body: piece, from: ship });
+    let answer = game.ask(Question::Body { body: ship });
+    let ship_center = BodyView::read(&mut Reader::new(&answer[1..])).unwrap().center[0] as f64 / 4294967296.0;
+    let orders = std::mem::take(&mut game.orders);
+    game.call(function::ORDERS, &orders).unwrap();
+    let answer = game.ask(Question::Body { body: piece });
+    let view = BodyView::read(&mut Reader::new(&answer[1..])).unwrap();
+    assert_eq!((view.spin, view.velocity[0]), ([0.0, 0.0, 2.0], 1.0));
+    assert!((view.velocity[1] as f64 - 2.0 * (0.5 - ship_center)).abs() < 1e-3, "{:?}, центр корабля {ship_center}", view.velocity);
+}
+
+/// Вопросы: где тело, кто рядом, шаг существа по палубе.
+#[test]
+fn questions_are_answered() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    game.floor(2);
+    let (id, other) = (body_id(0), body_id(1));
+    game.brick(id, [4, 1, 4], STONE, pose(0.0, 0.0, 0.0));
+    game.brick(other, [1, 1, 1], STONE, pose(-20.0, 0.0, 0.0));
+    game.tick();
+
+    let answer = game.ask(Question::Body { body: id });
+    let mut from = Reader::new(&answer);
+    assert!(bool::read(&mut from).unwrap());
+    let view = BodyView::read(&mut from).unwrap();
+    assert!(from.is_empty() && view.mass == 32000.0 && view.center == at(2.0, 0.5, 2.0) && view.free);
+    assert_eq!(game.ask(Question::Body { body: 7 }), [0]);
+
+    let near = game.ask(Question::Near { low: at(3.0, 0.0, 3.0), high: at(5.0, 1.0, 5.0) });
+    assert_eq!(near, [&1u32.to_le_bytes()[..], &id.to_le_bytes()].concat());
+
+    let nothing = Footing { on: 0, body: 0, block: [0; 3], normal: [0.0; 3], local: [0; 3] };
+    let who = Walker { feet: at(2.0, 1.5, 2.0), width: 0.6, height: 1.8, step: 0.6, footing: nothing };
+    let answer = game.ask(Question::Walk { who, motion: [0.0, -1.0, 0.0], base: [0; 3], boxes: vec![] });
+    let mut from = Reader::new(&answer);
+    let tread = Tread::read(&mut from).unwrap();
+    assert!((tread.footing.on, tread.footing.body, tread.footing.block[1]) == (2, id, 0), "{tread:?}");
+    assert!((tread.feet[1] as f64 / 4294967296.0 - 1.0).abs() < 2e-3);
+}
+
+/// Неверный приказ называется в отчёте и не мешает остальным.
+#[test]
+fn bad_orders_are_named_and_skipped() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    game.floor(1);
+    game.order(Order::Motion { body: 99, velocity: [1.0; 3], spin: [0.0; 3] });
+    game.order(Order::Limit { joint: 5, axis: 9, low: 0.0, high: 1.0 });
+    // бесконечность в скорости: этот приказ не читается, следующий исполняется
+    game.order(Order::Motion { body: 1, velocity: [f32::INFINITY, 0.0, 0.0], spin: [0.0; 3] });
+    game.brick(body_id(0), [1, 1, 1], STONE, pose(0.0, 0.0, 0.0));
+    // коробок, у которых слишком много разных границ: форма упрощается, об этом говорится
+    let comb = (0..20).map(|i| [i * 12, 0, 0, i * 12 + 5, 256, 256]).collect();
+    game.order(Order::State { state: 50, boxes: Boxes(comb), friction: 0.7, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 1.0, fluid: 0, amount: 0, falling: false, solid: true, tight: false });
+    let report = game.tick();
+    assert_eq!(report.moved.len(), 1);
+    let expected = ["Motion: такого тела нет", "Limit: у шарнира шесть осей", "Motion: не читается", "состояние 50: форма упрощена"];
+    assert_eq!(report.troubles.len(), expected.len(), "{:?}", report.troubles);
+    for (got, start) in report.troubles.iter().zip(expected) {
+        assert!(got.starts_with(start), "{got}");
+    }
+    assert!(game.tick().troubles.is_empty());
+
+    // приказ с враньём в длине: дальше читать нечего
+    game.orders.extend([20, 255, 255, 255, 1, 2, 3]);
+    assert!(game.tick().troubles[0].contains("обрывается"));
+}
+
+/// Порядок вызовов: отчёт нельзя ни потерять, ни забрать дважды.
+#[test]
+fn a_report_is_taken_exactly_once() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    assert!(game.call(function::FINISH, &[]).unwrap_err().contains("нового шага не было"));
+    game.tick();
+    game.call(function::START, &TICK.to_le_bytes()).unwrap();
+    assert!(game.call(function::START, &TICK.to_le_bytes()).unwrap_err().contains("отчёт"));
+    assert!(game.call(function::SAVE, &[]).unwrap_err().contains("отчёт"));
+    game.call(function::FINISH, &[]).unwrap();
+    assert!(game.call(function::SAVE, &[]).is_ok());
+    assert_eq!(engine.call(function::CLOSE, game.world, &[], &mut []), 0);
+    assert!(game.call(function::START, &TICK.to_le_bytes()).unwrap_err().contains("нет"));
+    assert_eq!(engine.call(function::CLOSE, game.world, &[], &mut []), FAILED);
+    assert_eq!(engine.call(99, 0, &[], &mut []), FAILED);
+}
+
+/// Ответ больше буфера приходит вторым вызовом, целый.
+#[test]
+fn a_long_answer_is_not_lost() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    game.floor(2);
+    game.tick();
+    let mut small = [0; 16];
+    let size = engine.call(function::SAVE, game.world, &[], &mut small);
+    assert!(size < SHORT);
+    let need = (SHORT - size) as usize;
+    // и во второй раз мало: ответ всё ещё ждёт
+    assert_eq!(engine.call(function::REST, game.world, &[], &mut small), size);
+    let mut out = vec![0; need];
+    assert_eq!(engine.call(function::REST, game.world, &[], &mut out), need as i64);
+    assert!(out == game.call(function::SAVE, &[]).unwrap());
+    assert_eq!(engine.call(function::REST, game.world, &[], &mut out), 0);
+}
+
+/// Случайная жизнь мира: ящики, шарнир, толчки, правка блоков и вопросы.
+fn life(game: &mut Game, r: &mut Random, tick: u64) {
+    if tick == 0 {
+        game.floor(2);
+        for i in 0..8 {
+            let size = [1 + (r.next() % 3) as usize, 1 + (r.next() % 2) as usize, 1 + (r.next() % 3) as usize];
+            game.brick(body_id(i), size, [STONE, WOOD][(r.next() % 2) as usize], pose(r.signed() * 8.0, 1.0 + i as f64 * 2.0, r.signed() * 8.0));
+        }
+        let joint = Order::Joint {
+            joint: body_id(0),
+            a: body_id(0),
+            a_point: at(1.0, 1.0, 1.0),
+            a_turn: Quat::IDENTITY,
+            b: body_id(1),
+            b_point: at(0.0, 0.0, 0.0),
+            b_turn: Quat::IDENTITY,
+            loose: 0b111000,
+            collide: true,
+        };
+        game.order(joint);
+        game.order(Order::Motor { joint: body_id(0), axis: 4, speed: 3.0, most: 5000.0 });
+    }
+    let id = body_id(r.next() % 8);
+    let push = [0; 3].map(|_| r.signed() as f32 * 20000.0);
+    match r.next() % 5 {
+        0 => game.order(Order::Strike { body: id, impulse: push, point: at(r.signed() * 8.0, 1.0, r.signed() * 8.0) }),
+        1 => game.order(Order::Push { body: id, force: push, point: at(r.signed() * 8.0, 1.0, r.signed() * 8.0) }),
+        2 => {
+            // блок рельефа появился или исчез под телами
+            let mut words = vec![0u64; CELLS / 16];
+            words[(r.next() % 16) as usize] = 1 << (r.next() % 16 * 4);
+            let mut palette = vec![0; 16];
+            palette[1] = STONE;
+            game.order(Order::Terrain { at: [(r.next() % 2) as i32 - 1, 0, 0], states: Packed::new(4, palette, words).unwrap(), placed: Cells::default() });
+        }
+        3 => _ = game.ask(Question::Rooms { body: id }),
+        _ => {}
+    }
+}
+
+/// Мир переходит во второй движок и идёт там так же: на этом стоит `/dragonengine reloadbuild`.
+#[test]
+fn a_world_moves_to_another_engine() {
+    let (old, new) = (Engine::new(), Engine::new());
+    let mut r = Random::new(31);
+    let mut first = Game::new(&old);
+    for tick in 0..45 {
+        life(&mut first, &mut r, tick);
+        first.tick();
+    }
+    let snapshot = first.call(function::SAVE, &[]).unwrap();
+    let world = new.call(function::LOAD, 0, &[&3u32.to_le_bytes()[..], &snapshot].concat(), &mut []);
+    assert!(world > 0, "{}", fault(&new));
+    let mut second = Game { engine: &new, world: world as u64, orders: Vec::new() };
+
+    let mut again = Random::new(32);
+    let mut r = Random::new(32);
+    for tick in 45..90 {
+        life(&mut first, &mut r, tick);
+        life(&mut second, &mut again, tick);
+        let (mut one, two) = (first.tick(), second.tick());
+        if tick == 45 {
+            // новый движок сначала рассказывает обо всех телах
+            assert_eq!(two.moved.len(), 8);
+            one.moved.clone_from(&two.moved);
+        }
+        assert_eq!(one, two, "тик {tick}");
+    }
+    // чужие байты и снимок другого устройства — отказ, а не паника
+    assert_eq!(new.call(function::LOAD, 0, &[1, 0, 0, 0, 5, 6, 7], &mut []), FAILED);
+    assert!(fault(&new).contains("снимок не подходит"));
+    let mut broken = [&3u32.to_le_bytes()[..], &snapshot].concat();
+    let middle = broken.len() / 2;
+    broken.truncate(middle);
+    assert_eq!(new.call(function::LOAD, 0, &broken, &mut []), FAILED);
+}
+
+/// «Чёрный ящик»: запись последних секунд повторяется бит в бит — на другом числе потоков, с правкой мира, вопросами и
+/// сохранением посреди записи.
+#[test]
+fn a_recording_plays_back_exactly() {
+    in_parallel(6, |round| {
+        let engine = Engine::new();
+        let mut r = Random::new(70 + round as u64);
+        let mut game = Game::new(&engine);
+        for tick in 0..30 {
+            life(&mut game, &mut r, tick);
+            game.tick();
+        }
+        game.call(function::RECORD, &25u32.to_le_bytes()).unwrap();
+        for tick in 30..100 {
+            life(&mut game, &mut r, tick);
+            game.tick();
+            if r.next() % 9 == 0 {
+                game.call(function::SAVE, &[]).unwrap();
+            }
+        }
+        let file = game.call(function::RECORDING, &[]).unwrap();
+        for threads in [1, 3] {
+            let played = play(&file, threads, |_, _| ()).unwrap();
+            // 70 тиков кусками по 25: прошлый кусок целиком и 20 тиков нового
+            assert_eq!((played.steps, played.parted), (45, None), "раунд {round}, потоков {threads}");
+        }
+        // чужая или оборванная запись — отказ
+        assert!(play(&file[..file.len() - 3], 1, |_, _| ()).is_err() && play(b"DFREC", 1, |_, _| ()).is_err());
+        // а запись, где изменили один приказ, расходится: значит, сверка что-то сверяет
+        let mut other = file.clone();
+        let push = file.windows(4).position(|w| w == [27, 32, 0, 0]);
+        if let Some(at) = push {
+            other[at + 4 + 8 + 3] ^= 0x04;
+            let played = play(&other, 1, |_, _| ()).unwrap();
+            assert!(played.parted.is_some(), "раунд {round}: подмена импульса не замечена");
+        }
+    });
+}
+
+/// Движок зовут сразу из нескольких потоков: каждый мир остаётся сам собой.
+#[test]
+fn many_threads_may_call_at_once() {
+    let engine = Engine::new();
+    let alone: Vec<Report> = {
+        let mut game = Game::new(&engine);
+        let mut r = Random::new(9);
+        (0..40).map(|tick| { life(&mut game, &mut r, tick); game.tick() }).collect()
+    };
+    let same = Mutex::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let mut game = Game::new(&engine);
+                let mut r = Random::new(9);
+                for (tick, expected) in alone.iter().enumerate() {
+                    life(&mut game, &mut r, tick as u64);
+                    assert_eq!(&game.tick(), expected, "тик {tick}");
+                }
+                *same.lock().unwrap() += 1;
+            });
+        }
+    });
+    assert_eq!(*same.lock().unwrap(), 4);
+}
+
+/// Любые байты в любой вход: движок отвечает отказом, но живёт.
+#[test]
+fn any_call_is_survivable() {
+    let engine = Engine::new();
+    in_parallel(8, |round| {
+        let mut r = Random::new(500 + round as u64);
+        let mut game = Game::new(&engine);
+        game.floor(1);
+        game.brick(body_id(0), [2, 2, 2], WOOD, pose(0.0, 1.0, 0.0));
+        game.tick();
+        for _ in 0..400 {
+            let function = (r.next() % 16) as u32;
+            // закрыть чужой мир случайным номером нельзя, а свой ещё нужен
+            if function == function::CLOSE {
+                continue;
+            }
+            let input: Vec<u8> = (0..r.next() % 80).map(|_| [r.next() as u8, 0, 1][(r.next() % 3) as usize]).collect();
+            let mut out = vec![0; (r.next() % 300) as usize];
+            let answer = engine.call(function, game.world, &input, &mut out);
+            assert!(answer >= SHORT - (1 << 24), "{answer}");
+            if answer == FAILED {
+                let why = fault(&engine);
+                assert!(!why.contains(".rs:"), "вызов {function} с {input:?}: {why}");
+            } else if function == function::OPEN {
+                assert_eq!(engine.call(function::CLOSE, answer as u64, &[], &mut []), 0);
+            }
+        }
+    });
+}

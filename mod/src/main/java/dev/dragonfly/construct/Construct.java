@@ -1,0 +1,278 @@
+package dev.dragonfly.construct;
+
+import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.engine.protocol.CellMasses;
+import dev.dragonfly.engine.protocol.CellShapes;
+import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.engine.protocol.States;
+import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+/** Конструкция: блоки на своём месте двора и поза, по которой они видны и осязаемы в мире. */
+public abstract class Construct {
+	/** Номер её тела в движке. Не повторяется никогда. */
+	public final long id;
+	public final int plot;
+	/** Блок двора, нижний угол которого — нуль конструкции. */
+	public final BlockPos zero;
+	private final Level level;
+
+	private Frame frame;
+	/** Поза прошлого тика: от неё до нынешней едут те, кто на конструкции. */
+	private Frame before;
+	/** Коробка её блоков, от нуля. */
+	private AABB box = new AABB(0, 0, 0, 0, 0, 0);
+	private AABB bounds = box;
+	/** Столбцы чанков мира, в которых она записана у {@link Constructs}. */
+	int columnLowX, columnLowZ, columnHighX = Integer.MIN_VALUE, columnHighZ;
+
+	/** Секции двора с блоками и коробка блоков в каждой: шесть чисел 0–15 по четыре бита. */
+	private final Long2IntOpenHashMap sections = new Long2IntOpenHashMap();
+	/** Секции, которые надо перечитать. */
+	private final LongOpenHashSet changed = new LongOpenHashSet();
+	/** Секции, где форма блоков меняется сама: их перечитывают каждый тик. */
+	private final LongOpenHashSet restless = new LongOpenHashSet();
+
+	protected Construct(Level level, long id, int plot, Frame frame) {
+		this.level = level;
+		this.id = id;
+		this.plot = plot;
+		this.frame = frame;
+		before = frame;
+		zero = Yard.zero(plot, level.getMinY(), level.getHeight());
+	}
+
+	public Level level() {
+		return level;
+	}
+
+	public Frame frame() {
+		return frame;
+	}
+
+	/** Поза прошлого тика. */
+	public Frame before() {
+		return before;
+	}
+
+	/** Коробка её блоков, от нуля. */
+	public AABB box() {
+		return box;
+	}
+
+	/** Прямая коробка мира, внутри которой вся конструкция. */
+	public AABB bounds() {
+		return bounds;
+	}
+
+	/** Новый тик: из прежней позы она переходит в эту. */
+	protected void advance(Frame next) {
+		before = frame;
+		if (next != frame) {
+			place(next);
+		}
+	}
+
+	protected void place(Frame frame) {
+		this.frame = frame;
+		bounds = frame.out(box);
+	}
+
+	/** Последняя поза, известная с сервера: в ней отсчитаны места существ в его пакетах. */
+	public Frame known() {
+		return frame;
+	}
+
+	/** Спит ли её тело: оно неподвижно, и движок его не считает. */
+	public boolean asleep() {
+		return false;
+	}
+
+	/** Движется ли она в этом тике. */
+	public boolean moving() {
+		return before != frame;
+	}
+
+	/** Куда за этот тик она увезла точку мира, которая ехала вместе с ней. */
+	public Vec3 ridden(Vec3 at) {
+		if (before == frame) {
+			return at;
+		}
+		Vec3 local = before.in(at.x, at.y, at.z);
+		return frame.out(local.x, local.y, local.z);
+	}
+
+	/** Сколько тиков сервера прошло для неё за этот тик: у игрока часы подводятся, и время конструкций идёт чуть неровно. */
+	public double pace() {
+		return 1;
+	}
+
+	/** Скорость этого места конструкции, блоков за тик сервера. */
+	public Vec3 speed(Vec3 at) {
+		return speed(at, before, frame, 1);
+	}
+
+	/** То же, если за {@code ticks} она перешла из одной позы в другую. */
+	protected static Vec3 speed(Vec3 at, Frame from, Frame to, double ticks) {
+		if (from == to) {
+			return Vec3.ZERO;
+		}
+		Vec3 local = to.in(at.x, at.y, at.z);
+		return at.subtract(from.out(local.x, local.y, local.z)).scale(1 / ticks);
+	}
+
+	// блоки
+
+	protected abstract @Nullable LevelChunk chunk(int x, int z);
+
+	/** В секции двора сменился блок. */
+	public void changed(long section) {
+		changed.add(section);
+	}
+
+	/** Чанк двора пришёл или ушёл. */
+	protected void changedColumn(int chunkX, int chunkZ) {
+		for (int y = level.getMinSectionY(); y <= level.getMaxSectionY(); y++) {
+			changed.add(SectionPos.asLong(chunkX, y, chunkZ));
+		}
+	}
+
+	/** В этой секции есть блоки. */
+	protected void occupied(SectionPos at) {
+	}
+
+	protected void forgetBlocks() {
+		sections.clear();
+		changed.clear();
+		restless.clear();
+	}
+
+	/** Не осталось ли ни одного блока. */
+	protected boolean hollow() {
+		return sections.isEmpty() && changed.isEmpty();
+	}
+
+	/** Есть ли что рассказать движку. */
+	protected boolean hasNews() {
+		changed.addAll(restless);
+		return !changed.isEmpty();
+	}
+
+	/** Рассказывает движку о секциях, где что-то сменилось, и перемеряет коробку. */
+	protected void tell(Orders orders, BlockBook book) {
+		boolean grown = false;
+		for (long key : changed) {
+			SectionPos at = SectionPos.of(key);
+			LevelChunk chunk = chunk(at.x(), at.z());
+			int index = level.getSectionIndexFromSectionY(at.y());
+			if (index < 0 || index >= level.getSectionsCount()) {
+				continue;
+			}
+			LevelChunkSection section = chunk == null ? null : chunk.getSection(index);
+			SectionPos own = section(at);
+			if (section == null || section.hasOnlyAir()) {
+				restless.remove(key);
+				if (sections.containsKey(key)) {
+					sections.remove(key);
+					grown = true;
+					orders.section(id, own.x(), own.y(), own.z(), book.air(), CellShapes.NONE, CellMasses.NONE);
+				}
+				continue;
+			}
+			occupied(at);
+			int box = box(section);
+			grown |= !sections.containsKey(key) || sections.get(key) != box;
+			sections.put(key, box);
+			States states = book.states(section);
+			orders.section(id, own.x(), own.y(), own.z(), states, book.shapes(section, states, at), CellMasses.NONE);
+			if (book.restless()) {
+				restless.add(key);
+			} else {
+				restless.remove(key);
+			}
+		}
+		changed.clear();
+		if (grown && !sections.isEmpty()) {
+			measure();
+		}
+	}
+
+	/** Коробка блоков секции: нижний и верхний угол, оба входят. */
+	private static int box(LevelChunkSection section) {
+		int lowX = 15, lowY = 15, lowZ = 15, highX = 0, highY = 0, highZ = 0;
+		for (int y = 0; y < 16; y++) {
+			for (int z = 0; z < 16; z++) {
+				for (int x = 0; x < 16; x++) {
+					if (!section.getBlockState(x, y, z).isAir()) {
+						lowX = Math.min(lowX, x);
+						lowY = Math.min(lowY, y);
+						lowZ = Math.min(lowZ, z);
+						highX = Math.max(highX, x);
+						highY = Math.max(highY, y);
+						highZ = Math.max(highZ, z);
+					}
+				}
+			}
+		}
+		return lowX | lowY << 4 | lowZ << 8 | highX << 12 | highY << 16 | highZ << 20;
+	}
+
+	private void measure() {
+		int lowX = Integer.MAX_VALUE, lowY = Integer.MAX_VALUE, lowZ = Integer.MAX_VALUE;
+		int highX = Integer.MIN_VALUE, highY = Integer.MIN_VALUE, highZ = Integer.MIN_VALUE;
+		for (var entry : sections.long2IntEntrySet()) {
+			SectionPos at = section(SectionPos.of(entry.getLongKey()));
+			int part = entry.getIntValue();
+			lowX = Math.min(lowX, at.minBlockX() + (part & 15));
+			lowY = Math.min(lowY, at.minBlockY() + (part >> 4 & 15));
+			lowZ = Math.min(lowZ, at.minBlockZ() + (part >> 8 & 15));
+			highX = Math.max(highX, at.minBlockX() + (part >> 12 & 15) + 1);
+			highY = Math.max(highY, at.minBlockY() + (part >> 16 & 15) + 1);
+			highZ = Math.max(highZ, at.minBlockZ() + (part >> 20 & 15) + 1);
+		}
+		box = new AABB(lowX, lowY, lowZ, highX, highY, highZ);
+		place(frame);
+	}
+
+	// места
+
+	/** Точка двора — где она в мире. */
+	public Vec3 toWorld(double x, double y, double z) {
+		return frame.out(x - zero.getX(), y - zero.getY(), z - zero.getZ());
+	}
+
+	public Vec3 toWorld(Vec3 yard) {
+		return toWorld(yard.x, yard.y, yard.z);
+	}
+
+	/** Точка мира — где она во дворе. */
+	public Vec3 toYard(double x, double y, double z) {
+		return frame.in(x, y, z).add(zero.getX(), zero.getY(), zero.getZ());
+	}
+
+	public Vec3 toYard(Vec3 world) {
+		return toYard(world.x, world.y, world.z);
+	}
+
+	public AABB toYard(AABB world) {
+		return frame.in(world).move(zero);
+	}
+
+	public AABB toWorld(AABB yard) {
+		return frame.out(yard.move(-zero.getX(), -zero.getY(), -zero.getZ()));
+	}
+
+	/** Номер секции двора от нуля конструкции. */
+	public SectionPos section(SectionPos yard) {
+		return SectionPos.of(yard.x() - (zero.getX() >> 4), yard.y() - (zero.getY() >> 4), yard.z() - (zero.getZ() >> 4));
+	}
+}

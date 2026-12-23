@@ -1,0 +1,32 @@
+{
+	"required": true,
+	"package": "dev.dragonfly.client.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"BlockEntityRenderDispatcherAccessor",
+		"CameraMixin",
+		"ClientChunkCacheMixin",
+		"ClientLevelMixin",
+		"ClientPacketListenerMixin",
+		"CompassAngleStateMixin",
+		"EntityRenderDispatcherMixin",
+		"EntityRenderStateMixin",
+		"EntityRendererMixin",
+		"FrustumMixin",
+		"GameRendererMixin",
+		"LevelEventHandlerMixin",
+		"LevelLoadTrackerMixin",
+		"LevelRendererMixin",
+		"LocalPlayerMixin",
+		"MultiPlayerGameModeMixin",
+		"ParticleEngineMixin",
+		"ParticleGroupMixin",
+		"ParticleMixin",
+		"QuadParticleGroupMixin",
+		"SoundEngineMixin",
+		"SubtitleOverlayMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

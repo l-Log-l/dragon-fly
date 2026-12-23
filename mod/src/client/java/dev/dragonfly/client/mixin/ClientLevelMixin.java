@@ -1,0 +1,55 @@
+package dev.dragonfly.client.mixin;
+
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.dragonfly.client.Ambience;
+import dev.dragonfly.client.ClientConstructs;
+import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.yard.Yard;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(ClientLevel.class)
+abstract class ClientLevelMixin implements Constructs.Holder {
+	@Unique
+	private ClientConstructs dragonfly$constructs;
+
+	@Override
+	public ClientConstructs dragonfly$constructs() {
+		if (dragonfly$constructs == null) {
+			dragonfly$constructs = new ClientConstructs((ClientLevel) (Object) this);
+		}
+		return dragonfly$constructs;
+	}
+
+	@Shadow
+	private @Nullable Block getMarkerParticleTarget() {
+		throw new AssertionError();
+	}
+
+	/** Далеко ли звук и частица от глаза: место у них во дворе, а глаз в мире. */
+	@WrapOperation(method = {"doAddParticle", "playSound(DDDLnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFZJ)V"},
+			at = @At(value = "INVOKE", target = "Lnet/minecraft/world/phys/Vec3;distanceToSqr(DDD)D"))
+	private double dragonfly$far(Vec3 eye, double x, double y, double z, Operation<Double> original) {
+		if (!Yard.contains(x)) {
+			return original.call(eye, x, y, z);
+		}
+		Vec3 at = Constructs.toWorld((ClientLevel) (Object) this, x, y, z);
+		return original.call(eye, at.x, at.y, at.z);
+	}
+
+	@Inject(method = "animateTick", at = @At("RETURN"))
+	private void dragonfly$animate(int x, int y, int z, CallbackInfo info) {
+		if (!dragonfly$constructs().isEmpty()) {
+			Ambience.tick((ClientLevel) (Object) this, x, y, z, getMarkerParticleTarget());
+		}
+	}
+}

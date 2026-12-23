@@ -1,0 +1,18 @@
+{
+	"density": 590,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 270,
+	"blocks": [
+		"minecraft:jungle_log", "minecraft:stripped_jungle_log", "minecraft:jungle_wood", "minecraft:stripped_jungle_wood", "minecraft:jungle_planks",
+		"minecraft:jungle_slab", "minecraft:jungle_stairs", "minecraft:jungle_fence", "minecraft:jungle_fence_gate", "minecraft:jungle_pressure_plate",
+		"minecraft:jungle_button"
+	],
+	"hollow": [
+		{"fill": 0.5, "blocks": ["minecraft:jungle_shelf"]},
+		{"fill": 0.4, "blocks": ["minecraft:jungle_wall_sign", "minecraft:jungle_hanging_sign", "minecraft:jungle_wall_hanging_sign"]},
+		{"fill": 0.3, "blocks": ["minecraft:jungle_door", "minecraft:jungle_trapdoor"]},
+		{"fill": 0.15, "blocks": ["minecraft:jungle_sign"]}
+	]
+}

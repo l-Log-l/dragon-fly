@@ -1,0 +1,63 @@
+package dev.dragonfly.mixin;
+
+import dev.dragonfly.entity.Aboard;
+import dev.dragonfly.yard.Yard;
+import java.util.List;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
+import org.jspecify.annotations.Nullable;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/** Двор — часть мира, хоть и за его краем. */
+@Mixin(Level.class)
+abstract class LevelMixin {
+	@Inject(method = "isInWorldBoundsHorizontal", at = @At("HEAD"), cancellable = true)
+	private static void dragonfly$yardIsInWorld(BlockPos pos, CallbackInfoReturnable<Boolean> result) {
+		if (Yard.contains(pos)) {
+			result.setReturnValue(true);
+		}
+	}
+
+	@Inject(method = "getHeight(Lnet/minecraft/world/level/levelgen/Heightmap$Types;II)I", at = @At("HEAD"), cancellable = true)
+	private void dragonfly$heightInYard(Heightmap.Types type, int x, int z, CallbackInfoReturnable<Integer> result) {
+		if (Yard.contains(x)) {
+			Level level = (Level) (Object) this;
+			result.setReturnValue(level.hasChunk(x >> 4, z >> 4) ? level.getChunk(x >> 4, z >> 4).getHeight(type, x & 15, z & 15) + 1 : level.getMinY());
+		}
+	}
+
+	// блоки конструкции ищут существ у себя, во дворе, а те — в мире
+
+	@Inject(method = "getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;", at = @At("RETURN"))
+	private void dragonfly$aboard(@Nullable Entity except, AABB box, Predicate<? super Entity> selector, CallbackInfoReturnable<List<Entity>> result) {
+		if (Yard.contains(box.minX)) {
+			List<Entity> found = result.getReturnValue();
+			Aboard.in((Level) (Object) this, box, entity -> {
+				if (entity != except && selector.test(entity) && !found.contains(entity)) {
+					found.add(entity);
+				}
+			});
+		}
+	}
+
+	@Inject(method = "getEntities(Lnet/minecraft/world/level/entity/EntityTypeTest;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;Ljava/util/List;I)V", at = @At("RETURN"))
+	private <T extends Entity> void dragonfly$aboard(EntityTypeTest<Entity, T> type, AABB box, Predicate<? super T> selector, List<? super T> found, int most, CallbackInfo info) {
+		if (Yard.contains(box.minX)) {
+			Aboard.in((Level) (Object) this, box, entity -> {
+				T one = type.tryCast(entity);
+				if (one != null && found.size() < most && selector.test(one) && !found.contains(one)) {
+					found.add(one);
+				}
+			});
+		}
+	}
+}

@@ -1,0 +1,15 @@
+{
+	"schemaVersion": 1,
+	"id": "dragonfly-test",
+	"version": "1.0.0",
+	"name": "Dragon Fly: проверки в игре",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-gametest": ["dev.dragonfly.gametest.ConstructTest", "dev.dragonfly.gametest.RideTest", "dev.dragonfly.gametest.InteractTest", "dev.dragonfly.gametest.AttachedTest", "dev.dragonfly.gametest.MaterialsTest"],
+		"fabric-client-gametest": ["dev.dragonfly.gametest.client.ShowTest", "dev.dragonfly.gametest.client.BoardTest", "dev.dragonfly.gametest.client.HandsTest"]
+	},
+	"mixins": ["dragonfly-test.mixins.json"],
+	"depends": {
+		"dragonfly": "*"
+	}
+}

@@ -1,0 +1,25 @@
+{
+	"schemaVersion": 1,
+	"id": "dragonfly",
+	"version": "${version}",
+	"name": "Dragon Fly",
+	"description": "Постройки становятся подвижными конструкциями: свой физический движок, сделанный под Minecraft.",
+	"authors": ["Log"],
+	"license": "LGPL-3.0-only",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["dev.dragonfly.DragonFly"],
+		"client": ["dev.dragonfly.client.DragonFlyClient"]
+	},
+	"mixins": [
+		"dragonfly.mixins.json",
+		{"config": "dragonfly.client.mixins.json", "environment": "client"}
+	],
+	"accessWidener": "dragonfly.accesswidener",
+	"depends": {
+		"fabricloader": ">=${loader}",
+		"minecraft": "~${minecraft}",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}

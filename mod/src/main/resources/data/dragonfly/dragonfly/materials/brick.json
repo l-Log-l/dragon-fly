@@ -1,0 +1,8 @@
+{
+	"density": 1900,
+	"friction": 0.7,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 800,
+	"blocks": ["minecraft:bricks", "minecraft:brick_slab", "minecraft:brick_stairs", "minecraft:brick_wall"]
+}

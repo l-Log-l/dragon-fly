@@ -1,0 +1,8 @@
+{
+	"density": 3510,
+	"friction": 0.3,
+	"bounce": 0.1,
+	"stick": 0,
+	"strength": 12000,
+	"blocks": ["minecraft:diamond_block"]
+}

@@ -1,0 +1,9 @@
+{
+	"density": 100,
+	"friction": 0.25,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 1,
+	"blocks": ["minecraft:powder_snow"],
+	"sounds": ["minecraft:block.powder_snow.step"]
+}

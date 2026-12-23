@@ -1,0 +1,8 @@
+{
+	"density": 900,
+	"friction": 0.8,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 25,
+	"blocks": ["minecraft:cactus"]
+}

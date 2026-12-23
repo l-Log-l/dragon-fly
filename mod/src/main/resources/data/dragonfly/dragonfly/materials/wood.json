@@ -1,0 +1,43 @@
+{
+	"density": 650,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 250,
+	"blocks": ["minecraft:composter", "minecraft:creaking_heart"],
+	"hollow": [
+		{"fill": 0.7, "blocks": ["minecraft:bookshelf"]},
+		{"fill": 0.6, "blocks": ["minecraft:crafting_table", "minecraft:lectern", "minecraft:smithing_table"]},
+		{"fill": 0.5, "blocks": [
+			"minecraft:chiseled_bookshelf", "minecraft:cartography_table", "minecraft:fletching_table", "minecraft:jukebox", "minecraft:campfire",
+			"minecraft:soul_campfire", "minecraft:torch", "minecraft:soul_torch", "minecraft:copper_torch", "minecraft:redstone_torch"
+		]},
+		{"fill": 0.4, "blocks": [
+			"minecraft:loom", "minecraft:note_block", "minecraft:daylight_detector", "minecraft:beehive", "minecraft:bee_nest", "minecraft:mangrove_roots"
+		]},
+		{"fill": 0.3, "blocks": ["minecraft:chest", "minecraft:trapped_chest", "minecraft:barrel"]},
+		{"fill": 0.2, "blocks": ["minecraft:lever"]},
+		{"fill": 0.15, "blocks": ["minecraft:ladder"]},
+		{"fill": 0.1, "blocks": [
+			"minecraft:wall_torch", "minecraft:soul_wall_torch", "minecraft:copper_wall_torch", "minecraft:redstone_wall_torch", "minecraft:tripwire_hook"
+		]},
+		{"fill": 0.08, "blocks": [
+			"minecraft:white_banner", "minecraft:orange_banner", "minecraft:magenta_banner", "minecraft:light_blue_banner", "minecraft:yellow_banner",
+			"minecraft:lime_banner", "minecraft:pink_banner", "minecraft:gray_banner", "minecraft:light_gray_banner", "minecraft:cyan_banner",
+			"minecraft:purple_banner", "minecraft:blue_banner", "minecraft:brown_banner", "minecraft:green_banner", "minecraft:red_banner",
+			"minecraft:black_banner", "minecraft:white_wall_banner", "minecraft:orange_wall_banner", "minecraft:magenta_wall_banner",
+			"minecraft:light_blue_wall_banner", "minecraft:yellow_wall_banner", "minecraft:lime_wall_banner", "minecraft:pink_wall_banner",
+			"minecraft:gray_wall_banner", "minecraft:light_gray_wall_banner", "minecraft:cyan_wall_banner", "minecraft:purple_wall_banner",
+			"minecraft:blue_wall_banner", "minecraft:brown_wall_banner", "minecraft:green_wall_banner", "minecraft:red_wall_banner",
+			"minecraft:black_wall_banner"
+		]}
+	],
+	"sounds": [
+		"minecraft:block.wood.step", "minecraft:block.nether_wood.step", "minecraft:block.cherry_wood.step", "minecraft:block.bamboo_wood.step",
+		"minecraft:block.ladder.step", "minecraft:block.hanging_sign.step", "minecraft:block.nether_wood_hanging_sign.step",
+		"minecraft:block.bamboo_wood_hanging_sign.step", "minecraft:block.cherry_wood_hanging_sign.step", "minecraft:block.chiseled_bookshelf.step",
+		"minecraft:block.shelf.step", "minecraft:block.mangrove_roots.step", "minecraft:block.creaking_heart.step", "minecraft:block.stem.step"
+	],
+	"instruments": ["bass"],
+	"tools": ["#minecraft:mineable/axe"]
+}

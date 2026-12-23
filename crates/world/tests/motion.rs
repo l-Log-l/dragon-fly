@@ -1,0 +1,283 @@
+//! Движение по законам физики: падение, покой, склон, отскок, вращение, удар.
+
+mod common;
+use common::*;
+use kernel::fixed::FRAC;
+use kernel::rot::Quat;
+use std::collections::BTreeSet;
+use world::Settings;
+
+#[test]
+fn fall_follows_gravity() {
+    let mut w = new_world();
+    let b = body(&mut w, &brick([2, 2, 2], STONE), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+    run(&mut w, 20);
+    // выше мира ничего нет: падаем свободно. h = g·t²/2, шаги добавляют не больше g·t·h/2
+    let (fell, v) = (401.0 - height(&w, b), w.body(b).unwrap().velocity[1]);
+    assert!((v + 10.0).abs() < 1e-4, "{v}");
+    assert!((fell - 5.0).abs() < 0.15, "{fell}");
+}
+
+#[test]
+fn block_lands_rests_and_sleeps() {
+    for tilt in [0.0, 13.0, 40.0] {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 1, STONE);
+        let b = body(&mut w, &brick([3, 1, 2], STONE), at(0.0, 3.0, 0.0), turned([0.6, 0.0, 0.8], tilt));
+        run(&mut w, 100);
+        assert!((height(&w, b) - 0.5).abs() < 2e-3, "наклон {tilt}: высота {}", height(&w, b));
+        assert!(w.body(b).unwrap().asleep(), "наклон {tilt}: не спит, {}", speed(&w, b));
+        assert_eq!(w.stats().tally.solves, 0, "спящие ничего не стоят");
+    }
+}
+
+#[test]
+fn resting_body_does_not_creep() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, STONE);
+    let b = body(&mut w, &brick([4, 3, 4], STONE), at(0.3, 0.0, 0.3), turned([0.0, 1.0, 0.0], 27.0));
+    let from = center(&w, b);
+    for _ in 0..400 {
+        w.body_mut(b); // не даём уснуть
+        run(&mut w, 1);
+    }
+    let to = center(&w, b);
+    let away = (0..3).map(|i| (to[i] - from[i]).abs()).fold(0.0, f64::max);
+    println!("за 20 с сполз на {away:.2e}");
+    assert!(away < 1e-4);
+}
+
+#[test]
+fn slope_holds_until_friction_gives_up() {
+    // сам склон — повёрнутое тяготение ни к чему: доска наклонена, она тяжёлая и стоит на месте по воле игры
+    use kernel::rot::Pose;
+    use world::body::Kind;
+    for (state, degrees, friction) in [(STONE, 30.0f32, 0.7f32), (STONE, 40.0, 0.7), (ICE, 1.0, 0.035), (ICE, 10.0, 0.035)] {
+        let mut w = new_world();
+        let rot = turned([0.0, 0.0, 1.0], degrees);
+        let board = w.add_body(Kind::Driven, Pose { at: at(0.0, 400.0, 0.0), rot });
+        for x in -3..3 {
+            let s = section(&w, &vec![state; 4096]);
+            w.put_section(board, [x, -1, 0], s, &[]);
+        }
+        let b = body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 400.0, 0.0), rot);
+        let push = |x: f64, y: f64| {
+            let (s, c) = (degrees.to_radians() as f64).sin_cos();
+            at(c * x - s * y, 400.0 + s * x + c * y, 8.0)
+        };
+        w.body_mut(b).unwrap().place(Pose { at: push(0.0, 0.0), rot });
+        run(&mut w, 40);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let want = (10.0 * (sin - friction * cos)).max(0.0) * 2.0;
+        println!("склон {degrees}°, трение {friction}: скорость {:.4}, по закону {want:.4}", speed(&w, b));
+        assert!((speed(&w, b) - want).abs() < 0.01 + want * 0.01);
+    }
+}
+
+#[test]
+fn slime_returns_its_share() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, SLIME);
+    let b = body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 5.0, 0.0), Quat::IDENTITY);
+    let mut top = 0.0f64;
+    let mut hit = false;
+    for _ in 0..60 {
+        run(&mut w, 1);
+        if let (false, Some(h)) = (hit, w.hits().first()) {
+            assert!(h.b.is_none() && h.block_b[1] == -1 && h.normal[1] > 0.99 && h.speed > 9.0, "{h:?}");
+            hit = true;
+        }
+        if hit {
+            top = top.max(height(&w, b) - 0.5);
+        }
+    }
+    println!("с 5 блоков отскочил на {top:.3}");
+    // с пяти блоков — на 5·0,8² = 3,2
+    assert!((top - 3.2).abs() < 0.2, "отскок на {top}");
+}
+
+#[test]
+fn free_tumbling_keeps_momentum_and_energy() {
+    // вращение вокруг средней оси неустойчиво: брусок кувыркается (эффект Джанибекова), энергия и момент — на месте
+    let mut w = new_world();
+    let b = body(&mut w, &brick([5, 1, 3], STONE), at(0.0, 5000.0, 0.0), Quat::IDENTITY);
+    w.set_gravity(0.0);
+    w.body_mut(b).unwrap().spin = [0.05, 0.02, 6.0]; // средняя ось — z
+    let before = (w.body(b).unwrap().energy(), w.body(b).unwrap().angular_momentum());
+    let (mut low, mut high, mut flips, mut up) = (f64::MAX, f64::MIN, 0, true);
+    for _ in 0..1200 {
+        run(&mut w, 1);
+        let body = w.body(b).unwrap();
+        low = low.min(body.energy() / before.0);
+        high = high.max(body.energy() / before.0);
+        let axis = body.pose().rot.matrix().m[2][2] > 0;
+        flips += (axis != up) as u32;
+        up = axis;
+    }
+    let after = w.body(b).unwrap().angular_momentum();
+    println!("за минуту энергия {low:.4}..{high:.4}, переворотов {flips}, момент {:?} → {after:?}", before.1);
+    assert!(flips > 5, "переворачивается");
+    assert!(low > 0.97 && high < 1.03);
+    for i in 0..3 {
+        assert!((after[i] - before.1[i]).abs() < 1e-3 * before.1[2]);
+    }
+}
+
+#[test]
+fn collision_keeps_momentum_and_loses_energy() {
+    let mut w = new_world();
+    w.set_gravity(0.0);
+    let a = body(&mut w, &brick([3, 3, 3], STONE), at(0.0, 400.0, 0.0), turned([0.3, 0.5, 0.8], 33.0));
+    let b = body(&mut w, &brick([2, 5, 1], STONE), at(9.0, 401.0, 0.7), turned([0.8, 0.0, 0.6], 71.0));
+    w.body_mut(a).unwrap().velocity = [12.0, 0.0, 0.5];
+    w.body_mut(b).unwrap().velocity = [-9.0, 0.5, 0.0];
+    let (p, e) = (w.momentum(), w.energy());
+    let mut hits = 0;
+    for _ in 0..60 {
+        run(&mut w, 1);
+        hits += w.hits().len();
+    }
+    let (q, f) = (w.momentum(), w.energy());
+    println!("импульс {p:?} → {q:?}, энергия {e:.0} → {f:.0}");
+    assert!(hits > 0 && f < e);
+    for i in 0..3 {
+        assert!((p[i] - q[i]).abs() < 1e-5 * 27_000.0 * 12.0);
+    }
+}
+
+#[test]
+fn nothing_passes_through_a_thin_wall() {
+    // стеклянная панель толщиной 1/8 на 20..400 блоках/с, под разными углами
+    for v in [20.0f32, 100.0, 400.0] {
+        for turn in [0.0, 21.0, 45.0] {
+            let mut w = new_world();
+            floor(&mut w, [0, 0], 3, STONE);
+            build(&mut w, (0..32).flat_map(|y| (0..48).map(move |z| ([20, y, z - 24], PANE))));
+            let b = body(&mut w, &brick([1, 1, 1], STONE), at(2.0, 6.0, 0.3), turned([0.2, 0.9, 0.4], turn));
+            w.body_mut(b).unwrap().velocity = [v, 0.0, 0.0];
+            let mut most = f64::MIN;
+            for _ in 0..30 {
+                run(&mut w, 1);
+                most = most.max(center(&w, b)[0]);
+            }
+            assert!(most < 20.45, "{v} блоков/с, {turn}°: дошёл до {most}");
+            assert!(most > 19.0, "{v} блоков/с, {turn}°: и не долетел, {most}");
+        }
+    }
+}
+
+#[test]
+fn far_from_zero_gives_the_same_bits() {
+    let play = |by: [i32; 3]| {
+        let mut w = new_world();
+        floor(&mut w, [by[0] >> 4, by[2] >> 4], 1, STONE);
+        let a = body(&mut w, &brick([3, 1, 2], STONE), far(at(0.0, 3.0, 0.0), by), turned([0.6, 0.0, 0.8], 40.0));
+        let b = body(&mut w, &brick([1, 2, 1], STONE), far(at(0.5, 7.0, 0.2), by), turned([0.0, 1.0, 0.0], 10.0));
+        run(&mut w, 60);
+        [a, b].map(|id| {
+            let body = w.body(id).unwrap();
+            (far(body.center_in_world(), by.map(|c| -c)), body.pose().rot, body.velocity.map(f32::to_bits), body.spin.map(f32::to_bits))
+        })
+    };
+    let near = play([0; 3]);
+    assert_eq!(near, play([29_999_984 - 64, 0, -29_999_936]));
+}
+
+/// Одна ножка балки ледяная, другая каменная: тормозит каждая по-своему.
+#[test]
+fn each_part_of_a_body_has_its_own_friction() {
+    let (stone, ice) = (0.7f64, 0.7 * 0.02 / 0.4);
+    for (front, back, mu_front, mu_back) in [(STONE, ICE, stone, ice), (ICE, STONE, ice, stone)] {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 4, STONE);
+        let mut cells: Vec<_> = (0..16).map(|x| ([x, 1, 0], STONE)).collect();
+        cells.extend([([0, 0, 0], back), ([15, 0, 0], front)]);
+        let b = body(&mut w, &cells, at(-20.0, 0.0, 0.0), Quat::IDENTITY);
+        run(&mut w, 2);
+        w.body_mut(b).unwrap().velocity = [8.0, 0.0, 0.0];
+        run(&mut w, 20);
+        let slowed = 8.0 - speed(&w, b) as f64;
+        // торможение прижимает переднюю ножку: центр масс на высоте 25/18, до ножек от него по 7,5
+        let lean = (25.0 / 18.0) / (2.0 * 7.5);
+        let want = 10.0 * (mu_front + mu_back) / 2.0 / (1.0 - (mu_front - mu_back) * lean);
+        println!("спереди трение {mu_front:.3}, сзади {mu_back:.3}: за секунду потерял {slowed:.3}, по закону {want:.3}");
+        assert!((slowed / want - 1.0).abs() < 0.01);
+    }
+
+    // поперёк хода: каменная ножка отстаёт, балку разворачивает вокруг неё
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 4, STONE);
+    let mut cells: Vec<_> = (0..16).map(|x| ([x, 1, 0], STONE)).collect();
+    cells.extend([([0, 0, 0], ICE), ([15, 0, 0], STONE)]);
+    let b = body(&mut w, &cells, at(-8.0, 0.0, -20.0), Quat::IDENTITY);
+    w.body_mut(b).unwrap().velocity = [0.0, 0.0, 8.0];
+    run(&mut w, 10);
+    assert!(w.body(b).unwrap().spin[1] > 0.1, "{:?}", w.body(b).unwrap().spin);
+}
+
+/// Рельеф, который давно никому не нужен, забывается, а под спящим остаётся: вынут из-под него блок — он упадёт.
+#[test]
+fn unused_terrain_is_forgotten_but_not_under_a_sleeper() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 3, STONE);
+    let id = body(&mut w, &brick([1, 1, 1], STONE), at(0.2, 0.0, 0.2), Quat::IDENTITY);
+    let before = w.terrain().len();
+    for _ in 0..60 {
+        w.step(TICK);
+    }
+    assert!(w.body(id).unwrap().asleep() && w.forget_terrain(100).is_empty());
+    let gone = w.forget_terrain(20);
+    assert_eq!(gone.len() + w.terrain().len(), before);
+    assert!(gone.len() > before / 2 && !gone.contains(&[0, -1, 0]));
+    // под телом выкопали яму
+    let air = kernel::section::Section::new(kernel::section::Packed::single(AIR), Vec::new(), w.blocks());
+    for (x, z) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+        let air = air.clone();
+        w.put_terrain([x, -1, z], air);
+    }
+    for _ in 0..10 {
+        w.step(TICK);
+    }
+    assert!(height(&w, id) < 0.0 && w.wanted().count() == 0, "{}", height(&w, id));
+}
+
+/// Прямая коробка длинного корабля, повёрнутого наискосок, почти вся пуста. Земля в её углах ему не нужна, и ждать её незачем.
+#[test]
+fn ship_askew_asks_only_for_the_land_along_it() {
+    let mut w = scene_world(Settings { gravity: 0.0, laws: true, ..Settings::default() });
+    let id = body(&mut w, &brick([96, 2, 2], WOOL), at(0.0, 20.0, 0.0), turned([0.0, 1.0, 0.0], 45.0));
+    w.step(TICK);
+    assert_eq!(w.stats().waiting, 1);
+    let wanted: BTreeSet<[i32; 3]> = w.wanted().collect();
+    let frame = w.body(id).unwrap().frame();
+    for x in 0..=96 {
+        for (y, z) in [(0.0, 0.0), (0.0, 2.0), (2.0, 0.0), (2.0, 2.0)] {
+            let here = frame.point(at(x as f64, y, z)).map(|c| (c >> (FRAC + 4)) as i32);
+            assert!(wanted.contains(&here), "корабль уже в секции {here:?}");
+        }
+    }
+    let straight: i32 = (0..3).map(|i| wanted.iter().map(|s| s[i]).max().unwrap() - wanted.iter().map(|s| s[i]).min().unwrap() + 1).product();
+    assert!(wanted.len() as i32 * 2 < straight, "{} из {straight}", wanted.len());
+    for at in wanted {
+        let air = kernel::section::Section::new(kernel::section::Packed::single(AIR), Vec::new(), w.blocks());
+        w.put_terrain(at, air);
+    }
+    w.step(TICK);
+    assert!(w.stats().waiting == 0 && w.wanted().count() == 0);
+}
+
+/// Корабли летят рядом наискосок: прямые коробки пересеклись, а сами они далеко. Такие считаются порознь.
+#[test]
+fn ships_side_by_side_askew_are_not_neighbours() {
+    for (gap, groups) in [(8.0, 2), (1.0, 1)] {
+        let mut w = scene_world(Settings { gravity: 0.0, laws: true, ..Settings::default() });
+        floor(&mut w, [2, -2], 6, STONE);
+        let turn = turned([0.3, 1.0, 0.0], 45.0);
+        let ship = brick([60, 3, 3], WOOL);
+        let one = body(&mut w, &ship, at(0.0, 50.0, 0.0), turn);
+        let beside = w.body(one).unwrap().frame().point(at(0.0, 0.0, 3.0 + gap));
+        body(&mut w, &ship, beside, turn);
+        w.step(TICK);
+        assert_eq!((w.stats().groups, w.stats().waiting), (groups, 0), "просвет {gap}");
+    }
+}

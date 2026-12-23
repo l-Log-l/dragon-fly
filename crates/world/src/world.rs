@@ -1,0 +1,853 @@
+//! Мир целиком: кто с кем может встретиться за тик, кто спит, чего не хватает.
+
+use crate::body::{Body, Kind};
+use crate::group::{Desk, Ground, Group, Hit, Link, Material, Member, Memory, Pair, Tally, STRIDE, SWING};
+use crate::joint::{Joint, Stance};
+use crate::girth::Girth;
+use crate::math::fine;
+use crate::flood::RoomView;
+use crate::medium::{Air, Liquid, Media, Sea, Wake};
+use crate::pool::Pool;
+use crate::route::Route;
+use crate::save::{Tape, Whole};
+use crate::slots::{Id, Slots};
+use crate::smash::{Cracked, Smashed, Wear, HEAL};
+use kernel::fixed::{Point, BLOCK, FRAC};
+use kernel::mass::{Sums, Weights};
+use kernel::pieces::{loose_pieces, Piece};
+use kernel::rot::{Frame, Pose, Quat};
+use kernel::section::{cell, Blocks, Section};
+use kernel::volume::Volume;
+use crate::walk::meet;
+use solver::small::{dot3, V3};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Settings {
+    /// Ускорение тяготения, блоков/с².
+    pub gravity: f32,
+    /// Высоты мира в секциях, `от..до`: выше и ниже пусто, ждать там нечего.
+    pub heights: [i32; 2],
+    /// Проверять законы физики после каждого решения: для тестов и отладки.
+    pub laws: bool,
+    /// Ломаются ли блоки от ударов.
+    pub breaks: bool,
+    /// Сколько потоков считают, вместе с вызывающим; 0 — половина ядер, но не больше восьми: рядом работает сама игра.
+    pub threads: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { gravity: 10.0, heights: [-4, 20], laws: false, breaks: true, threads: 0 }
+    }
+}
+
+/// Что было в последнем тике.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Stats {
+    pub awake: u32,
+    pub asleep: u32,
+    pub groups: u32,
+    /// Тел, которые ждут загрузки мира.
+    pub waiting: u32,
+    /// Групп, расчёт которых оборвался на ошибке: их тела усыплены.
+    pub failed: u32,
+    pub tally: Tally,
+}
+
+/// Не меньше стольких подшагов за тик, если рядом есть чего касаться.
+const LEAST: u32 = 4;
+/// Больше подшагов не делаем: тело быстрее 800 блоков/с просто не пройдёт за тик весь свой путь.
+const MOST: u32 = 160;
+/// Самый долгий шаг, секунд.
+pub const LONGEST: f32 = 1.0;
+/// Раз в столько тиков связи группы ослабляют запомненные импульсы.
+pub(crate) const FADES: usize = 8;
+/// Секунд покоя до сна.
+pub(crate) const REST: f32 = 0.5;
+/// Запас сверх пути тела: на столько его может отбросить за тот же тик.
+const SPARE: f32 = 1.0;
+/// Касания ищутся заранее, пока между телами ещё есть столько блоков.
+pub(crate) const SKIRT: f32 = 0.25;
+
+pub struct World {
+    settings: Settings,
+    /// Всегда на месте, кроме самого расчёта: на это время его берёт [`Pool`].
+    ground: Ground,
+    weights: Weights,
+    bodies: Slots<Body>,
+    joints: Slots<Joint>,
+    memory: BTreeMap<(Id, Id), Memory>,
+    hits: Vec<Hit>,
+    smashed: Vec<Smashed>,
+    cracked: Vec<Cracked>,
+    loose: Vec<(Id, Vec<Piece>)>,
+    broken: Vec<(Id, Joint)>,
+    wanted: BTreeSet<[i32; 3]>,
+    next_bed: u32,
+    /// Который тик идёт.
+    clock: u32,
+    stats: Stats,
+    desk: Desk,
+    pool: Pool,
+}
+
+impl World {
+    pub fn new(settings: Settings) -> World {
+        World {
+            settings,
+            ground: Ground {
+                terrain: Volume::new(),
+                blocks: Blocks::new(),
+                materials: vec![Material::default()],
+                media: Media::default(),
+                gravity: settings.gravity,
+                laws: settings.laws,
+                breaks: settings.breaks,
+                weakest: f32::INFINITY,
+                wear: BTreeMap::new(),
+            },
+            weights: Weights::new(),
+            bodies: Slots::default(),
+            joints: Slots::default(),
+            memory: BTreeMap::new(),
+            hits: Vec::new(),
+            smashed: Vec::new(),
+            cracked: Vec::new(),
+            loose: Vec::new(),
+            broken: Vec::new(),
+            wanted: BTreeSet::new(),
+            next_bed: 1,
+            clock: 0,
+            stats: Stats::default(),
+            desk: Desk::default(),
+            pool: Pool::new(match settings.threads {
+                0 => std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 8),
+                n => n.min(64),
+            }),
+        }
+    }
+
+    /// Таблица блоков: заполняется до первой секции.
+    pub fn blocks_mut(&mut self) -> &mut Blocks {
+        &mut self.ground.blocks
+    }
+
+    pub fn blocks(&self) -> &Blocks {
+        &self.ground.blocks
+    }
+
+    pub fn weights_mut(&mut self) -> &mut Weights {
+        &mut self.weights
+    }
+
+    /// Поверхность номер `number`; номер — тот, что в `Block::material`.
+    pub fn set_material(&mut self, number: u16, material: Material) {
+        while self.ground.materials.len() <= number as usize {
+            self.ground.materials.push(Material::default());
+        }
+        self.ground.materials[number as usize] = material;
+        self.weigh_strength();
+    }
+
+    /// Прочность самого слабого материала: удар слабее неё не разбирается по блокам.
+    pub(crate) fn weigh_strength(&mut self) {
+        self.ground.weakest = self.ground.materials.iter().map(|m| m.strength * 1000.0).fold(f32::INFINITY, f32::min);
+    }
+
+    /// Ломаются ли блоки от ударов.
+    pub fn set_breaks(&mut self, breaks: bool) {
+        self.ground.breaks = breaks;
+    }
+
+    pub fn materials(&self) -> &[Material] {
+        &self.ground.materials
+    }
+
+    /// Таблица блоков сменилась посреди игры (`/reload`): формы, вес и жидкости всех секций считаются заново.
+    pub fn refresh(&mut self, own: impl Fn(Id, [i32; 3]) -> Vec<(u16, i64)>) {
+        let (blocks, weights) = (&self.ground.blocks, &self.weights);
+        let again = |volume: &mut Volume| {
+            let parts: Vec<_> = volume.entries().iter().map(|e| (e.at, e.used, e.section.states().clone(), e.section.placed().to_vec())).collect();
+            *volume = Volume::new();
+            for (at, used, states, placed) in parts {
+                volume.put(at, Section::new(states, placed, blocks), blocks);
+                volume.stamp(volume.len() - 1, used);
+            }
+        };
+        again(&mut self.ground.terrain);
+        for (id, body) in self.bodies.iter_mut() {
+            again(&mut body.volume);
+            let sums: Vec<_> = body.volume.entries().iter().map(|e| (e.at, weights.section(&e.section, &own(id, e.at), blocks))).collect();
+            for (at, sums) in sums {
+                body.weigh(at, (sums != Sums::default()).then_some(sums));
+            }
+            body.settle();
+        }
+        self.memory.clear();
+        self.wake_all();
+    }
+
+    /// Жидкость вида `kind`; номер — тот, что в `Block::fluid`.
+    pub fn set_liquid(&mut self, kind: u8, liquid: Liquid) {
+        self.ground.media.set(kind, liquid);
+        self.wake_all();
+    }
+
+    /// Воздух измерения. Пока его не задали, тела летят как в пустоте.
+    pub fn set_air(&mut self, air: Air) {
+        self.ground.media.air = air;
+        self.wake_all();
+    }
+
+    pub fn set_gravity(&mut self, gravity: f32) {
+        self.ground.gravity = gravity;
+        self.wake_all();
+    }
+
+    /// Сколько потоков считают.
+    pub fn threads(&self) -> usize {
+        self.pool.threads()
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+
+    /// Удары последнего тика.
+    pub fn hits(&self) -> &[Hit] {
+        &self.hits
+    }
+
+    /// Блоки, сломанные ударами в последнем тике. У движка их уже нет, у игры — ещё есть. Не согласна ломать — пришлёт
+    /// секцию заново, и блок вернётся.
+    pub fn smashed(&self) -> &[Smashed] {
+        &self.smashed
+    }
+
+    /// Блоки, которые удары последнего тика повредили.
+    pub fn cracked(&self) -> &[Cracked] {
+        &self.cracked
+    }
+
+    /// Тела, которые за последний тик распались, и все их куски, кроме самого большого. Для движка каждое пока одно целое:
+    /// блоками распоряжается игра. Она заводит куску своё тело и отдаёт ему движение прежнего ([`World::inherit`]).
+    pub fn loose(&self) -> &[(Id, Vec<Piece>)] {
+        &self.loose
+    }
+
+    /// Шарниры, сломавшиеся в последнем тике: их уже нет.
+    pub fn broken(&self) -> &[(Id, Joint)] {
+        &self.broken
+    }
+
+    /// Секции рельефа, без которых тела стоят и ждут.
+    pub fn wanted(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
+        self.wanted.iter().copied()
+    }
+
+    // рельеф
+
+    pub fn put_terrain(&mut self, at: [i32; 3], section: Section) {
+        self.mend(0, at, Some(&section));
+        self.ground.terrain.put(at, section, &self.ground.blocks);
+        if let Some(index) = self.ground.terrain.find(at) {
+            self.ground.terrain.stamp(index, self.clock);
+        }
+        self.wake_near(at);
+    }
+
+    pub fn remove_terrain(&mut self, at: [i32; 3]) {
+        if self.ground.terrain.remove(at) {
+            self.mend(0, at, None);
+            self.wake_near(at);
+        }
+    }
+
+    /// Секция сменилась: у заменённых блоков трещин нет.
+    fn mend(&mut self, id: Id, at: [i32; 3], now: Option<&Section>) {
+        if !self.ground.wear.is_empty() {
+            let here = |block: &[i32; 3]| block.map(|c| c >> 4) == at;
+            let state = |block: &[i32; 3]| now.map(|s| s.state(cell((block[0] & 15) as usize, (block[1] & 15) as usize, (block[2] & 15) as usize)));
+            self.ground.wear.retain(|(owner, block), wear| *owner != id || !here(block) || state(block) == Some(wear.state));
+        }
+    }
+
+    pub fn terrain(&self) -> &Volume {
+        &self.ground.terrain
+    }
+
+    /// Забывает рельеф, который не был нужен `age` тиков, и говорит, что забыл. Понадобится снова — попадёт в
+    /// [`World::wanted`]. Под спящими рельеф остаётся: если из-под них вынут блок, они должны это заметить.
+    pub fn forget_terrain(&mut self, age: u32) -> Vec<[i32; 3]> {
+        let clock = self.clock;
+        for (_, body) in self.bodies.iter().filter(|(_, b)| b.asleep()) {
+            let (Some(space), Some(girth)) = (body.space(), Girth::new(body, SPARE + SKIRT)) else { continue };
+            let [low, high] = around(&wider(space, fine(SPARE + SKIRT)));
+            for y in low[1]..=high[1] {
+                for z in low[2]..=high[2] {
+                    for x in low[0]..=high[0] {
+                        if let Some(index) = self.ground.terrain.find([x, y, z]).filter(|_| girth.needs([x, y, z])) {
+                            self.ground.terrain.stamp(index, clock);
+                        }
+                    }
+                }
+            }
+        }
+        let old: Vec<_> = self.ground.terrain.entries().iter().filter(|e| clock.wrapping_sub(e.used) > age).map(|e| e.at).collect();
+        old.iter().for_each(|&at| self.remove_terrain(at));
+        old
+    }
+
+    // тела
+
+    pub fn add_body(&mut self, kind: Kind, pose: Pose) -> Id {
+        self.bodies.insert(Body::new(kind, pose))
+    }
+
+    /// То же под готовым номером: его выдаёт тот, кто не хочет ждать ответа. `false` — номер занят или прошёл.
+    pub fn add_body_as(&mut self, id: Id, kind: Kind, pose: Pose) -> bool {
+        self.bodies.insert_as(id, Body::new(kind, pose))
+    }
+
+    /// Секция тела, `at` — её номер от нуля тела. `own` — блоки, чья масса зависит от содержимого: клетка и масса в 1/4096 кг.
+    pub fn put_section(&mut self, id: Id, at: [i32; 3], section: Section, own: &[(u16, i64)]) -> bool {
+        self.mend(id, at, Some(&section));
+        self.edit(id, |body, weights, blocks| {
+            let sums = weights.section(&section, own, blocks);
+            body.weigh(at, (sums != Sums::default()).then_some(sums));
+            body.dig(at, Some(&section));
+            if section.is_empty() {
+                body.volume.remove(at);
+            } else {
+                body.volume.put(at, section, blocks);
+            }
+        })
+    }
+
+    pub fn remove_section(&mut self, id: Id, at: [i32; 3]) -> bool {
+        self.mend(id, at, None);
+        self.edit(id, |body, _, _| {
+            body.weigh(at, None);
+            body.dig(at, None);
+            body.volume.remove(at);
+        })
+    }
+
+    fn edit(&mut self, id: Id, change: impl FnOnce(&mut Body, &Weights, &Blocks)) -> bool {
+        self.wake(id);
+        let Some(body) = self.bodies.get_mut(id) else { return false };
+        change(body, &self.weights, &self.ground.blocks);
+        body.settle();
+        true
+    }
+
+    /// Проверить в этом тике, не распалось ли тело, даже если блоков никто не вынимал.
+    pub fn doubt(&mut self, id: Id) -> bool {
+        self.bodies.get_mut(id).map(|body| body.holes.doubt()).is_some()
+    }
+
+    /// Кусок отвалился от `from` и летит дальше сам: каждый его блок сохраняет скорость, которую имел.
+    pub fn inherit(&mut self, id: Id, from: Id) -> bool {
+        let (Some(piece), Some(whole)) = (self.bodies.get(id), self.bodies.get(from)) else { return false };
+        let (velocity, spin) = (whole.velocity_at(piece.at), whole.spin);
+        if let Some(piece) = self.body_mut(id) {
+            (piece.velocity, piece.spin) = (velocity, spin);
+        }
+        true
+    }
+
+    pub fn remove_body(&mut self, id: Id) -> bool {
+        self.wake(id);
+        if self.bodies.remove(id).is_none() {
+            return false;
+        }
+        let gone: Vec<Id> = self.joints.iter().filter(|(_, j)| j.a.body == Some(id) || j.b.body == Some(id)).map(|(i, _)| i).collect();
+        for joint in gone {
+            self.remove_joint(joint);
+        }
+        self.memory.retain(|(a, b), _| *a != id && *b != id);
+        self.ground.wear.retain(|(owner, _), _| *owner != id);
+        true
+    }
+
+    pub fn body(&self, id: Id) -> Option<&Body> {
+        self.bodies.get(id)
+    }
+
+    /// Тело для правки: место, скорость, силы. Спящее просыпается.
+    pub fn body_mut(&mut self, id: Id) -> Option<&mut Body> {
+        self.wake(id);
+        self.bodies.get_mut(id)
+    }
+
+    pub(crate) fn blocks_of(&self) -> &Blocks {
+        &self.ground.blocks
+    }
+
+    /// Тела, которые есть или были за последний тик в этом месте.
+    pub(crate) fn near<'a>(&'a self, space: &'a [Point; 2]) -> impl Iterator<Item = (Id, &'a Body)> + 'a {
+        self.bodies.iter().filter(move |(_, b)| {
+            // дальше радиуса тела искать нечего, а коробку считать дороже
+            let wide = fine(b.reach);
+            (0..3).all(|i| b.at[i].max(b.tick_center[i]) + wide >= space[0][i] && b.at[i].min(b.tick_center[i]) - wide <= space[1][i])
+                && match (b.space(), b.space_in(&b.tick)) {
+                    (Some(now), Some(old)) => meet(&[[0, 1, 2].map(|i| now[0][i].min(old[0][i])), [0, 1, 2].map(|i| now[1][i].max(old[1][i]))], space),
+                    _ => false,
+                }
+        })
+    }
+
+    /// Тела, которые есть или были за последний тик в этой коробке мира.
+    pub fn bodies_in(&self, space: &[Point; 2]) -> Vec<Id> {
+        self.near(space).map(|(id, _)| id).collect()
+    }
+
+    /// Отсеки тела.
+    pub fn rooms(&mut self, id: Id) -> Vec<RoomView> {
+        let table = &self.ground.blocks;
+        self.bodies.get_mut(id).map_or(Vec::new(), |body| {
+            body.enclose(table);
+            body.rooms().collect()
+        })
+    }
+
+    /// Наливает в отсек воду или откачивает: `water` — сколько блоков её станет.
+    pub fn fill_room(&mut self, id: Id, room: usize, kind: u8, water: f32) -> bool {
+        self.wake(id);
+        let table = &self.ground.blocks;
+        self.bodies.get_mut(id).is_some_and(|body| {
+            body.enclose(table);
+            body.pour(room, kind, water)
+        })
+    }
+
+    pub fn bodies(&self) -> impl Iterator<Item = (Id, &Body)> {
+        self.bodies.iter()
+    }
+
+    // шарниры
+
+    /// `None`, если одного из тел нет или оба конца — на одном теле.
+    pub fn add_joint(&mut self, joint: Joint) -> Option<Id> {
+        let ends = [joint.a.body, joint.b.body];
+        if ends[0] == ends[1] || ends.iter().flatten().any(|&id| self.bodies.get(id).is_none()) {
+            return None;
+        }
+        ends.into_iter().flatten().for_each(|id| self.wake(id));
+        Some(self.joints.insert(joint))
+    }
+
+    /// То же под готовым номером.
+    pub fn add_joint_as(&mut self, id: Id, joint: Joint) -> bool {
+        let ends = [joint.a.body, joint.b.body];
+        if ends[0] == ends[1] || ends.iter().flatten().any(|&id| self.bodies.get(id).is_none()) || !self.joints.insert_as(id, joint) {
+            return false;
+        }
+        ends.into_iter().flatten().for_each(|id| self.wake(id));
+        true
+    }
+
+    pub fn joint(&self, id: Id) -> Option<&Joint> {
+        self.joints.get(id)
+    }
+
+    /// Шарнир для правки. Тела просыпаются.
+    pub fn joint_mut(&mut self, id: Id) -> Option<&mut Joint> {
+        let joint = *self.joints.get(id)?;
+        [joint.a.body, joint.b.body].into_iter().flatten().for_each(|id| self.wake(id));
+        self.joints.get_mut(id)
+    }
+
+    pub fn remove_joint(&mut self, id: Id) -> bool {
+        self.joint_mut(id);
+        self.joints.remove(id).is_some()
+    }
+
+    /// Где второй конец шарнира относительно первого прямо сейчас: сдвиги и углы.
+    pub fn joint_place(&self, id: Id) -> Option<[f32; 6]> {
+        let mut joint = *self.joints.get(id)?;
+        let pose = |end: Option<Id>| end.and_then(|id| self.bodies.get(id)).map_or((Frame::WORLD, Quat::IDENTITY), |b| (b.frame(), b.rot));
+        let (a, b) = (pose(joint.a.body), pose(joint.b.body));
+        let Stance { place, .. } = joint.stance((&a.0, &a.1), (&b.0, &b.1));
+        Some(place)
+    }
+
+    // сон
+
+    pub fn wake(&mut self, id: Id) {
+        let Some(body) = self.bodies.get_mut(id) else { return };
+        body.quiet = 0.0;
+        let bed = std::mem::take(&mut body.bed);
+        if bed != 0 {
+            self.wake_bed(bed);
+        }
+    }
+
+    fn wake_bed(&mut self, bed: u32) {
+        for (_, body) in self.bodies.iter_mut().filter(|(_, b)| b.bed == bed) {
+            body.bed = 0;
+            body.quiet = 0.0;
+        }
+    }
+
+    fn wake_all(&mut self) {
+        for (_, body) in self.bodies.iter_mut() {
+            body.bed = 0;
+            body.quiet = 0.0;
+        }
+    }
+
+    /// Рядом с секцией рельефа что-то сменилось.
+    fn wake_near(&mut self, at: [i32; 3]) {
+        let low = at.map(|c| ((c as i64) << (FRAC + 4)) - BLOCK);
+        let high = low.map(|c| c + 18 * BLOCK);
+        let near = |b: &Body| b.space().is_some_and(|s| meet(&s, &[low, high])) && Girth::new(b, 0.0).is_some_and(|g| g.needs(at));
+        let beds: BTreeSet<u32> = self.bodies.iter().filter(|(_, b)| b.bed != 0 && near(b)).map(|(_, b)| b.bed).collect();
+        beds.into_iter().for_each(|bed| self.wake_bed(bed));
+    }
+
+    // шаг
+
+    /// Проходит `time` секунд: в Minecraft это тик, 0,05. За один шаг не больше [`LONGEST`].
+    pub fn step(&mut self, time: f32) {
+        let time = time.min(LONGEST);
+        self.hits.clear();
+        self.smashed.clear();
+        self.cracked.clear();
+        self.loose.clear();
+        self.broken.clear();
+        self.wanted.clear();
+        self.stats = Stats::default();
+        if !(time > 0.0) {
+            return;
+        }
+        self.clock = self.clock.wrapping_add(1);
+        let clock = self.clock;
+        self.ground.wear.retain(|_, wear| clock.wrapping_sub(wear.when) < HEAL);
+        self.bodies.iter_mut().for_each(|(_, body)| body.begin_tick());
+        let groups = self.gather(time);
+        self.stats.groups = groups.len() as u32;
+        let (ground, groups) = self.pool.run(std::mem::take(&mut self.ground), groups, &mut self.desk);
+        self.ground = ground;
+        let mut dents = Vec::new();
+        for mut group in groups {
+            dents.extend(std::mem::take(&mut group.dents));
+            self.scatter(group);
+        }
+        self.wound(dents);
+        for (id, body) in self.bodies.iter_mut().filter(|(_, b)| !b.holes.is_empty()) {
+            let holes = std::mem::take(&mut body.holes);
+            let pieces = if holes.may_split(&body.volume) { loose_pieces(&body.volume) } else { Vec::new() };
+            if !pieces.is_empty() {
+                self.loose.push((id, pieces));
+            }
+        }
+    }
+
+    /// Переносит поломки и трещины последнего тика в мир.
+    fn wound(&mut self, dents: Vec<((Id, [i32; 3]), Wear)>) {
+        // один блок рельефа могли сломать две группы сразу
+        self.smashed.sort_by_key(|s| (s.body, s.block));
+        self.smashed.dedup_by_key(|s| (s.body, s.block));
+        for (key, dent) in dents.into_iter().filter(|(_, d)| d.is_seen()) {
+            let wear = self.ground.wear.entry(key).or_insert(Wear { taken: 0.0, ..dent });
+            let old = if wear.state == dent.state { wear.taken } else { 0.0 };
+            *wear = Wear { taken: old + dent.taken, when: self.clock, ..dent };
+            let part = (wear.taken / wear.strength).min(1.0);
+            self.cracked.push(Cracked { body: (key.0 != 0).then_some(key.0), block: key.1, part });
+        }
+        for smashed in &self.smashed {
+            self.ground.wear.remove(&(smashed.body.unwrap_or(0), smashed.block));
+        }
+        let holes: Vec<[i32; 3]> = self.smashed.iter().filter(|s| s.body.is_none()).map(|s| s.block).collect();
+        if !holes.is_empty() {
+            self.ground.terrain.pierce(&holes, &self.ground.blocks);
+            let places: BTreeSet<[i32; 3]> = holes.iter().map(|b| b.map(|c| c >> 4)).collect();
+            places.into_iter().for_each(|at| self.wake_near(at));
+        }
+    }
+
+    /// Собирает тела, которые за тик могут встретиться.
+    fn gather(&mut self, time: f32) -> Vec<Group> {
+        let gravity = self.ground.gravity;
+        // места, где тела побывают за тик
+        let ids: Vec<Id> = self.bodies.iter().map(|(id, _)| id).collect();
+        let mut spaces = Vec::with_capacity(ids.len());
+        let mut girths = Vec::with_capacity(ids.len());
+        let mut routes = Vec::with_capacity(ids.len());
+        for (_, body) in self.bodies.iter() {
+            let route = Route::new(body, gravity, time);
+            let reach = if body.asleep() { route } else { route.spared(SPARE) };
+            spaces.push(reach.space(body).map(|space| wider(space, fine(SKIRT))));
+            girths.push(reach.girth(body).map(|girth| girth.wider(SKIRT)));
+            routes.push(route);
+        }
+        let place = |id: Id| ids.binary_search_by_key(&(id as u32), |i| *i as u32).unwrap_or(usize::MAX);
+        let active: Vec<bool> = self.bodies.iter().map(|(_, b)| !b.asleep() && !b.held && (b.is_free() || b.velocity != [0.0; 3] || b.spin != [0.0; 3])).collect();
+
+        let mut root: Vec<usize> = (0..ids.len()).collect();
+        // спящая группа просыпается только вся
+        let mut beds: BTreeMap<u32, usize> = BTreeMap::new();
+        for (i, (_, body)) in self.bodies.iter().enumerate() {
+            if body.bed != 0 {
+                let first = *beds.entry(body.bed).or_insert(i);
+                join(&mut root, first, i);
+            }
+        }
+        let mut apart: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for (_, joint) in self.joints.iter() {
+            if let (Some(a), Some(b)) = (joint.a.body, joint.b.body) {
+                let (a, b) = (place(a), place(b));
+                join(&mut root, a, b);
+                if !joint.collide {
+                    apart.insert((a.min(b), a.max(b)));
+                }
+            }
+        }
+        // встречи: проход по оси x
+        let mut order: Vec<usize> = (0..ids.len()).filter(|&i| spaces[i].is_some()).collect();
+        order.sort_by_key(|&i| (spaces[i].map(|s| s[0][0]), i));
+        let mut meetings = Vec::new();
+        for (n, &i) in order.iter().enumerate() {
+            let Some(mine) = &spaces[i] else { continue };
+            for &k in &order[n + 1..] {
+                let Some(other) = &spaces[k] else { continue };
+                if other[0][0] > mine[1][0] {
+                    break;
+                }
+                let close = || girths[i].zip(girths[k]).is_some_and(|(a, b)| a.meets(&b));
+                if (active[i] || active[k]) && meet(mine, other) && close() && !apart.contains(&(i.min(k), i.max(k))) {
+                    // тело, которое движет игра, никого не связывает: оно одинаково для всех
+                    meetings.push((i.min(k), i.max(k)));
+                    join(&mut root, i, k);
+                }
+            }
+        }
+        meetings.sort_unstable();
+
+        let mut groups: Vec<Group> = Vec::new();
+        let mut group_of: BTreeMap<usize, usize> = BTreeMap::new();
+        for i in 0..ids.len() {
+            if active[i] {
+                let r = find(&mut root, i);
+                group_of.entry(r).or_insert_with(|| {
+                    // не всем в один тик: после этого группе надо досчитывать
+                    let fades = (self.clock as usize + i) % FADES == 0;
+                    groups.push(Group { time, fades, ..Group::default() });
+                    groups.len() - 1
+                });
+            }
+        }
+        let mut seat = vec![(usize::MAX, 0); ids.len()];
+        for i in 0..ids.len() {
+            let Some(&g) = group_of.get(&find(&mut root, i)) else { continue };
+            let (id, group) = (ids[i], &mut groups[g]);
+            let Some(slot) = self.bodies.get_mut(id) else { continue };
+            // тело уходит в группу целиком; на его месте — пустышка до конца тика
+            let mut body = std::mem::replace(slot, Body::new(Kind::Driven, Pose { at: [0; 3], rot: Quat::IDENTITY }));
+            for k in 0..body.volume.len() {
+                body.volume.prepare(k, &self.ground.blocks);
+            }
+            seat[i] = (g, group.members.len());
+            let (mut waits, mut solid, mut wet) = (body.held, false, false);
+            if let (true, Some(space), Some(girth)) = (body.is_free() && !body.held, spaces[i], girths[i]) {
+                // спящего могут разбудить посреди тика: рельеф под ним нужен сразу
+                let more = if body.asleep() { SPARE } else { 0.0 };
+                (solid, waits, wet) = self.survey(&wider(space, fine(more)), &girth.wider(more));
+            }
+            if solid {
+                let memory = self.memory.remove(&(id, 0)).unwrap_or_default();
+                group.pairs.push(Pair { a: group.members.len(), b: None, memory });
+            }
+            let group = &mut groups[g];
+            // подшаг не длиннее, чем позволяет самое быстрое тело группы
+            let spin = dot3(&body.spin, &body.spin).sqrt() * time;
+            let count = (spin / SWING).ceil().max(if solid { routes[i].strides(STRIDE) } else { 0.0 }).min(MOST as f32) as u32;
+            group.substeps = group.substeps.max(count).max(if solid { LEAST } else { 2 });
+            group.members.push(Member { id, body, waits, route: routes[i].spared(SPARE), meets: solid, wet, sea: Sea::default(), island: u32::MAX });
+        }
+        for (i, k) in meetings {
+            let (g, a) = seat[i];
+            let (_, b) = seat[k];
+            let group = &mut groups[g];
+            // первым — тело, где меньше секций: по ним идёт перебор
+            let (len_a, len_b) = (group.members[a].body.volume.len(), group.members[b].body.volume.len());
+            let (a, b) = if len_b < len_a { (b, a) } else { (a, b) };
+            let memory = self.memory.remove(&(group.members[a].id, group.members[b].id)).unwrap_or_default();
+            group.pairs.push(Pair { a, b: Some(b), memory });
+            let count = routes[i].strides(STRIDE).max(routes[k].strides(STRIDE)).min(MOST as f32) as u32;
+            group.substeps = group.substeps.max(count).max(LEAST);
+            group.members[a].meets = true;
+            group.members[b].meets = true;
+        }
+        for (id, joint) in self.joints.iter() {
+            let ends = [joint.a.body, joint.b.body].map(|e| e.map(place));
+            let Some(&first) = ends.iter().flatten().next() else { continue };
+            let (g, _) = seat[first];
+            if g != usize::MAX {
+                let ends = ends.map(|e| e.map(|i| seat[i].1));
+                groups[g].links.push(Link { id, joint: *joint, a: ends[0], b: ends[1], load: [[0.0; 3]; 2], broken: false });
+                groups[g].substeps = groups[g].substeps.max(LEAST);
+            }
+        }
+        // память пар, которые разошлись; у спящих остаётся до пробуждения
+        let bodies = &self.bodies;
+        self.memory.retain(|(a, b), _| {
+            let sleeps = |id: Id| id == 0 || bodies.get(id).is_some_and(|b| b.asleep());
+            sleeps(*a) && sleeps(*b)
+        });
+        groups
+    }
+
+    /// Есть ли рядом рельеф, не упирается ли место в незагруженный край и есть ли там жидкость.
+    fn survey(&mut self, space: &[Point; 2], girth: &Girth) -> (bool, bool, bool) {
+        let [low, high] = around(space);
+        let [bottom, top] = self.settings.heights;
+        let (mut solid, mut waits, mut wet) = (false, false, false);
+        for y in low[1].max(bottom)..=high[1].min(top - 1) {
+            for z in low[2]..=high[2] {
+                for x in low[0]..=high[0] {
+                    if !girth.needs([x, y, z]) {
+                        continue;
+                    }
+                    match self.ground.terrain.find([x, y, z]) {
+                        Some(index) => {
+                            self.ground.terrain.stamp(index, self.clock);
+                            wet |= self.ground.terrain.entries()[index].section.any_wet;
+                            if self.ground.terrain.entries()[index].bounds.is_some() {
+                                self.ground.terrain.prepare(index, &self.ground.blocks);
+                                solid = true;
+                            }
+                        }
+                        None => {
+                            self.wanted.insert([x, y, z]);
+                            waits = true;
+                        }
+                    }
+                }
+            }
+        }
+        (solid, waits, wet)
+    }
+
+    /// Возвращает тела из группы и укладывает спать замершие кучи.
+    fn scatter(&mut self, mut group: Group) {
+        if group.failed {
+            // повторять расчёт с теми же данными бесполезно: пусть лежат, пока их не тронут
+            self.stats.failed += 1;
+            for member in group.members.iter_mut().filter(|m| m.body.is_free()) {
+                member.island = 0;
+                member.body.quiet = REST;
+            }
+        }
+        let mut quiet: BTreeMap<u32, bool> = BTreeMap::new();
+        for member in &group.members {
+            if member.island != u32::MAX {
+                *quiet.entry(member.island).or_insert(true) &= member.body.quiet >= REST;
+            }
+        }
+        let mut beds: BTreeMap<u32, u32> = BTreeMap::new();
+        for (island, quiet) in quiet {
+            if quiet {
+                beds.insert(island, self.next_bed);
+                self.next_bed = self.next_bed.checked_add(1).unwrap_or(1);
+            }
+        }
+        let ids: Vec<Id> = group.members.iter().map(|m| m.id).collect();
+        for mut member in group.members {
+            if let Some(&bed) = beds.get(&member.island) {
+                member.body.bed = bed;
+                member.body.velocity = [0.0; 3];
+                member.body.spin = [0.0; 3];
+                member.body.around.wake = Wake::still();
+            }
+            self.stats.waiting += member.waits as u32;
+            if member.body.asleep() {
+                self.stats.asleep += 1;
+            } else {
+                self.stats.awake += 1;
+            }
+            if let Some(slot) = self.bodies.get_mut(member.id) {
+                *slot = member.body;
+            }
+        }
+        for pair in group.pairs {
+            self.memory.insert((ids[pair.a], pair.b.map_or(0, |b| ids[b])), pair.memory);
+        }
+        for link in group.links {
+            if link.broken {
+                self.joints.remove(link.id);
+                self.broken.push((link.id, link.joint));
+            } else if let Some(slot) = self.joints.get_mut(link.id) {
+                *slot = link.joint;
+            }
+        }
+        self.hits.extend(group.hits);
+        self.smashed.extend(group.smashed);
+        self.stats.tally.add(&group.tally);
+    }
+
+    /// Всё, что помнит мир, на ленте снимка.
+    pub(crate) fn pass(&mut self, tape: &mut Tape) {
+        Whole {
+            settings: &mut self.settings,
+            ground: &mut self.ground,
+            weights: &mut self.weights,
+            bodies: &mut self.bodies,
+            joints: &mut self.joints,
+            memory: &mut self.memory,
+            next_bed: &mut self.next_bed,
+            clock: &mut self.clock,
+        }
+        .pass(tape);
+    }
+
+    /// Не ссылается ли прочитанное на то, чего нет.
+    pub(crate) fn sound(&self) -> bool {
+        let known = |id: Id| self.bodies.get(id).is_some();
+        self.joints.iter().all(|(_, j)| [j.a.body, j.b.body].into_iter().flatten().all(known) && j.a.body != j.b.body)
+            && self.memory.iter().all(|(&(a, b), m)| known(a) && (b == 0 || known(b)) && m.known.len() == m.pushes.len())
+            && self.bodies.iter().all(|(_, b)| b.sound())
+            && !self.ground.materials.is_empty()
+            && self.settings.heights[0] <= self.settings.heights[1]
+    }
+
+    /// Полная энергия движения: для проверок.
+    pub fn energy(&self) -> f64 {
+        self.bodies.iter().filter(|(_, b)| b.is_free()).map(|(_, b)| b.energy()).sum()
+    }
+
+    /// Общий импульс свободных тел.
+    pub fn momentum(&self) -> V3 {
+        let mut sum = [0.0f64; 3];
+        for (_, body) in self.bodies.iter().filter(|(_, b)| b.is_free()) {
+            for i in 0..3 {
+                sum[i] += body.mass() as f64 * body.velocity[i] as f64;
+            }
+        }
+        sum.map(|c| c as f32)
+    }
+}
+
+pub(crate) fn wider([low, high]: [Point; 2], by: i64) -> [Point; 2] {
+    [low.map(|c| c - by), high.map(|c| c + by)]
+}
+
+/// Секции места и блок вокруг него.
+pub(crate) fn around(space: &[Point; 2]) -> [[i32; 3]; 2] {
+    [space[0].map(|c| ((c - BLOCK) >> (FRAC + 4)) as i32), space[1].map(|c| ((c + BLOCK) >> (FRAC + 4)) as i32)]
+}
+
+fn find(root: &mut [usize], mut i: usize) -> usize {
+    while root[i] != i {
+        root[i] = root[root[i]];
+        i = root[i];
+    }
+    i
+}
+
+fn join(root: &mut [usize], a: usize, b: usize) {
+    let (a, b) = (find(root, a), find(root, b));
+    root[a.max(b)] = a.min(b);
+}

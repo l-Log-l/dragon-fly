@@ -1,0 +1,11 @@
+{
+	"density": 1750,
+	"friction": 0.7,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 400,
+	"blocks": [
+		"minecraft:packed_mud", "minecraft:mud_bricks", "minecraft:mud_brick_slab", "minecraft:mud_brick_stairs", "minecraft:mud_brick_wall"
+	],
+	"sounds": ["minecraft:block.mud_bricks.step", "minecraft:block.packed_mud.step"]
+}

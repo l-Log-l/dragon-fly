@@ -1,0 +1,18 @@
+[package]
+name = "bridge"
+description = "Мост к Java: протокол, миры за одной функцией, снимки и записи"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "dragonfly_engine"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kernel = { path = "../kernel" }
+solver = { path = "../solver" }
+world = { path = "../world" }
+
+[lints.rust]
+unsafe_code = "deny"

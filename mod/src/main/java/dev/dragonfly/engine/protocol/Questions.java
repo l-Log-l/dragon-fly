@@ -1,0 +1,83 @@
+package dev.dragonfly.engine.protocol;
+
+import java.nio.ByteBuffer;
+
+// Файл создан по crates/bridge/src/protocol.rs командой `cargo run -p bridge --bin java`. Руками не править.
+
+/** Вопросы миру: ответ нужен сразу. */
+public final class Questions extends Messages {
+
+	/**
+	 * Шаг существа. Ответ: {@code Tread}, число задетых блоков и по {@code Bump} на каждый.
+	 *
+	 * @param baseX От какой точки отсчитаны коробки рельефа.
+	 */
+	public void walk(Walker who, float motionX, float motionY, float motionZ, long baseX, long baseY, long baseZ, Solids boxes) {
+		ByteBuffer bytes = begin(1, 129 + boxes.size());
+		who.write(bytes);
+		bytes.putFloat(motionX);
+		bytes.putFloat(motionY);
+		bytes.putFloat(motionZ);
+		bytes.putLong(baseX);
+		bytes.putLong(baseY);
+		bytes.putLong(baseZ);
+		boxes.write(bytes);
+	}
+
+	/**
+	 * Конструкции сдвинулись: куда уехало или куда вытолкнуто существо. Ответ — как у шага.
+	 *
+	 * @param driftX Куда за тик несло того, кто в воздухе, блоков.
+	 */
+	public void carry(Walker who, float driftX, float driftY, float driftZ, long baseX, long baseY, long baseZ, Solids boxes) {
+		ByteBuffer bytes = begin(2, 129 + boxes.size());
+		who.write(bytes);
+		bytes.putFloat(driftX);
+		bytes.putFloat(driftY);
+		bytes.putFloat(driftZ);
+		bytes.putLong(baseX);
+		bytes.putLong(baseY);
+		bytes.putLong(baseZ);
+		boxes.write(bytes);
+	}
+
+	/** Какие тела есть в этой коробке мира. Ответ: число и номера. */
+	public void near(long lowX, long lowY, long lowZ, long highX, long highY, long highZ) {
+		ByteBuffer bytes = begin(3, 48);
+		bytes.putLong(lowX);
+		bytes.putLong(lowY);
+		bytes.putLong(lowZ);
+		bytes.putLong(highX);
+		bytes.putLong(highY);
+		bytes.putLong(highZ);
+	}
+
+	/** Что известно о теле. Ответ: есть ли оно и {@code BodyView}. */
+	public void body(long body) {
+		ByteBuffer bytes = begin(4, 8);
+		bytes.putLong(body);
+	}
+
+	/** Отсеки тела. Ответ: число и по {@code RoomView} на каждый. */
+	public void rooms(long body) {
+		ByteBuffer bytes = begin(5, 8);
+		bytes.putLong(body);
+	}
+
+	/** Что сейчас с шарниром. Ответ: есть ли он и {@code JointView}. */
+	public void joint(long joint) {
+		ByteBuffer bytes = begin(6, 8);
+		bytes.putLong(joint);
+	}
+
+	/** Нет ли в коробке мира блоков конструкций. Ответ: 1 — свободно. */
+	public void fits(long lowX, long lowY, long lowZ, long highX, long highY, long highZ) {
+		ByteBuffer bytes = begin(7, 48);
+		bytes.putLong(lowX);
+		bytes.putLong(lowY);
+		bytes.putLong(lowZ);
+		bytes.putLong(highX);
+		bytes.putLong(highY);
+		bytes.putLong(highZ);
+	}
+}

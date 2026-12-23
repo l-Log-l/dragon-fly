@@ -1,0 +1,15 @@
+[package]
+name = "loader"
+description = "Маленькая библиотека, которую грузит Java: открывает и закрывает движок"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "dragonfly_loader"
+# rlib — для тестов
+crate-type = ["cdylib", "rlib"]
+
+[dev-dependencies]
+bridge = { path = "../bridge" }
+kernel = { path = "../kernel" }

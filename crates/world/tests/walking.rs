@@ -1,0 +1,458 @@
+//! Существа на конструкциях: стоять, идти, ехать, не проваливаться.
+
+mod common;
+use common::*;
+use kernel::check::{in_parallel, Random};
+use kernel::fixed::{add, sub, Point, BLOCK};
+use kernel::rot::{Pose, Quat};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use world::body::Kind;
+use world::walk::{Around, Walk, Walker};
+use world::{Settings, World};
+
+const GRAVITY: f32 = -0.0784;
+
+fn player(feet: Point) -> Walker {
+    Walker { feet, width: 0.6, height: 1.8, step: 0.6, footing: None }
+}
+
+/// Мир без рельефа: только конструкции.
+fn empty() -> World {
+    scene_world(Settings { heights: [0, 0], gravity: 0.0, ..Settings::default() })
+}
+
+fn driven(w: &mut World, cells: &[([i32; 3], u32)], place: Point, rot: Quat) -> u64 {
+    let id = body(w, cells, place, rot);
+    w.body_mut(id).unwrap().kind = Kind::Driven;
+    id
+}
+
+fn deck(half: i32) -> Vec<([i32; 3], u32)> {
+    (-half..half).flat_map(|x| (-half..half).map(move |z| ([x, 0, z], STONE))).collect()
+}
+
+fn blocks(p: Point) -> [f64; 3] {
+    p.map(|c| c as f64 / BLOCK as f64)
+}
+
+fn turn(yaw: f32, pitch: f32, roll: f32) -> Quat {
+    turned([0.0, 1.0, 0.0], yaw).after(turned([1.0, 0.0, 0.0], pitch)).after(turned([0.0, 0.0, 1.0], roll))
+}
+
+fn go(w: &World, who: &mut Walker, motion: [f32; 3]) -> Walk {
+    let walk = w.walk(who, motion, &Around::default());
+    (who.feet, who.footing) = (walk.feet, walk.footing);
+    walk
+}
+
+/// Глубина коробки существа в блоках тела, прямым счётом по мелким точкам самой коробки.
+fn sunk(w: &World, id: u64, who: &Walker) -> f64 {
+    let b = w.body(id).unwrap();
+    let frame = b.frame();
+    let solid = |p: Point| {
+        let cell = p.map(|c| (c >> 32) as i32);
+        let Some(s) = b.volume().get(cell.map(|c| c >> 4)) else { return false };
+        let i = kernel::section::cell((cell[0] & 15) as usize, (cell[1] & 15) as usize, (cell[2] & 15) as usize);
+        s.full[i >> 4] >> (i & 15) & 1 == 1 || s.partial[i >> 4] >> (i & 15) & 1 == 1 && (p[1] & (BLOCK - 1)) < BLOCK / 2
+    };
+    let mut worst = 0.0f64;
+    // точка, ушедшая внутрь: насколько надо сжать коробку к середине, чтобы она вышла
+    let n = 12;
+    for i in 0..=n {
+        for j in 0..=3 * n {
+            for k in 0..=n {
+                let edge = [i == 0 || i == n, j == 0 || j == 3 * n, k == 0 || k == n].iter().filter(|e| **e).count();
+                if edge == 0 {
+                    continue;
+                }
+                let own = [(i as f64 / n as f64 - 0.5) * who.width as f64, (j as f64 / (3 * n) as f64) * who.height as f64, (k as f64 / n as f64 - 0.5) * who.width as f64];
+                for shrink in [0.0, 0.01, 0.03, 0.1] {
+                    let to = [own[0].signum() * (own[0].abs() - shrink).max(0.0), own[1].clamp(shrink, who.height as f64 - shrink), own[2].signum() * (own[2].abs() - shrink).max(0.0)];
+                    let p = [0, 1, 2].map(|a| who.feet[a] + (to[a] * BLOCK as f64) as i64);
+                    if solid(frame.local(p)) {
+                        worst = worst.max(shrink + 0.004);
+                    }
+                }
+            }
+        }
+    }
+    worst
+}
+
+/// На палубе, наклонённой до 45°, существо стоит и не ползёт; с крутого склона съезжает.
+#[test]
+fn stands_on_a_tilted_deck_and_slides_off_a_steep_one() {
+    for (lean, stays) in [(0.0, true), (17.0, true), (45.0, true), (60.0, false)] {
+        let mut w = empty();
+        driven(&mut w, &deck(8), [0; 3], turn(33.0, 0.0, lean));
+        let mut who = player(at(0.2, 3.0, 0.1));
+        for _ in 0..60 {
+            go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+        }
+        let first = blocks(who.feet);
+        for _ in 0..400 {
+            go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+        }
+        let now = blocks(who.feet);
+        let far = (0..3).map(|i| (now[i] - first[i]).powi(2)).sum::<f64>().sqrt();
+        assert_eq!(far < 1e-6, stays, "наклон {lean}: сдвиг {far}");
+        assert_eq!(who.footing.is_some(), stays);
+    }
+}
+
+/// По ровной палубе из множества блоков, как бы она ни стояла, существо идёт без запинки: швов для него нет.
+#[test]
+fn walks_across_seams_without_a_stumble() {
+    in_parallel(64, |round| {
+        let mut r = Random::new(700 + round as u64);
+        let mut w = empty();
+        let lean = r.signed() as f32 * 40.0;
+        driven(&mut w, &deck(14), [0; 3], turn(r.signed() as f32 * 180.0, lean, r.signed() as f32 * 20.0));
+        let mut who = player(at(0.0, 4.0, 0.0));
+        for _ in 0..60 {
+            go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+        }
+        assert!(who.footing.is_some());
+        let way = r.signed() * std::f64::consts::PI;
+        let stride = [way.cos() as f32 * 0.2, GRAVITY, way.sin() as f32 * 0.2];
+        for n in 0..40 {
+            let from = blocks(who.feet);
+            let walk = go(&w, &mut who, stride);
+            let to = blocks(who.feet);
+            assert!(((to[0] - from[0]) - stride[0] as f64).abs() < 1e-4 && ((to[2] - from[2]) - stride[2] as f64).abs() < 1e-4, "раунд {round}, шаг {n}: {from:?} → {to:?}, {:?}", walk.bumps);
+            assert!(who.footing.is_some() && walk.bumps.is_empty(), "раунд {round}, шаг {n}");
+        }
+    });
+}
+
+/// Случайная постройка, случайные шаги: в блоки не входит и сквозь стены не проходит.
+#[test]
+fn never_ends_up_inside_blocks() {
+    in_parallel(48, |round| {
+        let mut r = Random::new(4400 + round as u64);
+        let mut cells = Vec::new();
+        for x in -6..6 {
+            for y in -4..5 {
+                for z in -6..6 {
+                    let shell = x == -6 || x == 5 || y == -4 || y == 4 || z == -6 || z == 5;
+                    if shell || r.chance(12) {
+                        cells.push(([x, y, z], if !shell && r.chance(40) { SLAB } else { STONE }));
+                    }
+                }
+            }
+        }
+        // в середине свободно
+        cells.retain(|(c, _)| !((-2..2).contains(&c[0]) && (-2..3).contains(&c[1]) && (-2..2).contains(&c[2])));
+        let mut w = empty();
+        let id = driven(&mut w, &cells, [0; 3], turn(r.signed() as f32 * 180.0, r.signed() as f32 * 35.0, r.signed() as f32 * 35.0));
+        let mut who = player(at(0.0, -0.9, 0.0));
+        let mut fall = 0.0f32;
+        for n in 0..150 {
+            let speed = if r.chance(10) { 3.0 } else { 0.3 };
+            let motion = [r.signed() as f32 * speed, if r.chance(20) { 0.42 } else { fall }, r.signed() as f32 * speed];
+            let from = who;
+            let walk = go(&w, &mut who, motion);
+            fall = if walk.footing.is_some() { GRAVITY } else { (fall - 0.08) * 0.98 };
+            let depth = sunk(&w, id, &who);
+            assert!(depth < 0.02, "раунд {round}, шаг {n}: ушёл в блок на {depth} из {from:?} шагом {motion:?} в {:?}", blocks(who.feet));
+        }
+    });
+}
+
+/// Вдоль повёрнутой стены существо скользит, а не застревает и не ускоряется.
+#[test]
+fn slides_along_a_turned_wall() {
+    for yaw in [0.0f32, 20.0, 45.0, 70.0] {
+        let mut w = empty();
+        let mut cells = deck(12);
+        cells.extend((-12..12).flat_map(|x| (1..4).map(move |y| ([x, y, 3], STONE))));
+        driven(&mut w, &cells, [0; 3], turn(yaw, 0.0, 0.0));
+        let mut who = player(at(0.0, 1.01, 0.0));
+        // идёт в стену под 45° к ней
+        let way = -yaw.to_radians() + std::f32::consts::FRAC_PI_4;
+        let stride = [way.cos() * 0.2, GRAVITY, way.sin() * 0.2];
+        let mut last = who.feet;
+        for n in 0..70 {
+            last = who.feet;
+            let walk = go(&w, &mut who, stride);
+            assert!(walk.footing.is_some());
+            if n > 40 {
+                assert_eq!(walk.bumps.len(), 1, "поворот {yaw}: {:?}", walk.bumps);
+            }
+        }
+        let (from, to) = (blocks(last), blocks(who.feet));
+        let far = ((to[0] - from[0]).powi(2) + (to[2] - from[2]).powi(2)).sqrt();
+        assert!((far - 0.2 * std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3, "поворот {yaw}: шаг вдоль стены {far}");
+    }
+}
+
+/// На полублок поднимается само и на наклонной палубе, на целый блок — нет.
+#[test]
+fn climbs_a_slab_but_not_a_block() {
+    for (state, height) in [(SLAB, 0.5), (STONE, 0.0)] {
+        for yaw in [0.0, 30.0] {
+            let mut w = empty();
+            let mut cells = deck(10);
+            cells.extend((-10..10).flat_map(|z| (3..6).map(move |x| ([x, 1, z], state))));
+            driven(&mut w, &cells, [0; 3], turn(yaw, 0.0, 0.0));
+            let mut who = player(at(0.0, 1.01, 0.0));
+            let way = -(yaw as f32).to_radians();
+            for _ in 0..22 {
+                go(&w, &mut who, [way.cos() * 0.2, GRAVITY, way.sin() * 0.2]);
+            }
+            let feet = blocks(who.feet);
+            assert!((feet[1] - 1.0 - height).abs() < 0.01, "поворот {yaw}: ноги на {}", feet[1]);
+        }
+    }
+}
+
+/// Палуба едет, крутится и качается — тот, кто на ней стоит, остаётся на своём месте.
+#[test]
+fn rides_the_deck() {
+    let mut w = empty();
+    let id = driven(&mut w, &deck(8), [0; 3], Quat::IDENTITY);
+    let mut who = player(at(5.3, 1.2, -2.2));
+    for _ in 0..20 {
+        go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+    }
+    let spot = blocks(who.footing.unwrap().local);
+    for n in 1..400 {
+        let t = n as f32 * 0.05;
+        let pose = Pose { at: at((t * 12.0) as f64, (t * 0.9).sin() as f64 * 3.0, 0.0), rot: turn(t * 60.0, (t * 1.3).sin() * 20.0, (t * 0.7).sin() * 15.0) };
+        w.body_mut(id).unwrap().drive(pose);
+        let ride = w.carry(&who, [0.0; 3], &Around::default());
+        (who.feet, who.footing) = (ride.feet, ride.footing);
+        go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+        let now = who.footing.map(|f| blocks(f.local));
+        assert!(now.is_some_and(|l| (0..3).all(|i| (l[i] - spot[i]).abs() < 0.01)), "тик {n}: было {spot:?}, стало {now:?}");
+    }
+}
+
+/// Стена, едущая на существо, толкает его, пол лифта поднимает, и быстрая тонкая стена не проскакивает сквозь него.
+#[test]
+fn a_moving_wall_pushes() {
+    for speed in [2.0f32, 40.0, 100.0] {
+        let mut w = empty();
+        let wall: Vec<_> = (0..6).flat_map(|y| (-4..4).map(move |z| ([0, y, z], PANE))).collect();
+        let id = driven(&mut w, &wall, at(-6.0, 0.0, 0.0), turn(12.0, 0.0, 0.0));
+        let mut who = player(at(0.0, 1.0, 0.0));
+        let mut place = -6.0;
+        while place < 4.0 {
+            place += speed as f64 * 0.05;
+            w.body_mut(id).unwrap().drive(Pose { at: at(place, 0.0, 0.0), rot: turn(12.0, 0.0, 0.0) });
+            let ride = w.carry(&who, [0.0; 3], &Around::default());
+            (who.feet, who.footing) = (ride.feet, ride.footing);
+        }
+        assert!(blocks(who.feet)[0] > place + 0.3, "скорость {speed}: стена на {place}, существо на {:?}", blocks(who.feet));
+        assert!(blocks(who.feet)[0] < place + 2.5, "скорость {speed}: отброшено слишком далеко");
+    }
+    let mut w = empty();
+    let id = driven(&mut w, &deck(3), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+    let mut who = player(at(0.0, 1.5, 0.0));
+    for n in 1..100 {
+        w.body_mut(id).unwrap().drive(Pose { at: at(0.0, n as f64 * 0.4, 0.0), rot: Quat::IDENTITY });
+        let ride = w.carry(&who, [0.0; 3], &Around::default());
+        (who.feet, who.footing) = (ride.feet, ride.footing);
+        go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+    }
+    assert!((blocks(who.feet)[1] - 99.0 * 0.4 - 1.0).abs() < 0.01, "{:?}", blocks(who.feet));
+}
+
+/// Тик того, кто сам держит, куда его несёт: перенос, потом свой шаг.
+fn tick(w: &World, who: &mut Walker, drift: &mut [f32; 3], motion: [f32; 3]) -> Walk {
+    let ride = w.carry(who, *drift, &Around::default());
+    (who.feet, who.footing, *drift) = (ride.feet, ride.footing, ride.drift);
+    go(w, who, motion)
+}
+
+/// Подпрыгнув на едущей палубе, приземляются туда же. С крутящейся улетают по прямой: туда, куда шла палуба под ногами.
+#[test]
+fn a_jump_keeps_the_speed_of_the_deck() {
+    let mut w = empty();
+    let id = driven(&mut w, &deck(12), [0; 3], Quat::IDENTITY);
+    let mut who = player(at(3.0, 1.01, 2.0));
+    go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+    let mut drift = [0.0; 3];
+    let pose = |n: i32| Pose { at: at(n as f64 * 1.3, n as f64 * 0.2, 0.0), rot: Quat::IDENTITY };
+    let mut jump = 0.0;
+    for n in 1..60 {
+        w.body_mut(id).unwrap().drive(pose(n));
+        if n == 20 {
+            jump = 0.42;
+        }
+        tick(&w, &mut who, &mut drift, [0.0, if jump == 0.0 { GRAVITY } else { jump }, 0.0]);
+        jump = if who.footing.is_some() { 0.0 } else { (jump - 0.08) * 0.98 };
+        let off = blocks(sub(who.feet, pose(n).at));
+        assert!((off[0] - 3.0).abs() < 1e-3 && (off[2] - 2.0).abs() < 1e-3, "тик {n}: относительно палубы {off:?}");
+        assert_eq!(who.footing.is_none(), (20..31).contains(&n), "тик {n}");
+    }
+
+    let mut w = empty();
+    let id = driven(&mut w, &deck(12), [0; 3], Quat::IDENTITY);
+    let mut who = player(at(6.0, 1.01, 0.0));
+    go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+    let mut drift = [0.0; 3];
+    for n in 1..20 {
+        w.body_mut(id).unwrap().drive(Pose { at: [0; 3], rot: turn(n as f32 * 4.0, 0.0, 0.0) });
+        tick(&w, &mut who, &mut drift, [0.0, GRAVITY, 0.0]);
+    }
+    // скорость места под ногами: 4° за тик на шести блоках от оси
+    let speed = 6.0 * 4.0f32.to_radians();
+    let feet = blocks(who.feet);
+    let away = [feet[0], feet[2]].map(|c| c / (feet[0] * feet[0] + feet[2] * feet[2]).sqrt());
+    let flat = (drift[0] * drift[0] + drift[2] * drift[2]).sqrt();
+    assert!((flat - speed).abs() < speed * 1e-3, "несёт на {flat}, а палуба под ногами едет на {speed}");
+    // шаг по дуге короче касательной и чуть повёрнут внутрь — на половину угла за тик
+    assert!((drift[0] as f64 * away[0] + drift[2] as f64 * away[1]).abs() < speed as f64 * 0.04, "несёт не по касательной: {drift:?}");
+}
+
+/// Кого палуба везёт мимо чужой стоящей конструкции, тот в неё не войдёт, а останется перед ней.
+#[test]
+fn a_rider_stops_at_a_parked_construct() {
+    let mut w = empty();
+    let id = driven(&mut w, &deck(12), [0; 3], Quat::IDENTITY);
+    let wall: Vec<_> = (0..4).flat_map(|y| (-9..9).map(move |z| ([0, y, z], STONE))).collect();
+    let parked = driven(&mut w, &wall, at(8.0, 1.02, 0.0), turn(20.0, 0.0, 0.0));
+    let mut who = player(at(0.0, 1.01, 0.0));
+    go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+    let mut drift = [0.0; 3];
+    for n in 1..60 {
+        w.body_mut(id).unwrap().drive(Pose { at: at(n as f64 * 0.3, 0.0, 0.0), rot: Quat::IDENTITY });
+        tick(&w, &mut who, &mut drift, [0.0, GRAVITY, 0.0]);
+        assert!(sunk(&w, parked, &who) < 0.02, "тик {n}: вошёл на {}", sunk(&w, parked, &who));
+        assert!(who.footing.is_some_and(|f| f.body == Some(id)), "тик {n}: сошёл с палубы");
+    }
+    // стоит углом к стене, а вдоль неё его сносит
+    let (sin, cos) = 20.0f64.to_radians().sin_cos();
+    let feet = blocks(who.feet);
+    let expected = 8.0 + feet[2] * sin / cos - 0.3 * (cos + sin) / cos;
+    assert!((feet[0] - expected).abs() < 0.01, "{feet:?}, а стена на {expected}");
+}
+
+/// Стена, налетевшая на того, кто в воздухе, отдаёт ему свою скорость, но не больше.
+#[test]
+fn a_wall_carries_who_it_hit() {
+    let mut w = empty();
+    let wall: Vec<_> = (0..6).flat_map(|y| (-4..4).map(move |z| ([0, y, z], STONE))).collect();
+    let id = driven(&mut w, &wall, at(-3.0, 0.0, 0.0), Quat::IDENTITY);
+    let mut who = player(at(0.0, 2.0, 0.0));
+    let mut drift = [0.0, 0.0, 0.25];
+    for n in 1..20 {
+        w.body_mut(id).unwrap().drive(Pose { at: at(-3.0 + n as f64 * 0.5, 0.0, 0.0), rot: Quat::IDENTITY });
+        tick(&w, &mut who, &mut drift, [0.0; 3]);
+    }
+    assert!((drift[0] - 0.5).abs() < 1e-3 && (drift[2] - 0.25).abs() < 1e-6, "{drift:?}");
+    // стена встала, а он летит дальше
+    let from = blocks(who.feet)[0];
+    for _ in 0..4 {
+        let pose = w.body(id).unwrap().pose();
+        w.body_mut(id).unwrap().drive(pose);
+        tick(&w, &mut who, &mut drift, [0.0; 3]);
+    }
+    assert!((blocks(who.feet)[0] - from - 2.0).abs() < 0.01, "улетел на {}", blocks(who.feet)[0] - from);
+}
+
+/// Сдвинули мимо движка чуть-чуть — едет дальше с нового места; переставили далеко — палуба за ним не тянется.
+#[test]
+fn who_was_moved_aside_rides_from_the_new_place() {
+    for (by, rides) in [(0.4, true), (5.0, false)] {
+        let mut w = empty();
+        let id = driven(&mut w, &deck(12), [0; 3], Quat::IDENTITY);
+        let mut who = player(at(0.0, 1.01, 0.0));
+        tick(&w, &mut who, &mut [0.0; 3], [0.0, GRAVITY, 0.0]);
+        who.feet = add(who.feet, at(0.0, 0.0, by));
+        w.body_mut(id).unwrap().drive(Pose { at: at(0.7, 0.0, 0.0), rot: Quat::IDENTITY });
+        let ride = w.carry(&who, [0.0; 3], &Around::default());
+        let feet = blocks(ride.feet);
+        assert!((feet[2] - by).abs() < 1e-4 && (feet[0] - if rides { 0.7 } else { 0.0 }).abs() < 1e-3, "сдвиг {by}: {feet:?}");
+        assert_eq!(ride.footing.is_some(), rides);
+    }
+}
+
+/// Рельеф из коробок игры сильнее конструкции: ни палуба, ни шаг не вдавят в скалу.
+#[test]
+fn terrain_does_not_give_way() {
+    let mut w = empty();
+    let id = driven(&mut w, &deck(4), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+    let rock = [[[2.0, -2.0, -8.0], [6.0, 8.0, 8.0]]];
+    let around = Around { base: [0; 3], boxes: &rock };
+    let mut who = player(at(0.0, 1.01, 0.0));
+    for n in 1..80 {
+        w.body_mut(id).unwrap().drive(Pose { at: at(n as f64 * 0.1, 0.0, 0.0), rot: Quat::IDENTITY });
+        let ride = w.carry(&who, [0.0; 3], &around);
+        (who.feet, who.footing) = (ride.feet, ride.footing);
+        let walk = w.walk(&who, [0.1, GRAVITY, 0.05], &around);
+        (who.feet, who.footing) = (walk.feet, walk.footing);
+        assert!(blocks(who.feet)[0] <= 1.7 + 1e-6, "{:?}", blocks(who.feet));
+    }
+    assert!(blocks(who.feet)[0] > 1.69 && blocks(who.feet)[2] > 3.0, "{:?}", blocks(who.feet));
+}
+
+/// У края мира существо идёт бит в бит так же, как у нуля.
+#[test]
+fn walking_far_from_zero_gives_the_same_bits() {
+    let path = |by: [i32; 3]| {
+        let mut w = empty();
+        let mut cells = deck(8);
+        cells.extend((-8..8).flat_map(|x| (1..3).map(move |y| ([x, y, 4], if y == 1 { SLAB } else { STONE }))));
+        driven(&mut w, &cells, far([0; 3], by), turn(25.0, 12.0, -7.0));
+        let mut who = player(far(at(0.0, 3.0, 0.0), by));
+        for n in 0..120 {
+            let way = n as f32 * 0.07;
+            go(&w, &mut who, [way.cos() * 0.25, GRAVITY * (1.0 + n as f32 % 9.0), way.sin() * 0.25]);
+        }
+        let from = far([0; 3], by);
+        ([0, 1, 2].map(|i| who.feet[i] - from[i]), who.footing.map(|f| f.local))
+    };
+    assert_eq!(path([0; 3]), path([29_900_000, 0, -29_900_000]));
+}
+
+/// Приземление качает плот: импульс существа не пропадает.
+#[test]
+fn landing_pushes_the_raft() {
+    let mut w = empty();
+    let id = body(&mut w, &brick([3, 1, 3], WOOL), at(-1.5, 0.0, -1.5), Quat::IDENTITY);
+    let push = w.tread(id, at(0.0, 1.0, 0.0), [0.0, 1.0, 0.0], [0.0, -8.0, 0.0], 70.0);
+    let v = w.body(id).unwrap().velocity[1];
+    // после удара без отскока оба идут вместе
+    assert!((push - 90.0 * v.abs()).abs() < 0.01 && (70.0 * 8.0 - push - 70.0 * v.abs()).abs() < 0.01, "импульс {push}, скорость {v}");
+}
+
+/// Место свободно ровно тогда, когда ни одна точка коробки не лежит в блоке. Сверка с перебором точек на повёрнутых решётках.
+#[test]
+fn a_place_is_free_only_when_no_block_is_in_it() {
+    let (free, taken) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    in_parallel(120, |round| {
+        let mut random = Random::new(900 + round as u64);
+        let mut w = empty();
+        let cells: Vec<([i32; 3], u32)> = (0..30).map(|_| ([0; 3].map(|_| random.range(-2, 3) as i32), STONE)).collect();
+        let rot = turn(random.signed() as f32 * 3.0, random.signed() as f32 * 3.0, random.signed() as f32 * 3.0);
+        let id = driven(&mut w, &cells, [0; 3], rot);
+        let frame = w.body(id).unwrap().frame();
+        for _ in 0..20 {
+            let low = [0; 3].map(|_| random.signed() * 4.0);
+            let size = [0; 3].map(|_| 0.7 + random.signed() * 0.5);
+            // есть ли блок в коробке, сжатой со всех сторон на `shrink`
+            let taken_by_points = |shrink: f64| {
+                let n = 12;
+                (0..(n + 1) * (n + 1) * (n + 1)).any(|at| {
+                    let step = [at % (n + 1), at / (n + 1) % (n + 1), at / (n + 1) / (n + 1)];
+                    let point = [0, 1, 2].map(|i| ((low[i] + shrink + (size[i] - 2.0 * shrink) * step[i] as f64 / n as f64) * BLOCK as f64) as i64);
+                    let cell = frame.local(point).map(|c| (c >> 32) as i32);
+                    cells.iter().any(|(c, _)| *c == cell)
+                })
+            };
+            let corner = |part: f64| [0, 1, 2].map(|i| ((low[i] + size[i] * part) * BLOCK as f64) as i64);
+            if w.fits(corner(0.0), corner(1.0)) {
+                free.fetch_add(1, Relaxed);
+                assert!(!taken_by_points(0.01), "сцена {round}: движок сказал «свободно», а в коробке блок");
+            } else {
+                taken.fetch_add(1, Relaxed);
+                // угол блока может пройти между точками, раздутая коробка его поймает
+                assert!(taken_by_points(-0.06), "сцена {round}: движок сказал «занято», а рядом с коробкой пусто");
+            }
+        }
+    });
+    let (free, taken) = (free.into_inner(), taken.into_inner());
+    assert!(free > 300 && taken > 300, "сцены однобокие: свободно {free}, занято {taken}");
+}

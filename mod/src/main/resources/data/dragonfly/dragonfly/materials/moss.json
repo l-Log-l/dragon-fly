@@ -1,0 +1,14 @@
+{
+	"density": 250,
+	"friction": 0.7,
+	"bounce": 0,
+	"stick": 0,
+	"strength": 40,
+	"blocks": ["minecraft:moss_block", "minecraft:moss_carpet", "minecraft:pale_moss_block", "minecraft:pale_moss_carpet"],
+	"hollow": [
+		{"fill": 0.2, "blocks": ["minecraft:azalea", "minecraft:flowering_azalea"]}
+	],
+	"sounds": [
+		"minecraft:block.moss.step", "minecraft:block.moss_carpet.step", "minecraft:block.azalea.step", "minecraft:block.flowering_azalea.step"
+	]
+}

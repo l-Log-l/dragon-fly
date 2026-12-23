@@ -41,6 +41,8 @@ pub struct Block {
     pub tight: bool,
     /// Держит то, что его коснулось: мёд, смола, ил.
     pub sticky: bool,
+    /// Соседние блоки держатся за него, хотя формы у него сейчас нет: открытая калитка. За блок с формой держатся всегда.
+    pub binds: bool,
 }
 
 /// Таблица состояний блоков и форм. Номер состояния — тот же, что в `Block.BLOCK_STATE_REGISTRY`.
@@ -239,6 +241,8 @@ pub struct Section {
     pub tight: Vec<u16>,
     /// Клетки с липкими блоками, по возрастанию. Обычно таких нет.
     pub sticky: Vec<u16>,
+    /// Клетки без формы, за которые всё равно держатся соседи. Обычно таких нет.
+    pub binding: Vec<u16>,
     /// Клетки с жидкостью.
     pub wet: Rows,
     /// Есть ли жидкость вообще.
@@ -259,6 +263,7 @@ impl Section {
             large: Vec::new(),
             tight: Vec::new(),
             sticky: Vec::new(),
+            binding: Vec::new(),
             wet: [0; ROWS],
             any_wet: false,
             still: 0,
@@ -269,6 +274,7 @@ impl Section {
         section.tight = section.cells_with(blocks, |b| b.tight);
         section.tight.retain(|&i| section.full[i as usize >> 4] >> (i & 15) & 1 == 0);
         section.sticky = section.cells_with(blocks, |b| b.sticky);
+        section.binding = section.cells_with(blocks, |b| b.binds);
         section
     }
 
@@ -325,10 +331,16 @@ impl Section {
         self.full[row] | self.partial[row]
     }
 
-    /// Клетки, занятые здесь и свободные в `now` — той же секции после правки; `None` — её больше нет.
+    /// Клетки строки, за которые держатся соседние блоки.
+    #[inline]
+    pub fn holds(&self, row: usize) -> u16 {
+        self.binding.iter().filter(|&&i| i as usize >> 4 == row).fold(self.solid(row), |all, i| all | 1 << (i & 15))
+    }
+
+    /// Клетки, которые держали соседей, а в `now` — той же секции после правки — больше не держат; `None` — её больше нет.
     pub fn lost<'a>(&'a self, now: Option<&'a Section>) -> impl Iterator<Item = [i32; 3]> + 'a {
         (0..ROWS).flat_map(move |row| {
-            let gone = self.solid(row) & !now.map_or(0, |s| s.solid(row));
+            let gone = self.holds(row) & !now.map_or(0, |s| s.holds(row));
             (0..16).filter(move |x| gone >> x & 1 == 1).map(move |x| [x, row as i32 >> 4, row as i32 & 15])
         })
     }

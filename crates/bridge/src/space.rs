@@ -255,7 +255,7 @@ impl Space {
 
     fn execute(&mut self, order: Order) -> Result<(), &'static str> {
         match order {
-            Order::State { state, boxes, friction, bounce, stick, strength, mass, fluid, amount, falling, solid, tight } => {
+            Order::State { state, boxes, friction, bounce, stick, strength, mass, fluid, amount, falling, solid, tight, binds } => {
                 // состояний у самых больших сборок — единицы миллионов
                 if state >= 1 << 26 {
                     return Err("номер состояния слишком велик");
@@ -265,7 +265,7 @@ impl Space {
                 let sticky = material.stick > 0.0;
                 let material = self.catalog.material(material, &mut self.world);
                 let fluid = if fluid == 0 { Fluid::default() } else { Fluid { kind: fluid, amount: amount.clamp(1, 8), falling } };
-                self.world.blocks_mut().set_state(state, Block { shape, material, fluid, solid, tight, sticky });
+                self.world.blocks_mut().set_state(state, Block { shape, material, fluid, solid, tight, sticky, binds });
                 let form = self.world.blocks().shape(shape).clone();
                 self.world.weights_mut().set(state, kilograms(mass), &form);
                 if let Some(trouble) = trouble {

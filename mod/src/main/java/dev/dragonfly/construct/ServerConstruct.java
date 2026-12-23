@@ -23,10 +23,8 @@ public final class ServerConstruct extends Construct {
 	public final UUID uuid;
 	private final ServerLevel level;
 
-	/** Столбцы чанков, на которые взят билет. */
+	/** Чанки двора, на которые взят билет: с её блоками и те, к краю которых блоки подошли вплотную. */
 	private final LongOpenHashSet columns = new LongOpenHashSet();
-	/** Они же и соседние с ними: блок может встать и туда, и свет у края зависит от соседа. */
-	private final LongOpenHashSet around = new LongOpenHashSet();
 	/** Кто её видит и какие её чанки уже отданы ему на отправку. */
 	final Map<ServerPlayer, LongOpenHashSet> watchers = new HashMap<>();
 
@@ -49,6 +47,8 @@ public final class ServerConstruct extends Construct {
 	private boolean embodied;
 	/** Запись, из которой её поднимают; {@code null}, когда тело уже есть. */
 	Ledger.@Nullable Entry saved;
+	/** Номер конструкции, от которой она отвалилась в этом тике; 0 — ни от какой. */
+	long from;
 
 	ServerConstruct(ServerLevel level, UUID uuid, long id, int plot, Frame frame) {
 		super(level, id, plot, frame);
@@ -96,11 +96,22 @@ public final class ServerConstruct extends Construct {
 			if (live) {
 				level.getChunkSource().addTicketWithRadius(Tickets.LIVE, new ChunkPos(x, z), Tickets.RADIUS);
 			}
-			for (int dx = -1; dx <= 1; dx++) {
-				for (int dz = -1; dz <= 1; dz++) {
-					around.add(ChunkPos.asLong(x + dx, z + dz));
-				}
-			}
+		}
+	}
+
+	/** Чанки, которые нужны блоку: его собственный и соседний, если блок стоит у самого края. */
+	static void reach(LongSet columns, int x, int z) {
+		int column = x >> 4, row = z >> 4;
+		columns.add(ChunkPos.asLong(column, row));
+		if ((x & 15) == 0) {
+			columns.add(ChunkPos.asLong(column - 1, row));
+		} else if ((x & 15) == 15) {
+			columns.add(ChunkPos.asLong(column + 1, row));
+		}
+		if ((z & 15) == 0) {
+			columns.add(ChunkPos.asLong(column, row - 1));
+		} else if ((z & 15) == 15) {
+			columns.add(ChunkPos.asLong(column, row + 1));
 		}
 	}
 
@@ -128,20 +139,15 @@ public final class ServerConstruct extends Construct {
 			level.getChunkSource().removeTicketWithRadius(Tickets.YARD, new ChunkPos(column), Tickets.RADIUS);
 		}
 		columns.clear();
-		around.clear();
 	}
 
-	LongSet columns() {
+	public LongSet columns() {
 		return columns;
-	}
-
-	LongSet around() {
-		return around;
 	}
 
 	/** Загружены ли все её чанки. */
 	boolean loaded() {
-		for (long column : around) {
+		for (long column : columns) {
 			if (chunk(ChunkPos.getX(column), ChunkPos.getZ(column)) == null) {
 				return false;
 			}
@@ -151,7 +157,7 @@ public final class ServerConstruct extends Construct {
 
 	/** Загружено ли всё: и её чанки, и те, кто в них лежит, и мир под ней. */
 	boolean arrived() {
-		for (long column : around) {
+		for (long column : columns) {
 			if (!level.areEntitiesLoaded(column)) {
 				return false;
 			}
@@ -167,8 +173,11 @@ public final class ServerConstruct extends Construct {
 	// блоки
 
 	@Override
-	protected void occupied(SectionPos at) {
-		take(at.chunk().toLong());
+	protected void occupied(SectionPos at, int box) {
+		LongOpenHashSet needed = new LongOpenHashSet(5);
+		reach(needed, at.minBlockX() + (box & 15), at.minBlockZ() + (box >> 8 & 15));
+		reach(needed, at.minBlockX() + (box >> 12 & 15), at.minBlockZ() + (box >> 20 & 15));
+		needed.forEach(this::take);
 	}
 
 	/** Перечитать всё: тела в движке ещё нет или движок сменился. */
@@ -183,16 +192,19 @@ public final class ServerConstruct extends Construct {
 		if (!hasNews()) {
 			return;
 		}
-		if (!embodied) {
-			orders.body(id, true, frame().pose());
-			orders.motion(id, (float) velocity.x, (float) velocity.y, (float) velocity.z, (float) spin.x, (float) spin.y, (float) spin.z);
-			if (!live) {
-				orders.hold(id, true);
-			}
-			embodied = true;
-			saved = null;
+		if (embodied) {
+			super.tell(orders, book);
+			return;
 		}
+		orders.body(id, true, frame().pose());
+		embodied = true;
+		saved = null;
 		super.tell(orders, book);
+		// скорость — у центра масс, а он на месте, только когда есть блоки
+		orders.motion(id, (float) velocity.x, (float) velocity.y, (float) velocity.z, (float) spin.x, (float) spin.y, (float) spin.z);
+		if (!live) {
+			orders.hold(id, true);
+		}
 	}
 
 	/** Что о ней записать на диск; {@code null} — она ещё не родилась. */

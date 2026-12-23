@@ -192,7 +192,7 @@ fields! {
     Pose { at, rot }
     Frame { at, axes }
     Fluid { kind, amount, falling }
-    Block { shape, material, fluid, solid, tight, sticky }
+    Block { shape, material, fluid, solid, tight, sticky, binds }
     Sums { mass, first, second }
     Holes { cells, many }
     Part { cell, shape, open }

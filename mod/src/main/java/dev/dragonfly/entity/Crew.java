@@ -41,6 +41,12 @@ public final class Crew {
 		return entity.shouldBeSaved() && entity.getType().canSerialize();
 	}
 
+	/** Есть ли у корабля чанк, где оно встало бы в каюту. Тот, кто подпрыгнул далеко за бортом, остаётся в мире. */
+	private static boolean fits(Entity entity, ServerConstruct ship) {
+		Vec3 at = ship.toYard(entity.position());
+		return ship.columns().contains(ChunkPos.asLong(Mth.floor(at.x) >> 4, Mth.floor(at.z) >> 4));
+	}
+
 	/** Живёт ли оно, даже если мир под ним уже замер: корабль ещё живёт, весь целиком. */
 	public static boolean sails(Entity entity) {
 		ServerConstruct ship = ship(entity);
@@ -84,7 +90,11 @@ public final class Crew {
 	public static void embark(ServerLevel level, ServerConstruct ship) {
 		for (Entity entity : List.copyOf(ServerConstructs.of(level).walking().riders())) {
 			if (!entity.isPassenger() && ship(entity) == ship && belongs(entity)) {
-				stow(level, entity, ship);
+				if (fits(entity, ship)) {
+					stow(level, entity, ship);
+				} else {
+					ServerConstructs.of(level).walking().leave(entity);
+				}
 			}
 		}
 	}
@@ -98,7 +108,7 @@ public final class Crew {
 	public static void remain(ServerLevel level, long chunk) {
 		for (Entity entity : List.copyOf(ServerConstructs.of(level).walking().riders())) {
 			ServerConstruct ship = entity.chunkPosition().toLong() == chunk && !entity.isPassenger() ? ship(entity) : null;
-			if (ship != null && belongs(entity)) {
+			if (ship != null && belongs(entity) && fits(entity, ship)) {
 				stow(level, entity, ship);
 			}
 		}
@@ -113,7 +123,10 @@ public final class Crew {
 		}
 		ChunkPos pos = chunk.getPos();
 		if (!Yard.containsChunk(pos.x)) {
-			List<Entity> ashore = chunk.getEntities().filter(entity -> ship(entity) == null || !belongs(entity)).toList();
+			List<Entity> ashore = chunk.getEntities().filter(entity -> {
+				ServerConstruct ship = ship(entity);
+				return ship == null || !belongs(entity) || !fits(entity, ship);
+			}).toList();
 			write.accept(new ChunkEntities<>(pos, ashore));
 			return;
 		}

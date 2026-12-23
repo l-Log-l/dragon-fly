@@ -146,8 +146,8 @@ public abstract class Construct {
 		}
 	}
 
-	/** В этой секции есть блоки. */
-	protected void occupied(SectionPos at) {
+	/** В этой секции есть блоки, и занимают они такую коробку. */
+	protected void occupied(SectionPos at, int box) {
 	}
 
 	protected void forgetBlocks() {
@@ -188,8 +188,8 @@ public abstract class Construct {
 				}
 				continue;
 			}
-			occupied(at);
 			int box = box(section);
+			occupied(at, box);
 			grown |= !sections.containsKey(key) || sections.get(key) != box;
 			sections.put(key, box);
 			States states = book.states(section);

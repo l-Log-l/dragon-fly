@@ -45,6 +45,24 @@ public final class ClientConstruct extends Construct {
 		model = new ConstructModel(this);
 	}
 
+	/** Она только что отвалилась от той и до этого мига летела с ней: игрок видит её там же, где видел эти блоки. */
+	void parted(ClientConstruct whole) {
+		Moment born = moments.getFirst();
+		moments.clear();
+		moments.addAll(whole.moments);
+		heard(born.step, born.frame, whole.velocity, whole.spin);
+		velocity = whole.velocity;
+		spin = whole.spin;
+		advance(whole.before());
+		advance(whole.frame());
+		shown = whole.shown;
+		moved = whole.moved;
+		pace = whole.pace;
+		from = whole.from;
+		to = whole.to;
+		took = whole.took;
+	}
+
 	@Override
 	public @Nullable LevelChunk chunk(int x, int z) {
 		return home.chunk(x, z);
@@ -159,9 +177,11 @@ public final class ClientConstruct extends Construct {
 	@Override
 	protected void tell(Orders orders, BlockBook book) {
 		if (!embodied) {
-			orders.body(id, false, frame().pose());
+			orders.body(id, false, before().pose());
 			embodied = true;
-		} else if (moving() || moved) {
+			moved = false;
+		}
+		if (moving() || moved) {
 			// остановилась — сказать и об этом: иначе движок вёз бы стоящих на ней и дальше
 			orders.move(id, frame().pose());
 		}

@@ -13,6 +13,8 @@ import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.StandPayload;
 import dev.dragonfly.net.VanishPayload;
+import dev.dragonfly.yard.Border;
+import dev.dragonfly.yard.Yard;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents;
@@ -38,6 +40,7 @@ public final class DragonFly implements ModInitializer {
 	public void onInitialize() {
 		Engines.start(FabricLoader.getInstance().getGameDir().resolve("dragonfly/engine"));
 		Tickets.register();
+		Rules.register();
 
 		PayloadTypeRegistry.playS2C().register(AppearPayload.TYPE, AppearPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(VanishPayload.TYPE, VanishPayload.CODEC);
@@ -58,6 +61,11 @@ public final class DragonFly implements ModInitializer {
 		ServerTickEvents.START_WORLD_TICK.register(level -> ServerConstructs.of(level).begin());
 		ServerTickEvents.END_WORLD_TICK.register(level -> ServerConstructs.of(level).end());
 		ServerTickEvents.END_SERVER_TICK.register(server -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).start()));
+		ServerChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
+			if (Yard.containsChunk(chunk.getPos().x)) {
+				Border.light(level, chunk);
+			}
+		});
 		ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> ServerConstructs.of(level).unloaded(chunk.getPos()));
 		ServerLifecycleEvents.SERVER_STOPPING.register(server -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).stop()));
 		ServerWorldEvents.UNLOAD.register((server, level) -> ServerConstructs.of(level).close());

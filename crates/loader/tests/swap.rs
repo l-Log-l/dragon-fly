@@ -71,7 +71,7 @@ fn tick(engine: i64, world: u64) -> Vec<u8> {
 fn scene() -> Vec<u8> {
     let mut out = Vec::new();
     let whole = Boxes(vec![[0, 0, 0, 256, 256, 256]]);
-    Order::State { state: 1, boxes: whole, friction: 0.7, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 1000.0, fluid: 0, amount: 0, falling: false, solid: true, tight: false }.write(&mut out);
+    Order::State { state: 1, boxes: whole, friction: 0.7, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 1000.0, fluid: 0, amount: 0, falling: false, solid: true, tight: false, binds: false }.write(&mut out);
     for x in -2..2 {
         for z in -2..2 {
             for y in -4..4 {

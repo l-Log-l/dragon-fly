@@ -3,13 +3,9 @@ package dev.dragonfly.construct;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import java.util.LinkedHashSet;
-import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
-import org.joml.Quaterniond;
 
 /** Сборка: блоки мира становятся конструкцией. Они уезжают во двор, а на их месте в тот же тик появляется тело. */
 public final class Assembly {
@@ -33,7 +29,7 @@ public final class Assembly {
 	}
 
 	/**
-	 * Собирает конструкцию из этих блоков. Сначала загружаются её чанки во дворе, поэтому блоки уезжают через несколько тиков.
+	 * Собирает конструкцию из этих блоков.
 	 *
 	 * @throws IllegalArgumentException блоков нет или они занимают слишком много места
 	 */
@@ -58,18 +54,16 @@ public final class Assembly {
 		if (Yard.contains(highX)) {
 			throw new IllegalArgumentException("это уже конструкция");
 		}
-		BlockPos anchor = new BlockPos(lowX + highX + 1 >> 1, lowY + highY + 1 >> 1, lowZ + highZ + 1 >> 1);
-		Set<ChunkPos> columns = new LinkedHashSet<>();
-		for (LongIterator i = blocks.iterator(); i.hasNext(); ) {
-			long pos = i.nextLong();
-			columns.add(new ChunkPos(BlockPos.getX(pos) - anchor.getX() >> 4, BlockPos.getZ(pos) - anchor.getZ() >> 4));
+		Cargo cargo = new Cargo(level, blocks);
+		if (cargo.isEmpty()) {
+			throw new IllegalArgumentException("нечего собирать");
 		}
-		Frame frame = new Frame(anchor.getX(), anchor.getY(), anchor.getZ(), new Quaterniond());
-		return ServerConstructs.of(level).create(frame, columns, construct -> {
-			// пока грузились чанки, блоки могли сломать или залить
-			LongOpenHashSet still = new LongOpenHashSet(blocks);
-			still.removeIf(pos -> !movable(level, BlockPos.of(pos)));
-			Relocation.move(level, still, construct.zero.subtract(anchor));
-		});
+		BlockPos anchor = new BlockPos(lowX + highX + 1 >> 1, lowY + highY + 1 >> 1, lowZ + highZ + 1 >> 1);
+		ServerConstructs constructs = ServerConstructs.of(level);
+		ServerConstruct construct = constructs.create(Frame.at(anchor.getX(), anchor.getY(), anchor.getZ()), cargo.columns(anchor));
+		constructs.load(construct);
+		cargo.put(construct.zero.subtract(anchor));
+		constructs.tell(construct);
+		return construct;
 	}
 }

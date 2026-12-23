@@ -12,6 +12,8 @@ import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.yard.Yard;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -34,6 +36,11 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	private final Walking walking;
 	/** Чанки двора: у самой игры есть место только для чанков вокруг игрока. Цвет травы здесь спрашивают и фоновые потоки. */
 	private final Map<Long, LevelChunk> chunks = new ConcurrentHashMap<>();
+	/** Кусок, который отвалился от конструкции, а его блоки ещё не пришли: игрок пересядет на него, когда будет на что. */
+	private record Parted(ClientConstruct whole, ClientConstruct piece) {
+	}
+
+	private final List<Parted> parted = new ArrayList<>();
 	/** Мир движка: он знает формы и позы конструкций, но сам ничего не двигает. */
 	private @Nullable EngineWorld world;
 	private @Nullable BlockBook book;
@@ -65,6 +72,11 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			drop(old);
 		}
 		ClientConstruct construct = new ClientConstruct(this, payload.id(), payload.plot(), payload.step(), payload.chunks(), Frame.of(payload.pose()));
+		ClientConstruct whole = get(payload.from());
+		if (whole != null) {
+			construct.parted(whole);
+			parted.add(new Parted(whole, construct));
+		}
 		add(construct);
 		for (LevelChunk chunk : chunks.values()) {
 			if (Yard.plotOfChunk(chunk.getPos().x, chunk.getPos().z) == construct.plot) {
@@ -129,6 +141,12 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			track(construct);
 		}
 		world.obey();
+		parted.removeIf(one -> {
+			if (one.piece.whole()) {
+				walking.part(one.whole, one.piece);
+			}
+			return one.piece.whole() || get(one.piece.id) != one.piece;
+		});
 		walking.carry();
 	}
 

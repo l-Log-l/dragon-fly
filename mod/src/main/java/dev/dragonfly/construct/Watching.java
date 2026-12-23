@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.PlayerChunkSender;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -58,6 +59,7 @@ final class Watching {
 				for (ServerPlayer player : level.players()) {
 					watch(construct, player);
 				}
+				construct.from = 0;
 			}
 		}
 	}
@@ -76,7 +78,7 @@ final class Watching {
 		if (sees && !watches) {
 			given = new LongOpenHashSet();
 			construct.watchers.put(player, given);
-			ServerPlayNetworking.send(player, new AppearPayload(construct.id, construct.plot, step, construct.around().size(), construct.frame().pose()));
+			ServerPlayNetworking.send(player, new AppearPayload(construct.id, construct.plot, step, construct.columns().size(), construct.frame().pose(), construct.from));
 			if (Ride.host(player) == construct) {
 				constructs.tellRide(player, player, false);
 			}
@@ -91,17 +93,23 @@ final class Watching {
 			forget(construct, player, given);
 			return;
 		}
-		if (sees && given.size() < construct.around().size()) {
+		if (sees && given.size() < construct.columns().size()) {
 			give(construct, player, given);
 		}
 	}
 
 	/** Отдаёт на отправку чанки, которых у игрока ещё нет: конструкция только что появилась или выросла. */
-	private static void give(ServerConstruct construct, ServerPlayer player, LongOpenHashSet given) {
-		for (long column : construct.around()) {
+	private void give(ServerConstruct construct, ServerPlayer player, LongOpenHashSet given) {
+		boolean now = constructs.sudden(construct);
+		for (long column : construct.columns()) {
 			LevelChunk chunk = construct.chunk(ChunkPos.getX(column), ChunkPos.getZ(column));
 			if (chunk != null && given.add(column)) {
-				player.connection.chunkSender.markChunkPendingToSend(chunk);
+				if (now) {
+					// на прежнем месте этих блоков у игрока уже нет, поэтому очередь чанков не для них
+					PlayerChunkSender.sendChunk(player.connection, level, chunk);
+				} else {
+					player.connection.chunkSender.markChunkPendingToSend(chunk);
+				}
 			}
 		}
 	}

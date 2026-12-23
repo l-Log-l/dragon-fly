@@ -114,12 +114,12 @@ public final class ConstructModel implements AutoCloseable {
 		dirty.removeIf(section -> !section.dirty);
 	}
 
-	/** Пришли ли чанк и его соседи вместе со светом. */
+	/** Пришёл ли вместе с чанком и его соседями их свет. Соседей может и не быть: они есть только там, куда дошли блоки. */
 	private boolean lit(int x, int z, int reach) {
 		LevelLightEngine light = construct.level().getLightEngine();
 		for (int dx = -reach; dx <= reach; dx++) {
 			for (int dz = -reach; dz <= reach; dz++) {
-				if (construct.chunk(x + dx, z + dz) == null || !light.lightOnInColumn(SectionPos.getZeroNode(x + dx, z + dz))) {
+				if (construct.chunk(x + dx, z + dz) != null && !light.lightOnInColumn(SectionPos.getZeroNode(x + dx, z + dz))) {
 					return false;
 				}
 			}

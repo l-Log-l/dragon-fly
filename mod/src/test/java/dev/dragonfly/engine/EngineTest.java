@@ -60,8 +60,8 @@ class EngineTest {
 	/** Каменный пол с верхом на y=0 и каменный куб 2×2×2 над ним. */
 	private void scene(double height) {
 		Orders orders = world.orders();
-		orders.state(AIR, Boxes.EMPTY, 0, 0, 0, 0, 0, (byte) 0, (byte) 0, false, false, false);
-		orders.state(STONE, Boxes.CUBE, 0.7f, 0, 0, 1000, 2400, (byte) 0, (byte) 0, false, true, false);
+		orders.state(AIR, Boxes.EMPTY, 0, 0, 0, 0, 0, (byte) 0, (byte) 0, false, false, false, false);
+		orders.state(STONE, Boxes.CUBE, 0.7f, 0, 0, 1000, 2400, (byte) 0, (byte) 0, false, true, false, false);
 		for (int x = -1; x <= 0; x++) {
 			for (int z = -1; z <= 0; z++) {
 				orders.terrain(x, -1, z, States.single(STONE), CellShapes.NONE);

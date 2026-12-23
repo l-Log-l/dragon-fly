@@ -78,7 +78,7 @@ impl Holes {
             let mut near = 0u32;
             for i in 0..27 {
                 let at = [hole[0] + i % 3 - 1, hole[1] + i / 9 - 1, hole[2] + i / 3 % 3 - 1];
-                if i != 13 && (volume.is_solid(at) || self.cells[n + 1..].contains(&at)) {
+                if i != 13 && (volume.holds(at) || self.cells[n + 1..].contains(&at)) {
                     near |= 1 << i;
                 }
             }
@@ -106,7 +106,7 @@ pub fn loose_pieces(volume: &Volume) -> Vec<Piece> {
         let mut start = [0u32; ROWS + 1];
         for row in 0..ROWS {
             start[row] = runs.len() as u32;
-            let mut bits = entry.section.solid(row);
+            let mut bits = entry.section.holds(row);
             while bits != 0 {
                 let low = bits & bits.wrapping_neg();
                 let run = bits & !bits.wrapping_add(low);
@@ -217,6 +217,7 @@ mod tests {
     use super::*;
     use crate::check::{in_parallel, Random};
     use crate::section::tests::{blocks, FENCE, SLAB, STONE};
+    use crate::section::Block;
     use crate::volume::tests::body;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -340,5 +341,24 @@ mod tests {
         let slope: Vec<_> = (0..20).flat_map(|x| (0..20).map(move |z| ([x - 10, x - 10, z], STONE))).collect();
         assert!(loose_pieces(&body(&slope, &b)).is_empty());
         assert_eq!(loose_pieces(&body(&[([15, 15, 15], STONE), ([16, 16, 16], STONE)], &b)).len(), 1);
+    }
+
+    #[test]
+    fn an_open_gate_still_holds() {
+        // калитка посреди мостика, на границе секций: открытую её не задеть, но мостик цел. Факел на её месте ничего не держит
+        let (gate, torch) = (40, 41);
+        let mut b = blocks();
+        b.set_state(gate, Block { binds: true, ..Block::default() });
+        b.set_state(torch, Block::default());
+        let bridge = |middle: u32| body(&(12..20).map(|x| ([x, 0, 0], if x == 16 { middle } else { STONE })).collect::<Vec<_>>(), &b);
+        let (shut, open, lit) = (bridge(FENCE), bridge(gate), bridge(torch));
+        assert!(loose_pieces(&open).is_empty());
+        assert_eq!(loose_pieces(&lit).iter().map(|p| p.count).collect::<Vec<_>>(), [3]);
+        let lost = |was: &Volume, now: &Volume| was.get([1, 0, 0]).unwrap().lost(now.get([1, 0, 0])).collect::<Vec<_>>();
+        assert!(lost(&shut, &open).is_empty(), "её всего лишь открыли");
+        assert_eq!(lost(&open, &lit), [[0, 0, 0]]);
+        // оторванная вместе с куском калитка — его часть
+        let piece = loose_pieces(&body(&[([0, 0, 0], STONE), ([1, 0, 0], STONE), ([5, 0, 0], STONE), ([6, 0, 0], gate)], &b));
+        assert_eq!(listed(&piece[0]), [[5, 0, 0], [6, 0, 0]].into());
     }
 }

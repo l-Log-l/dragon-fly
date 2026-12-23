@@ -27,9 +27,10 @@ import org.slf4j.LoggerFactory;
  * @param stick    кПа
  * @param strength кДж, которые нужны, чтобы его разрушить
  * @param dynamic  форма зависит от места: её спрашивают у каждого такого блока отдельно
+ * @param binds    формы сейчас нет, а соседи за него держатся: открытая калитка
  */
 public record BlockTraits(Boxes shape, float friction, float bounce, float stick, float strength, float mass, int fluid, int amount, boolean falling,
-		boolean solid, boolean tight, boolean dynamic) {
+		boolean solid, boolean tight, boolean dynamic, boolean binds) {
 	/** Прочность того, что не ломается никогда. */
 	public static final float UNBREAKABLE = Float.MAX_VALUE;
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/blocks");
@@ -70,7 +71,12 @@ public record BlockTraits(Boxes shape, float friction, float bounce, float stick
 		float filled = state.isAir() || state.liquid() ? 0 : made.fill() * volume(outline(state, shape));
 		return new BlockTraits(boxes(shape), friction(block, made), material.bounce(), material.stick(), strength(block, made, filled), material.density() * filled,
 				Fluids.kind(fluid), fluid.getAmount(), fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING), state.blocksMotion(),
-				!state.blocksMotion() && !FlowingFluid.canHoldAnyFluid(state), block.hasDynamicShape());
+				!state.blocksMotion() && !FlowingFluid.canHoldAnyFluid(state), block.hasDynamicShape(), shape.isEmpty() && binds(block));
+	}
+
+	/** Бывает ли этот блок твёрдым: такой держит соседей, что бы с ним сейчас ни было. Факел и трава не бывают. */
+	private static boolean binds(Block block) {
+		return block.getStateDefinition().getPossibleStates().stream().anyMatch(state -> !shape(state, EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty());
 	}
 
 	/** Блок мода сам говорит, что он скользкий: это вернее догадки, из чего он. */
@@ -132,6 +138,6 @@ public record BlockTraits(Boxes shape, float friction, float bounce, float stick
 	}
 
 	void tell(Orders orders, int id) {
-		orders.state(id, shape, friction, bounce, stick, strength, mass, fluid, amount, falling, solid, tight);
+		orders.state(id, shape, friction, bounce, stick, strength, mass, fluid, amount, falling, solid, tight, binds);
 	}
 }

@@ -5,6 +5,8 @@ accessible field net/minecraft/world/level/chunk/PalettedContainer data Lnet/min
 accessible method net/minecraft/world/level/material/FlowingFluid canHoldAnyFluid (Lnet/minecraft/world/level/block/state/BlockState;)Z
 accessible field net/minecraft/server/level/ServerChunkCache mainThreadProcessor Lnet/minecraft/server/level/ServerChunkCache$MainThreadExecutor;
 accessible class net/minecraft/server/level/ServerChunkCache$MainThreadExecutor
+accessible class net/minecraft/server/level/LoadingChunkTracker
+accessible field net/minecraft/world/level/chunk/ChunkAccess sections [Lnet/minecraft/world/level/chunk/LevelChunkSection;
 
 accessible class net/minecraft/world/entity/InterpolationHandler$InterpolationData
 accessible field net/minecraft/world/entity/InterpolationHandler interpolationData Lnet/minecraft/world/entity/InterpolationHandler$InterpolationData;
@@ -33,5 +35,6 @@ accessible field net/minecraft/world/level/ClipContext collisionContext Lnet/min
 
 accessible field net/minecraft/world/entity/decoration/BlockAttachedEntity pos Lnet/minecraft/core/BlockPos;
 accessible class net/minecraft/server/level/ChunkMap$TrackedEntity
+accessible method net/minecraft/server/network/PlayerChunkSender sendChunk (Lnet/minecraft/server/network/ServerGamePacketListenerImpl;Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/chunk/LevelChunk;)V
 accessible field net/minecraft/server/level/ChunkMap entityMap Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;
 accessible field net/minecraft/world/level/chunk/storage/EntityStorage level Lnet/minecraft/server/level/ServerLevel;

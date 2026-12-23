@@ -255,10 +255,10 @@ impl Volume {
         out
     }
 
-    /// Есть ли в клетке тела блок с формой.
+    /// Держатся ли за клетку тела соседние блоки.
     #[inline]
-    pub fn is_solid(&self, at: [i32; 3]) -> bool {
-        self.get(at.map(|c| c >> 4)).is_some_and(|s| s.solid(((at[1] & 15) << 4 | at[2] & 15) as usize) >> (at[0] & 15) & 1 == 1)
+    pub fn holds(&self, at: [i32; 3]) -> bool {
+        self.get(at.map(|c| c >> 4)).is_some_and(|s| s.holds(((at[1] & 15) << 4 | at[2] & 15) as usize) >> (at[0] & 15) & 1 == 1)
     }
 
     /// Чей блок занимает точку тела.

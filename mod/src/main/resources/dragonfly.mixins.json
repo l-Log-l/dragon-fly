@@ -5,8 +5,10 @@
 	"mixins": [
 		"AbstractArrowMixin",
 		"BlockGetterMixin",
+		"ChunkGenerationTaskMixin",
 		"ChunkMapMixin",
 		"ChunkPosMixin",
+		"ChunkTrackerMixin",
 		"CollisionGetterMixin",
 		"EntityCollisionContextMixin",
 		"EntityGetterMixin",
@@ -32,6 +34,7 @@
 		"PrepareSpawnTaskMixin",
 		"ProjectileMixin",
 		"ProjectileUtilMixin",
+		"SectionStorageMixin",
 		"ServerEntityMixin",
 		"ServerExplosionMixin",
 		"ServerGamePacketListenerImplMixin",

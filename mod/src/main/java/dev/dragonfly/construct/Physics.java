@@ -1,11 +1,15 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.Rules;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.Cracked;
 import dev.dragonfly.engine.protocol.Head;
+import dev.dragonfly.engine.protocol.Loose;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Settings;
+import dev.dragonfly.engine.protocol.Smashed;
 import dev.dragonfly.engine.protocol.Snapped;
 import dev.dragonfly.engine.protocol.Struck;
 import dev.dragonfly.terrain.Terrain;
@@ -35,6 +39,9 @@ public final class Physics implements AutoCloseable {
 	private final Head head = new Head();
 	private final Moved moved = new Moved();
 	private final Struck struck = new Struck();
+	private final Smashed smashed = new Smashed();
+	private final Cracked cracked = new Cracked();
+	private final Loose loose = new Loose();
 	private final Snapped snapped = new Snapped();
 
 	Physics(ServerLevel level, ServerConstructs constructs) {
@@ -45,6 +52,7 @@ public final class Physics implements AutoCloseable {
 		settings.bottom = level.getMinSectionY();
 		settings.top = level.getMaxSectionY() + 1;
 		settings.laws = FabricLoader.getInstance().isDevelopmentEnvironment();
+		settings.breaks = level.getGameRules().get(Rules.BREAK_BLOCKS);
 		world = new EngineWorld(settings, this::introduce);
 		introduce();
 	}
@@ -92,6 +100,19 @@ public final class Physics implements AutoCloseable {
 		}
 		for (int i = report.getInt(); i > 0; i--) {
 			struck.read(report);
+			constructs.impacts().struck(struck);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			smashed.read(report);
+			constructs.impacts().smashed(smashed);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			cracked.read(report);
+			constructs.impacts().cracked(cracked);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			loose.read(report);
+			constructs.parting().loose(loose, report);
 		}
 		for (int i = report.getInt(); i > 0; i--) {
 			snapped.read(report);

@@ -515,6 +515,54 @@ public class Walking {
 		}
 	}
 
+	/**
+	 * От конструкции отвалился кусок: кто держался за него, тот дальше едет с ним. Игрока и лодку под ним пересадит его клиент, а
+	 * остальных у клиента — сервер. Клетки и поза у куска прежние, поэтому меняется только номер.
+	 */
+	public void part(Construct whole, Construct piece) {
+		for (Entity entity : List.copyOf(riders)) {
+			Ride ride = Ride.of(entity);
+			if (ride == null || ride.host != whole.id || !own(entity) || !parts(entity, ride, whole, piece)) {
+				continue;
+			}
+			ride.host = piece.id;
+			if (ride.footing.body == whole.id) {
+				ride.footing.body = piece.id;
+			}
+			remember(entity, ride);
+		}
+	}
+
+	/** На куске ли осталось то, за что оно держалось: блок под ногами, а у того, кто в воздухе или в стене, — ближайший. */
+	private boolean parts(Entity entity, Ride ride, Construct whole, Construct piece) {
+		if (ride.onConstruct() && ride.footing.body == whole.id) {
+			Footing on = ride.footing;
+			if (!level.getBlockState(whole.zero.offset(on.blockX, on.blockY, on.blockZ)).isAir()) {
+				return false;
+			}
+			if (!level.getBlockState(piece.zero.offset(on.blockX, on.blockY, on.blockZ)).isAir()) {
+				return true;
+			}
+		}
+		Vec3 local = whole.frame().in(entity.getX(), entity.getY(), entity.getZ());
+		return away(piece, local) < away(whole, local);
+	}
+
+	/** Квадрат расстояния от места на конструкции до середины её ближайшего блока. */
+	private double away(Construct construct, Vec3 local) {
+		BlockPos here = construct.zero.offset(BlockPos.containing(local));
+		Vec3 point = local.add(construct.zero.getX(), construct.zero.getY(), construct.zero.getZ());
+		int reach = (int) REACH;
+		double nearest = Double.MAX_VALUE;
+		for (BlockPos pos : BlockPos.withinManhattan(here, reach, reach, reach)) {
+			double distance = pos.distToCenterSqr(point);
+			if (distance < nearest && !level.getBlockState(pos).isAir()) {
+				nearest = distance;
+			}
+		}
+		return nearest;
+	}
+
 	/** Дальше существо движется вместе с этой конструкцией. Снаряду достаётся её скорость: он летит сам. */
 	public void join(Entity entity, Construct construct) {
 		Vec3 drift = construct.speed(entity.position());

@@ -14,12 +14,18 @@ import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.Consumer;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
@@ -32,7 +38,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -56,9 +64,14 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private final Handles handles = new Handles();
 	private final Watching watching;
 	private final Walking walking;
-	private final List<Arrival> arrivals = new ArrayList<>();
+	private final Impacts impacts;
+	private final Parting parting;
+	/** Поднимаются с диска: их чанки ещё загружаются. */
+	private final Set<ServerConstruct> arriving = new LinkedHashSet<>();
 	/** Сколько конструкций держит каждый чанк мира. */
 	private final Long2IntOpenHashMap hulls = new Long2IntOpenHashMap();
+	/** Места двора, от которых на диске ещё ничего нет. Их спрашивают и потоки, загружающие чанки. */
+	private final Set<Integer> untouched = ConcurrentHashMap.newKeySet();
 	/** Появляется с первой конструкцией: измерения без них движку не стоят ничего. */
 	private @Nullable Physics physics;
 	private @Nullable Ledger ledger;
@@ -66,15 +79,17 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private boolean settled;
 	/** Осмотреться в ближайший же тик. */
 	private boolean hurry;
-
-	/** Ждёт, пока загрузятся её чанки. */
-	private record Arrival(ServerConstruct construct, Consumer<ServerConstruct> then) {
-	}
+	/** Записать на диск, какие есть конструкции: появилась новая или пропала старая. */
+	private boolean record;
+	/** Родившиеся в этом тике: им ещё считают свет. */
+	private final List<ServerConstruct> newborn = new ArrayList<>();
 
 	public ServerConstructs(ServerLevel level) {
 		this.level = level;
 		watching = new Watching(level, this);
 		walking = new Walking(level, this);
+		impacts = new Impacts(level, this);
+		parting = new Parting(level, this);
 	}
 
 	public static ServerConstructs of(ServerLevel level) {
@@ -88,6 +103,21 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Физика измерения, если в нём есть хоть одна конструкция. */
 	public @Nullable Physics physics() {
 		return physics;
+	}
+
+	Impacts impacts() {
+		return impacts;
+	}
+
+	Parting parting() {
+		return parting;
+	}
+
+	/** Сменилось правило: ломают ли удары блоки. */
+	public void breaks(boolean breaks) {
+		if (physics != null) {
+			physics.orders().breaks(breaks);
+		}
 	}
 
 	private Physics physicsNow() {
@@ -108,27 +138,41 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	// рождение и смерть
 
 	/**
-	 * Заводит пустую конструкцию на свободном месте двора.
+	 * Заводит пустую конструкцию на свободном месте двора. Прежде чем ставить туда блоки, надо дождаться её чанков ({@link #load}), а
+	 * когда блоки стоят — показать её миру ({@link #tell}).
 	 *
-	 * @param columns чанки двора, которые ей понадобятся: номера от её нуля
-	 * @param then    что сделать, когда они загрузятся, — обычно поставить блоки
+	 * @param columns чанки двора, которые ей понадобятся, — номера от её нуля; см. {@link ServerConstruct#reach}
 	 */
-	public ServerConstruct create(Frame frame, Iterable<ChunkPos> columns, Consumer<ServerConstruct> then) {
+	ServerConstruct create(Frame frame, LongSet columns) {
 		ServerConstruct construct = new ServerConstruct(level, UUID.randomUUID(), handles.next(), freePlot(), frame);
+		untouched.add(construct.plot);
+		record = true;
 		construct.live(true);
-		for (ChunkPos column : columns) {
-			construct.take(ChunkPos.asLong((construct.zero.getX() >> 4) + column.x, (construct.zero.getZ() >> 4) + column.z));
+		for (long column : columns) {
+			construct.take(ChunkPos.asLong((construct.zero.getX() >> 4) + ChunkPos.getX(column), (construct.zero.getZ() >> 4) + ChunkPos.getZ(column)));
 		}
 		add(construct);
-		arrivals.add(new Arrival(construct, then));
 		return construct;
+	}
+
+	/**
+	 * Ждёт её чанков, не отпуская сервер, — как сама игра, когда ей прямо сейчас нужен чанк. Пустые готовы через 3–5 мс, сколько бы
+	 * конструкций ни завели разом: ждут не работу, а очередь к другим потокам.
+	 */
+	void load(ServerConstruct construct) {
+		for (long column : new LongOpenHashSet(construct.columns())) {
+			level.getChunk(ChunkPos.getX(column), ChunkPos.getZ(column));
+		}
+		for (long column : new LongOpenHashSet(construct.columns())) {
+			level.waitForEntities(new ChunkPos(column), 0);
+		}
 	}
 
 	private int freePlot() {
 		Ledger ledger = ledger();
 		for (int i = 0; i < Yard.PLOTS; i++) {
 			int plot = (ledger.next + i) % Yard.PLOTS;
-			if (onPlot(plot) == null && ledger.resting.values().stream().noneMatch(entry -> entry.plot() == plot)) {
+			if (onPlot(plot) == null && ledger.resting.values().stream().noneMatch(entry -> entry.plot() == plot) && !littered(plot)) {
 				ledger.next = (plot + 1) % Yard.PLOTS;
 				ledger.setDirty();
 				return plot;
@@ -137,10 +181,24 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		throw new IllegalStateException("Во дворе кончились места");
 	}
 
+	/** Осталось ли на диске что-нибудь от прежней конструкции: сервер мог упасть раньше, чем записал, что она была. */
+	private boolean littered(int plot) {
+		BlockPos zero = Yard.zero(plot, 0, 0);
+		String file = "r." + (zero.getX() >> 9) + "." + (zero.getZ() >> 9) + ".mca";
+		Path folder = DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT));
+		return Stream.of("region", "entities", "poi").anyMatch(kind -> Files.exists(folder.resolve(kind).resolve(file)));
+	}
+
+	/** Точно ли на диске ещё нет этого чанка двора. Можно спрашивать из любого потока. */
+	public static boolean untouched(ServerLevel level, ChunkPos chunk) {
+		return Yard.containsChunk(chunk.x) && of(level).untouched.contains(Yard.plotOfChunk(chunk.x, chunk.z));
+	}
+
 	/** Убирает конструкцию насовсем. Блоков на её месте остаться не должно. */
 	public void discard(ServerConstruct construct) {
 		drop(construct);
 		ledger().setDirty();
+		record = true;
 	}
 
 	private void drop(ServerConstruct construct) {
@@ -149,10 +207,21 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			physicsNow().orders().remove(construct.id);
 		}
 		construct.release();
+		untouched.remove(construct.plot);
 		cover(construct, null);
 		remove(construct);
 		handles.release(construct.id);
-		arrivals.removeIf(arrival -> arrival.construct == construct);
+		arriving.remove(construct);
+		newborn.remove(construct);
+	}
+
+	/** Нет ли в этом чанке двора ничего и никого: он не загружен, и конструкции рядом он не нужен. */
+	public static boolean vacant(ServerLevel level, int chunkX, int chunkZ) {
+		if (level.getChunkSource().hasChunk(chunkX, chunkZ)) {
+			return false;
+		}
+		ServerConstruct construct = of(level).onPlot(Yard.plotOfChunk(chunkX, chunkZ));
+		return construct == null || !construct.columns().contains(ChunkPos.asLong(chunkX, chunkZ));
 	}
 
 	// тик
@@ -177,15 +246,18 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void begin() {
 		if (physics != null && physics.world().follow()) {
 			// новому движку могли рассказать не всё, а на палубах уже стоят
-			all().stream().filter(construct -> !construct.embodied() && !arrives(construct)).toList().forEach(this::tell);
+			all().stream().filter(construct -> !construct.embodied() && !arriving.contains(construct)).toList().forEach(this::tell);
+		}
+		if (physics != null) {
+			parting.act(impacts, impacts.act());
 		}
 		if (hurry || level.getGameTime() % LOOK == 0) {
 			hurry = false;
 			look();
 		}
-		for (Arrival arrival : List.copyOf(arrivals)) {
-			if (arrival.construct.arrived()) {
-				arrive(arrival);
+		for (ServerConstruct construct : List.copyOf(arriving)) {
+			if (construct.arrived()) {
+				arrive(construct);
 			}
 		}
 	}
@@ -203,7 +275,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (!isEmpty()) {
 			List<ServerConstruct> gone = new ArrayList<>();
 			for (ServerConstruct construct : List.copyOf(all())) {
-				if (!arrives(construct)) {
+				if (!arriving.contains(construct)) {
 					tell(construct);
 					if (construct.gone()) {
 						gone.add(construct);
@@ -216,7 +288,14 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (physics != null) {
 			walking.weigh(physics.orders());
 		}
+		if (record && level.getGameTime() % LOOK == 0 && !level.noSave()) {
+			// сами блоки игра пишет через секунды после перемены, а такие записи — раз в пять минут: упади сервер, и корабль бы пропал
+			record = false;
+			level.getDataStorage().scheduleSave();
+		}
+		light();
 		watching.tick();
+		newborn.clear();
 		for (Entity entity : walking.changed()) {
 			PlayerLookup.tracking(entity).forEach(player -> tellRide(entity, player, false));
 		}
@@ -272,18 +351,21 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	}
 
 	/**
-	 * Ждёт, пока игра досчитает свет во дворе: блоки приехали туда в этот же тик, а чанк уходит игроку вместе со светом. Считает
+	 * Ждёт, пока игра досчитает свет новорождённых: блоки приехали во двор в этот же тик, а чанк уходит игроку вместе со светом. Считает
 	 * его отдельный поток, пока идёт тик, поэтому ждать обычно нечего. Не успел — свет придёт вдогонку.
 	 */
-	private void light(ServerConstruct construct) {
+	private void light() {
+		if (newborn.isEmpty()) {
+			return;
+		}
 		ServerChunkCache chunks = level.getChunkSource();
-		CompletableFuture<?>[] columns = construct.around().longStream()
-				.mapToObj(column -> chunks.getLightEngine().waitForPendingTasks(ChunkPos.getX(column), ChunkPos.getZ(column))).toArray(CompletableFuture[]::new);
-		CompletableFuture<Void> ready = CompletableFuture.allOf(columns);
+		List<ServerConstruct> waiting = List.copyOf(newborn);
+		CompletableFuture<Void> ready = CompletableFuture.allOf(waiting.stream().flatMap(construct -> construct.columns().longStream()
+				.mapToObj(column -> chunks.getLightEngine().waitForPendingTasks(ChunkPos.getX(column), ChunkPos.getZ(column)))).toArray(CompletableFuture[]::new));
 		long deadline = System.nanoTime() + LIGHT_WAIT;
 		chunks.mainThreadProcessor.managedBlock(() -> ready.isDone() || System.nanoTime() > deadline);
 		if (!ready.isDone()) {
-			ready.thenRunAsync(() -> watching.light(construct), level.getServer());
+			ready.thenRunAsync(() -> waiting.forEach(watching::light), level.getServer());
 		}
 	}
 
@@ -394,45 +476,38 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		entry.columns().forEach(construct::take);
 		add(construct);
 		cover(construct, entry.bounds());
-		arrivals.add(new Arrival(construct, arrived -> {
-		}));
+		arriving.add(construct);
 		return construct;
 	}
 
-	private boolean arrives(ServerConstruct construct) {
-		return arrivals.stream().anyMatch(arrival -> arrival.construct == construct);
+	private void arrive(ServerConstruct construct) {
+		arriving.remove(construct);
+		construct.changedAll();
+		tell(construct);
 	}
 
-	/** Загрузилась. Движок узнаёт о ней сразу: в этот же тик на неё уже могут встать. */
-	private void arrive(Arrival arrival) {
-		arrivals.remove(arrival);
-		arrival.then.accept(arrival.construct);
-		arrival.construct.changedAll();
-		tell(arrival.construct);
+	/** Родилась ли она в этом тике из блоков, которые только что стояли в другом месте: игрок должен увидеть её в тот же миг. */
+	boolean sudden(ServerConstruct construct) {
+		return untouched.contains(construct.plot) && newborn.contains(construct);
 	}
 
-	/** Рассказывает движку, что в ней сменилось. */
-	private void tell(ServerConstruct construct) {
+	/** Рассказывает движку, что в ней сменилось. О новой — сразу, не дожидаясь конца тика: в этот же тик на неё могут встать. */
+	void tell(ServerConstruct construct) {
 		Physics physics = physicsNow();
 		boolean born = !construct.embodied();
 		construct.tell(physics.orders(), physics.book());
 		track(construct);
 		if (born && construct.embodied() && !construct.gone()) {
-			light(construct);
+			newborn.add(construct);
 			Crew.disembark(level, construct);
 		}
 	}
 
-	/** Догружает её, не отпуская сервер, — как сама игра, когда ей прямо сейчас нужен чанк. */
+	/** Догружает с диска ту, что нужна прямо сейчас. */
 	private void bring(ServerConstruct construct) {
-		for (long column : new LongOpenHashSet(construct.around())) {
-			level.getChunk(ChunkPos.getX(column), ChunkPos.getZ(column));
-			level.waitForEntities(new ChunkPos(column), 0);
-		}
-		for (Arrival arrival : List.copyOf(arrivals)) {
-			if (arrival.construct == construct) {
-				arrive(arrival);
-			}
+		load(construct);
+		if (arriving.contains(construct)) {
+			arrive(construct);
 		}
 	}
 
@@ -443,9 +518,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				wake(entry);
 			}
 		}
-		for (Arrival arrival : List.copyOf(arrivals)) {
-			if (arrival.construct.saved != null && arrival.construct.saved.bounds().intersects(space)) {
-				bring(arrival.construct);
+		for (ServerConstruct construct : List.copyOf(arriving)) {
+			if (construct.saved != null && construct.saved.bounds().intersects(space)) {
+				bring(construct);
 			}
 		}
 	}
@@ -454,6 +529,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void rest(ServerConstruct construct) {
 		ledger().resting.put(construct.uuid, construct.entry());
 		ledger().setDirty();
+		record = true;
 		Attached.untie(level, construct);
 		Crew.embark(level, construct);
 		drop(construct);
@@ -526,6 +602,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	@Override
 	public void changed(BlockPos pos) {
+		impacts.changed(pos);
 		if (Yard.contains(pos)) {
 			ServerConstruct construct = at(pos.getX(), pos.getZ());
 			if (construct != null) {

@@ -21,9 +21,10 @@ public final class Orders extends Messages {
 	 * @param falling {@code FlowingFluid.FALLING}.
 	 * @param solid {@code BlockState.blocksMotion}.
 	 * @param tight Жидкость сюда не заходит, хотя форма пропустила бы.
+	 * @param binds Соседние блоки держатся за него, хотя формы у него сейчас нет: открытая калитка.
 	 */
-	public void state(int state, Boxes boxes, float friction, float bounce, float stick, float strength, float mass, int fluid, int amount, boolean falling, boolean solid, boolean tight) {
-		ByteBuffer bytes = begin(1, 29 + boxes.size());
+	public void state(int state, Boxes boxes, float friction, float bounce, float stick, float strength, float mass, int fluid, int amount, boolean falling, boolean solid, boolean tight, boolean binds) {
+		ByteBuffer bytes = begin(1, 30 + boxes.size());
 		bytes.putInt(state);
 		boxes.write(bytes);
 		bytes.putFloat(friction);
@@ -36,6 +37,7 @@ public final class Orders extends Messages {
 		bytes.put((byte) (falling ? 1 : 0));
 		bytes.put((byte) (solid ? 1 : 0));
 		bytes.put((byte) (tight ? 1 : 0));
+		bytes.put((byte) (binds ? 1 : 0));
 	}
 
 	/**

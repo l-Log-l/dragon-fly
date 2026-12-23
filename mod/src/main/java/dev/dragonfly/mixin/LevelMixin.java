@@ -1,17 +1,25 @@
 package dev.dragonfly.mixin;
 
+import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.entity.Aboard;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -33,6 +41,34 @@ abstract class LevelMixin {
 			Level level = (Level) (Object) this;
 			result.setReturnValue(level.hasChunk(x >> 4, z >> 4) ? level.getChunk(x >> 4, z >> 4).getHeight(type, x & 15, z & 15) + 1 : level.getMinY());
 		}
+	}
+
+	// рядом с конструкцией во дворе пусто, и загружать пустой чанк ради одного взгляда незачем
+
+	@Inject(method = "getBlockState", at = @At("HEAD"), cancellable = true)
+	private void dragonfly$noBlock(BlockPos pos, CallbackInfoReturnable<BlockState> result) {
+		if (Yard.contains(pos) && dragonfly$vacant(pos)) {
+			result.setReturnValue(Blocks.AIR.defaultBlockState());
+		}
+	}
+
+	@Inject(method = "getFluidState", at = @At("HEAD"), cancellable = true)
+	private void dragonfly$noFluid(BlockPos pos, CallbackInfoReturnable<FluidState> result) {
+		if (Yard.contains(pos) && dragonfly$vacant(pos)) {
+			result.setReturnValue(Fluids.EMPTY.defaultFluidState());
+		}
+	}
+
+	@Inject(method = "getBlockEntity", at = @At("HEAD"), cancellable = true)
+	private void dragonfly$noBlockEntity(BlockPos pos, CallbackInfoReturnable<BlockEntity> result) {
+		if (Yard.contains(pos) && dragonfly$vacant(pos)) {
+			result.setReturnValue(null);
+		}
+	}
+
+	@Unique
+	private boolean dragonfly$vacant(BlockPos pos) {
+		return (Object) this instanceof ServerLevel level && ServerConstructs.vacant(level, pos.getX() >> 4, pos.getZ() >> 4);
 	}
 
 	// блоки конструкции ищут существ у себя, во дворе, а те — в мире

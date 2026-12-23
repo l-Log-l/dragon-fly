@@ -61,11 +61,11 @@ impl<'a> Game<'a> {
         assert!(world > 0, "{}", fault(engine));
         let mut game = Game { engine, world: world as u64, orders: Vec::new() };
         let whole = Boxes(vec![[0, 0, 0, 256, 256, 256]]);
-        let block = |state, mass, strength| Order::State { state, boxes: whole.clone(), friction: 0.7, bounce: 0.0, stick: 0.0, strength, mass, fluid: 0, amount: 0, falling: false, solid: true, tight: false };
+        let block = |state, mass, strength| Order::State { state, boxes: whole.clone(), friction: 0.7, bounce: 0.0, stick: 0.0, strength, mass, fluid: 0, amount: 0, falling: false, solid: true, tight: false, binds: false };
         game.order(block(STONE, 2000.0, 1e6));
         game.order(block(WOOD, 500.0, 1e6));
         game.order(block(GLASS, 1000.0, 5.0));
-        game.order(Order::State { state: WATER, boxes: Boxes::default(), friction: 0.0, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 0.0, fluid: 1, amount: 8, falling: false, solid: false, tight: false });
+        game.order(Order::State { state: WATER, boxes: Boxes::default(), friction: 0.0, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 0.0, fluid: 1, amount: 8, falling: false, solid: false, tight: false, binds: false });
         game.order(Order::Liquid { kind: 1, density: 1000.0, drag: 1.0, flow: 1.0, calm: 0.05 });
         game
     }
@@ -326,7 +326,7 @@ fn bad_orders_are_named_and_skipped() {
     game.brick(body_id(0), [1, 1, 1], STONE, pose(0.0, 0.0, 0.0));
     // коробок, у которых слишком много разных границ: форма упрощается, об этом говорится
     let comb = (0..20).map(|i| [i * 12, 0, 0, i * 12 + 5, 256, 256]).collect();
-    game.order(Order::State { state: 50, boxes: Boxes(comb), friction: 0.7, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 1.0, fluid: 0, amount: 0, falling: false, solid: true, tight: false });
+    game.order(Order::State { state: 50, boxes: Boxes(comb), friction: 0.7, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 1.0, fluid: 0, amount: 0, falling: false, solid: true, tight: false, binds: false });
     let report = game.tick();
     assert_eq!(report.moved.len(), 1);
     let expected = ["Motion: такого тела нет", "Limit: у шарнира шесть осей", "Motion: не читается", "состояние 50: форма упрощена"];

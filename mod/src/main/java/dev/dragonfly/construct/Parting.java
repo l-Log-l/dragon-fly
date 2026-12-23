@@ -1,0 +1,119 @@
+package dev.dragonfly.construct;
+
+import dev.dragonfly.api.ConstructEvents;
+import dev.dragonfly.engine.protocol.Loose;
+import dev.dragonfly.engine.protocol.Orders;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Раскол. Самый большой кусок остаётся прежней конструкцией, а всё, что за него больше не держится, улетает отдельными — с той же
+ * скоростью, со своими вещами и с теми, кто на нём стоял. Что именно отвалилось, говорит движок.
+ *
+ * <p>На новом месте двора кусок лежит в тех же клетках от нуля, что и на прежнем, поэтому и поза, и всё, что от неё отсчитано, остаются
+ * верны.
+ */
+final class Parting {
+	/** Столько новых конструкций и блоков в них — за тик. Остальные куски подождут следующего. */
+	private static final int MOST = 8, BLOCKS = 40_000;
+	/** Куски не больше этого ждать не станут, а рассыплются: иначе крушение оставило бы после себя сотни конструкций из одного блока. */
+	private static final int CRUMB = 2;
+
+	private record Fragment(ServerConstruct whole, LongOpenHashSet cells) {
+	}
+
+	private record Piece(ServerConstruct whole, ServerConstruct construct, Cargo cargo) {
+	}
+
+	private final ServerLevel level;
+	private final ServerConstructs constructs;
+	private final List<Fragment> loose = new ArrayList<>();
+
+	Parting(ServerLevel level, ServerConstructs constructs) {
+		this.level = level;
+		this.constructs = constructs;
+	}
+
+	/** Читает кусок: за записью идут его секции. */
+	void loose(Loose now, ByteBuffer report) {
+		ServerConstruct whole = constructs.get(now.body);
+		LongOpenHashSet cells = new LongOpenHashSet(whole == null ? 0 : now.count);
+		for (int part = now.parts; part > 0; part--) {
+			int x = report.getInt() << 4, y = report.getInt() << 4, z = report.getInt() << 4;
+			for (int row = 0; row < 256; row++) {
+				for (int bits = report.getShort() & 0xffff; bits != 0 && whole != null; bits &= bits - 1) {
+					cells.add(BlockPos.asLong(whole.zero.getX() + x + Integer.numberOfTrailingZeros(bits), whole.zero.getY() + y + (row >> 4),
+							whole.zero.getZ() + z + (row & 15)));
+				}
+			}
+		}
+		if (whole != null) {
+			loose.add(new Fragment(whole, cells));
+		}
+	}
+
+	/** @param refused конструкции, которым вернули сломанные блоки: кусок, возможно, держится за них */
+	void act(Impacts impacts, Set<ServerConstruct> refused) {
+		if (loose.isEmpty() && refused.isEmpty()) {
+			return;
+		}
+		Set<ServerConstruct> later = new LinkedHashSet<>(refused);
+		List<Piece> pieces = new ArrayList<>();
+		int blocks = 0;
+		loose.sort(Comparator.comparingInt((Fragment one) -> one.cells.size()).reversed());
+		for (Fragment one : loose) {
+			// с прошлого шага блоки могли сменить
+			one.cells.removeIf(cell -> level.getBlockState(BlockPos.of(cell)).isAir());
+			if (one.cells.isEmpty() || refused.contains(one.whole)) {
+				continue;
+			}
+			if (pieces.size() < MOST && blocks < BLOCKS) {
+				blocks += one.cells.size();
+				pieces.add(cut(one));
+			} else if (one.cells.size() <= CRUMB) {
+				impacts.crumble(one.cells);
+			} else {
+				later.add(one.whole);
+			}
+		}
+		loose.clear();
+		fly(pieces);
+		Orders orders = constructs.orders();
+		later.forEach(whole -> orders.doubt(whole.id));
+	}
+
+	/** Снимает кусок с прежнего места и заводит для него новое. */
+	private Piece cut(Fragment one) {
+		ServerConstruct whole = one.whole;
+		Cargo cargo = new Cargo(level, one.cells);
+		ServerConstruct piece = constructs.create(whole.frame(), cargo.columns(whole.zero));
+		piece.motion(whole.velocity(), whole.spin());
+		piece.live(whole.live());
+		piece.from = whole.id;
+		return new Piece(whole, piece, cargo);
+	}
+
+	private void fly(List<Piece> pieces) {
+		// чанки всех мест загружаются разом, поэтому сначала заводят все
+		for (Piece piece : pieces) {
+			constructs.load(piece.construct);
+			piece.cargo.put(piece.construct.zero.subtract(piece.whole.zero));
+			constructs.tell(piece.construct);
+			// каждый блок куска летит дальше, как летел
+			constructs.orders().inherit(piece.construct.id, piece.whole.id);
+		}
+		for (Piece piece : pieces) {
+			constructs.tell(piece.whole);
+			constructs.walking().part(piece.whole, piece.construct);
+			ConstructEvents.PARTED.invoker().parted(piece.whole, piece.construct);
+		}
+	}
+}

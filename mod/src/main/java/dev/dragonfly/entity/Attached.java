@@ -38,22 +38,23 @@ public final class Attached {
 		return level.getEntitiesOfClass(BlockAttachedEntity.class, space.inflate(1), entity -> blocks.contains(support(entity).asLong()));
 	}
 
-	/** Блоки переехали, и оно — вслед за ними. */
-	public static void move(ServerLevel level, BlockAttachedEntity entity, Vec3i offset) {
+	/** Блоки переехали, и оно — вслед за ними. Рамка и картина при этом становятся новым существом с тем же UUID. */
+	public static BlockAttachedEntity move(ServerLevel level, BlockAttachedEntity entity, Vec3i offset) {
 		BlockPos to = entity.getPos().offset(offset);
 		if (entity instanceof LeashFenceKnotEntity) {
 			Construct construct = Constructs.at(level, to);
 			entity.pos = to;
 			Constructs.of(level).walking().stick(entity, construct);
-			return;
+			return entity;
 		}
-		Entity copy = entity.getType().create(level, EntitySpawnReason.DIMENSION_TRAVEL);
-		if (copy != null) {
-			copy.restoreFrom(entity);
-			entity.remove(Entity.RemovalReason.CHANGED_DIMENSION);
-			copy.setPos(Vec3.atCenterOf(to));
-			level.addFreshEntity(copy);
+		if (!(entity.getType().create(level, EntitySpawnReason.DIMENSION_TRAVEL) instanceof BlockAttachedEntity copy)) {
+			return entity;
 		}
+		copy.restoreFrom(entity);
+		entity.remove(Entity.RemovalReason.CHANGED_DIMENSION);
+		copy.setPos(Vec3.atCenterOf(to));
+		level.addFreshEntity(copy);
+		return copy;
 	}
 
 	/** Узел ли это на заборе конструкции. */

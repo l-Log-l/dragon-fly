@@ -74,9 +74,10 @@ final class Parting {
 			if (one.cells.isEmpty()) {
 				continue;
 			}
-			if (pieces.size() < MOST && blocks < BLOCKS) {
+			int plot = pieces.size() < MOST && blocks < BLOCKS ? constructs.freePlot() : -1;
+			if (plot >= 0) {
 				blocks += one.cells.size();
-				pieces.add(cut(one, torn));
+				pieces.add(cut(one, torn, plot));
 			} else if (one.cells.size() <= CRUMB) {
 				impacts.crumble(one.cells);
 			} else {
@@ -90,10 +91,10 @@ final class Parting {
 	}
 
 	/** Снимает кусок с прежнего места и заводит для него новое. */
-	private Piece cut(Fragment one, boolean torn) {
+	private Piece cut(Fragment one, boolean torn, int plot) {
 		ServerConstruct whole = one.whole;
 		Cargo cargo = new Cargo(level, one.cells);
-		ServerConstruct piece = constructs.create(whole.frame(), cargo.columns(whole.zero));
+		ServerConstruct piece = constructs.create(plot, whole.frame(), cargo.columns(whole.zero));
 		piece.motion(whole.velocity(), whole.spin());
 		piece.live(whole.live());
 		piece.from = whole.id;
@@ -103,8 +104,7 @@ final class Parting {
 	private void fly(List<Piece> pieces) {
 		// чанки всех мест загружаются разом, поэтому сначала заводят все
 		for (Piece piece : pieces) {
-			constructs.load(piece.construct);
-			piece.cargo.put(piece.construct.zero.subtract(piece.whole.zero));
+			piece.cargo.settle(constructs, piece.construct, piece.whole.zero);
 			constructs.tell(piece.construct);
 			// каждый блок куска летит дальше, как летел
 			constructs.orders().inherit(piece.construct.id, piece.whole.id);

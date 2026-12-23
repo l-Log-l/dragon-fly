@@ -54,6 +54,8 @@ final class Cargo {
 	private final List<ScheduledTick<Block>> blockTicks = new ArrayList<>();
 	private final List<ScheduledTick<Fluid>> fluidTicks = new ArrayList<>();
 	private final List<BlockAttachedEntity> attached;
+	/** Насколько рамки и картины уже сдвинуты от прежнего места. */
+	private Vec3i place = Vec3i.ZERO;
 
 	/** Снимает эти блоки, а с ними и то, что без них не удержится: факелы, кнопки, вывески, траву. */
 	Cargo(ServerLevel level, LongSet blocks) {
@@ -71,7 +73,7 @@ final class Cargo {
 		}
 		ticks(LevelChunk::getBlockTicks, blockTicks);
 		ticks(LevelChunk::getFluidTicks, fluidTicks);
-		attached = order.isEmpty() ? List.of() : Attached.on(level, cells, space());
+		attached = order.isEmpty() ? new ArrayList<>() : Attached.on(level, cells, space());
 	}
 
 	private void take(long at, ProblemReporter problems) {
@@ -146,8 +148,29 @@ final class Cargo {
 		return columns;
 	}
 
-	/** Ставит всё туда, где это окажется после сдвига. Чанки там должны быть загружены. */
-	void put(Vec3i offset) {
+	/**
+	 * Переезжает к новой конструкции. Не вышло — всё возвращается, откуда снято, а от конструкции не остаётся ничего.
+	 *
+	 * @param zero клетка, которая станет её нулём
+	 */
+	void settle(ServerConstructs constructs, ServerConstruct construct, Vec3i zero) {
+		Vec3i offset = construct.zero.subtract(zero);
+		try {
+			constructs.load(construct);
+			put(offset);
+		} catch (Throwable failed) {
+			for (int i = 0; i < order.size(); i++) {
+				level.setBlock(at(i).offset(offset), Blocks.AIR.defaultBlockState(), SILENT);
+			}
+			put(Vec3i.ZERO);
+			constructs.discard(construct);
+			throw failed;
+		}
+		announce(offset);
+	}
+
+	/** Ставит всё туда, где это окажется после сдвига от прежнего места. */
+	private void put(Vec3i offset) {
 		for (int i = 0; i < order.size(); i++) {
 			level.setBlock(at(i).offset(offset), states.get(i), SILENT);
 		}
@@ -163,7 +186,13 @@ final class Cargo {
 		}
 		schedule(level.getBlockTicks(), blockTicks, offset);
 		schedule(level.getFluidTicks(), fluidTicks, offset);
-		attached.forEach(entity -> Attached.move(level, entity, offset));
+		Vec3i shift = offset.subtract(place);
+		attached.replaceAll(entity -> Attached.move(level, entity, shift));
+		place = offset;
+	}
+
+	/** Говорит соседям на обоих местах, что блоки ушли отсюда туда. */
+	private void announce(Vec3i offset) {
 		for (int i = 0; i < order.size(); i++) {
 			BlockPos from = at(i);
 			if (edge(from)) {

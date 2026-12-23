@@ -8,6 +8,7 @@ import dev.dragonfly.engine.Engines;
 import dev.dragonfly.engine.protocol.Head;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Locale;
 import java.util.function.Supplier;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -37,9 +38,9 @@ public final class EngineCommand {
 			Physics physics = ServerConstructs.of(level).physics();
 			if (physics != null) {
 				Head head = physics.head();
-				source.sendSuccess(() -> Component.literal("%s: шаг %.2f мс, тел %d (спят %d, ждут мира %d), групп %d, касаний %d, не сошлось %d".formatted(
-						level.dimension().identifier(), head.micros / 1000.0, head.awake + head.asleep, head.asleep, head.waiting, head.groups, head.contacts,
-						head.unsolved)), false);
+				source.sendSuccess(() -> Component.translatable("commands.dragonfly.engine.info", level.dimension().identifier().toString(),
+						String.format(Locale.ROOT, "%.2f", head.micros / 1000.0), head.awake + head.asleep, head.asleep, head.waiting, head.groups, head.contacts,
+						head.unsolved), false);
 			}
 		}
 		return 1;
@@ -59,11 +60,11 @@ public final class EngineCommand {
 	/** Собирает движок в стороне: игра идёт, пока новая библиотека не готова. */
 	private static int build(CommandSourceStack source) {
 		if (building) {
-			source.sendFailure(Component.literal("Движок уже собирается"));
+			source.sendFailure(Component.translatable("commands.dragonfly.engine.busy"));
 			return 0;
 		}
 		building = true;
-		source.sendSuccess(() -> Component.literal("Собираю движок…"), true);
+		source.sendSuccess(() -> Component.translatable("commands.dragonfly.engine.building"), true);
 		Thread.ofPlatform().daemon().name("dragonfly-build").start(() -> {
 			long start = System.nanoTime();
 			Deque<String> last = new ArrayDeque<>();

@@ -1,0 +1,18 @@
+{
+	"gamerule.category.dragonfly.constructs": "Конструкции",
+	"gamerule.dragonfly.impacts_break_blocks": "Удары ломают блоки",
+	"gamerule.dragonfly.impacts_break_blocks.description": "Ломают ли удары конструкций блоки мира и самих конструкций.",
+	"gamerule.dragonfly.impacts_hurt": "Удары ранят",
+	"gamerule.dragonfly.impacts_hurt.description": "Ранят ли удары конструкций игроков и других существ.",
+	"construct.dragonfly.refusal.nothing": "Собирать нечего: здесь нет блоков, которые можно сдвинуть",
+	"construct.dragonfly.refusal.too_long": "Слишком длинно: конструкция бывает не длиннее %s блоков",
+	"construct.dragonfly.refusal.already": "Это уже конструкция",
+	"construct.dragonfly.refusal.no_room": "В этом измерении больше нет места для новых конструкций",
+	"commands.dragonfly.construct.assembled": "Собрана конструкция %s",
+	"commands.dragonfly.construct.none": "Конструкций рядом нет",
+	"commands.dragonfly.construct.awake": "%s: %s %s %s, скорость %s блока/с",
+	"commands.dragonfly.construct.asleep": "%s: %s %s %s, спит",
+	"commands.dragonfly.engine.info": "%s: шаг %s мс, тел %s (спят %s, ждут мира %s), групп %s, касаний %s, не сошлось %s",
+	"commands.dragonfly.engine.busy": "Движок уже собирается",
+	"commands.dragonfly.engine.building": "Собираю движок…"
+}

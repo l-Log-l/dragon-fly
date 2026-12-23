@@ -1,9 +1,11 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -31,11 +33,11 @@ public final class Assembly {
 	/**
 	 * Собирает конструкцию из этих блоков.
 	 *
-	 * @throws IllegalArgumentException блоков нет или они занимают слишком много места
+	 * @throws AssemblyException блоков нет, они уже чья-то часть или занимают слишком много места
 	 */
-	public static ServerConstruct assemble(ServerLevel level, LongOpenHashSet blocks) {
+	public static ServerConstruct assemble(ServerLevel level, LongOpenHashSet blocks) throws AssemblyException {
 		if (blocks.isEmpty()) {
-			throw new IllegalArgumentException("нечего собирать");
+			throw refusal("nothing");
 		}
 		int lowX = Integer.MAX_VALUE, lowY = Integer.MAX_VALUE, lowZ = Integer.MAX_VALUE;
 		int highX = Integer.MIN_VALUE, highY = Integer.MIN_VALUE, highZ = Integer.MIN_VALUE;
@@ -49,23 +51,30 @@ public final class Assembly {
 			highZ = Math.max(highZ, BlockPos.getZ(pos));
 		}
 		if (Math.max(highX - lowX, highZ - lowZ) > 2 * Yard.REACH) {
-			throw new IllegalArgumentException("длиннее " + 2 * Yard.REACH + " блоков");
+			throw refusal("too_long", 2 * Yard.REACH);
 		}
 		if (Yard.contains(highX)) {
-			throw new IllegalArgumentException("это уже конструкция");
+			throw refusal("already");
+		}
+		ServerConstructs constructs = ServerConstructs.of(level);
+		int plot = constructs.freePlot();
+		if (plot < 0) {
+			throw refusal("no_room");
 		}
 		Cargo cargo = new Cargo(level, blocks);
 		if (cargo.isEmpty()) {
-			throw new IllegalArgumentException("нечего собирать");
+			throw refusal("nothing");
 		}
 		BlockPos anchor = new BlockPos(lowX + highX + 1 >> 1, lowY + highY + 1 >> 1, lowZ + highZ + 1 >> 1);
-		ServerConstructs constructs = ServerConstructs.of(level);
-		ServerConstruct construct = constructs.create(Frame.at(anchor.getX(), anchor.getY(), anchor.getZ()), cargo.columns(anchor));
-		constructs.load(construct);
-		cargo.put(construct.zero.subtract(anchor));
+		ServerConstruct construct = constructs.create(plot, Frame.at(anchor.getX(), anchor.getY(), anchor.getZ()), cargo.columns(anchor));
+		cargo.settle(constructs, construct, anchor);
 		constructs.tell(construct);
 		// конструкция — всегда одно целое: что с остальным не связано, тут же станет отдельным
 		constructs.orders().doubt(construct.id);
 		return construct;
+	}
+
+	private static AssemblyException refusal(String why, Object... parts) {
+		return new AssemblyException(Component.translatable("construct.dragonfly.refusal." + why, parts));
 	}
 }

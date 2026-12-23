@@ -1,6 +1,7 @@
 package dev.dragonfly.gametest;
 
 import com.mojang.authlib.GameProfile;
+import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
@@ -46,7 +47,11 @@ final class Shipyard {
 
 	static ServerConstruct assemble(GameTestHelper test, int x1, int y1, int z1, int x2, int y2, int z2) {
 		BlockPos from = test.absolutePos(new BlockPos(x1, y1, z1)), to = test.absolutePos(new BlockPos(x2, y2, z2));
-		return Assembly.assemble(test.getLevel(), Assembly.box(test.getLevel(), from, to));
+		try {
+			return Assembly.assemble(test.getLevel(), Assembly.box(test.getLevel(), from, to));
+		} catch (AssemblyException refused) {
+			throw test.assertionException(refused.reason());
+		}
 	}
 
 	/** Задаёт скорости на ближайший шаг: если звать каждый тик, конструкция движется ровно и не падает. */

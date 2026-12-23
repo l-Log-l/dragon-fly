@@ -162,10 +162,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	 * Заводит пустую конструкцию на свободном месте двора. Прежде чем ставить туда блоки, надо дождаться её чанков ({@link #load}), а
 	 * когда блоки стоят — показать её миру ({@link #tell}).
 	 *
+	 * @param plot место: {@link #freePlot}
 	 * @param columns чанки двора, которые ей понадобятся, — номера от её нуля; см. {@link ServerConstruct#reach}
 	 */
-	ServerConstruct create(Frame frame, LongSet columns) {
-		ServerConstruct construct = new ServerConstruct(level, UUID.randomUUID(), handles.next(), freePlot(), frame);
+	ServerConstruct create(int plot, Frame frame, LongSet columns) {
+		ServerConstruct construct = new ServerConstruct(level, UUID.randomUUID(), handles.next(), plot, frame);
 		untouched.add(construct.plot);
 		record = true;
 		construct.live(true);
@@ -189,7 +190,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		}
 	}
 
-	private int freePlot() {
+	/** Свободное место двора; -1 — все заняты. */
+	int freePlot() {
 		Ledger ledger = ledger();
 		for (int i = 0; i < Yard.PLOTS; i++) {
 			int plot = (ledger.next + i) % Yard.PLOTS;
@@ -199,7 +201,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				return plot;
 			}
 		}
-		throw new IllegalStateException("Во дворе кончились места");
+		return -1;
 	}
 
 	/** Осталось ли на диске что-нибудь от прежней конструкции: сервер мог упасть раньше, чем записал, что она была. */

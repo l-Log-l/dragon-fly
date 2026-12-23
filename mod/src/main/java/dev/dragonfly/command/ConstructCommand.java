@@ -2,10 +2,12 @@ package dev.dragonfly.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.FloatArgumentType;
+import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import java.util.Comparator;
+import java.util.Locale;
 import java.util.Optional;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -34,10 +36,10 @@ public final class ConstructCommand {
 	private static int assemble(CommandSourceStack source, BlockPos from, BlockPos to) {
 		try {
 			ServerConstruct construct = Assembly.assemble(source.getLevel(), Assembly.box(source.getLevel(), from, to));
-			source.sendSuccess(() -> Component.literal("Конструкция " + construct.uuid), true);
+			source.sendSuccess(() -> Component.translatable("commands.dragonfly.construct.assembled", construct.uuid.toString()), true);
 			return 1;
-		} catch (IllegalArgumentException refused) {
-			source.sendFailure(Component.literal("Не собрать: " + refused.getMessage()));
+		} catch (AssemblyException refused) {
+			source.sendFailure(refused.reason());
 			return 0;
 		}
 	}
@@ -54,17 +56,21 @@ public final class ConstructCommand {
 			ServerConstructs.of(source.getLevel()).launch(construct, velocity, new Vec3(0, spin, 0));
 			return 1;
 		}).orElseGet(() -> {
-			source.sendFailure(Component.literal("Конструкций рядом нет"));
+			source.sendFailure(Component.translatable("commands.dragonfly.construct.none"));
 			return 0;
 		});
+	}
+
+	private static String number(double value) {
+		return String.format(Locale.ROOT, "%.1f", value);
 	}
 
 	private static int list(CommandSourceStack source) {
 		var all = ServerConstructs.of(source.getLevel()).all();
 		for (ServerConstruct construct : all) {
 			Vec3 at = construct.bounds().getCenter();
-			source.sendSuccess(() -> Component.literal("%s: %.1f %.1f %.1f, скорость %.2f%s".formatted(construct.uuid, at.x, at.y, at.z,
-					construct.velocity().length(), construct.asleep() ? ", спит" : "")), false);
+			source.sendSuccess(() -> Component.translatable(construct.asleep() ? "commands.dragonfly.construct.asleep" : "commands.dragonfly.construct.awake",
+					construct.uuid.toString(), number(at.x), number(at.y), number(at.z), number(construct.velocity().length())), false);
 		}
 		return all.size();
 	}

@@ -1,0 +1,8 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Доказанная часть ядра. Остальные файлы строк `//@` берутся из `crates/kernel/src`, см. `tools/rattle/prove.sh`.
+
+pub mod fixed;
+mod guess;
+pub mod packed;

@@ -1,0 +1,306 @@
+-- Записи секции: чтение и правка.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Packed ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use List, Some, inl, inr, length, [], ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Bits use one_shifted
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Traits.Clone use all_equal, same
+from Rattle.kernel.crate.needs use
+    packed-entry-returns-goal, packed-impl-Packed-with-at-returns, packed-impl-Packed-with-invariant_of-result-goal,
+    packed-impl-Packed-with-loop-n-preserved-goal, packed-impl-Packed-with-returns-goal, packed-put-at-returns-clause-here,
+    packed-put-returns-clause-here-goal, packed-put-returns-clause-others-goal
+from Rattle.kernel.crate.proofs.Fields use field_here, field_there, written
+from Rattle.kernel.specs use Has, IsPacked, Painted, entry, entry_or_zero, field, per_word, state, through, words_for
+from native.Bits use bit_and-two-pow-sub-one
+from native.List use
+    get_elem?, get_or, get_or-append, get_or-set-ne, get_or-set_same, length-append,
+    length-eq-zero_iff, set, take, take_of_length-le
+from native.Nat use div-add-mod, div-mul-le_self, mod-lt, mul-le-mul_right
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- Что нашлось по номеру, то и лежит в списке.
+pub found_at : {A : Type 0} (xs : List A) (n : ℕ) (other : A) {x : A} → get_elem? xs n ≡ Some x → x ≡ get_or xs n other
+found_at [] n other found = grind
+found_at (x ∷ xs) zero other found = grind
+found_at (x ∷ xs) (suc n) other found = found_at xs n other found
+
+-- Маска из `bits` единиц оставляет младшие `bits` бит.
+pub masked : (value bits : ℕ) → bits ≤ 32 → bit_and value ((1 * 2 ^ bits) % 2 ^ 64 - 1) ≡ value % 2 ^ bits
+masked value bits small =
+    ap (λ all. bit_and value (all - 1)) (one_shifted bits 64 omega) ∙ bit_and-two-pow-sub-one bits value
+
+pub packed-entry-returns {𝓁} : packed-entry-returns-goal {𝓁}
+packed-entry-returns known =
+    let word = found_at known.args.words.now (known.i.result / known.per_word.result) 0 known.element-words.is in
+    grind_qf (word, masked (known.element-words.value / 2 ^ known.shift.result) known.args.bits known.requires.1)
+
+-- ---- Где лежит запись
+
+some_fit : (bits : ℕ) → 1 ≤ bits → bits ≤ 32 → 0 < 64 / bits
+some_fit bits least most = grind
+
+-- Запись не выходит за своё слово.
+pub inside_word : (i bits : ℕ) → 1 ≤ bits → bits ≤ 32 → i % (64 / bits) * bits + bits ≤ 64
+inside_word i bits least most =
+    let before = mod-lt i (some_fit bits least most) in
+    let scaled : (i % (64 / bits) + 1) * bits ≤ 64 / bits * bits = mul-le-mul_right bits omega in
+    let whole = div-mul-le_self 64 bits in
+    omega
+
+-- Две записи одного слова не пересекаются.
+pub apart : (i k bits : ℕ) → k ≢ i → k / (64 / bits) ≡ i / (64 / bits)
+    → (k % (64 / bits) * bits + bits ≤ i % (64 / bits) * bits) ⊎ (i % (64 / bits) * bits + bits ≤ k % (64 / bits) * bits)
+apart i k bits differ same =
+    let a = div-add-mod i (64 / bits) in
+    let b = div-add-mod k (64 / bits) in
+    let split : (k % (64 / bits) + 1 ≤ i % (64 / bits)) ⊎ (i % (64 / bits) + 1 ≤ k % (64 / bits)) = grind in
+    elim split [
+      | inl less ↦ (let scaled = mul-le-mul_right bits less in inl omega)
+      | inr more ↦ (let scaled = mul-le-mul_right bits more in inr omega)
+    ]
+
+-- ---- Правка
+
+pub put_here : (bits i new : ℕ) (words : List ℕ) → 1 ≤ bits → bits ≤ 32 → i / per_word bits < length words → new < 2 ^ bits
+    → entry bits (set words (i / per_word bits) (written (get_or words (i / per_word bits) 0) new bits (i % per_word bits * bits))) i ≡ new
+put_here bits i new words least most within inside =
+    ap (λ word. field word (i % per_word bits * bits) bits) (get_or-set_same words (i / per_word bits) _ 0 within)
+    ∙ field_here _ new bits _ most (inside_word i bits least most) inside
+
+pub put_there : (bits i k new : ℕ) (words : List ℕ) → 1 ≤ bits → bits ≤ 32 → i / per_word bits < length words → new < 2 ^ bits
+    → k ≢ i
+    → entry bits (set words (i / per_word bits) (written (get_or words (i / per_word bits) 0) new bits (i % per_word bits * bits))) k
+      ≡ entry bits words k
+put_there bits i k new words least most within inside differ =
+    let after = set words (i / per_word bits) (written (get_or words (i / per_word bits) 0) new bits (i % per_word bits * bits)) in
+    let split : (k / per_word bits ≡ i / per_word bits) ⊎ (k / per_word bits ≢ i / per_word bits) = grind in
+    elim split [
+      | inl same ↦
+          ap (λ at. field (get_or after at 0) (k % per_word bits * bits) bits) same
+          ∙ ap (λ word. field word (k % per_word bits * bits) bits) (get_or-set_same words (i / per_word bits) _ 0 within)
+          ∙ field_there _ new bits _ (k % per_word bits * bits) most (inside_word i bits least most) inside
+              (inside_word k bits least most) (apart i k bits differ same)
+          ∙ ap (λ at. field (get_or words at 0) (k % per_word bits * bits) bits) (sym same)
+      | inr other ↦
+          ap (λ word. field word (k % per_word bits * bits) bits)
+            (get_or-set-ne words (i / per_word bits) (k / per_word bits) _ 0 λ equal. other (sym equal))
+    ]
+
+-- Код кладёт в слово ровно `written`.
+ended {𝓁} : (known : packed-put-at-returns-clause-here {𝓁})
+    → known.args.words.new ≡ set known.args.words.old (known.args.i / per_word known.args.bits)
+        (written (get_or known.args.words.old (known.args.i / per_word known.args.bits) 0) known.args.entry known.args.bits
+          (known.args.i % per_word known.args.bits * known.args.bits))
+ended known =
+    let word = found_at known.args.words.old known.at.result 0 known.element-words.is in
+    let at : known.at.result ≡ known.args.i / per_word known.args.bits = grind_qf in
+    let shift : known.shift.result ≡ known.args.i % per_word known.args.bits * known.args.bits = grind_qf in
+    cc (known.end-words, known.mask.is, word, at, shift)
+
+within {𝓁} : (known : packed-put-at-returns-clause-here {𝓁})
+    → known.args.i / per_word known.args.bits < length known.args.words.old
+within known = grind_qf (at_bound known.args.words.old known.at.result known.element-words.is)
+
+pub packed-put-returns-clause-here {𝓁} : packed-put-returns-clause-here-goal {𝓁}
+packed-put-returns-clause-here known =
+    ap (λ words. entry known.args.bits words known.args.i) (ended known)
+    ∙ put_here known.args.bits known.args.i known.args.entry known.args.words.old known.requires.0 known.requires.1 (within known) known.requires.4
+
+pub packed-put-returns-clause-others {𝓁} : packed-put-returns-clause-others-goal {𝓁}
+packed-put-returns-clause-others known k differ =
+    ap (λ words. entry known.args.bits words k) (ended known)
+    ∙ put_there known.args.bits known.args.i k known.args.entry known.args.words.old known.requires.0 known.requires.1 (within known)
+        known.requires.4 differ
+
+-- ---- Новое состояние в клетках из списка
+
+-- Первые `n + 1` чисел списка — это первые `n` и ещё одно.
+has-more : (cells : List ℕ) (n at k : ℕ) → get_elem? cells n ≡ Some at
+    → (k ≡ at → Has k (take (suc n) cells))
+      × (Has k (take n cells) → Has k (take (suc n) cells))
+      × (k ≢ at → Has k (take (suc n) cells) → Has k (take n cells))
+has-more [] n at k found = grind
+has-more (x ∷ xs) zero at k found = grind
+has-more (x ∷ xs) (suc n) at k found = grind (has-more xs n at k found)
+
+painted-more : (cells : List ℕ) (n at new : ℕ) (was now next : ℕ → ℕ) → get_elem? cells n ≡ Some at
+    → next at ≡ new
+    → ((k : ℕ) → k ≢ at → next k ≡ now k)
+    → Painted (take n cells) new was now
+    → Painted (take (suc n) cells) new was next
+painted-more cells n at new was now next found here others before k below =
+    let more = has-more cells n at k found in
+    let split : (k ≡ at) ⊎ (k ≢ at) = grind in
+    elim split [
+      | inl same ↦ inl (more.0 same, ap next same ∙ here)
+      | inr other ↦ elim (before k below) [
+          | inl has ↦ inl (more.1 has.0, others k other ∙ has.1)
+          | inr free ↦ inr (λ has. free.0 (more.2 other has), others k other ∙ free.1)
+        ]
+    ]
+
+pub packed-impl-Packed-with-loop-n-preserved {𝓁} : packed-impl-Packed-with-loop-n-preserved-goal {𝓁}
+packed-impl-Packed-with-loop-n-preserved known =
+    let before = known.deref_mut.ensures.before in
+    let after = known.deref_mut.ensures.after in
+    let bits = known.bits_for-bits.result in
+    let painted = painted-more known.args.cells.now known.loop-n.n known.element-cells.value known.if-len-eq0.new
+          (entry_or_zero known.args.self.now.bits known.args.self.now.words) (entry bits known.loop-n.words)
+          (entry bits known.borrow-deref_mut.new) known.element-cells.is
+          (ap (λ words. entry bits words known.element-cells.value) (sym after) ∙ known.put.ensures.here)
+          (λ k differ. ap (λ words. entry bits words k) (sym after) ∙ known.put.ensures.others k differ
+            ∙ ap (λ words. entry bits words k) before)
+          known.loop-n.invariant.2 in
+    let turns : known.n.result ≡ suc known.loop-n.n = grind_qf in
+    ( ap length (sym after) ∙ known.put.ensures.size ∙ ap length before ∙ known.loop-n.invariant.0
+    , grind_qf
+    , subst (λ n. Painted (take n known.args.cells.now) known.if-len-eq0.new
+          (entry_or_zero known.args.self.now.bits known.args.self.now.words) (entry bits known.borrow-deref_mut.new))
+        (sym turns) painted )
+
+-- ---- Состояния через палитру
+
+-- Правка палитры: её нет вовсе, и запись — само состояние, либо новое состояние стоит на месте `new`, а прежние места целы.
+abbrev Extended : (old next : List ℕ) → (new it : ℕ) → Type 0
+Extended old next new it =
+    ((old ≡ []) × (next ≡ []) × (new ≡ it))
+    ⊎ ((0 < length old) × (get_elem? next new ≡ Some it) × ((next ≡ old) ⊎ (next ≡ old ++ [ it ])))
+
+through_is : (palette : List ℕ) (entry : ℕ) → 0 < length palette → through palette entry ≡ get_or palette entry 0
+through_is [] entry some = grind
+through_is (first ∷ others) entry some = refl
+
+-- Прежние записи читаются через новую палитру как прежде.
+kept_through : (old next : List ℕ) (new it entry : ℕ) → Extended old next new it → (0 < length old → entry < length old)
+    → through next entry ≡ through old entry
+kept_through old next new it entry extended inside =
+    let by : next ≡ old → through next entry ≡ through old entry = λ same. ap (λ all. through all entry) same in
+    elim extended [
+      | inl bare ↦ by (bare.1 ∙ sym bare.0)
+      | inr full ↦ elim (full.2) [
+          | inl same ↦ by same
+          | inr longer ↦
+              ap (λ all. through all entry) longer
+              ∙ through_is (old ++ [ it ]) entry (grind (length-append old [ it ]))
+              ∙ get_or-append old [ it ] 0 entry (inside full.0)
+              ∙ sym (through_is old entry full.0)
+        ]
+    ]
+
+-- Новая запись читается как новое состояние.
+new_through : (old next : List ℕ) (new it : ℕ) → Extended old next new it → through next new ≡ it
+new_through old next new it extended = elim extended [
+  | inl bare ↦ ap (λ all. through all new) bare.1 ∙ bare.2
+  | inr full ↦
+      let within = at_bound next new full.1 in
+      through_is next new omega ∙ sym (found_at next new 0 full.1)
+]
+
+-- Состояние — это запись, прочитанная через палитру; без битов на запись она нулевая.
+state_is : (bits : ℕ) (palette words : List ℕ) (i : ℕ) → IsPacked bits palette words
+    → state bits palette words i ≡ through palette (entry_or_zero bits words i)
+state_is zero palette words i packed = sym (through_is palette 0 (grind (packed.1 refl)))
+state_is (suc bits) palette words i packed = grind
+
+-- Ни одна запись не указывает мимо палитры.
+within_palette : (bits : ℕ) (palette words : List ℕ) (i : ℕ) → IsPacked bits palette words → i < 4096 → 0 < length palette
+    → entry_or_zero bits words i < length palette
+within_palette zero palette words i packed below some = some
+within_palette (suc bits) palette words i packed below some =
+    let fits = packed.3 omega some i below in
+    grind
+
+-- Записи закрашены номером состояния — значит, клетки закрашены самим состоянием.
+pub states_painted : (bits next_bits : ℕ) (old next words next_words cells : List ℕ) (new it : ℕ)
+    → IsPacked bits old words
+    → 1 ≤ next_bits
+    → Extended old next new it
+    → Painted cells new (entry_or_zero bits words) (entry next_bits next_words)
+    → Painted cells it (state bits old words) (state next_bits next next_words)
+states_painted bits next_bits old next words next_words cells new it packed some extended painted k below =
+    let after : state next_bits next next_words k ≡ through next (entry next_bits next_words k) = grind in
+    let inside : 0 < length old → entry_or_zero bits words k < length old =
+        within_palette bits old words k packed below in
+    elim (painted k below) [
+      | inl has ↦ inl (has.0, after ∙ ap (through next) has.1 ∙ new_through old next new it extended)
+      | inr free ↦ inr
+          ( free.0
+          , after ∙ ap (through next) free.1 ∙ kept_through old next new it _ extended inside
+            ∙ sym (state_is bits old words k packed) )
+    ]
+
+-- И после правки ни одна запись не указывает мимо палитры.
+still_within : (bits : ℕ) (old next words cells : List ℕ) (new it : ℕ) (now : ℕ → ℕ)
+    → IsPacked bits old words
+    → Extended old next new it
+    → Painted cells new (entry_or_zero bits words) now
+    → 0 < length next
+    → (i : ℕ) → i < 4096 → now i < length next
+still_within bits old next words cells new it now packed extended painted some i below = elim extended [
+  | inl bare ↦ grind (bare.1)
+  | inr full ↦
+      let longer : length old ≤ length next = elim (full.2) [
+          | inl same ↦ grind
+          | inr more ↦ grind (length-append old [ it ])
+        ] in
+      elim (painted i below) [
+        | inl has ↦ grind (at_bound next new full.1, has.1)
+        | inr free ↦ grind (within_palette bits old words i packed below full.0, free.1)
+      ]
+]
+
+-- Что сделали с палитрой, прежде чем красить клетки.
+extended {𝓁} : (known : packed-impl-Packed-with-at-returns {𝓁})
+    → Extended known.args.self.now.palette known.if-len-eq0.palette known.if-len-eq0.new known.args.state
+extended known =
+    let old = known.args.self.now.palette in
+    let clone : known.clone-palette.result ≡ old = all_equal same _ _ known.clone-palette.ensures.value in
+    let count : length old ≡ known.len.result = ap length (sym clone) ∙ sym known.len.ensures.value in
+    elim (known.if-len-eq0.branch) [
+      | inl bare ↦
+          let empty : old ≡ [] = (length-eq-zero_iff old).0 (count ∙ bare.if-len-eq0.is) in
+          inl (empty, bare.palette-is ∙ clone ∙ empty, bare.new-is)
+      | inr full ↦
+          let found : get_elem? known.if-len-eq0.palette known.if-len-eq0.new ≡ Some known.args.state =
+            cc (full.palette-is, full.new-is, full.place_of-new.ensures.found) in
+          let some : 0 < length old = grind (count, full.if-len-eq0.is) in
+          let kept : (known.if-len-eq0.palette ≡ old) ⊎ (known.if-len-eq0.palette ≡ old ++ [ known.args.state ]) =
+            elim (full.place_of-new.ensures.kept) [
+              | inl kept ↦ inl (full.palette-is ∙ kept ∙ clone)
+              | inr more ↦ inr (full.palette-is ∙ more ∙ ap (λ all. all ++ [ known.args.state ]) clone)
+            ] in
+          inr (some, found, kept)
+    ]
+
+-- К концу цикла закрашены все клетки списка.
+painted {𝓁} : (known : packed-impl-Packed-with-at-returns {𝓁})
+    → Painted known.args.cells.now known.if-len-eq0.new (entry_or_zero known.args.self.now.bits known.args.self.now.words)
+        (entry known.bits_for-bits.result known.loop-n.words)
+painted known =
+    let all : take known.loop-n.n known.args.cells.now ≡ known.args.cells.now =
+      take_of_length-le known.args.cells.now (grind_qf (known.len-2.ensures.value, known.loop-n-test.is)) in
+    subst (λ cells. Painted cells known.if-len-eq0.new (entry_or_zero known.args.self.now.bits known.args.self.now.words)
+        (entry known.bits_for-bits.result known.loop-n.words)) all known.loop-n.invariant.2
+
+pub packed-impl-Packed-with-returns {𝓁} : packed-impl-Packed-with-returns-goal {𝓁}
+packed-impl-Packed-with-returns known =
+    states_painted known.args.self.now.bits known.bits_for-bits.result known.args.self.now.palette known.if-len-eq0.palette
+      known.args.self.now.words known.loop-n.words known.args.cells.now known.if-len-eq0.new known.args.state
+      known.ranges.self-invariant.valid known.bits_for-bits.ensures.value.1 (extended known) (painted known)
+
+pub packed-impl-Packed-with-invariant_of-result {𝓁} : packed-impl-Packed-with-invariant_of-result-goal {𝓁}
+packed-impl-Packed-with-invariant_of-result known =
+    let wide = known.bits_for-bits.ensures.value in
+    record {
+      valid =
+        ( wide.2
+        , (λ none. grind)
+        , (λ some. known.loop-n.invariant.0)
+        , λ some. still_within known.args.self.now.bits known.args.self.now.palette known.if-len-eq0.palette
+            known.args.self.now.words known.args.cells.now known.if-len-eq0.new known.args.state
+            (entry known.bits_for-bits.result known.loop-n.words) known.ranges.self-invariant.valid (extended known)
+            (painted known) )
+    }

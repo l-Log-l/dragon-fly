@@ -1,0 +1,48 @@
+-- Как Minecraft упаковывает номера состояний секции (`SimpleBitStorage`, `PalettedContainer`).
+
+from RattleGenerated.Prelude use List, [], cond, eqb, length, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from native.List use get_or
+
+-- Записи в слове лежат одна за другой, из слова в слово запись не переходит.
+abbrev pub per_word : (bits : ℕ) → ℕ
+per_word bits = 64 / bits
+
+-- Слов на 4096 записей, с округлением вверх.
+abbrev pub words_for : (bits : ℕ) → ℕ
+words_for bits = (4096 + per_word bits - 1) / per_word bits
+
+-- `bits` бит слова, начиная с бита `shift`.
+abbrev pub field : (word shift bits : ℕ) → ℕ
+field word shift bits = word / 2 ^ shift % 2 ^ bits
+
+abbrev pub entry : (bits : ℕ) → (words : List ℕ) → (i : ℕ) → ℕ
+entry bits words i = field (get_or words (i / per_word bits) 0) (i % per_word bits * bits) bits
+
+-- Без битов на запись слов нет, а все записи — нули.
+abbrev pub entry_or_zero : (bits : ℕ) → (words : List ℕ) → (i : ℕ) → ℕ
+entry_or_zero bits words i = cond (eqb bits 0) 0 (entry bits words i)
+
+-- Состояние в клетке: без битов на запись — единственное в палитре, без палитры — сама запись, иначе из палитры.
+abbrev pub through : (palette : List ℕ) → (entry : ℕ) → ℕ
+through [] entry = entry
+through (first ∷ others) entry = get_or (first ∷ others) entry 0
+
+abbrev pub state : (bits : ℕ) → (palette words : List ℕ) → (i : ℕ) → ℕ
+state bits palette words i = cond (eqb bits 0) (get_or palette 0 0) (through palette (entry bits words i))
+
+-- Упаковка, из которой каждая клетка читается, и ни одна запись не указывает мимо палитры.
+abbrev pub IsPacked : (bits : ℕ) → (palette words : List ℕ) → Type 0
+IsPacked bits palette words =
+    (bits ≤ 32)
+    × (bits ≡ 0 → length palette ≡ 1)
+    × (0 < bits → length words ≡ words_for bits)
+    × (0 < bits → 0 < length palette → (i : ℕ) → i < 4096 → entry bits words i < length palette)
+
+-- Есть ли число в списке.
+abbrev pub Has : (sought : ℕ) → List ℕ → Type 0
+Has sought [] = ⊥
+Has sought (x ∷ others) = (sought ≡ x) ⊎ Has sought others
+
+-- В клетках из списка теперь `new`, в остальных — то же, что было.
+abbrev pub Painted : (cells : List ℕ) → (new : ℕ) → (was now : ℕ → ℕ) → Type 0
+Painted cells new was now = (k : ℕ) → k < 4096 → (Has k cells × now k ≡ new) ⊎ ((Has k cells → ⊥) × now k ≡ was k)

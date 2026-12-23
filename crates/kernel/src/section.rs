@@ -8,10 +8,10 @@
 
 use crate::fixed::UNITS;
 use crate::fluid::Fluid;
+pub use crate::packed::{Packed, SectionError, CELLS};
 use crate::shape::{Shape, CUBE, EMPTY};
 
 pub const SIDE: usize = 16;
-pub const CELLS: usize = SIDE * SIDE * SIDE;
 pub const ROWS: usize = SIDE * SIDE;
 
 /// Состояние воздуха: в реестре Minecraft оно всегда первое.
@@ -111,123 +111,6 @@ impl Default for Blocks {
     }
 }
 
-/// Номера состояний секции: содержимое `PalettedContainer`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Packed {
-    /// Бит на запись; 0 — вся секция из одного состояния.
-    bits: u32,
-    /// Палитра; пустая — в словах сразу номера состояний.
-    palette: Vec<u32>,
-    words: Vec<u64>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SectionError {
-    /// Число бит на запись не бывает таким.
-    Bits,
-    /// Слов не столько, сколько нужно на 4096 записей.
-    Words,
-    /// Запись указывает мимо палитры.
-    Palette,
-}
-
-impl Packed {
-    /// Проверяет присланное целиком: дальше по нему можно читать без оглядки.
-    pub fn new(bits: u32, palette: Vec<u32>, words: Vec<u64>) -> Result<Packed, SectionError> {
-        if bits == 0 {
-            return if palette.len() == 1 { Ok(Packed { bits, palette, words: Vec::new() }) } else { Err(SectionError::Palette) };
-        }
-        if bits > 32 {
-            return Err(SectionError::Bits);
-        }
-        let per_word = (64 / bits) as usize;
-        if words.len() != CELLS.div_ceil(per_word) {
-            return Err(SectionError::Words);
-        }
-        let packed = Packed { bits, palette, words };
-        if !packed.palette.is_empty() && packed.palette.len() < 1usize << bits.min(31) {
-            for i in 0..CELLS {
-                if packed.entry(i) as usize >= packed.palette.len() {
-                    return Err(SectionError::Palette);
-                }
-            }
-        }
-        Ok(packed)
-    }
-
-    /// Секция из одного состояния.
-    pub fn single(state: u32) -> Packed {
-        Packed { bits: 0, palette: vec![state], words: Vec::new() }
-    }
-
-    /// То, из чего её можно собрать снова: биты на запись, палитра, слова.
-    pub fn parts(&self) -> (u32, &[u32], &[u64]) {
-        (self.bits, &self.palette, &self.words)
-    }
-
-    /// То же, но в клетках `cells` — состояние `state`.
-    pub fn with(&self, cells: &[u16], state: u32) -> Packed {
-        if cells.is_empty() {
-            return self.clone();
-        }
-        let direct = self.bits > 0 && self.palette.is_empty();
-        let mut palette = self.palette.clone();
-        let entry = if direct {
-            state
-        } else {
-            palette.iter().position(|&s| s == state).unwrap_or_else(|| {
-                palette.push(state);
-                palette.len() - 1
-            }) as u32
-        };
-        // новой записи может не хватить бит: тогда все записи станут шире
-        let bits = self.bits.max(32 - entry.leading_zeros()).max(1);
-        let mut out = Packed { bits, palette, words: Vec::new() };
-        if bits == self.bits {
-            out.words = self.words.clone();
-        } else {
-            out.words = vec![0; CELLS.div_ceil((64 / bits) as usize)];
-            for i in 0..CELLS {
-                out.set(i, if self.bits == 0 { 0 } else { self.entry(i) });
-            }
-        }
-        for &i in cells {
-            out.set(i as usize, entry);
-        }
-        out
-    }
-
-    fn set(&mut self, i: usize, entry: u32) {
-        let per_word = (64 / self.bits) as usize;
-        let shift = i % per_word * self.bits as usize;
-        let mask = ((1u64 << self.bits) - 1) << shift;
-        let word = &mut self.words[i / per_word];
-        *word = *word & !mask | (entry as u64) << shift;
-    }
-
-    #[inline]
-    fn entry(&self, i: usize) -> u32 {
-        let per_word = 64 / self.bits;
-        let i = i as u32;
-        let shift = i % per_word * self.bits;
-        (self.words[(i / per_word) as usize] >> shift & ((1u64 << self.bits) - 1)) as u32
-    }
-
-    /// Номер состояния в клетке.
-    #[inline]
-    pub fn get(&self, i: usize) -> u32 {
-        if self.bits == 0 {
-            return self.palette[0];
-        }
-        let entry = self.entry(i);
-        if self.palette.is_empty() {
-            entry
-        } else {
-            self.palette[entry as usize]
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct Section {
     states: Packed,
@@ -285,10 +168,11 @@ impl Section {
     }
 
     fn find_fluid(&mut self, blocks: &Blocks) {
-        let direct = self.states.palette.is_empty();
-        let mut kinds = Vec::with_capacity(self.states.palette.len());
+        let palette = self.states.palette();
+        let direct = palette.is_empty();
+        let mut kinds = Vec::with_capacity(palette.len());
         let mut any = direct;
-        for &state in &self.states.palette {
+        for &state in palette {
             let fluid = blocks.state(state).fluid;
             any |= fluid.kind != 0;
             kinds.push(fluid);
@@ -299,13 +183,8 @@ impl Section {
         let mut found = 0;
         let mut even = true;
         for i in 0..CELLS {
-            let fluid = if self.states.bits == 0 {
-                kinds[0]
-            } else if direct {
-                blocks.state(self.states.entry(i)).fluid
-            } else {
-                kinds[self.states.entry(i) as usize]
-            };
+            let entry = self.states.entry(i);
+            let fluid = if direct { blocks.state(entry).fluid } else { kinds[entry as usize] };
             if fluid.kind != 0 {
                 self.wet[i >> 4] |= 1 << (i & 15);
                 even &= fluid.is_still() && (found == 0 || found == fluid.kind);
@@ -318,7 +197,7 @@ impl Section {
 
     /// Клетки, чьи блоки таковы, как спрошено. Если таких нет в палитре, клетки не перебираются.
     fn cells_with(&self, blocks: &Blocks, such: impl Fn(&Block) -> bool) -> Vec<u16> {
-        let palette = &self.states.palette;
+        let palette = self.states.palette();
         if !palette.is_empty() && !palette.iter().any(|&state| such(&blocks.state(state))) {
             return Vec::new();
         }
@@ -363,19 +242,20 @@ impl Section {
 
     fn classify(&mut self, blocks: &Blocks) {
         // по палитре вид блока узнаётся один раз на запись, а не 4096 раз
-        let mut kinds = Vec::with_capacity(self.states.palette.len());
+        let palette = self.states.palette();
+        let mut kinds = Vec::with_capacity(palette.len());
         let mut any_large = false;
-        for &state in &self.states.palette {
+        for &state in palette {
             let shape = blocks.state(state).shape;
             any_large |= blocks.shape(shape).large;
             kinds.push(kind(shape));
         }
-        if self.states.bits == 0 {
+        if self.states.is_single() {
             let row = if kinds[0] == FULL { u16::MAX } else { 0 };
             self.full = [row; ROWS];
             self.partial = [if kinds[0] == PARTIAL { u16::MAX } else { 0 }; ROWS];
         } else {
-            let direct = self.states.palette.is_empty();
+            let direct = palette.is_empty();
             for i in 0..CELLS {
                 let entry = self.states.entry(i);
                 let k = if direct { kind(blocks.state(entry).shape) } else { kinds[entry as usize] };

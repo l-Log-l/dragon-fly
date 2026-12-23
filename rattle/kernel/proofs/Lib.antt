@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Fields
+pub mod Numbers
+pub mod Packed
+
+from Rattle.core.specs.Lemmas.Auto use with_elements, with_powers
+from Rattle.kernel.crate.proofs.Numbers use next_square, square_fits
+from native.Bits use bit_and-two-pow-sub-one
+
+pub ruleset default_tactic = (with_powers, with_elements, next_square, square_fits, bit_and-two-pow-sub-one)

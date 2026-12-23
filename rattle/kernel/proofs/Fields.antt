@@ -1,0 +1,58 @@
+-- Запись в слове: положить её — значит заменить свои биты и не тронуть чужие.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use cond, false, inl, inr, leb, ltb, true, ◌&&◌, ◌≡◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Bits use one_shifted
+from Rattle.kernel.specs use field
+from native.Bits use
+    bit_not, bit_not_of_lt, digit_laws, eq_of_test_bit-eq_of_lt, mul-two-pow-lt-two-pow, test_bit, test_bit_of_lt-two-pow,
+    two-pow-le-two-pow, two-pow-lt-two-pow, two-pow-pos
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Path use ap, refl, sym, ◌∙◌
+
+abbrev pub mask : (size shift : ℕ) → ℕ
+mask size shift = (2 ^ size - 1) * 2 ^ shift
+
+-- Слово после записи, как его считает код.
+abbrev pub written : (word entry size shift : ℕ) → ℕ
+written word entry size shift =
+    bit_or (bit_and word (2 ^ 64 - 1 - ((1 * 2 ^ size) % 2 ^ 64 - 1) * 2 ^ shift % 2 ^ 64)) (entry * 2 ^ shift % 2 ^ 64)
+
+-- То же без остатков: ничего не вышло за 64 бита.
+plain : (word entry size shift : ℕ) → size ≤ 32 → shift + size ≤ 64 → entry < 2 ^ size
+    → written word entry size shift ≡ bit_or (bit_and word (bit_not 64 (mask size shift))) (entry * 2 ^ shift)
+plain word entry size shift small fits inside =
+    let one = one_shifted size 64 omega in
+    let positive = two-pow-pos size in
+    let mask_fits : mask size shift < 2 ^ 64 = mul-two-pow-lt-two-pow size shift 64 (2 ^ size - 1) omega omega in
+    let entry_fits : entry * 2 ^ shift < 2 ^ 64 = mul-two-pow-lt-two-pow size shift 64 entry inside omega in
+    let mask_is : ((1 * 2 ^ size) % 2 ^ 64 - 1) * 2 ^ shift % 2 ^ 64 ≡ mask size shift =
+        ap (λ it. (it - 1) * 2 ^ shift % 2 ^ 64) one ∙ mod-eq_of_lt mask_fits in
+    let turned = bit_not_of_lt 64 (mask size shift) mask_fits in
+    let entry_is : entry * 2 ^ shift % 2 ^ 64 ≡ entry * 2 ^ shift = mod-eq_of_lt entry_fits in
+    ap (λ it. bit_or (bit_and word (2 ^ 64 - 1 - it)) (entry * 2 ^ shift % 2 ^ 64)) mask_is
+    ∙ ap (λ it. bit_or (bit_and word it) (entry * 2 ^ shift % 2 ^ 64)) (sym turned)
+    ∙ ap (λ it. bit_or (bit_and word (bit_not 64 (mask size shift))) it) entry_is
+
+-- Каждый бит нового слова — из записи или из старого слова.
+pub bit_of_written : (word entry size shift k : ℕ) → size ≤ 32 → shift + size ≤ 64 → entry < 2 ^ size → k < 64
+    → test_bit (written word entry size shift) k ≡ cond (leb shift k && ltb k (shift + size)) (test_bit entry (k - shift)) (test_bit word k)
+bit_of_written word entry size shift k small fits inside below =
+    ap (λ it. test_bit it k) (plain word entry size shift small fits inside)
+    ∙ grind (digit_laws, test_bit_of_lt-two-pow size entry (k - shift) inside)
+
+-- Положенное читается обратно.
+pub field_here : (word entry size shift : ℕ) → size ≤ 32 → shift + size ≤ 64 → entry < 2 ^ size
+    → field (written word entry size shift) shift size ≡ entry
+field_here word entry size shift small fits inside =
+    eq_of_test_bit-eq_of_lt size _ entry (mod-lt _ (two-pow-pos size)) inside λ k below.
+      grind (digit_laws, bit_of_written word entry size shift (shift + k) small fits inside omega)
+
+-- Соседние записи того же слова целы.
+pub field_there : (word entry size shift other : ℕ) → size ≤ 32 → shift + size ≤ 64 → entry < 2 ^ size
+    → other + size ≤ 64
+    → (other + size ≤ shift) ⊎ (shift + size ≤ other)
+    → field (written word entry size shift) other size ≡ field word other size
+field_there word entry size shift other small fits inside within apart =
+    eq_of_test_bit-eq_of_lt size _ _ (mod-lt _ (two-pow-pos size)) (mod-lt _ (two-pow-pos size)) λ k below.
+      grind (digit_laws, bit_of_written word entry size shift (other + k) small fits inside omega)

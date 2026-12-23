@@ -1,0 +1,52 @@
+-- Что верно на каждом обороте цикла и что с каждым оборотом убывает.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.kernel.crate.given use
+    fixed-isqrt-given, packed-bits_for-given, packed-impl-Packed-new-given, packed-impl-Packed-with-given,
+    packed-place_of-given, packed-repacked-given
+from Rattle.kernel.specs use Painted, entry, entry_or_zero, words_for
+from RattleGenerated.Prelude use ◌≡◌
+from native.List use length, take
+
+abbrev pub fixed-isqrt {𝓁} : fixed-isqrt-given {𝓁, _}
+fixed-isqrt = record {
+  loop-root = λ now. now.root < 2 ^ 32;
+  loop-root-measure = λ now. now.root;
+  loop-v = λ now. (now.root < 2 ^ 32) × (now.root * now.root ≤ now.v);
+  loop-v-measure = λ now. now.v - now.root * now.root;
+}
+
+abbrev pub packed-impl-Packed-new {𝓁} : packed-impl-Packed-new-given {𝓁, _}
+packed-impl-Packed-new = record {
+  loop-i = λ now. (k : ℕ) → k < now.i → entry now.bits now.words k < length now.palette;
+  loop-i-measure = λ now. 4096 - now.i;
+}
+
+abbrev pub packed-place_of {𝓁} : packed-place_of-given {𝓁, _}
+packed-place_of = record {
+  loop-place = λ now. now.palette.old ≡ now.args.palette.old × now.place ≤ length now.palette.old;
+  loop-place-measure = λ now. length now.palette - now.place;
+}
+
+abbrev pub packed-bits_for {𝓁} : packed-bits_for-given {𝓁, _}
+packed-bits_for = record {
+  loop-new = λ now. (now.args.least ≤ now.bits) × (1 ≤ now.bits) × (now.bits ≤ 32);
+  loop-new-measure = λ now. 32 - now.bits;
+}
+
+abbrev pub packed-repacked {𝓁} : packed-repacked-given {𝓁, _}
+packed-repacked = record {
+  loop-i = λ now. (length now.wider ≡ words_for now.to) × (now.i ≤ 4096)
+      × ((k : ℕ) → k < now.i → entry now.to now.wider k ≡ entry now.from now.words.now k);
+  loop-i-measure = λ now. 4096 - now.i;
+}
+
+abbrev pub packed-impl-Packed-with {𝓁} : packed-impl-Packed-with-given {𝓁, _}
+packed-impl-Packed-with = record {
+  loop-n = λ now. (length now.words ≡ words_for now.bits) × (now.n ≤ length now.cells.now)
+      × Painted (take now.n now.cells.now) now.new (entry_or_zero now.self.now.bits now.self.now.words) (entry now.bits now.words);
+  loop-n-measure = λ now. length now.cells - now.n;
+}

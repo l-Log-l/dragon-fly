@@ -1,0 +1,26 @@
+-- Леммы о числах, без которых тактика не справляется: произведения и степени двойки.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use two-pow-le-two-pow, two-pow-lt-two-pow, two-pow-pos
+from native.Nat use mul-le-mul, pow-add, pow-suc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Число меньше 2³² в квадрате помещается в 64 бита, и наоборот.
+pub square_fits : (r : ℕ) → r < 2 ^ 32 → r * r < 2 ^ 64
+square_fits r small =
+    let most : r ≤ 4294967295 = omega in
+    let product : r * r ≤ 4294967295 * 4294967295 = mul-le-mul most most in
+    omega
+
+pub root_fits : (r v : ℕ) → r * r ≤ v → v < 2 ^ 64 → r < 2 ^ 32
+root_fits r v under fits =
+    let cases : (r < 2 ^ 32) ⊎ (4294967296 ≤ r) = omega in
+    elim cases [
+      | inl small ↦ small
+      | inr large ↦ (let least : 4294967296 * 4294967296 ≤ r * r = mul-le-mul large large in absurd omega)
+    ]
+
+-- От корня до следующего квадрата — вдвое больше корня и ещё один.
+pub next_square : (r : ℕ) → (r + 1) * (r + 1) ≡ r * r + 2 * r + 1
+next_square r = omega

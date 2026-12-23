@@ -5,6 +5,8 @@
 //!
 //! Углы форм лежат на сетке в 1/256 блока («единица формы»). Шестнадцатые Minecraft попадают на неё точно.
 
+use crate::guess::root_guess;
+
 /// Двоичных знаков доли блока.
 pub const FRAC: u32 = 32;
 /// Один блок.
@@ -23,55 +25,78 @@ pub type Point = [i64; 3];
 
 /// Номер блока, в котором лежит координата.
 #[inline]
-pub fn block(p: i64) -> i32 {
+pub fn block(p: i64) -> i32
+//@     ensures { result ≡ specs.floor p (2 ^ 32) }
+{
     (p >> FRAC) as i32
 }
 
 /// Доля блока, 0..2³².
 #[inline]
-pub fn fraction(p: i64) -> u32 {
-    p as u32
+pub fn fraction(p: i64) -> u32
+//@     ensures { pos result ≡ specs.rest p (2 ^ 32) }
+{
+    (p - from_block(block(p))) as u32
 }
 
 /// Номер секции 16³.
 #[inline]
-pub fn section(p: i64) -> i32 {
+pub fn section(p: i64) -> i32
+//@     ensures { result ≡ specs.floor p (2 ^ 36) }
+{
     (p >> (FRAC + 4)) as i32
 }
 
 /// Координата начала блока.
 #[inline]
-pub fn from_block(b: i32) -> i64 {
+pub fn from_block(b: i32) -> i64
+//@     ensures { result ≡ b *ℤ pos (2 ^ 32) }
+{
     (b as i64) << FRAC
 }
 
 /// Единицы формы → координата.
 #[inline]
-pub fn from_units(u: i32) -> i64 {
+pub fn from_units(u: i32) -> i64
+//@     ensures { result ≡ u *ℤ pos (2 ^ 24) }
+{
     (u as i64) << UNIT_SHIFT
 }
 
 /// Лежит ли точка внутри мира. За его пределами ядро ничего не обещает.
-pub fn inside_world(p: Point) -> bool {
+pub fn inside_world(p: Point) -> bool
+//@     ensures { result ≡ true ↔ specs.Within (2 ^ 57) p }
+{
     let limit = from_block(FAR);
-    p[0].abs() < limit && p[1].abs() < limit && p[2].abs() < limit
+    -limit < p[0] && p[0] < limit && -limit < p[1] && p[1] < limit && -limit < p[2] && p[2] < limit
 }
 
 /// Деление на 2ⁿ с округлением к ближайшему.
 #[inline]
-pub fn round_shift(v: i64, bits: u32) -> i64 {
+pub fn round_shift(v: i64, bits: u32) -> i64
+//@     requires bits { 1 ≤ bits × bits ≤ 62 }
+//@     requires fits { v +ℤ pos (2 ^ (bits - 1)) <ℤ pos (2 ^ 63) }
+//@     ensures { result ≡ specs.floor (v +ℤ pos (2 ^ (bits - 1))) (2 ^ bits) }
+{
     (v + (1 << (bits - 1))) >> bits
 }
 
 /// То же для 128-битного произведения.
 #[inline]
-pub fn round_shift_wide(v: i128, bits: u32) -> i64 {
+pub fn round_shift_wide(v: i128, bits: u32) -> i64
+//@     requires bits { 1 ≤ bits × bits ≤ 126 }
+//@     requires fits { pos 0 -ℤ pos (2 ^ (62 + bits)) ≤ℤ v × v <ℤ pos (2 ^ (62 + bits)) × bits ≤ 64 }
+//@     ensures { result ≡ specs.floor (v +ℤ pos (2 ^ (bits - 1))) (2 ^ bits) }
+{
     ((v + (1 << (bits - 1))) >> bits) as i64
 }
 
-/// Частное с округлением к ближайшему; делитель больше нуля.
+/// Частное с округлением к ближайшему.
 #[inline]
-pub fn round_div(a: i64, b: i64) -> i64 {
+pub fn round_div(a: i64, b: i64) -> i64
+//@     requires { pos 0 <ℤ b × b <ℤ pos (2 ^ 62) × pos 0 -ℤ pos (2 ^ 62) ≤ℤ a × a ≤ℤ pos (2 ^ 62) }
+//@     ensures { specs.IsNearest a b result }
+{
     if a >= 0 {
         (a + b / 2) / b
     } else {
@@ -80,32 +105,37 @@ pub fn round_div(a: i64, b: i64) -> i64 {
 }
 
 /// Целая часть квадратного корня.
-pub fn isqrt(v: u64) -> u64 {
-    let mut rest = v;
-    let mut root = 0u64;
-    let mut bit = 1u64 << 62;
-    while bit > rest {
-        bit >>= 2;
+///
+/// Догадка дробная и потому быстрая, но на ответ она не влияет: поправка приводит к точному корню от любой.
+pub fn isqrt(v: u64) -> u64
+//@     ensures { result * result ≤ v × v < (result + 1) * (result + 1) }
+{
+    let mut root = root_guess(v);
+    if root > 0xFFFF_FFFF {
+        root = 0xFFFF_FFFF;
     }
-    while bit != 0 {
-        if rest >= root + bit {
-            rest -= root + bit;
-            root = (root >> 1) + bit;
-        } else {
-            root >>= 1;
-        }
-        bit >>= 2;
+    while root * root > v {
+        root -= 1;
+    }
+    while v - root * root > 2 * root {
+        root += 1;
     }
     root
 }
 
 #[inline]
-pub fn sub(a: Point, b: Point) -> Point {
+pub fn sub(a: Point, b: Point) -> Point
+//@     requires { specs.Within (2 ^ 62) a × specs.Within (2 ^ 62) b }
+//@     ensures { result ≡ specs.minus a b }
+{
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
 #[inline]
-pub fn add(a: Point, b: Point) -> Point {
+pub fn add(a: Point, b: Point) -> Point
+//@     requires { specs.Within (2 ^ 62) a × specs.Within (2 ^ 62) b }
+//@     ensures { result ≡ specs.plus a b }
+{
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 

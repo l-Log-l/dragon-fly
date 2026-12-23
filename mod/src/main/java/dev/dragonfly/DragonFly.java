@@ -6,10 +6,13 @@ import dev.dragonfly.command.ConstructCommand;
 import dev.dragonfly.command.EngineCommand;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Tickets;
+import dev.dragonfly.content.Contents;
 import dev.dragonfly.engine.Engines;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BlowPayload;
 import dev.dragonfly.entity.Standing;
+import dev.dragonfly.net.LandPayload;
+import dev.dragonfly.net.LimitPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.StandPayload;
@@ -42,9 +45,12 @@ public final class DragonFly implements ModInitializer {
 		Engines.start(FabricLoader.getInstance().getGameDir().resolve("dragonfly/engine"));
 		Tickets.register();
 		Rules.register();
+		Contents.register();
 
 		PayloadTypeRegistry.playS2C().register(AppearPayload.TYPE, AppearPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(VanishPayload.TYPE, VanishPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(LandPayload.TYPE, LandPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(LimitPayload.TYPE, LimitPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(MotionPayload.TYPE, MotionPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RidePayload.TYPE, RidePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(StandPayload.TYPE, StandPayload.CODEC);

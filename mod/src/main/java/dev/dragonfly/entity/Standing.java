@@ -3,6 +3,7 @@ package dev.dragonfly.entity;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Frame;
+import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.net.StandPayload;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundMoveVehiclePacket;
@@ -37,15 +38,15 @@ public final class Standing {
 	/** @param yaw последний взгляд, о котором сказал клиент */
 	public static ServerboundMovePlayerPacket here(ServerPlayer player, ServerboundMovePlayerPacket packet, float yaw, @Nullable StandPayload stand) {
 		Construct host = host(player, stand);
-		Frame seen = host == null ? null : Frame.of(stand.at());
+		Frame now = now(player, stand), seen = now == null ? null : Frame.of(stand.at());
 		if (player.isPassenger() || !packet.hasPosition()) {
-			return host == null || !packet.hasRotation() ? packet
-					: new ServerboundMovePlayerPacket.Rot(yaw + turn(seen, host), packet.getXRot(0), packet.isOnGround(), packet.horizontalCollision());
+			return now == null || !packet.hasRotation() ? packet
+					: new ServerboundMovePlayerPacket.Rot(yaw + turn(seen, now), packet.getXRot(0), packet.isOnGround(), packet.horizontalCollision());
 		}
 		Vec3 at = new Vec3(packet.getX(0), packet.getY(0), packet.getZ(0));
-		if (host != null) {
-			at = host.frame().out(seen.x, seen.y, seen.z);
-			packet = new ServerboundMovePlayerPacket.PosRot(at.x, at.y, at.z, yaw + turn(seen, host), packet.getXRot(player.getXRot()), packet.isOnGround(),
+		if (now != null) {
+			at = place(host, now, seen);
+			packet = new ServerboundMovePlayerPacket.PosRot(at.x, at.y, at.z, yaw + turn(seen, now), packet.getXRot(player.getXRot()), packet.isOnGround(),
 					packet.horizontalCollision());
 		}
 		if (cross(player, host, at)) {
@@ -61,9 +62,10 @@ public final class Standing {
 			return packet;
 		}
 		Construct host = host(player, stand);
-		if (host != null) {
+		Frame now = now(player, stand);
+		if (now != null) {
 			Frame seen = Frame.of(stand.at());
-			packet = new ServerboundMoveVehiclePacket(host.frame().out(seen.x, seen.y, seen.z), packet.yRot() + turn(seen, host), packet.xRot(), packet.onGround());
+			packet = new ServerboundMoveVehiclePacket(place(host, now, seen), packet.yRot() + turn(seen, now), packet.xRot(), packet.onGround());
 		}
 		if (cross(vehicle, host, packet.position())) {
 			crossed.run();
@@ -73,16 +75,26 @@ public final class Standing {
 
 	/** Игрок использует предмет и говорит, куда смотрит. */
 	public static ServerboundUseItemPacket here(ServerPlayer player, ServerboundUseItemPacket packet, @Nullable StandPayload stand) {
-		Construct host = host(player, stand);
-		return host == null ? packet : new ServerboundUseItemPacket(packet.getHand(), packet.getSequence(), packet.getYRot() + turn(Frame.of(stand.at()), host), packet.getXRot());
+		Frame now = now(player, stand);
+		return now == null ? packet : new ServerboundUseItemPacket(packet.getHand(), packet.getSequence(), packet.getYRot() + turn(Frame.of(stand.at()), now), packet.getXRot());
 	}
 
 	private static @Nullable Construct host(ServerPlayer player, @Nullable StandPayload stand) {
 		return stand == null ? null : Constructs.of(player.level()).get(stand.host());
 	}
 
-	private static float turn(Frame seen, Construct host) {
-		float turn = seen.yawTo(host.frame());
+	/** Где сейчас то, на чём игрок стоял у себя. Конструкция могла уже стать блоками мира, а он об этом ещё не знает. */
+	private static @Nullable Frame now(ServerPlayer player, @Nullable StandPayload stand) {
+		Construct host = host(player, stand);
+		return stand == null || host != null ? host == null ? null : host.frame() : ServerConstructs.of(player.level()).landed(stand.host());
+	}
+
+	private static Vec3 place(@Nullable Construct host, Frame now, Frame seen) {
+		return now.out(seen.x, seen.y, seen.z).add(0, host == null ? Walking.LIFT : 0, 0);
+	}
+
+	private static float turn(Frame seen, Frame now) {
+		float turn = seen.yawTo(now);
 		return Math.abs(turn) < NOISE ? 0 : turn;
 	}
 

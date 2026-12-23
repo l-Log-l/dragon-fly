@@ -1,0 +1,199 @@
+{
+	"parent": "minecraft:block/block",
+	"textures": {
+		"particle": "minecraft:block/stripped_dark_oak_log",
+		"beam": "minecraft:block/stripped_dark_oak_log",
+		"band": "minecraft:block/cut_copper",
+		"top": "minecraft:block/copper_bulb"
+	},
+	"elements": [
+		{
+			"from": [
+				0,
+				0,
+				0
+			],
+			"to": [
+				16,
+				3,
+				16
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#band"
+				},
+				"south": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#band"
+				},
+				"east": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#band"
+				},
+				"west": {
+					"uv": [
+						0,
+						13,
+						16,
+						16
+					],
+					"texture": "#band"
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#band"
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#band",
+					"cullface": "down"
+				}
+			}
+		},
+		{
+			"from": [
+				1,
+				3,
+				1
+			],
+			"to": [
+				15,
+				13,
+				15
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						1,
+						3,
+						15,
+						13
+					],
+					"texture": "#beam"
+				},
+				"south": {
+					"uv": [
+						1,
+						3,
+						15,
+						13
+					],
+					"texture": "#beam"
+				},
+				"east": {
+					"uv": [
+						1,
+						3,
+						15,
+						13
+					],
+					"texture": "#beam"
+				},
+				"west": {
+					"uv": [
+						1,
+						3,
+						15,
+						13
+					],
+					"texture": "#beam"
+				}
+			}
+		},
+		{
+			"from": [
+				0,
+				13,
+				0
+			],
+			"to": [
+				16,
+				16,
+				16
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#band"
+				},
+				"south": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#band"
+				},
+				"east": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#band"
+				},
+				"west": {
+					"uv": [
+						0,
+						0,
+						16,
+						3
+					],
+					"texture": "#band"
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#top",
+					"cullface": "up"
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#band"
+				}
+			}
+		}
+	]
+}

@@ -101,6 +101,8 @@ tasks.named('jar') {
 
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn cargo }
 
-// Каждая проверка чистит только свою папку: их можно пускать одновременно.
-def mine = gradle.startParameter.taskNames.any { it.contains('ClientGameTest') } ? 'clientGameTest' : 'gameTest'
+// Каждая проверка живёт в своей папке и чистит только её: их можно пускать одновременно.
+def scene = "clientGameTest-${findProperty('show') ?: 'all'}"
+loom.runs.named('clientGameTest') { runDir "build/run/${scene}" }
+def mine = gradle.startParameter.taskNames.any { it.contains('ClientGameTest') } ? scene : 'gameTest'
 tasks.named('deleteGameTestRunDir') { delete = [layout.buildDirectory.dir("run/${mine}")] }

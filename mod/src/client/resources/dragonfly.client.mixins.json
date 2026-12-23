@@ -14,6 +14,7 @@
 		"EntityRendererMixin",
 		"FrustumMixin",
 		"GameRendererMixin",
+		"GuiAccessor",
 		"LevelEventHandlerMixin",
 		"LevelLoadTrackerMixin",
 		"LevelRendererMixin",
@@ -24,7 +25,8 @@
 		"ParticleMixin",
 		"QuadParticleGroupMixin",
 		"SoundEngineMixin",
-		"SubtitleOverlayMixin"
+		"SubtitleOverlayMixin",
+		"ViewAreaAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1

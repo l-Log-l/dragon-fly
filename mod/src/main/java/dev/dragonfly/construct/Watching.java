@@ -2,18 +2,23 @@ package dev.dragonfly.construct;
 
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.VanishPayload;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.PlayerChunkSender;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -23,8 +28,24 @@ final class Watching {
 	/** На столько блоков дальше, чем появилась, конструкция исчезает: на границе она не мигает. */
 	private static final double SLACK = 16;
 
+	/** Столько тиков после посадки игрок ещё хранит её чанки: его игра покажет новые блоки мира не сразу, а до тех пор показывает её. */
+	private static final int FAREWELL = 40;
+
+	/** Конструкция стала блоками мира. */
+	private static final class Landed {
+		private final LandPayload message;
+		/** Кто её видел и какие её чанки у него есть. */
+		private final Map<ServerGamePacketListenerImpl, LongOpenHashSet> watchers = new HashMap<>();
+		private int left = FAREWELL;
+
+		private Landed(LandPayload message) {
+			this.message = message;
+		}
+	}
+
 	private final ServerLevel level;
 	private final ServerConstructs constructs;
+	private final List<Landed> landed = new ArrayList<>();
 	private int step;
 
 	Watching(ServerLevel level, ServerConstructs constructs) {
@@ -51,6 +72,8 @@ final class Watching {
 
 	/** Кто кого увидел и кто кого потерял из виду. */
 	void tick() {
+		landed.forEach(this::farewell);
+		landed.removeIf(one -> one.left == 0);
 		for (ServerConstruct construct : constructs.all()) {
 			construct.watchers.keySet().removeIf(player -> player.level() != level || player.isRemoved() || player.hasDisconnected());
 			if (construct.embodied()) {
@@ -61,6 +84,22 @@ final class Watching {
 				construct.from = 0;
 			}
 		}
+	}
+
+	/** Первым делом говорит, что она села: новые блоки мира игроки к этому мигу уже получили. */
+	private void farewell(Landed one) {
+		boolean first = one.left == FAREWELL, last = --one.left == 0;
+		one.watchers.forEach((connection, given) -> {
+			if (connection.player.hasDisconnected() || connection.player.level() != level) {
+				return;
+			}
+			if (first) {
+				ServerPlayNetworking.send(connection.player, one.message);
+			}
+			if (last) {
+				drop(connection.player, given);
+			}
+		});
 	}
 
 	/** Достаёт ли досюда взгляд игрока; {@code margin} — на сколько блоков дальше обычного. */
@@ -112,10 +151,32 @@ final class Watching {
 	}
 
 	private static void forget(ServerConstruct construct, ServerPlayer player, LongSet given) {
+		drop(player, given);
+		ServerPlayNetworking.send(player, new VanishPayload(construct.id));
+	}
+
+	private static void drop(ServerPlayer player, LongSet given) {
 		for (long column : given) {
 			player.connection.chunkSender.dropChunk(player, new ChunkPos(column));
 		}
-		ServerPlayNetworking.send(player, new VanishPayload(construct.id));
+	}
+
+	/** Конструкция стала блоками мира. Прощаться с ней рано: этих блоков у игроков ещё нет. */
+	void land(ServerConstruct construct, Placement goal) {
+		Landed one = new Landed(new LandPayload(construct.id, goal.turn(), new BlockPos(goal.to())));
+		construct.watchers.forEach((player, given) -> {
+			// что ещё в очереди, уже пустое
+			given.removeIf(column -> {
+				boolean waits = player.connection.chunkSender.isPending(column);
+				if (waits) {
+					player.connection.chunkSender.dropChunk(player, new ChunkPos(column));
+				}
+				return waits;
+			});
+			one.watchers.put(player.connection, given);
+		});
+		landed.add(one);
+		construct.watchers.clear();
 	}
 
 	/** Досчитан свет: досылает его тем, кому чанки ушли раньше. */

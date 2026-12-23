@@ -1,14 +1,17 @@
 package dev.dragonfly.client;
 
 import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.client.render.Ghost;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Frame;
+import dev.dragonfly.construct.Placement;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Settings;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Walking;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BlowPayload;
+import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.VanishPayload;
@@ -18,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -42,6 +46,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	}
 
 	private final List<Parted> parted = new ArrayList<>();
+	/** Севшие конструкции, чьих блоков мир ещё не показывает. */
+	private final List<Ghost> ghosts = new ArrayList<>();
 	/** Мир движка: он знает формы и позы конструкций, но сам ничего не двигает. */
 	private @Nullable EngineWorld world;
 	private @Nullable BlockBook book;
@@ -113,6 +119,28 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		}
 	}
 
+	/** Конструкция села: её блоки — уже блоки мира. Кто стоял на ней, стоит теперь на них. */
+	void land(LandPayload payload) {
+		ClientConstruct construct = get(payload.id());
+		if (construct == null) {
+			return;
+		}
+		Placement place = new Placement(construct.zero, payload.turn(), payload.to());
+		walking.land(construct, place.frame());
+		forget(construct);
+		construct.settle(place.frame());
+		ghosts.add(new Ghost(construct, place));
+	}
+
+	public List<Ghost> ghosts() {
+		return ghosts;
+	}
+
+	private void bury(Predicate<Ghost> which) {
+		ghosts.stream().filter(which).forEach(Ghost::close);
+		ghosts.removeIf(which);
+	}
+
 	/** Существо едет с конструкцией. */
 	void ride(RidePayload payload) {
 		Entity entity = level.getEntity(payload.entity());
@@ -130,6 +158,10 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 
 	private void drop(ClientConstruct construct) {
 		construct.model.close();
+		forget(construct);
+	}
+
+	private void forget(ClientConstruct construct) {
 		if (world != null) {
 			world.orders().remove(construct.id);
 		}
@@ -141,6 +173,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	/** Начало тика, раньше всех существ: они пойдут уже по новым позам. */
 	void tick() {
 		clock.tick();
+		bury(Ghost::over);
 		if (isEmpty()) {
 			return;
 		}
@@ -253,6 +286,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	public void drop(ChunkPos pos) {
 		LevelChunk chunk = chunks.remove(pos.toLong());
 		if (chunk != null) {
+			bury(ghost -> ghost.construct.plot == Yard.plotOfChunk(pos.x, pos.z));
 			level.unload(chunk);
 			changedColumn(pos.x, pos.z);
 		}
@@ -269,6 +303,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	@Override
 	public void close() {
 		all().forEach(construct -> construct.model.close());
+		ghosts.forEach(Ghost::close);
+		ghosts.clear();
 		if (world != null) {
 			world.close();
 			world = null;

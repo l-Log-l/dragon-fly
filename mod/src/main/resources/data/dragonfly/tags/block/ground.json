@@ -1,0 +1,41 @@
+{
+	"values": [
+		"#minecraft:dirt",
+		"#minecraft:sand",
+		"#minecraft:ice",
+		"#minecraft:nylium",
+		"#minecraft:base_stone_overworld",
+		"#minecraft:base_stone_nether",
+		"#minecraft:coal_ores",
+		"#minecraft:copper_ores",
+		"#minecraft:iron_ores",
+		"#minecraft:gold_ores",
+		"#minecraft:redstone_ores",
+		"#minecraft:lapis_ores",
+		"#minecraft:diamond_ores",
+		"#minecraft:emerald_ores",
+		{
+			"id": "#c:ores",
+			"required": false
+		},
+		"minecraft:dirt_path",
+		"minecraft:farmland",
+		"minecraft:gravel",
+		"minecraft:suspicious_gravel",
+		"minecraft:clay",
+		"minecraft:snow",
+		"minecraft:snow_block",
+		"minecraft:powder_snow",
+		"minecraft:pointed_dripstone",
+		"minecraft:dripstone_block",
+		"minecraft:magma_block",
+		"minecraft:soul_sand",
+		"minecraft:soul_soil",
+		"minecraft:nether_quartz_ore",
+		"minecraft:ancient_debris",
+		"minecraft:end_stone",
+		"minecraft:cactus",
+		"minecraft:chorus_plant",
+		"minecraft:chorus_flower"
+	]
+}

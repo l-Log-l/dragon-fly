@@ -110,15 +110,28 @@ final class Shipyard {
 	static ServerConstruct assemble(GameTestHelper test, int x1, int y1, int z1, int x2, int y2, int z2) {
 		BlockPos from = test.absolutePos(new BlockPos(x1, y1, z1)), to = test.absolutePos(new BlockPos(x2, y2, z2));
 		try {
-			ServerConstruct construct = Assembly.assemble(test.getLevel(), Assembly.box(test.getLevel(), from, to));
-			FLEETS.computeIfAbsent(((GameTestHelperAccessor) test).dragonfly$info(), info -> {
-				info.addListener(new Cleaner());
-				return new ArrayList<>();
-			}).add(construct);
-			return construct;
+			return adopt(test, Assembly.assemble(test.getLevel(), Assembly.box(test.getLevel(), from, to)));
 		} catch (AssemblyException refused) {
 			throw test.assertionException(refused.reason());
 		}
+	}
+
+	/** Спускает всё, что связано с этим блоком. */
+	static ServerConstruct launch(GameTestHelper test, int x, int y, int z) {
+		try {
+			return adopt(test, Assembly.launch(test.getLevel(), test.absolutePos(new BlockPos(x, y, z))));
+		} catch (AssemblyException refused) {
+			throw test.assertionException(refused.reason());
+		}
+	}
+
+	/** Конструкция принадлежит этой проверке и исчезнет вместе с ней. */
+	static ServerConstruct adopt(GameTestHelper test, ServerConstruct construct) {
+		FLEETS.computeIfAbsent(((GameTestHelperAccessor) test).dragonfly$info(), info -> {
+			info.addListener(new Cleaner());
+			return new ArrayList<>();
+		}).add(construct);
+		return construct;
 	}
 
 	/** Задаёт скорости на ближайший шаг: если звать каждый тик, конструкция движется ровно и не падает. */

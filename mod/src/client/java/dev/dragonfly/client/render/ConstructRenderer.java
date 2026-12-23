@@ -21,6 +21,7 @@ import net.minecraft.client.PrioritizeChunkUpdates;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DynamicUniforms;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -55,6 +56,7 @@ public final class ConstructRenderer {
 	private final Minecraft minecraft = Minecraft.getInstance();
 	private final MeshBuilder builder = new MeshBuilder(minecraft);
 	private final List<ConstructModel> models = new ArrayList<>();
+	private List<Ghost> ghosts = List.of();
 
 	private ConstructRenderer() {
 	}
@@ -79,18 +81,29 @@ public final class ConstructRenderer {
 	/** Сменились настройки или ресурсы: всё собрать заново. */
 	public void reset(ClientLevel level) {
 		ClientConstructs.of(level).all().forEach(construct -> construct.model.reset());
+		ClientConstructs.of(level).ghosts().forEach(Ghost::close);
 	}
 
 	// кадр
 
 	/** Начало кадра: позы, глаз, что попало в кадр. */
-	public void look(ClientLevel level, Camera camera, Frustum frustum) {
+	public void look(ClientLevel level, Camera camera, Frustum frustum, ViewArea area) {
 		models.clear();
 		for (ClientConstruct construct : ClientConstructs.of(level).all()) {
 			construct.model.look(camera.position(), frustum);
 			models.add(construct.model);
 		}
+		ghosts = ClientConstructs.of(level).ghosts();
+		for (Ghost ghost : ghosts) {
+			ghost.look(camera.position(), frustum, area);
+			models.add(ghost.construct.model);
+		}
 		models.sort(Comparator.comparingDouble(model -> model.distance));
+	}
+
+	/** Мир показал досчитанные сетки, а новых ещё не заказал. */
+	public void settle() {
+		ghosts.forEach(Ghost::settle);
 	}
 
 	/** Показывает досчитанные сетки и заказывает новые, сначала ближние. */

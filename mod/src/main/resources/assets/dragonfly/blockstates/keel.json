@@ -1,0 +1,10 @@
+{
+	"variants": {
+		"afloat=false": {
+			"model": "dragonfly:block/keel"
+		},
+		"afloat=true": {
+			"model": "dragonfly:block/keel_afloat"
+		}
+	}
+}

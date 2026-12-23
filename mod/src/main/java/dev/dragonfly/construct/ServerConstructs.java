@@ -1,5 +1,6 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.api.Protection;
 import dev.dragonfly.engine.EngineWorld;
@@ -17,6 +18,7 @@ import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.yard.Broom;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.nio.file.Files;
@@ -67,6 +69,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private static final double MARGIN = 4;
 	/** Пока она не сдвинулась дальше этого, чанки под ней те же. */
 	private static final double STEP = 1;
+	/** Столько тиков игрок может ещё присылать своё место на конструкции, которой уже нет. */
+	private static final int REMEMBERED = 100;
 	/** Сколько ждать света новой конструкции, нс. */
 	private static final long LIGHT_WAIT = 100_000_000;
 
@@ -93,6 +97,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private boolean record;
 	/** Места двора, которые сейчас подметают, и те, что подмести не вышло: до следующего запуска их не трогают. */
 	private final Set<Integer> swept = new HashSet<>();
+	/** Стала блоками мира в этой позе. */
+	private record Landed(Frame frame, long until) {
+	}
+
+	private final Long2ObjectOpenHashMap<Landed> landed = new Long2ObjectOpenHashMap<>();
 	/** Родившиеся в этом тике: им ещё считают свет. */
 	private final List<ServerConstruct> newborn = new ArrayList<>();
 
@@ -110,6 +119,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	public static @Nullable ServerConstruct at(ServerLevel level, BlockPos pos) {
 		return Yard.contains(pos) ? of(level).at(pos.getX(), pos.getZ()) : null;
+	}
+
+	/** Стоит ли этот блок на конструкции, а не в мире. */
+	public static boolean aboard(BlockPos pos) {
+		return Yard.contains(pos);
 	}
 
 	/** Физика измерения, если в нём есть хоть одна конструкция. */
@@ -254,6 +268,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	}
 
 	private void drop(ServerConstruct construct) {
+		letGo(construct);
 		watching.vanish(construct);
 		if (construct.embodied()) {
 			physicsNow().orders().remove(construct.id);
@@ -265,6 +280,65 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		handles.release(construct.id);
 		arriving.remove(construct);
 		newborn.remove(construct);
+	}
+
+	/**
+	 * Отделяет от конструкции эти её блоки: дальше они — своя.
+	 *
+	 * @throws AssemblyException отделять нечего, или от неё ничего не останется, или больше нет места
+	 */
+	public ServerConstruct split(ServerConstruct whole, LongOpenHashSet blocks) throws AssemblyException {
+		letGo(whole);
+		return parting.split(whole, blocks);
+	}
+
+	// посадка
+
+	/**
+	 * Сажает конструкцию: она подойдёт к ближайшему месту на сетке мира, и её блоки снова станут блоками мира.
+	 *
+	 * @param who кто попросил: место должно быть ему доступно, и ему скажут, если дойти не вышло; {@code null} — никто
+	 * @throws AssemblyException сейчас её не посадить
+	 */
+	public void land(ServerConstruct construct, @Nullable ServerPlayer who) throws AssemblyException {
+		if (construct.landing == null) {
+			construct.landing = Landing.begin(this, construct, handles.next(), who);
+		}
+	}
+
+	/** Садится ли она сейчас. */
+	public boolean landing(ServerConstruct construct) {
+		return construct.landing != null;
+	}
+
+	/** Передумали сажать: дальше она сама по себе. */
+	public void letGo(ServerConstruct construct) {
+		if (construct.landing != null) {
+			construct.landing.release();
+			handles.release(construct.landing.joint());
+			construct.landing = null;
+		}
+	}
+
+	/** Конструкция стоит точно над своим местом: её блоки уходят туда, а её самой больше нет. */
+	void land(ServerConstruct construct, Placement goal) {
+		Waters.Rooms rooms = Waters.Rooms.of(this, construct);
+		Cargo cargo = new Cargo(level, construct.cells());
+		Waters.clear(level, cargo, goal, rooms);
+		cargo.put(goal);
+		Waters.land(level, cargo, rooms);
+		Frame frame = goal.frame();
+		walking.land(construct, frame);
+		landed.put(construct.id, new Landed(frame, level.getGameTime() + REMEMBERED));
+		watching.land(construct, goal);
+		discard(construct);
+		cargo.announce();
+	}
+
+	/** Где стоит конструкция, которая недавно стала блоками мира; {@code null} — такой не было. Клиент мог об этом ещё не узнать. */
+	public @Nullable Frame landed(long id) {
+		Landed one = landed.get(id);
+		return one == null ? null : one.frame;
 	}
 
 	/** Нет ли в этом чанке двора ничего и никого: он не загружен, и конструкции рядом он не нужен. */
@@ -303,6 +377,12 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (physics != null) {
 			impacts.act();
 			parting.act(impacts);
+			for (ServerConstruct construct : List.copyOf(all())) {
+				if (construct.landing != null && construct.landing.tick()) {
+					letGo(construct);
+				}
+			}
+			landed.values().removeIf(one -> one.until < level.getGameTime());
 		}
 		if (hurry || level.getGameTime() % LOOK == 0 || stranded()) {
 			hurry = false;

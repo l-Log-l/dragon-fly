@@ -1,7 +1,9 @@
 package dev.dragonfly.construct;
 
 import com.mojang.logging.LogUtils;
+import dev.dragonfly.api.ShipPart;
 import dev.dragonfly.entity.Attached;
+import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -19,8 +21,10 @@ import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.storage.TagValueInput;
@@ -39,7 +43,7 @@ import org.slf4j.Logger;
  */
 final class Cargo {
 	private static final Logger LOG = LogUtils.getLogger();
-	private static final int SILENT = Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
+	static final int SILENT = Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
 	private static final Direction[] SIDES = Direction.values();
 
 	private record Content(int cell, CompoundTag tag, DataComponentMap components) {
@@ -54,8 +58,10 @@ final class Cargo {
 	private final List<ScheduledTick<Block>> blockTicks = new ArrayList<>();
 	private final List<ScheduledTick<Fluid>> fluidTicks = new ArrayList<>();
 	private final List<BlockAttachedEntity> attached;
-	/** Насколько рамки и картины уже сдвинуты от прежнего места. */
-	private Vec3i place = Vec3i.ZERO;
+	/** Клетки нового места, залитые водой: блок, который умеет держать её в себе, там промокнет. */
+	private final LongOpenHashSet soaked = new LongOpenHashSet();
+	/** Куда груз поставлен. */
+	private Placement place = Placement.STAY;
 
 	/** Снимает эти блоки, а с ними и то, что без них не удержится: факелы, кнопки, вывески, траву. */
 	Cargo(ServerLevel level, LongSet blocks) {
@@ -141,6 +147,19 @@ final class Cargo {
 		return cells.isEmpty();
 	}
 
+	/** Клетки, с которых снято. */
+	LongSet cells() {
+		return cells;
+	}
+
+	Placement place() {
+		return place;
+	}
+
+	void soak(long there) {
+		soaked.add(there);
+	}
+
 	/** Чанки двора, которые ему понадобятся, если клетка {@code zero} станет нулём конструкции. Номера — от этого нуля. */
 	LongSet columns(Vec3i zero) {
 		LongOpenHashSet columns = new LongOpenHashSet();
@@ -154,29 +173,38 @@ final class Cargo {
 	 * @param zero клетка, которая станет её нулём
 	 */
 	void settle(ServerConstructs constructs, ServerConstruct construct, Vec3i zero) {
-		Vec3i offset = construct.zero.subtract(zero);
 		try {
 			constructs.load(construct);
-			put(offset);
+			put(Placement.shift(construct.zero.subtract(zero)));
 		} catch (Throwable failed) {
-			for (int i = 0; i < order.size(); i++) {
-				level.setBlock(at(i).offset(offset), Blocks.AIR.defaultBlockState(), SILENT);
-			}
-			put(Vec3i.ZERO);
 			constructs.discard(construct);
 			throw failed;
 		}
-		announce(offset);
 	}
 
-	/** Ставит всё туда, где это окажется после сдвига от прежнего места. */
-	private void put(Vec3i offset) {
+	/** Ставит всё на новое место. Не вышло — всё возвращается, откуда снято. */
+	void put(Placement there) {
+		try {
+			move(there);
+		} catch (Throwable failed) {
+			for (int i = 0; i < order.size(); i++) {
+				level.setBlock(there.of(at(i)), Blocks.AIR.defaultBlockState(), SILENT);
+			}
+			soaked.clear();
+			move(Placement.STAY);
+			throw failed;
+		}
+	}
+
+	private void move(Placement there) {
+		boolean aboard = !isEmpty() && Yard.contains(there.of(at(0)));
 		for (int i = 0; i < order.size(); i++) {
-			level.setBlock(at(i).offset(offset), states.get(i), SILENT);
+			BlockPos pos = there.of(at(i));
+			level.setBlock(pos, fit(states.get(i), there.turn(), aboard, soaked.contains(pos.asLong())), SILENT);
 		}
 		try (ProblemReporter.ScopedCollector problems = new ProblemReporter.ScopedCollector(LOG)) {
 			for (Content content : contents) {
-				BlockEntity entity = level.getBlockEntity(at(content.cell).offset(offset));
+				BlockEntity entity = level.getBlockEntity(there.of(at(content.cell)));
 				if (entity != null) {
 					entity.loadCustomOnly(TagValueInput.create(problems.forChild(entity.problemPath()), level.registryAccess(), content.tag));
 					entity.setComponents(content.components);
@@ -184,32 +212,54 @@ final class Cargo {
 				}
 			}
 		}
-		schedule(level.getBlockTicks(), blockTicks, offset);
-		schedule(level.getFluidTicks(), fluidTicks, offset);
-		Vec3i shift = offset.subtract(place);
-		attached.replaceAll(entity -> Attached.move(level, entity, shift));
-		place = offset;
+		schedule(level.getBlockTicks(), blockTicks, there);
+		schedule(level.getFluidTicks(), fluidTicks, there);
+		if (place != Placement.STAY) {
+			Placement back = place.back();
+			attached.replaceAll(entity -> Attached.move(level, entity, back));
+		}
+		if (there != Placement.STAY) {
+			attached.replaceAll(entity -> Attached.move(level, entity, there));
+			Attached.beds(level, cells, there);
+		}
+		place = there;
 	}
 
-	/** Говорит соседям на обоих местах, что блоки ушли отсюда туда. */
-	private void announce(Vec3i offset) {
+	/** Каким блок станет на новом месте. */
+	private static BlockState fit(BlockState state, Rotation turn, boolean aboard, boolean wet) {
+		if (turn != Rotation.NONE) {
+			state = state.rotate(turn);
+		}
+		if (state.getBlock() instanceof ShipPart part) {
+			state = part.placed(state, aboard);
+		}
+		return wet && state.hasProperty(BlockStateProperties.WATERLOGGED) ? state.setValue(BlockStateProperties.WATERLOGGED, true) : state;
+	}
+
+	/** Говорит всем на обоих местах, что блоки ушли отсюда туда: и прежним соседям, и новым, и им самим. */
+	void announce() {
 		for (int i = 0; i < order.size(); i++) {
 			BlockPos from = at(i);
-			if (edge(from)) {
-				if (level.getBlockState(from).isAir()) {
-					level.updateNeighborsAt(from, states.get(i).getBlock());
-					Blocks.AIR.defaultBlockState().updateNeighbourShapes(level, from, Block.UPDATE_ALL);
-				}
-				BlockPos to = from.offset(offset);
-				BlockState now = level.getBlockState(to);
-				Block.updateOrDestroy(now, Block.updateFromNeighbourShapes(now, level, to), level, to, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+			if (!edge(from)) {
+				continue;
+			}
+			Block block = states.get(i).getBlock();
+			level.updateNeighborsAt(from, block);
+			level.getBlockState(from).updateNeighbourShapes(level, from, Block.UPDATE_ALL);
+			BlockPos to = place.of(from);
+			BlockState now = level.getBlockState(to);
+			Block.updateOrDestroy(now, Block.updateFromNeighbourShapes(now, level, to), level, to, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+			level.neighborChanged(to, block, null);
+			if (!Yard.contains(to)) {
+				level.updateNeighborsAt(to, block);
+				level.getBlockState(to).updateNeighbourShapes(level, to, Block.UPDATE_ALL);
 			}
 		}
 	}
 
-	private <T> void schedule(LevelTicks<T> ticks, List<ScheduledTick<T>> moving, Vec3i offset) {
+	private <T> void schedule(LevelTicks<T> ticks, List<ScheduledTick<T>> moving, Placement there) {
 		for (ScheduledTick<T> tick : moving) {
-			ticks.schedule(new ScheduledTick<>(tick.type(), tick.pos().offset(offset), tick.triggerTick(), tick.priority(), level.nextSubTickCount()));
+			ticks.schedule(new ScheduledTick<>(tick.type(), there.of(tick.pos()), tick.triggerTick(), tick.priority(), level.nextSubTickCount()));
 		}
 	}
 

@@ -1,0 +1,16 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"category": "equipment",
+	"key": {
+		"L": "#minecraft:logs",
+		"S": "minecraft:stick"
+	},
+	"pattern": [
+		"LLL",
+		" S ",
+		" S "
+	],
+	"result": {
+		"id": "dragonfly:mallet"
+	}
+}

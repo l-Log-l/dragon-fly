@@ -1,0 +1,83 @@
+package dev.dragonfly.construct;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniond;
+import org.jspecify.annotations.Nullable;
+
+/** Переезд клеток: {@code from} встаёт на место {@code to}, остальные — вокруг неё, повернувшись на четверти оборота. */
+public record Placement(Vec3i from, Rotation turn, Vec3i to) {
+	/** Все на прежних местах. */
+	public static final Placement STAY = shift(Vec3i.ZERO);
+	/** Сильнее накренившуюся конструкцию на сетку не поставить: 45°. */
+	private static final double UPRIGHT = Math.sqrt(0.5);
+
+	public static Placement shift(Vec3i by) {
+		return new Placement(Vec3i.ZERO, Rotation.NONE, by);
+	}
+
+	public long of(long cell) {
+		int x = BlockPos.getX(cell) - from.getX(), y = BlockPos.getY(cell) - from.getY() + to.getY(), z = BlockPos.getZ(cell) - from.getZ();
+		return switch (turn) {
+			case NONE -> BlockPos.asLong(to.getX() + x, y, to.getZ() + z);
+			case CLOCKWISE_90 -> BlockPos.asLong(to.getX() - z, y, to.getZ() + x);
+			case CLOCKWISE_180 -> BlockPos.asLong(to.getX() - x, y, to.getZ() - z);
+			case COUNTERCLOCKWISE_90 -> BlockPos.asLong(to.getX() + z, y, to.getZ() - x);
+		};
+	}
+
+	public BlockPos of(BlockPos cell) {
+		return BlockPos.of(of(cell.asLong()));
+	}
+
+	/** Обратный переезд. */
+	public Placement back() {
+		Rotation back = switch (turn) {
+			case CLOCKWISE_90 -> Rotation.COUNTERCLOCKWISE_90;
+			case COUNTERCLOCKWISE_90 -> Rotation.CLOCKWISE_90;
+			default -> turn;
+		};
+		return new Placement(to, back, from);
+	}
+
+	/** То же место, но сдвинутое. */
+	Placement moved(Vec3i by) {
+		return new Placement(from, turn, to.offset(by));
+	}
+
+	/** Поза конструкции с нулём {@code from}, в которой её блоки видны ровно там, куда переезжают. */
+	public Frame frame() {
+		// клетка поворачивается вокруг своей середины, а конструкция — вокруг угла
+		Vec3 middle = quarter(turn).out(0.5, 0, 0.5);
+		return new Frame(to.getX() + 0.5 - middle.x, to.getY(), to.getZ() + 0.5 - middle.z, quarter(turn).turn());
+	}
+
+	private static Frame quarter(Rotation turn) {
+		return new Frame(0, 0, 0, new Quaterniond().rotateY(-Math.PI / 2 * turn.ordinal()));
+	}
+
+	/**
+	 * Место на сетке мира, ближайшее к позе конструкции.
+	 *
+	 * @param zero её нуль
+	 * @param box  коробка её блоков, от нуля
+	 * @return {@code null} — она лежит на боку, а поворачивать блоки игра умеет только вокруг вертикали
+	 */
+	public static @Nullable Placement nearest(Vec3i zero, Frame frame, AABB box) {
+		if (frame.turnOut(new Vec3(0, 1, 0)).y < UPRIGHT) {
+			return null;
+		}
+		Rotation best = Rotation.NONE;
+		for (Rotation turn : Rotation.values()) {
+			if (Math.abs(frame.turn().dot(quarter(turn).turn())) > Math.abs(frame.turn().dot(quarter(best).turn()))) {
+				best = turn;
+			}
+		}
+		Vec3 middle = box.getCenter();
+		Vec3 off = frame.out(middle.x, middle.y, middle.z).subtract(new Placement(zero, best, Vec3i.ZERO).frame().out(middle.x, middle.y, middle.z));
+		return new Placement(zero, best, new Vec3i((int) Math.round(off.x), (int) Math.round(off.y), (int) Math.round(off.z)));
+	}
+}

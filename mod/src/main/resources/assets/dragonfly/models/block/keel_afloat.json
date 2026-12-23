@@ -1,0 +1,6 @@
+{
+	"parent": "dragonfly:block/keel",
+	"textures": {
+		"top": "minecraft:block/copper_bulb_lit"
+	}
+}

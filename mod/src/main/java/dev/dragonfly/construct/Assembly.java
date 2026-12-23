@@ -1,5 +1,6 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.Rules;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -8,7 +9,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.state.BlockState;
 
 /** Сборка: блоки мира становятся конструкцией. Они уезжают во двор, а на их месте в тот же тик появляется тело. */
 public final class Assembly {
@@ -19,16 +19,26 @@ public final class Assembly {
 	public static LongOpenHashSet box(ServerLevel level, BlockPos a, BlockPos b) {
 		LongOpenHashSet blocks = new LongOpenHashSet();
 		for (BlockPos pos : BlockPos.betweenClosed(a, b)) {
-			if (movable(level, pos)) {
+			if (Selection.movable(level, pos)) {
 				blocks.add(pos.asLong());
 			}
 		}
 		return blocks;
 	}
 
-	private static boolean movable(ServerLevel level, BlockPos pos) {
-		BlockState state = level.getBlockState(pos);
-		return !state.isAir() && !state.liquid() && state.getDestroySpeed(level, pos) >= 0;
+	/**
+	 * Собирает всё, что связано с этим блоком, кроме земли.
+	 *
+	 * @throws AssemblyException как у {@link #assemble}, а ещё — если связанного слишком много
+	 */
+	public static ServerConstruct launch(ServerLevel level, BlockPos start) throws AssemblyException {
+		int most = level.getGameRules().get(Rules.MOST_BLOCKS);
+		Selection selection = new Selection(level, start, most);
+		selection.grow(Integer.MAX_VALUE);
+		if (selection.tooMany()) {
+			throw refusal("too_many", most);
+		}
+		return assemble(level, selection.blocks());
 	}
 
 	/**
@@ -73,6 +83,8 @@ public final class Assembly {
 		ServerConstruct construct = constructs.create(plot, Frame.at(anchor.getX(), anchor.getY(), anchor.getZ()), cargo.columns(anchor));
 		cargo.settle(constructs, construct, anchor);
 		constructs.tell(construct);
+		Waters.launch(constructs, construct, cargo);
+		cargo.announce();
 		// конструкция — всегда одно целое: что с остальным не связано, тут же станет отдельным
 		constructs.orders().doubt(construct.id);
 		return construct;
@@ -85,7 +97,7 @@ public final class Assembly {
 		return columns.longStream().allMatch(level::areEntitiesLoaded);
 	}
 
-	private static AssemblyException refusal(String why, Object... parts) {
+	static AssemblyException refusal(String why, Object... parts) {
 		return new AssemblyException(Component.translatable("construct.dragonfly.refusal." + why, parts));
 	}
 }

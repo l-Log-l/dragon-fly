@@ -3,20 +3,26 @@ package dev.dragonfly.entity;
 import com.mojang.logging.LogUtils;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Placement;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.List;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Vec3i;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.protocol.game.ClientboundSetEntityLinkPacket;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -39,12 +45,15 @@ public final class Attached {
 	}
 
 	/** Блоки переехали, и оно — вслед за ними. Рамка и картина при этом становятся новым существом с тем же UUID. */
-	public static BlockAttachedEntity move(ServerLevel level, BlockAttachedEntity entity, Vec3i offset) {
-		BlockPos to = entity.getPos().offset(offset);
+	public static BlockAttachedEntity move(ServerLevel level, BlockAttachedEntity entity, Placement there) {
+		BlockPos to = there.of(entity.getPos());
 		if (entity instanceof LeashFenceKnotEntity) {
 			Construct construct = Constructs.at(level, to);
 			entity.pos = to;
 			Constructs.of(level).walking().stick(entity, construct);
+			if (construct == null) {
+				entity.setPos(to.getX(), to.getY(), to.getZ());
+			}
 			return entity;
 		}
 		if (!(entity.getType().create(level, EntitySpawnReason.DIMENSION_TRAVEL) instanceof BlockAttachedEntity copy)) {
@@ -52,9 +61,31 @@ public final class Attached {
 		}
 		copy.restoreFrom(entity);
 		entity.remove(Entity.RemovalReason.CHANGED_DIMENSION);
+		if (there.turn() != Rotation.NONE) {
+			copy.rotate(there.turn());
+		}
 		copy.setPos(Vec3.atCenterOf(to));
+		if (copy instanceof ItemFrame frame && frame.getDirection().getAxis() == Direction.Axis.Y) {
+			// рамка на полу смотрит вверх, как бы её ни повернули: повернуться должен предмет в ней, у карты — четвертями
+			int quarter = frame.getItem().has(DataComponents.MAP_ID) ? 1 : 2;
+			frame.setRotation(frame.getRotation() + there.turn().ordinal() * quarter * (frame.getDirection() == Direction.UP ? 1 : -1) + 8);
+		}
 		level.addFreshEntity(copy);
 		return copy;
+	}
+
+	/** Блоки переехали, и среди них кровати: кто в них спит и кто у них возрождается, свою не потеряет. */
+	public static void beds(ServerLevel level, LongSet blocks, Placement there) {
+		for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
+			ServerPlayer.RespawnConfig home = player.getRespawnConfig();
+			LevelData.RespawnData at = home == null ? null : home.respawnData();
+			if (at != null && at.dimension() == level.dimension() && blocks.contains(at.pos().asLong())) {
+				player.setRespawnPosition(new ServerPlayer.RespawnConfig(LevelData.RespawnData.of(level.dimension(), there.of(at.pos()), at.yaw(), at.pitch()), home.forced()), false);
+			}
+			if (player.level() == level) {
+				player.getSleepingPos().filter(bed -> blocks.contains(bed.asLong())).ifPresent(bed -> player.setSleepingPos(there.of(bed)));
+			}
+		}
 	}
 
 	/** Узел ли это на заборе конструкции. */

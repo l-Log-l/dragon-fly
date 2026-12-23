@@ -42,6 +42,10 @@ public final class ConstructModel implements AutoCloseable {
 		this.construct = construct;
 	}
 
+	Iterable<SectionModel> sections() {
+		return sections.values();
+	}
+
 	/** В секции двора или рядом с ней что-то сменилось. */
 	void dirty(int x, int y, int z, boolean byPlayer) {
 		long node = SectionPos.asLong(x, y, z);

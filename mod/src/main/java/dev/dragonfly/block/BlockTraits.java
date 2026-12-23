@@ -67,9 +67,10 @@ public record BlockTraits(Boxes shape, float friction, float bounce, float stick
 		FluidState fluid = state.getFluidState();
 		Materials.Made made = Materials.of(state, shape.isEmpty());
 		Materials.Material material = made.material();
-		// жидкость и воздух — не часть конструкции: их вес движок считает сам
-		float filled = state.isAir() || state.liquid() ? 0 : made.fill() * volume(outline(state, shape));
-		return new BlockTraits(boxes(shape), friction(block, made), material.bounce(), material.stick(), strength(block, made, filled), material.density() * filled,
+		float taken = state.isAir() || state.liquid() ? 0 : volume(outline(state, shape)), filled = made.fill() * taken;
+		// вода, которую везут с собой блоками, весит как вода; натёкшую в трюм движок взвешивает сам
+		float water = fluid.isEmpty() ? 0 : Fluids.mass(fluid) * Math.max(1 - taken, 0);
+		return new BlockTraits(boxes(shape), friction(block, made), material.bounce(), material.stick(), strength(block, made, filled), material.density() * filled + water,
 				Fluids.kind(fluid), fluid.getAmount(), fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING), state.blocksMotion(),
 				!state.blocksMotion() && !FlowingFluid.canHoldAnyFluid(state), block.hasDynamicShape(), shape.isEmpty() && binds(block));
 	}

@@ -10,11 +10,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -60,6 +62,8 @@ public final class ServerConstruct extends Construct {
 	Ledger.@Nullable Entry saved;
 	/** Номер конструкции, от которой она отвалилась в этом тике; 0 — ни от какой. */
 	long from;
+	/** Садится ли она сейчас. */
+	@Nullable Landing landing;
 
 	ServerConstruct(ServerLevel level, UUID uuid, long id, int plot, Frame frame) {
 		super(level, id, plot, frame);
@@ -219,6 +223,22 @@ public final class ServerConstruct extends Construct {
 		}
 	}
 
+	/** Клетки двора с её блоками. */
+	public LongOpenHashSet cells() {
+		LongOpenHashSet cells = new LongOpenHashSet();
+		for (long key : occupied()) {
+			SectionPos at = SectionPos.of(key);
+			LevelChunk chunk = chunk(at.x(), at.z());
+			LevelChunkSection section = chunk == null ? null : chunk.getSection(level.getSectionIndexFromSectionY(at.y()));
+			for (int i = 0; section != null && i < 4096; i++) {
+				if (!section.getBlockState(i & 15, i >> 8, i >> 4 & 15).isAir()) {
+					cells.add(BlockPos.asLong(at.minBlockX() + (i & 15), at.minBlockY() + (i >> 8), at.minBlockZ() + (i >> 4 & 15)));
+				}
+			}
+		}
+		return cells;
+	}
+
 	/** Сменилось, что в ней под защитой. */
 	void protect(Orders orders) {
 		for (long key : occupied()) {
@@ -272,6 +292,9 @@ public final class ServerConstruct extends Construct {
 	/** Тела в движке больше нет: оно убрано или движок сменился. */
 	void disembody() {
 		embodied = false;
+		if (landing != null) {
+			landing.lost();
+		}
 		forgetBlocks();
 		changedAll();
 	}

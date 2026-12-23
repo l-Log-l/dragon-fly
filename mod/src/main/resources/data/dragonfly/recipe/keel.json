@@ -1,0 +1,17 @@
+{
+	"type": "minecraft:crafting_shaped",
+	"category": "redstone",
+	"key": {
+		"C": "minecraft:copper_ingot",
+		"L": "#minecraft:logs",
+		"B": "minecraft:compass"
+	},
+	"pattern": [
+		"CLC",
+		"LBL",
+		"CLC"
+	],
+	"result": {
+		"id": "dragonfly:keel"
+	}
+}

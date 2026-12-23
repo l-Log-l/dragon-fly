@@ -83,6 +83,8 @@ public class Walking {
 	private static final double GRIP = 0.15, HOLD = 0.3;
 	/** Столько тиков прижатый не задыхается: пакеты игрока опаздывают меньше. */
 	private static final int BREATH = 10;
+	/** На столько приподнимают того, под кем палуба стала блоками мира. */
+	static final double LIFT = 1 / 1024.0;
 	/** Дальше этого за тик не ходят, а телепортируются, блоков. */
 	private static final double LEAP = 5;
 
@@ -837,6 +839,19 @@ public class Walking {
 			}
 		}
 		return nearest;
+	}
+
+	/** Конструкция стала блоками мира в позе {@code goal}: кто на ней стоял, тот стоит на них. */
+	public void land(Construct construct, Frame goal) {
+		for (Entity entity : List.copyOf(riders)) {
+			Ride ride = Ride.of(entity);
+			if (ride != null && ride.host == construct.id) {
+				Ride.shift(entity, construct.frame(), goal);
+				// ступни, утонувшие в блоке хоть на волос, проваливаются сквозь него
+				entity.setPos(entity.getX(), entity.getY() + LIFT, entity.getZ());
+				leave(entity);
+			}
+		}
 	}
 
 	/** Дальше существо движется вместе с этой конструкцией. Снаряду достаётся её скорость: он летит сам. */

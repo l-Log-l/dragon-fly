@@ -156,6 +156,19 @@
 | Опыт игр | [Space Engineers: решётки](https://spaceengineerswiki.com/Grid), [их жалоба](https://support.keenswh.com/spaceengineers2/pc/topic/58163-grids-split-but-dont-merge), [VSplit](https://www.curseforge.com/minecraft/mc-mods/vsplit), [ещё](https://www.modpackindex.com/mod/89807/vsplit), [Valkyrien Skies](https://github.com/valkyrienskies/valkyrien-skies-2), [Teardown](https://discussions.unity.com/t/want-to-recreate-teardown-destructable-voxel-physics/828648), [Roblox](https://devforum.roblox.com/t/how-to-do-group-voxel-system/4110972), [бой в космосе](https://www.gamedeveloper.com/design/epic-space-combat-blasting-a-ship-in-half-), [Orbital Tactics](https://zhaop.itch.io/orbital-tactics/devlog/836112/ship-breakup-physics-v0014), [VS Collision Damage](https://www.curseforge.com/minecraft/mc-mods/vs-collision-damage), [обзор](https://link.springer.com/article/10.1007/s11042-022-13049-x) | Меньшая часть уезжает, большая остаётся прежней конструкцией: её имя, шарниры и игроки не меняются |
 | Игрок на расколовшемся корабле | [SE2](https://support.keenswh.com/spaceengineers2/pc/topic/58900/vote/add/1), [рассинхрон](https://support.keenswh.com/spaceengineers/pc/topic/57110-very-long-grid-desync-in-multiplayer), [раскол при каждом перезапуске](https://support.keenswh.com/spaceengineers/multiplayer/topic/29904-server-keeps-splitting-on-each-reset), [обновление 1.187](https://www.moddb.com/news/space-engineers-update-1187-major-overhaul-of-multiplayer) | Кусок появляется у игрока сразу вместе с чанками, и до их прихода он стоит на прежнем |
 
+## Сборка и посадка
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Клей: конструкция — то, что склеено | [Create Aeronautics](https://www.curseforge.com/minecraft/mc-mods/create-aeronautics), [Simulated](https://github.com/Creators-of-Aeronautics/Simulated-Project) | Не взяли: сборщик захватывает лишнее, и для правки границ понадобились отдельные моды — [Papa](https://www.curseforge.com/minecraft/mc-mods/papa-portable-aeronautics-physics-assembler), [Glue Adjust](https://www.curseforge.com/minecraft/mc-mods/create-glue-adjust) |
+| Связное от штурвала | [Sails and Airships](https://modrinth.com/mod/sails-and-airships), [Eureka](https://modrinth.com/mod/eureka/changelog), [Davincis Vessels](https://www.9minecraft.net/uk/davincis-vessels-mod/wiki/), [Movecraft](https://dev.bukkit.org/projects/ships?page=39) | Связь по грани и ребру, запрет на природное, предел числа блоков; при стоянке — ближайшая сторона света |
+| Список разрешённых блоков | [BlockShips](https://modrinth.com/plugin/blockships) | Не взяли: новые моды пришлось бы вписывать. Наоборот, перечислена только земля |
+| Выделение в редакторах вокселей | [VOXL](https://william-saxton.github.io/VOXL-Editor/advanced.html), [Catharsis](https://catharsis-e4x.pages.dev/dev_tools/area_selection), [GeoDict](https://geodict-userguide.math2market.de/2026/gui_guisidebar_voxelselection.html) | Контур до подтверждения: игрок заранее видит, что уедет, в том числе под землёй |
+| Одно ли это целое | [обсуждение](https://ehe.gamedev.net/forums/topic/714520-determine-if-two-voxels-are-in-the-same-assembly) | Обход вширь понемногу за тик |
+
+Пружины для посадки не годятся: под весом останется промах `g/ω²`, при частоте 0,8 Гц — почти полблока. Мотор держит скорость, а вес берёт
+на себя решатель, поэтому промах уходит по экспоненте.
+
 ## Удары по существам
 
 **Сила удара.** Врачи и криминалисты меряют тяжесть удара сменой скорости, а не силой:

@@ -17,7 +17,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 
-/** {@code /construct}: собрать, толкнуть, показать список. */
+/** {@code /construct}: собрать, спустить, посадить, толкнуть, показать список. */
 public final class ConstructCommand {
 	private ConstructCommand() {
 	}
@@ -26,6 +26,9 @@ public final class ConstructCommand {
 		dispatcher.register(Commands.literal("construct").requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
 				.then(Commands.literal("assemble").then(Commands.argument("from", BlockPosArgument.blockPos()).then(Commands.argument("to", BlockPosArgument.blockPos())
 						.executes(c -> assemble(c.getSource(), BlockPosArgument.getLoadedBlockPos(c, "from"), BlockPosArgument.getLoadedBlockPos(c, "to"))))))
+				.then(Commands.literal("launch").then(Commands.argument("block", BlockPosArgument.blockPos())
+						.executes(c -> launch(c.getSource(), BlockPosArgument.getLoadedBlockPos(c, "block")))))
+				.then(Commands.literal("land").executes(c -> land(c.getSource())))
 				.then(Commands.literal("push").then(Commands.argument("velocity", Vec3Argument.vec3(false))
 						.executes(c -> push(c.getSource(), Vec3Argument.getVec3(c, "velocity").subtract(c.getSource().getPosition()), 0))
 						.then(Commands.argument("spin", FloatArgumentType.floatArg()).executes(c -> push(c.getSource(),
@@ -33,15 +36,42 @@ public final class ConstructCommand {
 				.then(Commands.literal("list").executes(c -> list(c.getSource()))));
 	}
 
-	private static int assemble(CommandSourceStack source, BlockPos from, BlockPos to) {
+	private interface Work {
+		Component run() throws AssemblyException;
+	}
+
+	/** Делает и рассказывает, что вышло. */
+	private static int report(CommandSourceStack source, Work work) {
 		try {
-			ServerConstruct construct = Assembly.assemble(source.getLevel(), Assembly.box(source.getLevel(), from, to));
-			source.sendSuccess(() -> Component.translatable("commands.dragonfly.construct.assembled", construct.uuid.toString()), true);
+			Component done = work.run();
+			source.sendSuccess(() -> done, true);
 			return 1;
 		} catch (AssemblyException refused) {
 			source.sendFailure(refused.reason());
 			return 0;
 		}
+	}
+
+	private static Component assembled(ServerConstruct construct) {
+		return Component.translatable("commands.dragonfly.construct.assembled", construct.uuid.toString());
+	}
+
+	private static int assemble(CommandSourceStack source, BlockPos from, BlockPos to) {
+		return report(source, () -> assembled(Assembly.assemble(source.getLevel(), Assembly.box(source.getLevel(), from, to))));
+	}
+
+	/** Спускает всё, что связано с этим блоком. */
+	private static int launch(CommandSourceStack source, BlockPos block) {
+		return report(source, () -> assembled(Assembly.launch(source.getLevel(), block)));
+	}
+
+	/** Сажает ближайшую. */
+	private static int land(CommandSourceStack source) {
+		return report(source, () -> {
+			ServerConstruct construct = nearest(source).orElseThrow(() -> new AssemblyException(Component.translatable("commands.dragonfly.construct.none")));
+			ServerConstructs.of(source.getLevel()).land(construct, source.getPlayer());
+			return Component.translatable("commands.dragonfly.construct.landing", construct.uuid.toString());
+		});
 	}
 
 	/** Ближайшая к тому, кто спрашивает. */

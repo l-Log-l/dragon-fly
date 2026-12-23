@@ -154,6 +154,17 @@ public final class ClientConstruct extends Construct {
 		}
 	}
 
+	/** Она встала сюда и больше не сдвинется. */
+	void settle(Frame goal) {
+		Moment last = moments.getLast();
+		moments.clear();
+		moments.add(new Moment(last.step, goal));
+		velocity = spin = Vec3.ZERO;
+		advance(goal);
+		advance(goal);
+		shown = from = to = goal;
+	}
+
 	/** Где игрок сейчас видит эту точку двора. */
 	public Vec3 shown(double x, double y, double z) {
 		return shown.out(x - zero.getX(), y - zero.getY(), z - zero.getZ());

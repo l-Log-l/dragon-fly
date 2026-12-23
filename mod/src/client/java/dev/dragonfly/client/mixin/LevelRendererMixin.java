@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
+import dev.dragonfly.client.Preview;
 import dev.dragonfly.client.render.ConstructRenderer;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -18,6 +19,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
@@ -57,6 +59,9 @@ abstract class LevelRendererMixin {
 	@Shadow
 	@Final
 	private Long2ObjectMap<SortedSet<BlockDestructionProgress>> destructionProgress;
+	@Shadow
+	@Nullable
+	private ViewArea viewArea;
 
 	// данные
 
@@ -96,7 +101,13 @@ abstract class LevelRendererMixin {
 
 	@Inject(method = "cullTerrain", at = @At("RETURN"))
 	private void dragonfly$look(Camera camera, Frustum frustum, boolean spectator, CallbackInfo call) {
-		ConstructRenderer.get().look(level, camera, frustum);
+		ConstructRenderer.get().look(level, camera, frustum, viewArea);
+		Preview.get().frame();
+	}
+
+	@Inject(method = "compileSections", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher;uploadAllPendingUploads()V", shift = At.Shift.AFTER))
+	private void dragonfly$settle(Camera camera, CallbackInfo call) {
+		ConstructRenderer.get().settle();
 	}
 
 	@Inject(method = "compileSections", at = @At("RETURN"))

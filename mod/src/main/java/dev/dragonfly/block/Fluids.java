@@ -11,14 +11,17 @@ import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 
 /** Виды жидкостей: номера с единицы, по порядку реестра. Ноль — жидкости нет. */
-final class Fluids {
+public final class Fluids {
 	private static final int MOST = 255;
+	/** Плотности, кг в блоке. */
+	private static final float WATER = 1000, LAVA = 3100;
 	private static final Reference2IntOpenHashMap<Fluid> KINDS = new Reference2IntOpenHashMap<>();
 
 	private Fluids() {
 	}
 
-	private static Fluid source(Fluid fluid) {
+	/** Стоячая жидкость этого вида: у течения и у источника он один. */
+	public static Fluid source(Fluid fluid) {
 		return fluid instanceof FlowingFluid flowing ? flowing.getSource() : fluid;
 	}
 
@@ -37,14 +40,29 @@ final class Fluids {
 		return state.isEmpty() ? 0 : kinds().getInt(source(state.getType()));
 	}
 
+	/** Жидкость этого вида; {@code EMPTY} — такого нет. */
+	public static Fluid of(int kind) {
+		for (var entry : kinds().reference2IntEntrySet()) {
+			if (entry.getIntValue() == kind) {
+				return entry.getKey();
+			}
+		}
+		return net.minecraft.world.level.material.Fluids.EMPTY;
+	}
+
+	/** Сколько весит жидкость в клетке, кг: столько добавляет конструкции её собственная вода. */
+	static float mass(FluidState state) {
+		return (state.is(FluidTags.LAVA) ? LAVA : WATER) * state.getAmount() / FluidState.AMOUNT_FULL;
+	}
+
 	/** Рассказывает движку обо всех. */
 	static void tell(Orders orders, Level level) {
 		kinds().forEach((fluid, kind) -> {
 			if (fluid.is(FluidTags.LAVA)) {
 				// в Незере лава течёт втрое быстрее, как и в самой игре
-				orders.liquid(kind, 3100, 1, level.environmentAttributes().getDimensionValue(EnvironmentAttributes.FAST_LAVA) ? 0.28f : 0.093f, 1);
+				orders.liquid(kind, LAVA, 1, level.environmentAttributes().getDimensionValue(EnvironmentAttributes.FAST_LAVA) ? 0.28f : 0.093f, 1);
 			} else {
-				orders.liquid(kind, 1000, 1, 1.4f, 0.3f);
+				orders.liquid(kind, WATER, 1, 1.4f, 0.3f);
 			}
 		});
 	}

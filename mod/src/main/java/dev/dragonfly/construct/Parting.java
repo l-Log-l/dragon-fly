@@ -1,5 +1,6 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.engine.protocol.Loose;
 import dev.dragonfly.engine.protocol.Orders;
@@ -90,6 +91,26 @@ final class Parting {
 		later.forEach(whole -> orders.doubt(whole.id));
 	}
 
+	/** Отделяет кусок по просьбе игрока. */
+	ServerConstruct split(ServerConstruct whole, LongOpenHashSet cells) throws AssemblyException {
+		LongOpenHashSet rest = whole.cells();
+		cells.retainAll(rest);
+		if (cells.isEmpty()) {
+			throw Assembly.refusal("nothing");
+		}
+		if (cells.size() == rest.size()) {
+			throw Assembly.refusal("whole");
+		}
+		int plot = constructs.freePlot();
+		if (plot < 0) {
+			throw Assembly.refusal("no_room");
+		}
+		// выбранное не обязано быть связным: что само по себе, то и отделится само
+		Piece piece = cut(new Fragment(whole, cells), true, plot);
+		fly(List.of(piece));
+		return piece.construct;
+	}
+
 	/** Снимает кусок с прежнего места и заводит для него новое. */
 	private Piece cut(Fragment one, boolean torn, int plot) {
 		ServerConstruct whole = one.whole;
@@ -105,6 +126,7 @@ final class Parting {
 		// чанки всех мест загружаются разом, поэтому сначала заводят все
 		for (Piece piece : pieces) {
 			piece.cargo.settle(constructs, piece.construct, piece.whole.zero);
+			piece.cargo.announce();
 			constructs.tell(piece.construct);
 			// каждый блок куска летит дальше, как летел
 			constructs.orders().inherit(piece.construct.id, piece.whole.id);

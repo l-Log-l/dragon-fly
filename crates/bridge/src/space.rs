@@ -536,7 +536,7 @@ impl Space {
                     .write(out);
                 }
             }
-            Question::Rooms { body } => {
+            Question::Rooms { body, cells } => {
                 if let Some(recorder) = &mut self.recorder {
                     recorder.asked(question);
                 }
@@ -544,6 +544,20 @@ impl Space {
                 (rooms.len() as u32).write(out);
                 for room in rooms {
                     RoomView { volume: room.volume, kind: room.kind, water: room.water, surface: room.surface.unwrap_or(0), leaky: room.leaky }.write(out);
+                }
+                if cells {
+                    let hull = self.world.body(body).and_then(|b| b.hull());
+                    let sections = || hull.iter().flat_map(|h| &h.sections).filter(|s| !s.dry.is_empty());
+                    (sections().count() as u32).write(out);
+                    for section in sections() {
+                        section.at.write(out);
+                        (section.dry.len() as u32).write(out);
+                        for dry in &section.dry {
+                            dry.row.write(out);
+                            dry.bits.write(out);
+                            dry.room.write(out);
+                        }
+                    }
                 }
             }
             Question::Fits { low, high } => self.world.fits(low, high).write(out),

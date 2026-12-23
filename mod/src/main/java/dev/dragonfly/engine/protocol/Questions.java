@@ -60,10 +60,15 @@ public final class Questions extends Messages {
 		bytes.putLong(body);
 	}
 
-	/** Отсеки тела. Ответ: число и по {@code RoomView} на каждый. */
-	public void rooms(long body) {
-		ByteBuffer bytes = begin(5, 8);
+	/**
+	 * Отсеки тела: места внутри, куда вода снаружи не попадёт. Ответ: число и по {@code RoomView} на каждый.
+	 *
+	 * @param cells Нужны ли и сами клетки. Тогда за отсеками — число секций, а в каждой: её номер от нуля тела ({@code cell}), число строк и по записи на строку: какая ({@code byte}, {@code y·16 + z}), клетки в ней ({@code short}, младший бит — x = 0) и чьи они ({@code int}).
+	 */
+	public void rooms(long body, boolean cells) {
+		ByteBuffer bytes = begin(5, 9);
 		bytes.putLong(body);
+		bytes.put((byte) (cells ? 1 : 0));
 	}
 
 	/** Что сейчас с шарниром. Ответ: есть ли он и {@code JointView}. */

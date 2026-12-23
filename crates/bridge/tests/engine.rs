@@ -319,6 +319,47 @@ fn questions_are_answered() {
 }
 
 /// Неверный приказ называется в отчёте и не мешает остальным.
+/// Клетки отсека открытой лодки 5×3×6 — ровно её трюм 3×2×4, и все они его.
+#[test]
+fn dry_cells_are_told() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    let mut words = vec![0u64; CELLS.div_ceil(16)];
+    let hold = |x: usize, y: usize, z: usize| (1..4).contains(&x) && (1..3).contains(&y) && (1..5).contains(&z);
+    for (x, y, z) in (0..5).flat_map(|x| (0..3).flat_map(move |y| (0..6).map(move |z| (x, y, z)))) {
+        if !hold(x, y, z) {
+            let i = cell(x, y, z);
+            words[i / 16] |= 1 << (i % 16 * 4);
+        }
+    }
+    let mut palette = vec![0; 16];
+    palette[1] = WOOD;
+    game.order(Order::Body { body: body_id(1), free: true, pose: pose(0.0, 50.0, 0.0) });
+    game.order(Order::Section { body: body_id(1), at: [0; 3], states: Packed::new(4, palette, words).unwrap(), placed: Cells::default(), masses: Cells::default() });
+    game.tick();
+    let answer = game.ask(Question::Rooms { body: body_id(1), cells: true });
+    let mut from = Reader::new(&answer);
+    let rooms: Vec<RoomView> = list(&mut from, |r| Wire::read(r).unwrap());
+    assert_eq!((rooms.len(), rooms[0].volume, rooms[0].water), (1, 24.0, 0.0));
+    let sections = list(&mut from, |r| {
+        let at: [i32; 3] = Wire::read(r).unwrap();
+        (at, list(r, |r| (u8::read(r).unwrap() as usize, u16::read(r).unwrap(), u32::read(r).unwrap())))
+    });
+    assert!(from.is_empty() && sections.len() == 1 && sections[0].0 == [0; 3]);
+    let mut found = 0;
+    for (row, bits, room) in &sections[0].1 {
+        assert_eq!(*room, 0);
+        for x in (0..16).filter(|x| bits >> x & 1 == 1) {
+            assert!(hold(x, row >> 4, row & 15), "{x} {} {}", row >> 4, row & 15);
+            found += 1;
+        }
+    }
+    assert_eq!(found, 24);
+    // без просьбы клеток нет
+    let brief = game.ask(Question::Rooms { body: body_id(1), cells: false });
+    assert!(brief.len() < answer.len());
+}
+
 #[test]
 fn bad_orders_are_named_and_skipped() {
     let engine = Engine::new();
@@ -418,7 +459,7 @@ fn life(game: &mut Game, r: &mut Random, tick: u64) {
             palette[1] = STONE;
             game.order(Order::Terrain { at: [(r.next() % 2) as i32 - 1, 0, 0], states: Packed::new(4, palette, words).unwrap(), placed: Cells::default() });
         }
-        3 => _ = game.ask(Question::Rooms { body: id }),
+        3 => _ = game.ask(Question::Rooms { body: id, cells: r.next() % 2 == 0 }),
         _ => {}
     }
 }

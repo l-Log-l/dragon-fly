@@ -76,6 +76,17 @@ impl<T> Slots<T> {
         self.items.get_mut(id as u32 as usize).filter(|s| s.0 as u64 == id >> 32)?.1.as_mut()
     }
 
+    /// Двое сразу. `None` — кого-то из них нет или это один и тот же.
+    pub fn pair_mut(&mut self, a: Id, b: Id) -> Option<(&mut T, &mut T)> {
+        let (first, second) = (a as u32 as usize, b as u32 as usize);
+        if first == second || self.get(a).is_none() || self.get(b).is_none() {
+            return None;
+        }
+        let (low, high) = self.items.split_at_mut(first.max(second));
+        let (low, high) = (low[first.min(second)].1.as_mut()?, high[0].1.as_mut()?);
+        Some(if first < second { (low, high) } else { (high, low) })
+    }
+
     /// По возрастанию места: порядок один и тот же на любой машине.
     pub fn iter(&self) -> impl Iterator<Item = (Id, &T)> {
         self.items.iter().enumerate().filter_map(|(i, s)| s.1.as_ref().map(|t| ((s.0 as u64) << 32 | i as u64, t)))

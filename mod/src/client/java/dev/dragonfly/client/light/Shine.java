@@ -65,6 +65,7 @@ public final class Shine implements AutoCloseable {
 	private final Long2IntOpenHashMap near = new Long2IntOpenHashMap();
 	private final List<Place> places = new ArrayList<>();
 	private int baseX, baseY, baseZ;
+	private boolean molten;
 	private @Nullable GpuBuffer shown;
 
 	public static Shine get() {
@@ -105,6 +106,7 @@ public final class Shine implements AutoCloseable {
 			return false;
 		}
 		surroundings.next(buffer);
+		molten = false;
 		places.add(new Place(0, 0, 0, 0, 0));
 		baseX = Mth.floor(camera.x) & ~15;
 		baseY = Mth.floor(camera.y) & ~15;
@@ -124,6 +126,7 @@ public final class Shine implements AutoCloseable {
 		Frame frame = construct.frame();
 		AABB reach = frame.out(construct.box().inflate(ShipLight.REACH));
 		ships.add(new Ship(construct, frame, reach));
+		molten |= construct.model.molten();
 		int number = ships.size();
 		for (int x = Mth.floor(reach.minX) >> 4; x <= Mth.floor(reach.maxX) >> 4; x++) {
 			for (int y = Mth.floor(reach.minY) >> 4; y <= Mth.floor(reach.maxY) >> 4; y++) {
@@ -144,6 +147,11 @@ public final class Shine implements AutoCloseable {
 			}
 		}
 		return near;
+	}
+
+	/** Стоит ли чей-нибудь корпус в лаве или другой непрозрачной жидкости. */
+	boolean molten() {
+		return molten;
 	}
 
 	/** Есть ли рядом с этой секцией мира конструкции. */

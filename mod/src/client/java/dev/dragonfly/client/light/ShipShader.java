@@ -35,37 +35,41 @@ public final class ShipShader {
 	private static final Identifier INSERT = DragonFly.id("core/light");
 	private static final Pattern MAIN = Pattern.compile("void\\s+main\\s*\\(\\s*(?:void)?\\s*\\)"), LINE = Pattern.compile("(?m)^//---.*$"), COMMENT = Pattern.compile("//.*");
 
+	/** Воду, водоросли и кувшинки мира эти конвейеры внутри корпуса не рисуют. */
 	private static final Map<ChunkSectionLayer, RenderPipeline> PIPELINES = new EnumMap<>(ChunkSectionLayer.class);
+	/** Для непрозрачного слоя, когда вокруг корпуса лава: остальное время проверять каждую его точку незачем. */
+	private static final RenderPipeline MOLTEN = like(ChunkSectionLayer.SOLID.pipeline(), "pipeline/molten", true);
 
 	static {
 		for (ChunkSectionLayer layer : ChunkSectionLayer.values()) {
-			PIPELINES.put(layer, like(layer.pipeline(), "pipeline/" + layer.label(), layer == ChunkSectionLayer.TRANSLUCENT));
+			PIPELINES.put(layer, like(layer.pipeline(), "pipeline/" + layer.label(), layer == ChunkSectionLayer.CUTOUT || layer == ChunkSectionLayer.TRANSLUCENT));
 		}
 	}
 
 	private ShipShader() {
 	}
 
-	/** Такой же конвейер, но с нашим шейдером. */
-	private static RenderPipeline like(RenderPipeline game, String name, boolean water) {
+	/** Такой же конвейер, но с нашим шейдером. {@code hold} — вырезать мир там, где корпус. */
+	private static RenderPipeline like(RenderPipeline game, String name, boolean hold) {
 		List<RenderPipeline.UniformDescription> uniforms = new ArrayList<>(game.getUniforms());
 		uniforms.add(new RenderPipeline.UniformDescription(SHIPS, UniformType.UNIFORM_BUFFER));
 		uniforms.add(new RenderPipeline.UniformDescription(Shine.SECTION, UniformType.UNIFORM_BUFFER));
 		uniforms.add(new RenderPipeline.UniformDescription(LIGHT, TextureFormat.RGBA8));
-		ShaderDefines defines = water ? game.getShaderDefines().withOverrides(ShaderDefines.builder().define("DRAGONFLY_WATER").build()) : game.getShaderDefines();
+		ShaderDefines defines = hold ? game.getShaderDefines().withOverrides(ShaderDefines.builder().define("DRAGONFLY_HOLD").build()) : game.getShaderDefines();
 		return RenderPipeline.builder(new RenderPipeline.Snippet(Optional.of(SHADER), Optional.of(SHADER), Optional.of(defines), Optional.of(game.getSamplers()), Optional.of(uniforms),
 				game.getBlendFunction(), Optional.of(game.getDepthTestFunction()), Optional.of(game.getPolygonMode()), Optional.of(game.isCull()), Optional.of(game.isWriteColor()),
 				Optional.of(game.isWriteAlpha()), Optional.of(game.isWriteDepth()), Optional.of(game.getColorLogic()), Optional.of(game.getVertexFormat()), Optional.of(game.getVertexFormatMode())))
 				.withDepthBias(game.getDepthBiasScaleFactor(), game.getDepthBiasConstant()).withLocation(DragonFly.id(name)).build();
 	}
 
-	public static RenderPipeline of(ChunkSectionLayer layer) {
-		return PIPELINES.get(layer);
+	/** @param molten есть ли вокруг какого-нибудь корпуса непрозрачная жидкость */
+	static RenderPipeline of(ChunkSectionLayer layer, boolean molten) {
+		return molten && layer == ChunkSectionLayer.SOLID ? MOLTEN : PIPELINES.get(layer);
 	}
 
 	/** Собрался ли он на этой видеокарте и с этими ресурс-паками. Нет — конструкции рисуются шейдером игры, без света мира. */
 	public static boolean works() {
-		boolean good = true;
+		boolean good = RenderSystem.getDevice().precompilePipeline(MOLTEN).isValid();
 		for (RenderPipeline pipeline : PIPELINES.values()) {
 			good &= RenderSystem.getDevice().precompilePipeline(pipeline).isValid();
 		}

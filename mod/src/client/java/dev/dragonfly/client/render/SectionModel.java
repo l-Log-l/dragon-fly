@@ -1,12 +1,16 @@
 package dev.dragonfly.client.render;
 
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
+import net.minecraft.client.renderer.chunk.SectionBuffers;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import org.jspecify.annotations.Nullable;
 
 /** Сетка одной секции конструкции: та же, что у секций мира, но живёт отдельно от них. */
-final class SectionModel {
+final class SectionModel implements Piece {
+	private static final ChunkSectionLayer[] LAYERS = ChunkSectionLayer.values();
+
 	/** Секция двора. */
 	final long node;
 	/** Её нижний угол от нуля конструкции. */
@@ -26,6 +30,31 @@ final class SectionModel {
 		x = SectionPos.sectionToBlockCoord(SectionPos.x(node)) - zero.getX();
 		y = SectionPos.sectionToBlockCoord(SectionPos.y(node)) - zero.getY();
 		z = SectionPos.sectionToBlockCoord(SectionPos.z(node)) - zero.getZ();
+	}
+
+	@Override
+	public int x() {
+		return x;
+	}
+
+	@Override
+	public int y() {
+		return y;
+	}
+
+	@Override
+	public int z() {
+		return z;
+	}
+
+	@Override
+	public void draw(Sink sink) {
+		for (ChunkSectionLayer layer : LAYERS) {
+			SectionBuffers buffers = mesh.getBuffers(layer);
+			if (buffers != null) {
+				sink.add(layer, buffers.getVertexBuffer(), buffers.getIndexBuffer(), buffers.getIndexBuffer() == null ? null : buffers.getIndexType(), 0, buffers.getIndexCount());
+			}
+		}
 	}
 
 	void show(@Nullable CompiledSectionMesh next) {

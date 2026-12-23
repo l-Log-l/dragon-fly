@@ -143,6 +143,26 @@ impl Hull {
         hull
     }
 
+    /// Клетки, которые помнятся сухими: одним отсеком, без блоков вокруг. Годятся только как прежний корпус для [`Hull::find`].
+    pub fn remembered(cells: &[([i32; 3], Rows)]) -> Hull {
+        let mut hull = Hull { axis: 1, sections: Vec::new(), rooms: vec![Room { count: 0, openings: Vec::new(), leaky: true }], size: 0 };
+        for (at, rows) in cells {
+            let mut section = HullSection::empty(*at);
+            section.dry = (0..ROWS).filter(|&row| rows[row] != 0).map(|row| DryRow { row: row as u8, bits: rows[row], room: 0 }).collect();
+            hull.sections.push(section);
+        }
+        hull.sections.sort_unstable_by_key(|s| s.at);
+        hull
+    }
+
+    /// Те же ли у этих корпусов клетки, куда вода не заходит, и те же ли отсеки.
+    pub fn same(&self, other: &Hull) -> bool {
+        fn shut(hull: &Hull) -> impl Iterator<Item = (&[i32; 3], &Rows, &Vec<DryRow>)> {
+            hull.sections.iter().filter(|s| s.bulk != [0; ROWS]).map(|s| (&s.at, &s.bulk, &s.dry))
+        }
+        shut(self).eq(shut(other)) && self.rooms.iter().map(|r| r.leaky).eq(other.rooms.iter().map(|r| r.leaky))
+    }
+
     pub fn section(&self, at: [i32; 3]) -> Option<&HullSection> {
         self.sections.binary_search_by_key(&at, |s| s.at).ok().map(|i| &self.sections[i])
     }

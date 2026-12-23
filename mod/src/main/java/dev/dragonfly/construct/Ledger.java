@@ -2,8 +2,10 @@ package dev.dragonfly.construct;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import dev.dragonfly.engine.protocol.Mask;
 import dev.dragonfly.engine.protocol.Pose;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +13,10 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.phys.AABB;
@@ -34,12 +39,49 @@ final class Ledger extends SavedData {
 	).apply(i, AABB::new));
 
 	/**
+	 * Часть клеток секции.
+	 *
+	 * @param at    номер секции от нуля конструкции
+	 * @param cells по биту на клетку, в том же порядке, что у самой игры
+	 */
+	record Part(BlockPos at, long[] cells) {
+		static final Codec<Part> CODEC = RecordCodecBuilder.create(i -> i.group(
+				BlockPos.CODEC.fieldOf("at").forGetter(Part::at),
+				Codec.LONG_STREAM.fieldOf("cells").forGetter(part -> LongStream.of(part.cells))
+		).apply(i, (at, cells) -> new Part(at, Arrays.copyOf(cells.toArray(), Rooms.CELLS / Long.SIZE))));
+
+		Mask mask() {
+			short[] rows = new short[Rooms.CELLS / Short.SIZE];
+			for (int row = 0; row < rows.length; row++) {
+				rows[row] = (short) (cells[row >> 2] >>> (row & 3) * Short.SIZE);
+			}
+			return new Mask(false, rows);
+		}
+	}
+
+	/**
+	 * Отсек, о котором надо помнить: в нём есть жидкость, или он сух лишь потому, что она ещё не натекла.
+	 *
+	 * @param cell  одна из его клеток, от нуля конструкции
+	 * @param water сколько жидкости, блоков
+	 * @param dry   у пробитого — все его клетки
+	 */
+	record Hold(BlockPos cell, Fluid fluid, float water, List<Part> dry) {
+		static final Codec<Hold> CODEC = RecordCodecBuilder.create(i -> i.group(
+				BlockPos.CODEC.fieldOf("cell").forGetter(Hold::cell),
+				BuiltInRegistries.FLUID.byNameCodec().fieldOf("fluid").forGetter(Hold::fluid),
+				Codec.FLOAT.fieldOf("water").forGetter(Hold::water),
+				Part.CODEC.listOf().optionalFieldOf("dry", List.of()).forGetter(Hold::dry)
+		).apply(i, Hold::new));
+	}
+
+	/**
 	 * Одна конструкция.
 	 *
 	 * @param box     коробка её блоков, от нуля
 	 * @param columns чанки двора с её блоками
 	 */
-	record Entry(UUID uuid, int plot, Pose pose, Vec3 velocity, Vec3 spin, AABB box, List<Long> columns) {
+	record Entry(UUID uuid, int plot, Pose pose, Vec3 velocity, Vec3 spin, AABB box, List<Long> columns, List<Hold> holds) {
 		static final Codec<Entry> CODEC = RecordCodecBuilder.create(i -> i.group(
 				UUIDUtil.CODEC.fieldOf("uuid").forGetter(Entry::uuid),
 				Codec.INT.fieldOf("plot").forGetter(Entry::plot),
@@ -47,7 +89,8 @@ final class Ledger extends SavedData {
 				Vec3.CODEC.optionalFieldOf("velocity", Vec3.ZERO).forGetter(Entry::velocity),
 				Vec3.CODEC.optionalFieldOf("spin", Vec3.ZERO).forGetter(Entry::spin),
 				BOX.fieldOf("box").forGetter(Entry::box),
-				Codec.LONG.listOf().fieldOf("columns").forGetter(Entry::columns)
+				Codec.LONG.listOf().fieldOf("columns").forGetter(Entry::columns),
+				Hold.CODEC.listOf().optionalFieldOf("holds", List.of()).forGetter(Entry::holds)
 		).apply(i, Entry::new));
 
 		/** Задевает ли её эта коробка мира. */

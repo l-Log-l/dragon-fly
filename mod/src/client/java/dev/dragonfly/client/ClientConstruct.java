@@ -5,9 +5,13 @@ import dev.dragonfly.client.light.OwnLight;
 import dev.dragonfly.client.render.ConstructModel;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Frame;
+import dev.dragonfly.construct.Rooms;
 import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.net.RoomsPayload;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayDeque;
 import java.util.Iterator;
+import java.util.List;
 import java.util.function.BiConsumer;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -17,7 +21,8 @@ import org.jspecify.annotations.Nullable;
 
 /** Конструкция у игрока: позы приходят с сервера, а показывается она плавно, между двумя известными. */
 public final class ClientConstruct extends Construct {
-	private record Moment(int step, Frame frame) {
+	/** @param fills что было налито в её отсеки */
+	private record Moment(int step, Frame frame, List<Rooms.Fill> fills) {
 	}
 
 	private final ClientConstructs home;
@@ -25,6 +30,10 @@ public final class ClientConstruct extends Construct {
 	private final ArrayDeque<Moment> moments = new ArrayDeque<>();
 	/** Поза этого тика, пока рисуется кадр между тиками. */
 	private @Nullable Frame exact;
+	/** Налитое в прошлом тике и в нынешнем. */
+	private List<Rooms.Fill> were = List.of(), are = List.of();
+	/** Корпус, части которого ещё приходят. */
+	private @Nullable Long2ObjectOpenHashMap<char[]> draft;
 	/** Поза в последнем нарисованном кадре. */
 	private Frame shown;
 	/** Двигалась ли она в прошлом тике. */
@@ -45,7 +54,7 @@ public final class ClientConstruct extends Construct {
 		super(home.level(), id, plot, frame);
 		this.home = home;
 		this.chunks = chunks;
-		moments.add(new Moment(step, frame));
+		moments.add(new Moment(step, frame, List.of()));
 		from = to = shown = frame;
 		model = new ConstructModel(this);
 	}
@@ -54,8 +63,9 @@ public final class ClientConstruct extends Construct {
 	void parted(ClientConstruct whole) {
 		Moment born = moments.getFirst();
 		moments.clear();
-		moments.addAll(whole.moments);
-		heard(born.step, born.frame, whole.velocity, whole.spin);
+		// отсеки у куска свои, и о них сервер скажет отдельно
+		whole.moments.forEach(moment -> moments.add(new Moment(moment.step, moment.frame, List.of())));
+		heard(born.step, born.frame, whole.velocity, whole.spin, List.of());
 		velocity = whole.velocity;
 		spin = whole.spin;
 		advance(whole.before());
@@ -83,25 +93,55 @@ public final class ClientConstruct extends Construct {
 		return spin;
 	}
 
-	void heard(int step, Frame frame, Vec3 velocity, Vec3 spin) {
+	void heard(int step, Frame frame, Vec3 velocity, Vec3 spin, List<Rooms.Fill> fills) {
 		Moment last = moments.getLast();
 		if (step <= last.step) {
 			return;
 		}
 		if (step > last.step + 1) {
 			// между ними она стояла: о тех, кто не двигался, сервер молчит
-			moments.add(new Moment(step - 1, last.frame));
+			moments.add(new Moment(step - 1, last.frame, last.fills));
 		}
-		moments.add(new Moment(step, frame));
+		moments.add(new Moment(step, frame, fills));
 		this.velocity = velocity;
 		this.spin = spin;
+	}
+
+	/** Часть её корпуса, каким он стал. Как только пришла последняя, отсеки у игрока новые. */
+	void heard(RoomsPayload payload) {
+		if (draft == null || payload.whole()) {
+			draft = payload.whole() ? new Long2ObjectOpenHashMap<>() : new Long2ObjectOpenHashMap<>(rooms().cells());
+		}
+		for (RoomsPayload.Section section : payload.sections()) {
+			if (section.empty()) {
+				draft.remove(section.at());
+			} else {
+				draft.put(section.at(), section.cells());
+			}
+		}
+		if (!payload.last()) {
+			return;
+		}
+		rooms(new Rooms(draft));
+		draft = null;
+		restyle();
+		// у нового корпуса и номера отсеков другие: прежнее налитое к ним не относится
+		List<Moment> known = List.copyOf(moments);
+		moments.clear();
+		known.forEach(moment -> moments.add(new Moment(moment.step, moment.frame, payload.fills())));
+		were = are = payload.fills();
+		rooms().fill(are);
 	}
 
 	/** Новый тик: встаёт туда, где была на сервере в миг {@code now}; прошлый тик показывал миг {@code was}. */
 	void advance(double was, double now) {
 		int last = moments.getLast().step;
 		pace = Math.max(Math.min(now, last) - Math.min(was, last), 0);
-		advance(at(now));
+		Moment here = at(now);
+		advance(here.frame);
+		were = are;
+		are = here.fills;
+		pour(are);
 		boolean rests = velocity.equals(Vec3.ZERO) && spin.equals(Vec3.ZERO);
 		if (pace > 0 || rests) {
 			// иначе её пакеты опоздали: на экране она замерла, но скорость у неё прежняя
@@ -126,16 +166,23 @@ public final class ClientConstruct extends Construct {
 		return moments.getLast().frame;
 	}
 
-	private Frame at(double now) {
+	private Moment at(double now) {
 		while (moments.size() > 1) {
 			Iterator<Moment> known = moments.iterator();
 			Moment from = known.next(), to = known.next();
 			if (now < to.step) {
-				return from.frame.toward(to.frame, (now - from.step) / (to.step - from.step), middle());
+				double part = (now - from.step) / (to.step - from.step);
+				return new Moment(from.step, from.frame.toward(to.frame, part, middle()), Rooms.between(from.fills, to.fills, (float) part));
 			}
 			moments.removeFirst();
 		}
-		return moments.getFirst().frame;
+		return moments.getFirst();
+	}
+
+	private void pour(List<Rooms.Fill> now) {
+		if (rooms().wet() || !now.isEmpty()) {
+			rooms().fill(now);
+		}
 	}
 
 	private Vec3 middle() {
@@ -148,6 +195,9 @@ public final class ClientConstruct extends Construct {
 			exact = frame();
 			place(before().toward(exact, part, middle()));
 		}
+		if (were != are) {
+			pour(Rooms.between(were, are, part));
+		}
 		shown = frame();
 	}
 
@@ -157,13 +207,16 @@ public final class ClientConstruct extends Construct {
 			place(exact);
 			exact = null;
 		}
+		if (were != are) {
+			pour(are);
+		}
 	}
 
 	/** Она встала сюда и больше не сдвинется. */
 	void settle(Frame goal) {
 		Moment last = moments.getLast();
 		moments.clear();
-		moments.add(new Moment(last.step, goal));
+		moments.add(new Moment(last.step, goal, last.fills));
 		velocity = spin = Vec3.ZERO;
 		advance(goal);
 		advance(goal);
@@ -188,13 +241,19 @@ public final class ClientConstruct extends Construct {
 	@Override
 	public void changed(long section) {
 		super.changed(section);
-		light.changed();
+		restyle();
 	}
 
 	@Override
 	protected void changedColumn(int chunkX, int chunkZ) {
 		super.changedColumn(chunkX, chunkZ);
+		restyle();
+	}
+
+	/** Сменились её блоки или корпус: свет и вода в ней видны уже не так. */
+	private void restyle() {
 		light.changed();
+		model.changed();
 	}
 
 	/** Перебирает её секции, где есть блоки; номера — от нуля. */

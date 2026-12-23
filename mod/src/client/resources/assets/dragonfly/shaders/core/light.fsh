@@ -1,10 +1,10 @@
-// Вставка в шейдер точек мира: морская вода не рисуется внутри сухого корпуса.
+// Вставка в шейдер точек мира: внутри корпуса море не видно, даже если оно стоит на том же месте.
 #moj_import <dragonfly:ships.glsl>
 
 in vec3 dragonfly_at;
 
 void dragonfly_prepare() {
-#ifdef DRAGONFLY_WATER
+#ifdef DRAGONFLY_HOLD
     for (int i = 0; i < 4 && DragonflyCorner.w == 0 && DragonflyNear[i] > 0; i++) {
         DragonflyShip it = DragonflyFleet[DragonflyNear[i] - 1];
         ivec3 cell = ivec3(floor(dragonfly_back(it.turn, dragonfly_at - it.zero.xyz)));

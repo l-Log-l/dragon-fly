@@ -1,12 +1,14 @@
 package dev.dragonfly.mixin;
 
 import com.llamalad7.mixinextras.sugar.Local;
+import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2ByteMap;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ChunkHolder;
@@ -19,6 +21,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -80,6 +83,12 @@ abstract class ChunkMapMixin {
 			}
 		}
 		return true;
+	}
+
+	/** Огонь и лава расходятся только рядом с игроками; те — в мире, а корабль — во дворе. */
+	@ModifyVariable(method = "anyPlayerCloseEnoughTo", at = @At("HEAD"), argsOnly = true)
+	private BlockPos dragonfly$inWorld(BlockPos pos) {
+		return Yard.contains(pos) ? BlockPos.containing(Constructs.toWorld(level, Vec3.atCenterOf(pos))) : pos;
 	}
 
 	/** Чанк двора видят те, кто видит его конструкцию. Дальше игра сама шлёт им блоки, свет и сущностей. */

@@ -1,5 +1,6 @@
 package dev.dragonfly.net;
 
+import dev.dragonfly.construct.Rooms;
 import dev.dragonfly.engine.protocol.Pose;
 import io.netty.buffer.ByteBuf;
 import java.util.List;
@@ -11,9 +12,10 @@ import net.minecraft.world.phys.Vec3;
 
 /** Где конструкции на шаге физики {@code step}. Кого здесь нет, тот с прошлого шага не двигался. */
 public record MotionPayload(int step, List<Motion> motions) implements CustomPacketPayload {
-	public record Motion(long id, Pose pose, Vec3 velocity, Vec3 spin) {
+	/** @param fills что налито в её отсеки; о каком не сказано, тот сух */
+	public record Motion(long id, Pose pose, Vec3 velocity, Vec3 spin, List<Rooms.Fill> fills) {
 		static final StreamCodec<ByteBuf, Motion> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_LONG, Motion::id, PoseCodec.POSE, Motion::pose, PoseCodec.RATE,
-				Motion::velocity, PoseCodec.RATE, Motion::spin, Motion::new);
+				Motion::velocity, PoseCodec.RATE, Motion::spin, RoomsPayload.FILL.apply(ByteBufCodecs.list()), Motion::fills, Motion::new);
 	}
 
 	public static final Type<MotionPayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("dragonfly", "motion"));

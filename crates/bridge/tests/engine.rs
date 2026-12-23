@@ -15,6 +15,8 @@ const WOOD: u32 = 2;
 const WATER: u32 = 3;
 /// Ломается от 5 кДж.
 const GLASS: u32 = 4;
+/// Тонкая, но воду не пускает.
+const DOOR: u32 = 5;
 const TICK: f32 = 0.05;
 
 fn at(x: f64, y: f64, z: f64) -> Point {
@@ -36,6 +38,7 @@ struct Report {
     asleep: u32,
     waiting: u32,
     moved: Vec<Moved>,
+    filled: Vec<Filled>,
     struck: Vec<Struck>,
     smashed: Vec<Smashed>,
     cracked: Vec<Cracked>,
@@ -66,6 +69,7 @@ impl<'a> Game<'a> {
         game.order(block(WOOD, 500.0, 1e6));
         game.order(block(GLASS, 1000.0, 5.0));
         game.order(Order::State { state: WATER, boxes: Boxes::default(), friction: 0.0, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 0.0, fluid: 1, amount: 8, falling: false, solid: false, tight: false, binds: false });
+        game.order(Order::State { state: DOOR, boxes: Boxes(vec![[0, 0, 0, 48, 256, 256]]), friction: 0.7, bounce: 0.0, stick: 0.0, strength: 1e6, mass: 50.0, fluid: 0, amount: 0, falling: false, solid: true, tight: true, binds: false });
         game.order(Order::Liquid { kind: 1, density: 1000.0, drag: 1.0, flow: 1.0, calm: 0.05 });
         game
     }
@@ -150,6 +154,7 @@ fn read_report(bytes: &[u8]) -> Report {
         asleep: head.asleep,
         waiting: head.waiting,
         moved: list(from, |f| Moved::read(f).unwrap()),
+        filled: list(from, |f| Filled::read(f).unwrap()),
         struck: list(from, |f| Struck::read(f).unwrap()),
         smashed: list(from, |f| Smashed::read(f).unwrap()),
         cracked: list(from, |f| Cracked::read(f).unwrap()),
@@ -329,11 +334,12 @@ fn dry_cells_are_told() {
     for (x, y, z) in (0..5).flat_map(|x| (0..3).flat_map(move |y| (0..6).map(move |z| (x, y, z)))) {
         if !hold(x, y, z) {
             let i = cell(x, y, z);
-            words[i / 16] |= 1 << (i % 16 * 4);
+            words[i / 16] |= if (x, y, z) == (0, 1, 2) { 2 } else { 1 } << (i % 16 * 4);
         }
     }
     let mut palette = vec![0; 16];
     palette[1] = WOOD;
+    palette[2] = DOOR;
     game.order(Order::Body { body: body_id(1), free: true, pose: pose(0.0, 50.0, 0.0) });
     game.order(Order::Section { body: body_id(1), at: [0; 3], states: Packed::new(4, palette, words).unwrap(), placed: Cells::default(), masses: Cells::default() });
     game.tick();
@@ -347,17 +353,68 @@ fn dry_cells_are_told() {
     });
     assert!(from.is_empty() && sections.len() == 1 && sections[0].0 == [0; 3]);
     let mut found = 0;
+    // остальные клетки лодки, и дверь в борту тоже, — стены: воду они не пускают, но и места в них нет
     for (row, bits, room) in &sections[0].1 {
-        assert_eq!(*room, 0);
         for x in (0..16).filter(|x| bits >> x & 1 == 1) {
-            assert!(hold(x, row >> 4, row & 15), "{x} {} {}", row >> 4, row & 15);
+            assert_eq!(*room, if hold(x, row >> 4, row & 15) { 0 } else { u32::MAX }, "{x} {} {}", row >> 4, row & 15);
             found += 1;
         }
     }
-    assert_eq!(found, 24);
+    assert_eq!(found, 5 * 3 * 6);
     // без просьбы клеток нет
     let brief = game.ask(Question::Rooms { body: body_id(1), cells: false });
     assert!(brief.len() < answer.len());
+}
+
+/// Пока воды рядом нет, об отсеках ни слова. Налили — отчёт говорит, сколько и докуда, а когда откачали, замолкает.
+#[test]
+fn water_inside_is_told() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    let mut words = vec![0u64; CELLS.div_ceil(16)];
+    for (x, y, z) in (0..5).flat_map(|x| (0..3).flat_map(move |y| (0..6).map(move |z| (x, y, z)))) {
+        if !((1..4).contains(&x) && y > 0 && (1..5).contains(&z)) {
+            let i = cell(x, y, z);
+            words[i / 16] |= 1 << (i % 16 * 4);
+        }
+    }
+    let mut palette = vec![0; 16];
+    palette[1] = WOOD;
+    game.floor(1);
+    game.order(Order::Body { body: body_id(1), free: true, pose: pose(-2.0, 0.0, -3.0) });
+    game.order(Order::Section { body: body_id(1), at: [0; 3], states: Packed::new(4, palette, words).unwrap(), placed: Cells::default(), masses: Cells::default() });
+    let report = game.tick();
+    assert!(report.moved[0].hull == 0 && report.filled.is_empty());
+    game.order(Order::Pour { body: body_id(1), cell: [2, 1, 3], kind: 1, water: 6.0 });
+    let report = game.tick();
+    let hull = report.moved[0].hull;
+    let told = report.filled[0];
+    assert!(hull != 0 && report.filled.len() == 1 && (told.body, told.room, told.kind, told.water) == (body_id(1), 0, 1, 6.0), "{told:?}");
+    let surface = told.surface as f64 / (1u64 << 32) as f64;
+    assert!((surface - 1.5).abs() < 0.02, "{surface}");
+    // вода меняется — корпус тот же
+    game.order(Order::Pour { body: body_id(1), cell: [1, 2, 1], kind: 1, water: 6.0 });
+    let report = game.tick();
+    assert!(report.moved[0].hull == hull && report.filled[0].water == 12.0);
+    // в стену не нальёшь, и чужая жидкость с водой не смешается
+    game.order(Order::Pour { body: body_id(1), cell: [0, 1, 1], kind: 1, water: 1.0 });
+    game.order(Order::Pour { body: body_id(1), cell: [1, 2, 1], kind: 2, water: 1.0 });
+    let report = game.tick();
+    assert!(report.troubles.len() == 2 && report.troubles.iter().all(|t| t.starts_with("Pour")), "{:?}", report.troubles);
+    for _ in 0..100 {
+        game.tick();
+    }
+    assert!(game.tick().moved.is_empty(), "стоящий корабль всё ещё что-то рассказывает");
+    game.order(Order::Pour { body: body_id(1), cell: [2, 1, 3], kind: 0, water: -1000.0 });
+    let report = game.tick();
+    assert!(report.moved[0].hull == 0 && report.filled.is_empty());
+    // в озере отсеки нужны и сухому кораблю
+    for x in -1..1 {
+        for z in -1..1 {
+            game.order(Order::Terrain { at: [x, 0, z], states: Packed::single(WATER), placed: Cells::default() });
+        }
+    }
+    assert!(game.tick().moved[0].hull != 0);
 }
 
 #[test]

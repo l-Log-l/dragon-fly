@@ -1,0 +1,69 @@
+package dev.dragonfly.client;
+
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+import net.minecraft.util.Util;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** То, что считать долго: считается в фоне, а пока новое не готово, годится прежнее. */
+public final class Later<T> {
+	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/later");
+	/** Сколько отдыхать после счёта: во столько раз дольше его самого. Мигающая лампа большого корабля не займёт собой поток. */
+	private static final int REST = 4;
+
+	private record Done<T>(T what, long took) {
+	}
+
+	private final String name;
+	private @Nullable T ready;
+	private @Nullable CompletableFuture<Done<T>> next;
+	private boolean stale = true;
+	private long rested = System.nanoTime();
+
+	public Later(String name) {
+		this.name = name;
+	}
+
+	/** Прежнее устарело. */
+	public void changed() {
+		stale = true;
+	}
+
+	/** Последнее готовое; {@code null} — ещё не сосчитано или считать нечего. */
+	public @Nullable T get() {
+		return ready;
+	}
+
+	/**
+	 * Раз в кадр: забирает досчитанное и заказывает новое, если оно устарело.
+	 *
+	 * @param work копирует всё, что может смениться, и отдаёт сам счёт; {@code null} — считать нечего
+	 */
+	public void refresh(Supplier<@Nullable Supplier<T>> work) {
+		if (next != null && next.isDone()) {
+			try {
+				Done<T> done = next.join();
+				ready = done.what;
+				rested = System.nanoTime() + done.took * REST;
+			} catch (RuntimeException problem) {
+				LOG.error("{}: не сосчитано", name, problem);
+			}
+			next = null;
+		}
+		if (!stale || next != null || System.nanoTime() - rested < 0) {
+			return;
+		}
+		stale = false;
+		Supplier<T> count = work.get();
+		if (count == null) {
+			ready = null;
+			return;
+		}
+		next = CompletableFuture.supplyAsync(() -> {
+			long start = System.nanoTime();
+			return new Done<>(count.get(), System.nanoTime() - start);
+		}, Util.backgroundExecutor().forName(name));
+	}
+}

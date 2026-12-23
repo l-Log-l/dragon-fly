@@ -3,6 +3,8 @@ package dev.dragonfly.client.light;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.dragonfly.construct.Rooms;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
@@ -127,7 +129,7 @@ class SpreadTest {
 					.set(BlockPos.getX(at) & 15, BlockPos.getY(at) & 15, BlockPos.getZ(at) & 15, state));
 			List<Spread.Blocks> parts = new ArrayList<>();
 			sections.forEach((at, states) -> parts.add(new Spread.Blocks(SectionPos.of(at), states)));
-			return Spread.of(parts, up);
+			return Spread.of(parts, Long2ObjectMaps.emptyMap(), up);
 		}
 
 		@Override
@@ -246,6 +248,28 @@ class SpreadTest {
 			case SOUTH -> new BlockPos(x, z, y);
 			case NORTH -> new BlockPos(x, z, -y);
 		};
+	}
+
+	/** Внутри корпуса моря не видно: сухи и пустые клетки, и стекло, и отсек в секции, где блоков нет. Целый блок остаётся стеной. */
+	@Test
+	void insideOfHullIsDry() {
+		PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
+		states.set(1, 2, 3, Blocks.STONE.defaultBlockState());
+		states.set(2, 2, 3, Blocks.GLASS.defaultBlockState());
+		char[] low = new char[Rooms.CELLS], high = new char[Rooms.CELLS];
+		low[2 << 8 | 3 << 4 | 1] = low[2 << 8 | 3 << 4 | 2] = Rooms.WALL + 2;
+		low[2 << 8 | 3 << 4 | 3] = high[5] = 2;
+		Long2ObjectOpenHashMap<char[]> hull = new Long2ObjectOpenHashMap<>();
+		hull.put(SectionPos.asLong(0, 0, 0), low);
+		hull.put(SectionPos.asLong(0, 2, 0), high);
+		ShipLight light = Spread.of(List.of(new Spread.Blocks(SectionPos.of(0, 0, 0), states)), hull, Direction.UP);
+		assertEquals(255, light.cell(1, 2, 3, ShipLight.KIND));
+		assertEquals(128, light.cell(2, 2, 3, ShipLight.KIND));
+		assertEquals(128, light.cell(3, 2, 3, ShipLight.KIND));
+		assertEquals(128, light.cell(5, 32, 0, ShipLight.KIND));
+		assertEquals(0, light.cell(4, 2, 3, ShipLight.KIND));
+		assertEquals(0, light.cell(6, 32, 0, ShipLight.KIND));
+		assertEquals(240, light.cell(5, 32, 0, ShipLight.SKY));
 	}
 
 	/** В закрытую каюту свет снаружи не попадает, через окно и дверь — попадает. */

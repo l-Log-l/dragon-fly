@@ -1,26 +1,24 @@
 package dev.dragonfly.construct;
 
 import dev.dragonfly.block.Fluids;
-import dev.dragonfly.engine.EngineWorld;
-import dev.dragonfly.engine.protocol.RoomView;
 import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
-import it.unimi.dsi.fastutil.longs.Long2IntMap;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
-import java.nio.ByteBuffer;
 import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -34,41 +32,6 @@ final class Waters {
 	private static final Direction[] SIDES = Direction.values();
 
 	private Waters() {
-	}
-
-	/**
-	 * Отсеки конструкции.
-	 *
-	 * @param views что в каждом
-	 * @param cells клетка двора → номер отсека
-	 */
-	record Rooms(RoomView[] views, Long2IntOpenHashMap cells) {
-		static Rooms of(ServerConstructs constructs, ServerConstruct construct) {
-			EngineWorld engine = constructs.engine();
-			engine.questions().rooms(construct.id, true);
-			ByteBuffer answer = engine.ask();
-			RoomView[] views = new RoomView[answer.getInt()];
-			for (int i = 0; i < views.length; i++) {
-				views[i] = new RoomView();
-				views[i].read(answer);
-			}
-			Long2IntOpenHashMap cells = new Long2IntOpenHashMap();
-			cells.defaultReturnValue(-1);
-			for (int sections = answer.getInt(); sections > 0; sections--) {
-				BlockPos corner = construct.zero.offset(answer.getInt() << 4, answer.getInt() << 4, answer.getInt() << 4);
-				for (int rows = answer.getInt(); rows > 0; rows--) {
-					int row = answer.get() & 255, bits = answer.getShort() & 0xffff, room = answer.getInt();
-					for (; bits != 0; bits &= bits - 1) {
-						cells.put(BlockPos.asLong(corner.getX() + Integer.numberOfTrailingZeros(bits), corner.getY() + (row >> 4), corner.getZ() + (row & 15)), room);
-					}
-				}
-			}
-			return new Rooms(views, cells);
-		}
-
-		boolean contains(long cell) {
-			return cells.containsKey(cell);
-		}
 	}
 
 	/** Слой моря у борта. */
@@ -88,18 +51,18 @@ final class Waters {
 		if (beside.isEmpty()) {
 			return;
 		}
-		Rooms rooms = Rooms.of(constructs, construct);
+		construct.fit(Rooms.ask(constructs.engine(), construct));
 		Placement there = cargo.place(), back = there.back();
 		Set<Layer> sea = new HashSet<>();
 		beside.forEach(cell -> {
 			FluidState fluid = level.getFluidState(BlockPos.of(cell));
-			if (fluid.isSource() && !rooms.contains(there.of(cell))) {
+			if (fluid.isSource() && !inside(construct, there.of(cell))) {
 				sea.add(new Layer(BlockPos.getY(cell), fluid.getType()));
 			}
 		});
 		LongOpenHashSet holes = new LongOpenHashSet(cargo.cells());
-		for (Long2IntMap.Entry entry : rooms.cells.long2IntEntrySet()) {
-			BlockPos inside = BlockPos.of(entry.getLongKey()), outside = back.of(inside);
+		construct.rooms().each((cell, room) -> {
+			BlockPos inside = cell.offset(construct.zero), outside = back.of(inside);
 			BlockState state = level.getBlockState(outside);
 			if (state.liquid() && !sea.contains(layer(outside, state.getFluidState()))) {
 				Fluid fluid = state.getFluidState().getType();
@@ -108,10 +71,15 @@ final class Waters {
 				level.scheduleTick(inside, fluid, fluid.getTickDelay(level));
 			}
 			holes.add(outside.asLong());
-		}
+		});
 		leave(level, cargo, sea);
 		heal(level, holes);
 		constructs.tell(construct);
+	}
+
+	/** Лежит ли эта клетка двора в одном из отсеков. */
+	private static boolean inside(ServerConstruct construct, long yard) {
+		return construct.room(BlockPos.of(yard)) >= 0;
 	}
 
 	private static Layer layer(BlockPos pos, FluidState fluid) {
@@ -184,13 +152,29 @@ final class Waters {
 
 	// посадка
 
+	/** Текущая вода остаётся во дворе и там пропадает: в мире источник пустит новую. */
+	static void still(ServerConstruct construct) {
+		ServerLevel level = construct.level();
+		for (long key : construct.occupied()) {
+			SectionPos at = SectionPos.of(key);
+			LevelChunk chunk = construct.chunk(at.x(), at.z());
+			LevelChunkSection section = chunk == null ? null : chunk.getSection(level.getSectionIndexFromSectionY(at.y()));
+			for (int i = 0; section != null && i < 4096 && section.maybeHas(Construct::runs); i++) {
+				if (Construct.runs(section.getBlockState(i & 15, i >> 8, i >> 4 & 15))) {
+					level.setBlock(new BlockPos(at.minBlockX() + (i & 15), at.minBlockY() + (i >> 8), at.minBlockZ() + (i >> 4 & 15)), AIR, Cargo.SILENT);
+				}
+			}
+		}
+	}
+
 	/** Расчищает место: что не помешало встать, но стоит на нём, — трава, цветы, провод — рассыпается, а вода расступается. */
-	static void clear(ServerLevel level, Cargo cargo, Placement goal, Rooms rooms) {
+	static void clear(ServerConstruct construct, Cargo cargo, Placement goal) {
+		ServerLevel level = construct.level();
 		cargo.cells().forEach(cell -> {
 			BlockPos pos = goal.of(BlockPos.of(cell));
 			BlockState state = level.getBlockState(pos);
 			FluidState fluid = state.getFluidState();
-			if (fluid.isSource() && fluid.is(FluidTags.WATER) && !rooms.contains(cell)) {
+			if (fluid.isSource() && fluid.is(FluidTags.WATER) && !inside(construct, cell)) {
 				cargo.soak(pos.asLong());
 			}
 			if (!state.isAir() && !state.liquid()) {
@@ -200,27 +184,27 @@ final class Waters {
 	}
 
 	/** Корабль стоит в мире. Там, где в нём было сухо, сухо и останется, а натёкшее в трюм становится блоками воды, со дна. */
-	static void land(ServerLevel level, Cargo cargo, Rooms rooms) {
+	static void land(ServerConstruct construct, Cargo cargo) {
+		ServerLevel level = construct.level();
+		Rooms rooms = construct.rooms();
 		Placement goal = cargo.place();
 		LongSet blocks = cargo.cells();
-		LongArrayList[] within = new LongArrayList[rooms.views.length];
-		for (Long2IntMap.Entry entry : rooms.cells.long2IntEntrySet()) {
-			long cell = entry.getLongKey();
-			int room = entry.getIntValue();
-			BlockPos pos = goal.of(BlockPos.of(cell));
-			if (!blocks.contains(cell)) {
+		LongArrayList[] within = new LongArrayList[rooms.count()];
+		rooms.each((cell, room) -> {
+			BlockPos yard = cell.offset(construct.zero), pos = goal.of(yard);
+			if (!blocks.contains(yard.asLong())) {
 				dry(level, pos);
 			}
-			if (rooms.views[room].water > 0) {
+			if (rooms.fill(room) != null) {
 				if (within[room] == null) {
 					within[room] = new LongArrayList();
 				}
 				within[room].add(pos.asLong());
 			}
-		}
+		});
 		for (int i = 0; i < within.length; i++) {
 			if (within[i] != null) {
-				pour(level, within[i], Fluids.of(rooms.views[i].kind), Math.round(rooms.views[i].water));
+				pour(level, within[i], rooms.fill(i).fluid(), Math.round(rooms.fill(i).water()));
 			}
 		}
 	}

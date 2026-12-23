@@ -37,7 +37,12 @@ public final class Fluids {
 	}
 
 	static int kind(FluidState state) {
-		return state.isEmpty() ? 0 : kinds().getInt(source(state.getType()));
+		return kind(state.getType());
+	}
+
+	/** Номер этой жидкости у движка; 0 — такой он не знает. */
+	public static int kind(Fluid fluid) {
+		return kinds().getInt(source(fluid));
 	}
 
 	/** Жидкость этого вида; {@code EMPTY} — такого нет. */

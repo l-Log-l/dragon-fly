@@ -1,5 +1,6 @@
 package dev.dragonfly.mixin;
 
+import dev.dragonfly.construct.Depths;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.entity.Aboard;
 import dev.dragonfly.yard.Yard;
@@ -15,7 +16,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
@@ -52,10 +52,11 @@ abstract class LevelMixin {
 		}
 	}
 
+	/** Жидкость в клетке конструкции — та, в которой эта клетка на самом деле: море вокруг корабля и натёкшее в трюм блоками двора не стоят. */
 	@Inject(method = "getFluidState", at = @At("HEAD"), cancellable = true)
-	private void dragonfly$noFluid(BlockPos pos, CallbackInfoReturnable<FluidState> result) {
-		if (Yard.contains(pos) && dragonfly$vacant(pos)) {
-			result.setReturnValue(Fluids.EMPTY.defaultFluidState());
+	private void dragonfly$fluid(BlockPos pos, CallbackInfoReturnable<FluidState> result) {
+		if (Yard.contains(pos)) {
+			result.setReturnValue(Depths.within((Level) (Object) this, pos));
 		}
 	}
 

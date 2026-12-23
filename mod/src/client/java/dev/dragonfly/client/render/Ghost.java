@@ -60,6 +60,7 @@ public final class Ghost implements AutoCloseable {
 	public Ghost(ClientConstruct construct, Placement place) {
 		this.construct = construct;
 		this.place = place;
+		construct.model.fading = true;
 	}
 
 	/** Новый кадр. */
@@ -108,6 +109,7 @@ public final class Ghost implements AutoCloseable {
 	/** Убирает из кадра то, что мир уже показывает сам. */
 	void settle() {
 		all.forEach(Wait::look);
+		construct.model.shines &= !over();
 		construct.model.seen.removeIf(section -> waits.getOrDefault(section, List.of()).stream().noneMatch(wait -> !wait.over && frustum.isVisible(wait.section.getBoundingBox())));
 	}
 

@@ -35,6 +35,13 @@ public final class Support {
 		return entity.level().getBlockState(under).isAir() ? null : under;
 	}
 
+	/** Блок конструкции, на котором оно стоит; {@code null} — под ним не она. */
+	public static @Nullable BlockState under(Entity entity) {
+		Ride ride = Ride.of(entity);
+		BlockPos support = ride == null || !ride.onConstruct() ? null : of(entity, ride);
+		return support == null ? null : entity.level().getBlockState(support);
+	}
+
 	/** Блок на {@code depth} ниже подошвы: под ковром — тот, на котором он лежит. Низ — тот, что у самой конструкции. */
 	public static BlockPos below(Entity entity, BlockPos support, float depth) {
 		Construct construct = depth > 1e-5f ? Constructs.at(entity.level(), support) : null;

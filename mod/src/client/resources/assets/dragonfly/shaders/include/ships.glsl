@@ -34,7 +34,7 @@ vec3 dragonfly_back(vec4 turn, vec3 v) {
     return dragonfly_turn(vec4(-turn.xyz, turn.w), v);
 }
 
-// Клетка: лампа, небо, открытость, род — 1 у непрозрачной.
+// Клетка: лампа, небо, открытость, род — 1 у непрозрачной, половина внутри корпуса.
 vec4 dragonfly_cell(ivec3 cell, ivec4 low, ivec4 size, vec4 none) {
     ivec3 section = (cell >> 4) - low.xyz;
     if (any(lessThan(section, ivec3(0))) || any(greaterThanEqual(section, size.xyz))) {

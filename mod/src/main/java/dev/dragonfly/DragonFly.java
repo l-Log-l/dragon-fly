@@ -15,6 +15,7 @@ import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LimitPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
+import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.StandPayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.yard.Border;
@@ -53,6 +54,7 @@ public final class DragonFly implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(LimitPayload.TYPE, LimitPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(MotionPayload.TYPE, MotionPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RidePayload.TYPE, RidePayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(RoomsPayload.TYPE, RoomsPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(StandPayload.TYPE, StandPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(BlowPayload.TYPE, BlowPayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(StandPayload.TYPE, (payload, context) -> ((Standing.Listener) context.player().connection).dragonfly$stand(payload));

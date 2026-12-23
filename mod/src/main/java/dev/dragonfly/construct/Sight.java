@@ -6,13 +6,18 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.EntityCollisionContext;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -22,8 +27,29 @@ import org.jspecify.annotations.Nullable;
 public final class Sight {
 	/** Луч только среди блоков, стоящих на своих настоящих местах: в мире или во дворе. */
 	public static final class Plain extends ClipContext {
-		private Plain(ClipContext ray, Vec3 from, Vec3 to) {
+		/** Мир, по которому идёт луч; {@code null} — он идёт по двору. */
+		private final @Nullable Level world;
+
+		private Plain(ClipContext ray, Vec3 from, Vec3 to, @Nullable Level world) {
 			super(from, to, ray.block, ray.fluid, ray.collisionContext);
+			this.world = world;
+		}
+
+		@Override
+		public VoxelShape getFluidShape(FluidState fluid, BlockGetter level, BlockPos pos) {
+			return seen(super.getFluidShape(fluid, level, pos), pos);
+		}
+
+		@Override
+		public VoxelShape getBlockShape(BlockState state, BlockGetter level, BlockPos pos) {
+			VoxelShape shape = super.getBlockShape(state, level, pos);
+			return world == null || shape.isEmpty() || !state.getCollisionShape(level, pos).isEmpty() ? shape : seen(shape, pos);
+		}
+
+		/** В трюме нет ни моря, ни водорослей, что в нём растут: взгляд проходит там, где они стоят, как сквозь воздух. */
+		private VoxelShape seen(VoxelShape shape, BlockPos pos) {
+			BlockHitResult hit = world == null || shape.isEmpty() ? null : shape.clip(getFrom(), getTo(), pos);
+			return hit != null && Depths.hull(world, hit.getLocation().x, hit.getLocation().y, hit.getLocation().z) != null ? Shapes.empty() : shape;
 		}
 	}
 
@@ -59,7 +85,7 @@ public final class Sight {
 		if (near.isEmpty() && home == null && aim == null) {
 			return null;
 		}
-		BlockHitResult found = level.clip(new Plain(ray, from, to));
+		BlockHitResult found = level.clip(new Plain(ray, from, to, level));
 		double part = found.getType() == HitResult.Type.MISS ? 1 : part(from, to, found.getLocation());
 		boolean flies = flies(ray);
 		for (Construct construct : near) {
@@ -112,7 +138,21 @@ public final class Sight {
 	/** Встреча с блоками одной конструкции: концы луча — от её нуля, ответ — во дворе. */
 	private static @Nullable BlockHitResult meet(Level level, Construct construct, ClipContext ray, Vec3 from, Vec3 to) {
 		// вдали от её блоков двор пуст и не загружен
-		AABB box = construct.box().inflate(1);
+		double[] within = within(construct.box().inflate(1), from, to);
+		if (within == null) {
+			return null;
+		}
+		Vec3 zero = Vec3.atLowerCornerOf(construct.zero);
+		Vec3 start = (within[0] == 0 ? from : from.lerp(to, within[0])).add(zero), end = (within[1] == 1 ? to : from.lerp(to, within[1])).add(zero);
+		BlockHitResult hit = level.clip(new Plain(ray, start, end, null));
+		if (hit.getType() == HitResult.Type.MISS) {
+			hit = null;
+		}
+		return construct.rooms().wet() && ray.fluid != ClipContext.Fluid.NONE ? dip(construct, ray, start, hit == null ? end : hit.getLocation(), hit) : hit;
+	}
+
+	/** С какой доли пути по какую он идёт внутри коробки; {@code null} — мимо. */
+	private static double @Nullable [] within(AABB box, Vec3 from, Vec3 to) {
 		double enter = 0, exit = 1;
 		for (Direction.Axis axis : Direction.Axis.VALUES) {
 			double at = from.get(axis), way = to.get(axis) - at;
@@ -126,13 +166,31 @@ public final class Sight {
 			enter = Math.max(enter, Math.min(low, high));
 			exit = Math.min(exit, Math.max(low, high));
 		}
-		if (enter >= exit) {
-			return null;
-		}
-		Vec3 zero = Vec3.atLowerCornerOf(construct.zero);
-		Vec3 start = enter == 0 ? from : from.lerp(to, enter), end = exit == 1 ? to : from.lerp(to, exit);
-		BlockHitResult hit = level.clip(new Plain(ray, start.add(zero), end.add(zero)));
-		return hit.getType() == HitResult.Type.MISS ? null : hit;
+		return enter < exit ? new double[]{enter, exit} : null;
+	}
+
+	/** Встреча с водой в отсеках: блоков у неё нет, поэтому клетки на пути просматриваются по одной. {@code beyond} — что будет, если воды там нет. */
+	private static @Nullable BlockHitResult dip(Construct construct, ClipContext ray, Vec3 from, Vec3 to, @Nullable BlockHitResult beyond) {
+		double high = construct.toWorld(from).y, fall = construct.toWorld(to).y - high;
+		return BlockGetter.traverseBlocks(from, to, beyond, (none, pos) -> {
+			Rooms.Fill fill = construct.rooms().fill(construct.room(pos));
+			double[] within = fill == null || !ray.fluid.canPick(fill.fluid().defaultFluidState()) ? null : within(new AABB(pos), from, to);
+			if (within == null) {
+				return null;
+			}
+			double surface = construct.surface(fill), at = within[0];
+			if (high + fall * at >= surface) {
+				// в клетку луч входит над водой: до поверхности он в ней ещё может дойти
+				at = fall < 0 ? (surface - high) / fall : 1;
+				if (at >= within[1]) {
+					return null;
+				}
+				Vec3 up = construct.frame().turnIn(new Vec3(0, 1, 0));
+				return new BlockHitResult(from.lerp(to, at), Direction.getApproximateNearest(up.x, up.y, up.z), pos.immutable(), false);
+			}
+			Vec3 back = from.subtract(to);
+			return new BlockHitResult(from.lerp(to, at), Direction.getApproximateNearest(back.x, back.y, back.z), pos.immutable(), at == 0);
+		}, none -> none);
 	}
 
 	/** Попадание в блок двора — с точкой во дворе: от неё игра отсчитывает, в какую часть блока попали. */

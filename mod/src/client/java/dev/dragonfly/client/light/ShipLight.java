@@ -17,8 +17,8 @@ public final class ShipLight {
 	/** Байт на клетку и на страницу: секцию 16×16×16, порядок клеток y, z, x. */
 	static final int CELL = 4, PAGE = 4096 * CELL;
 	static final int FULL = 240;
-	/** Род клетки: непрозрачная — своего света у неё нет. */
-	static final byte SOLID = (byte) 255;
+	/** Род клетки: непрозрачная — своего света у неё нет; внутри корпуса — ни моря, ни того, что в нём растёт, здесь не видно. */
+	static final byte SOLID = (byte) 255, DRY = (byte) 128;
 	/** На таком расстоянии от коробки блоков их тень сходит на нет. */
 	static final double REACH = 15;
 

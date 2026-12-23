@@ -274,10 +274,10 @@ fn put(w: &mut World, id: u64, cells: &[([i32; 3], u32)]) {
 }
 
 /// Приваривает тело к миру там, где оно есть.
-fn hold(w: &mut World, id: u64) {
+fn hold(w: &mut World, id: u64) -> u64 {
     let pose = w.body(id).unwrap().pose();
     let weld = Joint::weld(End { body: None, point: pose.at, turn: pose.rot }, End { body: Some(id), point: [0; 3], turn: Quat::IDENTITY });
-    w.add_joint(weld).unwrap();
+    w.add_joint(weld).unwrap()
 }
 
 /// Вода в трюме переливается к опущенному борту и отнимает остойчивость: крен от того же момента вдвое больше.
@@ -375,6 +375,99 @@ fn building_in_a_flooded_hold_keeps_the_water() {
     let rooms = w.rooms(id);
     assert_eq!(rooms.len(), 2);
     assert!((rooms[0].water + rooms[1].water - 120.0).abs() < 1e-2, "{rooms:?}");
+}
+
+/// Номер корпуса меняется только вместе с отсеками: надстройку на палубе внутри никто не заметит, а перегородку — сразу.
+#[test]
+fn a_hull_keeps_its_number_while_its_rooms_are_the_same() {
+    let mut w = sea(2, 1);
+    let mut cells = boat([8, 6, 12], PINE);
+    let id = body(&mut w, &cells, at(-4.0, LEVEL - 3.0, -6.0), Quat::IDENTITY);
+    run(&mut w, 2);
+    let number = |w: &World| w.body(id).unwrap().hull_version();
+    let first = number(&w);
+    assert!(first != 0);
+    run(&mut w, 5);
+    assert_eq!(number(&w), first);
+    // тот же корпус, но с камнем вместо сосны
+    cells[0].1 = STONE;
+    put(&mut w, id, &cells);
+    run(&mut w, 2);
+    assert_eq!(number(&w), first);
+    cells.push(([3, 1, 3], PINE));
+    put(&mut w, id, &cells);
+    run(&mut w, 2);
+    assert!(number(&w) != first);
+}
+
+/// Бак на мачте сломали у основания: вода улетает вместе с ним, а не остаётся висеть над палубой.
+#[test]
+fn a_tank_that_falls_off_keeps_its_water() {
+    let mut w = new_world();
+    let tank = |at: [i32; 3]| at[1] >= 8;
+    let mut cells: Vec<([i32; 3], u32)> = boat([8, 4, 8], STONE);
+    cells.extend(boat([5, 5, 5], STONE).into_iter().map(|([x, y, z], s)| ([x, y + 8, z], s)));
+    let id = body(&mut w, &cells, at(0.0, 60.0, 0.0), turned([1.0, 0.0, 0.3], 8.0));
+    w.body_mut(id).unwrap().spin = [0.0, 0.7, 0.0];
+    let holds = w.rooms(id);
+    assert_eq!(holds.iter().map(|r| r.volume).collect::<Vec<_>>(), [6.0 * 3.0 * 6.0, 3.0 * 4.0 * 3.0]);
+    assert!(w.pour(id, [3, 2, 3], 1, 20.0) && w.pour(id, [2, 10, 2], 1, 9.0) && !w.pour(id, [0, 0, 0], 1, 1.0));
+    // кусок лежит в тех же клетках, что и лежал
+    let piece = w.add_body(world::body::Kind::Free, w.body(id).unwrap().pose());
+    let (off, rest): (Vec<_>, Vec<_>) = cells.into_iter().partition(|c| tank(c.0));
+    put(&mut w, piece, &off);
+    assert!(w.inherit(piece, id));
+    put(&mut w, id, &rest);
+    let (whole, piece) = (w.rooms(id), w.rooms(piece));
+    assert!(whole.len() == 1 && (whole[0].water - 20.0).abs() < 1e-3, "{whole:?}");
+    assert!(piece.len() == 1 && (piece[0].water - 9.0).abs() < 1e-3, "{piece:?}");
+}
+
+/// Мир сохранили, пока корабль тонул. Поднятый заново, он тонет дальше с того же места: без памяти о сухих клетках пробитый трюм
+/// оказался бы полон сразу.
+#[test]
+fn a_sinking_ship_goes_on_sinking_after_a_reload() {
+    let holed: Vec<_> = boat([8, 6, 12], STONE).into_iter().filter(|(at, _)| *at != [4, 0, 6]).collect();
+    let place = at(-4.0, LEVEL - 3.5, -6.0);
+    let launch = |w: &mut World, memory: bool| {
+        let id = w.add_body(world::body::Kind::Free, Pose { at: place, rot: Quat::IDENTITY });
+        put(w, id, &holed);
+        if memory {
+            let mut rows = [0u16; kernel::section::ROWS];
+            (1..6).for_each(|y| (1..11).for_each(|z| rows[y << 4 | z] = 0b0111_1110));
+            assert!(w.keep_dry(id, [0; 3], &rows) && w.pour(id, [3, 2, 3], 1, 30.0));
+        }
+        run(w, 1);
+        id
+    };
+    let mut w = sea(2, 1);
+    let id = launch(&mut w, true);
+    let room = w.rooms(id)[0];
+    assert!(room.leaky && room.volume == 300.0 && room.water > 30.0 && room.water < 32.0, "{room:?}");
+    let mut w = sea(2, 1);
+    let id = launch(&mut w, false);
+    assert!(w.rooms(id).is_empty());
+}
+
+/// Закрыли люк над залитым трюмом: ни вода, ни её вес никуда не делись, хотя проёмов больше нет.
+#[test]
+fn a_closed_tank_keeps_the_weight_of_its_water() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, STONE);
+    let mut cells = boat([8, 6, 12], STONE);
+    let id = body(&mut w, &cells, at(0.0, 20.0, 0.0), Quat::IDENTITY);
+    let weld = hold(&mut w, id);
+    assert!(w.fill_room(id, 0, 1, 120.0));
+    run(&mut w, 2);
+    cells.extend((1..7).flat_map(|x| (1..11).map(move |z| ([x, 5, z], STONE))));
+    put(&mut w, id, &cells);
+    run(&mut w, 2);
+    let room = w.rooms(id)[0];
+    assert!(room.volume == 240.0 && (room.water - 120.0).abs() < 1e-3 && (room.surface.unwrap() as f64 / BLOCK as f64 - 23.0).abs() < 0.01, "{room:?}");
+    // весы: сварка держит и блоки, и воду
+    let want = (w.body(id).unwrap().mass() + 120_000.0) * 10.0;
+    let got = size(w.joint(weld).unwrap().force);
+    assert!((got - want).abs() < 0.01 * want, "{got} вместо {want}");
 }
 
 /// Затонувшее и вращающееся тело только теряет энергию: вода её не добавляет.

@@ -31,6 +31,9 @@ public abstract class Constructs<C extends Construct> {
 	private final Long2ObjectOpenHashMap<List<C>> byColumn = new Long2ObjectOpenHashMap<>();
 	/** Чьи блоки сменились, а движку об этом ещё не сказали. */
 	private final Set<C> stale = new ReferenceLinkedOpenHashSet<>();
+	/** Последний столбец, о котором спрашивали, и кто над ним: об одном и том же спрашивают много раз подряд. */
+	private long asked;
+	private @Nullable List<C> answer;
 	/** Кто сейчас в гостях во дворе: почти всегда никто. */
 	private final List<Visit> visits = new ArrayList<>(2);
 
@@ -166,6 +169,7 @@ public abstract class Constructs<C extends Construct> {
 				byColumn.computeIfAbsent(ChunkPos.asLong(x, z), key -> new ArrayList<>(2)).add(construct);
 			}
 		}
+		answer = null;
 	}
 
 	private void unlist(C construct) {
@@ -179,6 +183,18 @@ public abstract class Constructs<C extends Construct> {
 			}
 		}
 		construct.columnHighX = Integer.MIN_VALUE;
+		answer = null;
+	}
+
+	/** Конструкции, которые могут быть над этой точкой мира, под ней или в ней самой: они задевают тот же столбец чанков. */
+	public List<C> over(double x, double z) {
+		long key = ChunkPos.asLong(Mth.floor(x) >> 4, Mth.floor(z) >> 4);
+		if (answer == null || asked != key) {
+			List<C> here = byColumn.get(key);
+			asked = key;
+			answer = here == null ? Collections.emptyList() : here;
+		}
+		return answer;
 	}
 
 	/** Задевает ли эта коробка мира коробку хоть одной конструкции. */

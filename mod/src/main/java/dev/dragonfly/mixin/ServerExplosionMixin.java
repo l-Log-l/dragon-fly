@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Rooms;
 import dev.dragonfly.entity.Aboard;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,10 +65,12 @@ abstract class ServerExplosionMixin {
 	@WrapOperation(method = "calculateExplodedPositions", at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;containing(DDD)Lnet/minecraft/core/BlockPos;"))
 	private BlockPos dragonfly$through(double x, double y, double z, Operation<BlockPos> original) {
 		BlockPos here = original.call(x, y, z);
-		if (!dragonfly$near.isEmpty() && level.getBlockState(here).isAir()) {
+		if (!dragonfly$near.isEmpty() && !level.getBlockState(here).blocksMotion()) {
+			boolean sea = !level.getFluidState(here).isEmpty();
 			for (Construct construct : dragonfly$near) {
 				BlockPos there = BlockPos.containing(construct.toYard(x, y, z));
-				if (!level.getBlockState(there).isAir() || fire && level.getBlockState(there.below()).isSolidRender()) {
+				// в трюме моря нет, и гасить взрыв там нечему
+				if (!level.getBlockState(there).isAir() || sea && construct.room(there) != Rooms.OUT || fire && level.getBlockState(there.below()).isSolidRender()) {
 					return there;
 				}
 			}

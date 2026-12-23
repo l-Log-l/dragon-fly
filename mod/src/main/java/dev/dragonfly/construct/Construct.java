@@ -6,12 +6,13 @@ import dev.dragonfly.engine.protocol.CellShapes;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.States;
 import dev.dragonfly.yard.Yard;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
@@ -20,6 +21,9 @@ import org.jspecify.annotations.Nullable;
 
 /** Конструкция: блоки на своём месте двора и поза, по которой они видны и осязаемы в мире. */
 public abstract class Construct {
+	/** Бит в одной коробке секции и сами эти биты. */
+	private static final int PART = 24, BOX = (1 << PART) - 1;
+
 	/** Номер её тела в движке. Не повторяется никогда. */
 	public final long id;
 	public final int plot;
@@ -30,18 +34,21 @@ public abstract class Construct {
 	private Frame frame;
 	/** Поза прошлого тика: от неё до нынешней едут те, кто на конструкции. */
 	private Frame before;
-	/** Коробка её блоков, от нуля. */
-	private AABB box = new AABB(0, 0, 0, 0, 0, 0);
+	/** Коробка её блоков, от нуля, и то же без текущей воды. */
+	private AABB box = new AABB(0, 0, 0, 0, 0, 0), solid = box;
 	private AABB bounds = box;
 	/** Столбцы чанков мира, в которых она записана у {@link Constructs}. */
 	int columnLowX, columnLowZ, columnHighX = Integer.MIN_VALUE, columnHighZ;
 
-	/** Секции двора с блоками и коробка блоков в каждой: шесть чисел 0–15 по четыре бита. */
-	private final Long2IntOpenHashMap sections = new Long2IntOpenHashMap();
+	/** Секции двора с блоками и коробка блоков в каждой, шесть чисел 0–15 по четыре бита; за ней — такая же без текущей воды. */
+	private final Long2LongOpenHashMap sections = new Long2LongOpenHashMap();
 	/** Секции, которые надо перечитать. */
 	private final LongOpenHashSet changed = new LongOpenHashSet();
 	/** Секции, где форма блоков меняется сама: их перечитывают каждый тик. */
 	private final LongOpenHashSet restless = new LongOpenHashSet();
+	/** Секции, где среди блоков может быть жидкость: бассейн, грядка, ступенька в воде. */
+	private final LongOpenHashSet pools = new LongOpenHashSet();
+	private Rooms rooms = Rooms.NONE;
 
 	protected Construct(Level level, long id, int plot, Frame frame) {
 		this.level = level;
@@ -68,6 +75,11 @@ public abstract class Construct {
 	/** Коробка её блоков, от нуля. */
 	public AABB box() {
 		return box;
+	}
+
+	/** То же без текущей воды: до этих пор она и может растечься. */
+	public AABB solid() {
+		return solid;
 	}
 
 	/** Прямая коробка мира, внутри которой вся конструкция. */
@@ -141,6 +153,38 @@ public abstract class Construct {
 		return at.subtract(from.out(local.x, local.y, local.z)).scale(1 / ticks);
 	}
 
+	// жидкости
+
+	/** Её корпус изнутри: где сухо, а где натекло. Известен с тех пор, как рядом с ней или в ней была жидкость. */
+	public Rooms rooms() {
+		return rooms;
+	}
+
+	protected void rooms(Rooms now) {
+		rooms = now;
+	}
+
+	/** Может ли среди её блоков быть жидкость. */
+	public boolean pools() {
+		return !pools.isEmpty();
+	}
+
+	/** Есть ли в ней хоть какая-то жидкость: среди блоков или в отсеках. */
+	public boolean wet() {
+		return !pools.isEmpty() || rooms.wet();
+	}
+
+	/** Что внутри неё в этой клетке двора: номер отсека, {@link Rooms#WALL} или {@link Rooms#OUT}. */
+	public int room(BlockPos yard) {
+		return rooms.at(yard.getX() - zero.getX(), yard.getY() - zero.getY(), yard.getZ() - zero.getZ());
+	}
+
+	/** На какой высоте мира поверхность этой жидкости. */
+	public double surface(Rooms.Fill fill) {
+		Vec3 middle = rooms.room(fill.room()).middle();
+		return frame.out(middle.x, middle.y, middle.z).y + fill.level();
+	}
+
 	// блоки
 
 	protected abstract @Nullable LevelChunk chunk(int x, int z);
@@ -174,6 +218,7 @@ public abstract class Construct {
 		sections.clear();
 		changed.clear();
 		restless.clear();
+		pools.clear();
 	}
 
 	/** Не осталось ли ни одного блока. */
@@ -201,6 +246,7 @@ public abstract class Construct {
 			SectionPos own = section(at);
 			if (section == null || section.hasOnlyAir()) {
 				restless.remove(key);
+				pools.remove(key);
 				if (sections.containsKey(key)) {
 					sections.remove(key);
 					grown = true;
@@ -208,9 +254,9 @@ public abstract class Construct {
 				}
 				continue;
 			}
-			int box = box(section);
+			long box = box(section);
 			boolean first = !sections.containsKey(key);
-			occupied(orders, at, box, first);
+			occupied(orders, at, (int) box & BOX, first);
 			grown |= first || sections.get(key) != box;
 			sections.put(key, box);
 			States states = book.states(section);
@@ -220,6 +266,11 @@ public abstract class Construct {
 			} else {
 				restless.remove(key);
 			}
+			if (section.maybeHas(state -> !state.getFluidState().isEmpty())) {
+				pools.add(key);
+			} else {
+				pools.remove(key);
+			}
 		}
 		changed.clear();
 		if (grown && !sections.isEmpty()) {
@@ -227,32 +278,56 @@ public abstract class Construct {
 		}
 	}
 
-	/** Коробка блоков секции: нижний и верхний угол, оба входят. */
-	private static int box(LevelChunkSection section) {
-		int lowX = 15, lowY = 15, lowZ = 15, highX = 0, highY = 0, highZ = 0;
-		for (int y = 0; y < 16; y++) {
-			for (int z = 0; z < 16; z++) {
-				for (int x = 0; x < 16; x++) {
-					if (!section.getBlockState(x, y, z).isAir()) {
-						lowX = Math.min(lowX, x);
-						lowY = Math.min(lowY, y);
-						lowZ = Math.min(lowZ, z);
-						highX = Math.max(highX, x);
-						highY = Math.max(highY, y);
-						highZ = Math.max(highZ, z);
-					}
+	/** Две коробки блоков секции, в каждой — нижний и верхний угол, оба входят. Пустая вывернута: низ у неё выше верха. */
+	private static long box(LevelChunkSection section) {
+		int[] all = {15, 15, 15, 0, 0, 0}, solid = all.clone();
+		for (int i = 0; i < 4096; i++) {
+			int x = i & 15, y = i >> 8, z = i >> 4 & 15;
+			BlockState state = section.getBlockState(x, y, z);
+			if (!state.isAir()) {
+				widen(all, x, y, z);
+				if (!runs(state)) {
+					widen(solid, x, y, z);
 				}
 			}
 		}
-		return lowX | lowY << 4 | lowZ << 8 | highX << 12 | highY << 16 | highZ << 20;
+		return pack(all) | pack(solid) << PART;
+	}
+
+	private static void widen(int[] box, int x, int y, int z) {
+		box[0] = Math.min(box[0], x);
+		box[1] = Math.min(box[1], y);
+		box[2] = Math.min(box[2], z);
+		box[3] = Math.max(box[3], x);
+		box[4] = Math.max(box[4], y);
+		box[5] = Math.max(box[5], z);
+	}
+
+	private static long pack(int[] box) {
+		return box[0] | box[1] << 4 | box[2] << 8 | box[3] << 12 | box[4] << 16 | box[5] << 20;
+	}
+
+	/** Течёт ли здесь вода из источника: сама по себе она не блок. */
+	static boolean runs(BlockState state) {
+		return state.liquid() && !state.getFluidState().isSource();
 	}
 
 	private void measure() {
+		box = union(0, box);
+		solid = union(PART, box);
+		place(frame);
+	}
+
+	/** Общая коробка всех секций; {@code none} — если все пусты. */
+	private AABB union(int shift, AABB none) {
 		int lowX = Integer.MAX_VALUE, lowY = Integer.MAX_VALUE, lowZ = Integer.MAX_VALUE;
 		int highX = Integer.MIN_VALUE, highY = Integer.MIN_VALUE, highZ = Integer.MIN_VALUE;
-		for (var entry : sections.long2IntEntrySet()) {
+		for (var entry : sections.long2LongEntrySet()) {
+			int part = (int) (entry.getLongValue() >> shift) & BOX;
+			if ((part & 15) > (part >> 12 & 15)) {
+				continue;
+			}
 			SectionPos at = section(SectionPos.of(entry.getLongKey()));
-			int part = entry.getIntValue();
 			lowX = Math.min(lowX, at.minBlockX() + (part & 15));
 			lowY = Math.min(lowY, at.minBlockY() + (part >> 4 & 15));
 			lowZ = Math.min(lowZ, at.minBlockZ() + (part >> 8 & 15));
@@ -260,8 +335,7 @@ public abstract class Construct {
 			highY = Math.max(highY, at.minBlockY() + (part >> 16 & 15) + 1);
 			highZ = Math.max(highZ, at.minBlockZ() + (part >> 20 & 15) + 1);
 		}
-		box = new AABB(lowX, lowY, lowZ, highX, highY, highZ);
-		place(frame);
+		return lowX > highX ? none : new AABB(lowX, lowY, lowZ, highX, highY, highZ);
 	}
 
 	// места

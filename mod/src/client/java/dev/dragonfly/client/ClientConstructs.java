@@ -15,6 +15,7 @@ import dev.dragonfly.net.BlowPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
+import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.yard.Yard;
 import java.util.ArrayList;
@@ -106,8 +107,16 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		for (MotionPayload.Motion motion : payload.motions()) {
 			ClientConstruct construct = get(motion.id());
 			if (construct != null) {
-				construct.heard(payload.step(), Frame.of(motion.pose()), motion.velocity(), motion.spin());
+				construct.heard(payload.step(), Frame.of(motion.pose()), motion.velocity(), motion.spin(), motion.fills());
 			}
+		}
+	}
+
+	/** Корпус конструкции изнутри. */
+	void rooms(RoomsPayload payload) {
+		ClientConstruct construct = get(payload.id());
+		if (construct != null) {
+			construct.heard(payload);
 		}
 	}
 

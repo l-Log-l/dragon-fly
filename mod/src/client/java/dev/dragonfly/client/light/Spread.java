@@ -1,7 +1,9 @@
 package dev.dragonfly.client.light;
 
+import dev.dragonfly.construct.Rooms;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.core.Direction;
@@ -44,9 +46,12 @@ final class Spread {
 	/** Соседние страницы, по шесть на каждую; −1 — там уже чистое небо. */
 	private final int[] neighbours;
 	private final IntArrayList[] levels = new IntArrayList[16];
+	/** Корпус изнутри, {@link Rooms#cells}. */
+	private final Long2ObjectMap<char[]> hull;
 
 	@SuppressWarnings("unchecked")
-	private Spread(List<Blocks> blocks) {
+	private Spread(List<Blocks> blocks, Long2ObjectMap<char[]> hull) {
+		this.hull = hull;
 		Long2IntLinkedOpenHashMap index = new Long2IntLinkedOpenHashMap();
 		index.defaultReturnValue(-1);
 		for (Blocks one : blocks) {
@@ -56,6 +61,9 @@ final class Spread {
 			for (int i = 0; i < 27; i++) {
 				index.putIfAbsent(SectionPos.asLong(one.at.x() + i % 3 - 1, one.at.y() + i / 9 - 1, one.at.z() + i / 3 % 3 - 1), index.size());
 			}
+		}
+		for (long at : hull.keySet()) {
+			index.putIfAbsent(at, index.size());
 		}
 		count = index.size();
 		places = new SectionPos[count];
@@ -80,10 +88,11 @@ final class Spread {
 
 	/**
 	 * @param blocks секции, где есть блоки, — свои копии
-	 * @param up сторона конструкции, которая смотрит в небо
+	 * @param hull   корпус изнутри, {@link Rooms#cells}
+	 * @param up     сторона конструкции, которая смотрит в небо
 	 */
-	static ShipLight of(List<Blocks> blocks, Direction up) {
-		Spread spread = new Spread(blocks);
+	static ShipLight of(List<Blocks> blocks, Long2ObjectMap<char[]> hull, Direction up) {
+		Spread spread = new Spread(blocks, hull);
 		byte[] sky = new byte[spread.count << 12], open = new byte[spread.count << 12], lamp = new byte[spread.count << 12];
 		spread.fall(sky, up.getOpposite());
 		spread.spill(sky);
@@ -274,7 +283,8 @@ final class Spread {
 		int sizeX = highX - lowX + 1, sizeY = highY - lowY + 1, sizeZ = highZ - lowZ + 1;
 		byte[][] pages = new byte[sizeX * sizeY * sizeZ][];
 		for (int page = 0; page < count; page++) {
-			boolean plain = kind[page] == null;
+			char[] dry = hull.get(places[page].asLong());
+			boolean plain = kind[page] == null && dry == null;
 			for (int cell = page << 12; plain && cell < page + 1 << 12; cell++) {
 				plain = lamp[cell] == 0 && sky[cell] == 15 && open[cell] == 15;
 			}
@@ -287,7 +297,7 @@ final class Spread {
 				bytes[to + ShipLight.LAMP] = (byte) (lamp[from] << 4);
 				bytes[to + ShipLight.SKY] = (byte) (sky[from] << 4);
 				bytes[to + ShipLight.OPEN] = (byte) (open[from] << 4);
-				bytes[to + ShipLight.KIND] = (kind(from) & SOLID) != 0 ? ShipLight.SOLID : 0;
+				bytes[to + ShipLight.KIND] = (kind(from) & SOLID) != 0 ? ShipLight.SOLID : Rooms.what(dry, cell) == Rooms.OUT ? 0 : ShipLight.DRY;
 			}
 			SectionPos at = places[page];
 			pages[((at.y() - lowY) * sizeZ + at.z() - lowZ) * sizeX + at.x() - lowX] = bytes;

@@ -368,10 +368,17 @@ impl World {
     pub fn inherit(&mut self, id: Id, from: Id) -> bool {
         let (Some(piece), Some(whole)) = (self.bodies.get(id), self.bodies.get(from)) else { return false };
         let (velocity, spin) = (whole.velocity_at(piece.at), whole.spin);
-        if let Some(piece) = self.body_mut(id) {
-            (piece.velocity, piece.spin) = (velocity, spin);
-        }
+        self.wake(id);
+        self.wake(from);
+        let Some((piece, whole)) = self.bodies.pair_mut(id, from) else { return false };
+        (piece.velocity, piece.spin) = (velocity, spin);
+        whole.share(piece, &self.ground.blocks);
         true
+    }
+
+    /// Эти клетки секции `at` — сухие отсеки, хотя стена уже пробита: такими их запомнили, когда сохраняли мир.
+    pub fn keep_dry(&mut self, id: Id, at: [i32; 3], cells: &Rows) -> bool {
+        self.bodies.get_mut(id).map(|body| body.around.memory.push((at, *cells))).is_some()
     }
 
     pub fn remove_body(&mut self, id: Id) -> bool {
@@ -430,14 +437,22 @@ impl World {
         })
     }
 
-    /// Наливает в отсек воду или откачивает: `water` — сколько блоков её станет.
+    /// Наливает в отсек или откачивает из него: `water` — сколько блоков жидкости там станет.
     pub fn fill_room(&mut self, id: Id, room: usize, kind: u8, water: f32) -> bool {
+        self.enclosed(id).is_some_and(|body| body.fill_room(room, kind, water))
+    }
+
+    /// Прибавляет `water` блоков жидкости в тот отсек, где лежит клетка тела; меньше нуля — убавляет. `false` — там не отсек или в
+    /// нём другая жидкость.
+    pub fn pour(&mut self, id: Id, at: [i32; 3], kind: u8, water: f32) -> bool {
+        self.enclosed(id).is_some_and(|body| body.pour(at, kind, water))
+    }
+
+    fn enclosed(&mut self, id: Id) -> Option<&mut Body> {
         self.wake(id);
-        let table = &self.ground.blocks;
-        self.bodies.get_mut(id).is_some_and(|body| {
-            body.enclose(table);
-            body.pour(room, kind, water)
-        })
+        let body = self.bodies.get_mut(id)?;
+        body.enclose(&self.ground.blocks);
+        Some(body)
     }
 
     pub fn bodies(&self) -> impl Iterator<Item = (Id, &Body)> {

@@ -9,7 +9,6 @@ import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.mixin.BlockEntityRenderDispatcherAccessor;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.yard.Yard;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -134,39 +133,36 @@ public final class ConstructRenderer {
 		// сначала всё записывается, потом одним куском уходит на видеокарту, и только тогда известно, что подставлять при рисовании
 		SectionQueue queue = new SectionQueue(world, shine);
 		queue.world(visible, camera);
+		List<Shown> shown = new ArrayList<>();
 		List<DynamicUniforms.ChunkSectionInfo> infos = new ArrayList<>();
-		IntArrayList lights = new IntArrayList();
 		for (int i = 0; i < numbers.length; i++) {
-			for (SectionModel section : here.get(i).seen) {
-				if (section.mesh != null) {
-					infos.add(place(here.get(i), section, view, camera, world.textureView().getWidth(0), world.textureView().getHeight(0)));
-					lights.add(numbers[i] == 0 ? -1 : shine.own(numbers[i], section.x, section.y, section.z));
-				}
+			ConstructModel model = here.get(i);
+			for (Piece piece : model.pieces()) {
+				shown.add(new Shown(piece, numbers[i] == 0 ? -1 : shine.own(numbers[i], piece.x(), piece.y(), piece.z()), model.eye.distanceToSqr(piece.x() + 8, piece.y() + 8, piece.z() + 8)));
+				infos.add(place(model, piece, view, camera, world.textureView().getWidth(0), world.textureView().getHeight(0)));
 			}
 		}
 		GpuBufferSlice[] placed = RenderSystem.getDynamicUniforms().writeChunkSections(infos.toArray(new DynamicUniforms.ChunkSectionInfo[0]));
 		GpuBufferSlice[] lit = shine == null ? new GpuBufferSlice[0] : shine.send(level);
-		int next = 0;
-		for (ConstructModel model : here) {
-			for (SectionModel section : model.seen) {
-				if (section.mesh != null) {
-					queue.add(section, placed[next], lights.getInt(next), model.eye.distanceToSqr(section.x + 8, section.y + 8, section.z + 8));
-					next++;
-				}
-			}
+		for (int i = 0; i < shown.size(); i++) {
+			queue.add(shown.get(i).piece, placed[i], shown.get(i).light, shown.get(i).distance);
 		}
 		return queue.finish(lit);
+	}
+
+	/** @param light место её света в {@link Shine} */
+	private record Shown(Piece piece, int light, double distance) {
 	}
 
 	/**
 	 * Матрица секции. Шейдер мира складывает место вершины из целого номера блока и доли, на которую от него отступил глаз; целое
 	 * расстояние до секции уходит туда, остаток и поворот — в матрицу.
 	 */
-	private static DynamicUniforms.ChunkSectionInfo place(ConstructModel model, SectionModel section, Matrix4fc view, Vec3 camera, int width, int height) {
+	private static DynamicUniforms.ChunkSectionInfo place(ConstructModel model, Piece section, Matrix4fc view, Vec3 camera, int width, int height) {
 		int blockX = Mth.floor(camera.x), blockY = Mth.floor(camera.y), blockZ = Mth.floor(camera.z);
-		double x = section.x - model.eye.x - blockX + camera.x;
-		double y = section.y - model.eye.y - blockY + camera.y;
-		double z = section.z - model.eye.z - blockZ + camera.z;
+		double x = section.x() - model.eye.x - blockX + camera.x;
+		double y = section.y() - model.eye.y - blockY + camera.y;
+		double z = section.z() - model.eye.z - blockZ + camera.z;
 		int wholeX = Mth.floor(x), wholeY = Mth.floor(y), wholeZ = Mth.floor(z);
 		Matrix4f matrix = new Matrix4f(view).rotate(new Quaternionf(model.frame.turn())).translate((float) (x - wholeX), (float) (y - wholeY), (float) (z - wholeZ));
 		return new DynamicUniforms.ChunkSectionInfo(matrix, blockX + wholeX, blockY + wholeY, blockZ + wholeZ, 1, width, height);

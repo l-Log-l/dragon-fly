@@ -10,13 +10,16 @@ use kernel::hull::Hull;
 use kernel::mass::{section_offset, Sums, PER_KILOGRAM};
 use kernel::pieces::Holes;
 use kernel::rot::{Frame, Pose, Quat};
-use kernel::section::{Blocks, Section};
+use kernel::section::{Blocks, Section, ROWS};
 use kernel::volume::Volume;
 use solver::problem::Inertia;
 use solver::small::{add3, cross, dot3, scaled, sub3, V3};
 
 /// Быстрее этого, блоков/с, не движется ни одна точка тела. За тик это 40 блоков: столько пути мир и проверяет.
 pub const FASTEST: f32 = 800.0;
+
+/// Секций от нуля тела, не дальше.
+pub const FARTHEST: u32 = 1 << 12;
 
 /// Кто двигает тело.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -362,6 +365,12 @@ impl Body {
         }
         tape.pass(size);
         tape.pass(&mut around.stale);
+        tape.pass(&mut around.version);
+        tape.pass(&mut around.wet);
+        tape.list(&mut around.memory, || ([0; 3], [0; ROWS]), |(at, rows), tape| {
+            tape.pass(at);
+            tape.pass(rows);
+        });
         // корпус помнит пробитые отсеки, поэтому из одних блоков его не вывести
         let mut hull: Option<(Hull, Point)> = around.skin.as_ref().map(|s| (s.hull.clone(), s.center));
         tape.pass(&mut hull);
@@ -391,6 +400,7 @@ impl Body {
         let cabins = self.around.skin.as_ref().map_or(0, |s| s.cabins.len());
         numbers.iter().all(|v| v.iter().all(|c| c.is_finite()))
             && self.around.cargo.holds.iter().all(|h| h.water.is_finite())
+            && self.around.memory.iter().all(|(at, _)| at.iter().all(|c| c.unsigned_abs() <= FARTHEST))
             && (self.around.cargo.holds.len() == cabins || self.around.skin.is_none())
     }
 

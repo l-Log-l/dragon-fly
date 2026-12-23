@@ -26,6 +26,7 @@ use crate::route::Route;
 use crate::skin::{leading, Skin, Soak};
 use kernel::fixed::{sub, Point, FRAC};
 use kernel::fluid::{Bath, Flow};
+use kernel::section::Rows;
 use solver::problem::Inertia;
 use solver::small::{add3, cross, dot3, dot6, factor, length, push6, scaled, sub3, M6, V3, V6};
 
@@ -186,6 +187,12 @@ pub(crate) struct Around {
     pub skin: Option<Box<Skin>>,
     /// Блоки сменились: корпус искать заново.
     pub stale: bool,
+    /// Который это корпус по счёту: по номеру игра узнаёт, что отсеки у тела теперь другие.
+    pub version: u32,
+    /// На последнем тике рядом была жидкость.
+    pub wet: bool,
+    /// Клетки пробитых отсеков, которые были ещё сухими, когда мир сохранили: по одним блокам этого не узнать.
+    pub memory: Vec<([i32; 3], Rows)>,
     pub soak: Soak,
     seen: Option<Seen>,
     pub wake: Wake,
@@ -223,6 +230,7 @@ impl Body {
     pub(crate) fn look(&mut self, ground: &Ground, near: Option<Route>, time: f32, sea: &mut Sea) {
         sea.ready = true;
         sea.place = Place::Dry;
+        self.around.wet = false;
         if near.is_none() && ground.media.air.density <= 0.0 && self.around.cargo.is_empty() {
             self.around.skin = None;
             self.around.seen = None;
@@ -239,6 +247,7 @@ impl Body {
                 };
             }
         }
+        self.around.wet = sea.place != Place::Dry;
         let old = self.around.skin.as_ref().map(|s| s.hull.axis);
         let axis = match old {
             Some(axis) if up[axis].abs() >= LEAN => axis,

@@ -34,6 +34,20 @@ final class Frames {
 		return (double) count / (across * down);
 	}
 
+	/** Доля точек, в которых синего больше, чем красного. Место на снимке — в долях его сторон. */
+	static double blue(Path shot, double left, double top, double right, double bottom) {
+		BufferedImage image = read(shot);
+		int count = 0, all = 0;
+		for (int x = (int) (left * image.getWidth()); x < right * image.getWidth(); x++) {
+			for (int y = (int) (top * image.getHeight()); y < bottom * image.getHeight(); y++) {
+				int color = image.getRGB(x, y);
+				count += (color & 255) > (color >> 16 & 255) + 10 ? 1 : 0;
+				all++;
+			}
+		}
+		return (double) count / all;
+	}
+
 	private static int[] color(BufferedImage image, int left, int top, int size) {
 		int red = 0, green = 0, blue = 0;
 		for (int i = 0; i < size * size; i++) {

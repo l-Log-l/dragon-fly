@@ -16,6 +16,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 
 /** Как выглядит одна конструкция: сетки её секций и поза на этот кадр. */
 public final class ConstructModel implements AutoCloseable {
@@ -25,6 +26,7 @@ public final class ConstructModel implements AutoCloseable {
 	private static final double CLOSE = 24 * 24;
 
 	final ClientConstruct construct;
+	private final Flood flood;
 	private final Long2ObjectOpenHashMap<SectionModel> sections = new Long2ObjectOpenHashMap<>();
 	/** Секции, которые надо собрать. */
 	private final List<SectionModel> dirty = new ArrayList<>();
@@ -37,12 +39,26 @@ public final class ConstructModel implements AutoCloseable {
 	double distance;
 	/** Попадает ли в кадр её свет: он достаёт дальше блоков. */
 	boolean shines;
+	private @Nullable Frustum frustum;
+	/** Её блоки уже стали блоками мира, и он вот-вот покажет их сам: вода исчезает вместе с ними, секция за секцией. */
+	boolean fading;
 	/** Секции с сетками, которые попали в кадр. */
 	final List<SectionModel> seen = new ArrayList<>();
 	final List<BlockEntityRenderState> blockEntities = new ArrayList<>();
 
 	public ConstructModel(ClientConstruct construct) {
 		this.construct = construct;
+		flood = new Flood(construct);
+	}
+
+	/** Сменились её блоки или корпус. */
+	public void changed() {
+		flood.changed();
+	}
+
+	/** Стоит ли её корпус в лаве или другой непрозрачной жидкости. */
+	public boolean molten() {
+		return flood.molten();
 	}
 
 	Iterable<SectionModel> sections() {
@@ -51,6 +67,7 @@ public final class ConstructModel implements AutoCloseable {
 
 	/** В секции двора или рядом с ней что-то сменилось. */
 	void dirty(int x, int y, int z, boolean byPlayer) {
+		flood.relit();
 		long node = SectionPos.asLong(x, y, z);
 		SectionModel section = sections.get(node);
 		if (section == null) {
@@ -79,15 +96,46 @@ public final class ConstructModel implements AutoCloseable {
 		eye = frame.in(camera.x, camera.y, camera.z);
 		yardEye = eye.add(construct.zero.getX(), construct.zero.getY(), construct.zero.getZ());
 		distance = construct.box().distanceToSqr(eye);
+		this.frustum = frustum;
 		seen.clear();
 		shines = frustum.isVisible(frame.out(construct.box().inflate(Shine.REACH)));
 		if (shines && frustum.isVisible(frame.out(construct.box()))) {
 			for (SectionModel section : sections.values()) {
-				if (section.mesh != null && frustum.isVisible(frame.out(new AABB(section.x, section.y, section.z, section.x + 16, section.y + 16, section.z + 16)))) {
+				if (section.mesh != null && sees(section)) {
 					seen.add(section);
 				}
 			}
 		}
+	}
+
+	private boolean sees(Piece piece) {
+		return frustum.isVisible(frame.out(new AABB(piece.x(), piece.y(), piece.z(), piece.x() + 16, piece.y() + 16, piece.z() + 16)));
+	}
+
+	/** Всё, что от неё видно в этом кадре. Вода раньше блоков: сквозь стекло борта видна она, а не наоборот. */
+	List<Piece> pieces() {
+		flood.refresh(distance);
+		List<Piece> pieces = new ArrayList<>();
+		for (Sheet sheet : flood.sheets()) {
+			for (Piece part : sheet.parts()) {
+				if (sees(part) && !(fading && gone(part))) {
+					pieces.add(part);
+				}
+			}
+		}
+		for (SectionModel section : seen) {
+			if (section.mesh != null) {
+				pieces.add(section);
+			}
+		}
+		return pieces;
+	}
+
+	/** Показывает ли эту секцию уже сам мир. */
+	private boolean gone(Piece part) {
+		BlockPos zero = construct.zero;
+		SectionModel section = sections.get(SectionPos.asLong(zero.offset(part.x(), part.y(), part.z())));
+		return section != null && !seen.contains(section);
 	}
 
 	boolean stale() {
@@ -163,6 +211,7 @@ public final class ConstructModel implements AutoCloseable {
 	@Override
 	public void close() {
 		Shine.forget(construct.light);
+		flood.close();
 		sections.values().forEach(SectionModel::close);
 		sections.clear();
 		dirty.clear();

@@ -1,11 +1,13 @@
 package dev.dragonfly.construct;
 
 import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.block.Fluids;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
@@ -60,15 +63,26 @@ public final class ServerConstruct extends Construct {
 	private boolean embodied;
 	/** Запись, из которой её поднимают; {@code null}, когда тело уже есть. */
 	Ledger.@Nullable Entry saved;
+	/** Какой корпус описан в {@link #rooms()}, по счёту движка; 0 — ещё никакой. */
+	private int fitted;
+	/** Есть ли жидкость вокруг неё или внутри. */
+	private boolean soaked;
+	/** Секции, где отсеки сменились, а игроки об этом ещё не знают. */
+	LongSet refitted = LongSets.EMPTY_SET;
+	/** Отсеки, о которых движку напомнили, а он ещё не ответил. */
+	private @Nullable List<Ledger.Hold> kept;
 	/** Номер конструкции, от которой она отвалилась в этом тике; 0 — ни от какой. */
 	long from;
 	/** Садится ли она сейчас. */
 	@Nullable Landing landing;
+	/** Кого из её блоков достала вода. */
+	final Tide tide;
 
 	ServerConstruct(ServerLevel level, UUID uuid, long id, int plot, Frame frame) {
 		super(level, id, plot, frame);
 		this.level = level;
 		this.uuid = uuid;
+		tide = new Tide(this);
 	}
 
 	@Override
@@ -223,7 +237,21 @@ public final class ServerConstruct extends Construct {
 		}
 	}
 
-	/** Клетки двора с её блоками. */
+	@Override
+	public void changed(long section) {
+		super.changed(section);
+		tide.changed(section);
+	}
+
+	@Override
+	protected void changedColumn(int chunkX, int chunkZ) {
+		super.changedColumn(chunkX, chunkZ);
+		for (int y = level.getMinSectionY(); y <= level.getMaxSectionY(); y++) {
+			tide.changed(SectionPos.asLong(chunkX, y, chunkZ));
+		}
+	}
+
+	/** Клетки двора с её блоками. Текущая вода не в счёт: она лишь след источника. */
 	public LongOpenHashSet cells() {
 		LongOpenHashSet cells = new LongOpenHashSet();
 		for (long key : occupied()) {
@@ -231,7 +259,8 @@ public final class ServerConstruct extends Construct {
 			LevelChunk chunk = chunk(at.x(), at.z());
 			LevelChunkSection section = chunk == null ? null : chunk.getSection(level.getSectionIndexFromSectionY(at.y()));
 			for (int i = 0; section != null && i < 4096; i++) {
-				if (!section.getBlockState(i & 15, i >> 8, i >> 4 & 15).isAir()) {
+				BlockState state = section.getBlockState(i & 15, i >> 8, i >> 4 & 15);
+				if (!state.isAir() && !runs(state)) {
 					cells.add(BlockPos.asLong(at.minBlockX() + (i & 15), at.minBlockY() + (i >> 8), at.minBlockZ() + (i >> 4 & 15)));
 				}
 			}
@@ -265,10 +294,21 @@ public final class ServerConstruct extends Construct {
 		}
 		orders.body(id, true, frame().pose());
 		embodied = true;
-		saved = null;
+		if (saved != null) {
+			kept = saved.holds();
+			saved = null;
+		}
 		super.tell(orders, book);
+		if (kept != null) {
+			// сначала — где сухо: налить можно только в отсек, а пробитый держится одной памятью
+			kept.forEach(hold -> hold.dry().forEach(part -> orders.dry(id, part.at().getX(), part.at().getY(), part.at().getZ(), part.mask())));
+		}
 		// скорость — у центра масс, а он на месте, только когда есть блоки
 		orders.motion(id, (float) velocity.x, (float) velocity.y, (float) velocity.z, (float) spin.x, (float) spin.y, (float) spin.z);
+		if (kept != null) {
+			kept.stream().filter(hold -> hold.water() > 0)
+					.forEach(hold -> orders.pour(id, hold.cell().getX(), hold.cell().getY(), hold.cell().getZ(), Fluids.kind(hold.fluid()), hold.water()));
+		}
 		if (!live) {
 			orders.hold(id, true);
 		}
@@ -276,7 +316,11 @@ public final class ServerConstruct extends Construct {
 
 	/** Что о ней записать на диск; {@code null} — она ещё не родилась. */
 	Ledger.@Nullable Entry entry() {
-		return embodied ? new Ledger.Entry(uuid, plot, frame().pose(), velocity, spin, box(), List.copyOf(columns)) : saved;
+		return embodied ? new Ledger.Entry(uuid, plot, frame().pose(), velocity, spin, box(), List.copyOf(columns), holds()) : saved;
+	}
+
+	private List<Ledger.Hold> holds() {
+		return kept != null ? kept : soaked ? rooms().holds() : List.of();
 	}
 
 	/** Не осталось ли от неё ни одного блока. */
@@ -291,7 +335,11 @@ public final class ServerConstruct extends Construct {
 
 	/** Тела в движке больше нет: оно убрано или движок сменился. */
 	void disembody() {
+		if (embodied) {
+			kept = holds();
+		}
 		embodied = false;
+		fitted = 0;
 		if (landing != null) {
 			landing.lost();
 		}
@@ -299,7 +347,8 @@ public final class ServerConstruct extends Construct {
 		changedAll();
 	}
 
-	void moved(Moved now) {
+	/** @return сменился ли её корпус: какие в нём теперь отсеки, надо спросить */
+	boolean moved(Moved now) {
 		velocity = new Vec3(now.velocityX, now.velocityY, now.velocityZ);
 		spin = new Vec3(now.spinX, now.spinY, now.spinZ);
 		mass = now.mass;
@@ -312,5 +361,21 @@ public final class ServerConstruct extends Construct {
 			rush = fastest;
 			rushed = level.getGameTime();
 		}
+		kept = null;
+		soaked = now.hull != 0;
+		rooms().fill(List.of());
+		boolean other = soaked && now.hull != fitted;
+		fitted = soaked ? now.hull : fitted;
+		return other;
+	}
+
+	/** Корпус у неё теперь такой. */
+	void fit(Rooms now) {
+		LongSet unlike = now.unlike(rooms());
+		if (!unlike.isEmpty()) {
+			unlike.addAll(refitted);
+			refitted = unlike;
+		}
+		rooms(now);
 	}
 }

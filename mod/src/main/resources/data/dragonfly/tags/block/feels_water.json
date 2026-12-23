@@ -1,0 +1,10 @@
+{
+	"values": [
+		"minecraft:observer",
+		"minecraft:sponge",
+		"#minecraft:concrete_powder",
+		"#minecraft:coral_blocks",
+		"#minecraft:corals",
+		"#minecraft:wall_corals"
+	]
+}

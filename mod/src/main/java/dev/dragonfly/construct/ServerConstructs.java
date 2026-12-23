@@ -3,7 +3,9 @@ package dev.dragonfly.construct;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.api.Protection;
+import dev.dragonfly.block.Fluids;
 import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.Filled;
 import dev.dragonfly.engine.protocol.Mask;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
@@ -46,6 +48,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
@@ -102,6 +105,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	}
 
 	private final Long2ObjectOpenHashMap<Landed> landed = new Long2ObjectOpenHashMap<>();
+	/** У кого в этом шаге сменился корпус, а какие в нём отсеки, движок ещё не сказал. */
+	private final List<ServerConstruct> refitting = new ArrayList<>();
 	/** Родившиеся в этом тике: им ещё считают свет. */
 	private final List<ServerConstruct> newborn = new ArrayList<>();
 
@@ -322,11 +327,12 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Конструкция стоит точно над своим местом: её блоки уходят туда, а её самой больше нет. */
 	void land(ServerConstruct construct, Placement goal) {
-		Waters.Rooms rooms = Waters.Rooms.of(this, construct);
+		construct.fit(Rooms.ask(engine(), construct));
+		Waters.still(construct);
 		Cargo cargo = new Cargo(level, construct.cells());
-		Waters.clear(level, cargo, goal, rooms);
+		Waters.clear(construct, cargo, goal);
 		cargo.put(goal);
-		Waters.land(level, cargo, rooms);
+		Waters.land(construct, cargo);
 		Frame frame = goal.frame();
 		walking.land(construct, frame);
 		landed.put(construct.id, new Landed(frame, level.getGameTime() + REMEMBERED));
@@ -383,6 +389,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				}
 			}
 			landed.values().removeIf(one -> one.until < level.getGameTime());
+			List.copyOf(all()).forEach(construct -> construct.tide.tick());
 		}
 		if (hurry || level.getGameTime() % LOOK == 0 || stranded()) {
 			hurry = false;
@@ -401,9 +408,24 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	void moved(Moved now) {
 		ServerConstruct construct = get(now.body);
 		if (construct != null) {
-			construct.moved(now);
+			if (construct.moved(now)) {
+				refitting.add(construct);
+			}
 			track(construct);
 		}
+	}
+
+	void filled(Filled now) {
+		ServerConstruct construct = get(now.body);
+		if (construct != null && !refitting.contains(construct)) {
+			construct.rooms().fill(construct.frame(), now.room, now.kind, now.water, now.surface);
+		}
+	}
+
+	/** Отчёт прочитан, и движок можно спросить, какими стали отсеки. */
+	void refit(EngineWorld engine) {
+		refitting.forEach(construct -> construct.fit(Rooms.ask(engine, construct)));
+		refitting.clear();
 	}
 
 	/** Все в мире сходили: движку уходит то, что изменилось, а игрокам — кто появился и кто с кем едет. */
@@ -787,6 +809,37 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void strike(ServerConstruct construct, Vec3 impulse, Vec3 point) {
 		physicsNow().orders().strike(construct.id, (float) impulse.x, (float) impulse.y, (float) impulse.z,
 				Pose.fixed(point.x), Pose.fixed(point.y), Pose.fixed(point.z));
+	}
+
+	/**
+	 * Подливает жидкость в отсек, где лежит эта клетка двора; меньше нуля — вычерпывает.
+	 *
+	 * @param blocks сколько, блоков
+	 * @return на сколько её там стало больше: в полный отсек не нальёшь, из пустого не вычерпаешь, а разные жидкости не смешать
+	 */
+	public float pour(BlockPos yard, Fluid fluid, float blocks) {
+		ServerConstruct construct = Yard.contains(yard) ? at(yard.getX(), yard.getZ()) : null;
+		int kind = Fluids.kind(fluid);
+		if (construct == null || !construct.embodied() || kind == 0) {
+			return 0;
+		}
+		if (!construct.rooms().wet()) {
+			// пока воды нигде нет, движок об отсеках не рассказывает
+			construct.fit(Rooms.ask(engine(), construct));
+		}
+		int place = construct.room(yard);
+		Rooms.Room room = construct.rooms().room(place);
+		Rooms.Fill fill = construct.rooms().fill(place);
+		if (room == null || fill != null && fill.fluid() != Fluids.source(fluid)) {
+			return 0;
+		}
+		float was = fill == null ? 0 : fill.water(), change = Math.clamp(was + blocks, 0, room.volume()) - was;
+		if (change != 0) {
+			construct.rooms().pour(place, was + change);
+			BlockPos cell = yard.subtract(construct.zero);
+			physicsNow().orders().pour(construct.id, cell.getX(), cell.getY(), cell.getZ(), kind, change);
+		}
+		return change;
 	}
 
 	/** Задаёт скорости: блоков и радиан в секунду. */

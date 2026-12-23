@@ -2,6 +2,7 @@ package dev.dragonfly.entity;
 
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Depths;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.engine.protocol.Footing;
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.InterpolationHandler;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -36,6 +38,10 @@ public final class Ride {
 	long host;
 	/** Стоит не на самой конструкции, а на том, кто на ней едет: на лодке, на шалкере. */
 	boolean perched;
+	/** Конструкция, в чьей воде оно было на своём последнем ходу: в залитом трюме, в бассейне на палубе. 0 — ни в чьей. */
+	long bath;
+	/** От чьей воды отсчитана его скорость. */
+	private long afloat;
 	/** Куда его несёт, блоков за тик сервера: стоящего — опора, а в воздухе — разгон, с которым оно от неё оторвалось. */
 	Vec3 drift = Vec3.ZERO;
 	/** Чем перенос за этот тик отличился от движения самой конструкции: кадры между тиками это сглаживают. */
@@ -239,6 +245,48 @@ public final class Ride {
 			entity.setDeltaMovement(entity.getDeltaMovement().add(change.x, 0, change.z));
 		}
 		drift = under;
+	}
+
+	/**
+	 * Вода конструкции движется вместе с ней и держит того, кто в ней: дальше его скорость — относительно воды. Нырнул — и всё, чем он
+	 * летел быстрее неё, осталось при нём.
+	 */
+	void floats(Entity entity, Construct in) {
+		Vec3 under = in.speed(in.ridden(entity.position()));
+		if (afloat != in.id) {
+			entity.setDeltaMovement(entity.getDeltaMovement().add(drift).subtract(under));
+			afloat = in.id;
+		}
+		host = in.id;
+		drift = under;
+	}
+
+	/** Вода его больше не держит. */
+	void surfaces() {
+		afloat = 0;
+	}
+
+	/** Игра заново считает, кто в какой воде. */
+	public static void dry(Entity entity) {
+		Ride ride = of(entity);
+		if (ride != null) {
+			ride.bath = 0;
+		}
+	}
+
+	/** Существо встретило жидкость, которую назвал {@link Depths}. */
+	public static void bathe(Entity entity, FluidState fluid) {
+		Construct construct = Depths.owner(fluid);
+		Walking walking = construct == null ? null : Constructs.of(entity.level()).walking();
+		if (walking != null) {
+			walking.bathe(entity, construct);
+		}
+	}
+
+	/** В воде ли оно, которую везёт конструкция. */
+	public static boolean bathes(Entity entity) {
+		Ride ride = of(entity);
+		return ride != null && ride.bath != 0;
 	}
 
 	/** Чем перенос отличился от движения конструкции. */

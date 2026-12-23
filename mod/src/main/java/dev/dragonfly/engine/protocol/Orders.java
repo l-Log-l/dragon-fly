@@ -231,11 +231,13 @@ public final class Orders extends Messages {
 		bytes.putFloat(gravity);
 	}
 
-	/** Налить в отсек или откачать: сколько блоков жидкости там станет. */
-	public void pour(long body, int room, int kind, float water) {
-		ByteBuffer bytes = begin(31, 17);
+	/** Прибавить {@code water} блоков жидкости в отсек, где лежит клетка тела; меньше нуля — убавить. Чужая жидкость не нальётся. */
+	public void pour(long body, int cellX, int cellY, int cellZ, int kind, float water) {
+		ByteBuffer bytes = begin(31, 25);
 		bytes.putLong(body);
-		bytes.putInt(room);
+		bytes.putInt(cellX);
+		bytes.putInt(cellY);
+		bytes.putInt(cellZ);
 		bytes.put((byte) kind);
 		bytes.putFloat(water);
 	}
@@ -274,6 +276,16 @@ public final class Orders extends Messages {
 	public void doubt(long body) {
 		ByteBuffer bytes = begin(35, 8);
 		bytes.putLong(body);
+	}
+
+	/** Эти клетки секции тела сухие, хотя стена отсека уже пробита: вода туда ещё не дошла, когда мир сохранили. Давать сразу после секций нового тела. */
+	public void dry(long body, int atX, int atY, int atZ, Mask cells) {
+		ByteBuffer bytes = begin(36, 20 + cells.size());
+		bytes.putLong(body);
+		bytes.putInt(atX);
+		bytes.putInt(atY);
+		bytes.putInt(atZ);
+		cells.write(bytes);
 	}
 
 	/**

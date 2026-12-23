@@ -4,9 +4,11 @@ import dev.dragonfly.entity.Ride;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.MotionPayload;
+import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -56,11 +58,20 @@ final class Watching {
 	/** Движок сделал шаг: рассказывает тем, кто видит конструкции, где они теперь. */
 	void tell() {
 		step++;
+		for (ServerConstruct construct : constructs.all()) {
+			if (!construct.refitted.isEmpty()) {
+				if (!construct.watchers.isEmpty()) {
+					List<RoomsPayload> message = RoomsPayload.of(construct, construct.refitted, false);
+					construct.watchers.keySet().forEach(player -> message.forEach(part -> ServerPlayNetworking.send(player, part)));
+				}
+				construct.refitted = LongSets.EMPTY_SET;
+			}
+		}
 		for (ServerPlayer player : level.players()) {
 			List<MotionPayload.Motion> motions = new ArrayList<>();
 			for (ServerConstruct construct : constructs.all()) {
 				if (construct.moved && construct.watchers.containsKey(player)) {
-					motions.add(new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin()));
+					motions.add(new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin(), construct.rooms().fills()));
 				}
 			}
 			if (!motions.isEmpty()) {
@@ -115,6 +126,9 @@ final class Watching {
 			given = new LongOpenHashSet();
 			construct.watchers.put(player, given);
 			ServerPlayNetworking.send(player, new AppearPayload(construct.id, construct.plot, step, construct.columns().size(), construct.frame().pose(), construct.from));
+			if (!construct.rooms().cells().isEmpty()) {
+				RoomsPayload.of(construct, construct.rooms().cells().keySet(), true).forEach(part -> ServerPlayNetworking.send(player, part));
+			}
 			if (Ride.host(player) == construct) {
 				constructs.tellRide(player, player, false);
 			}

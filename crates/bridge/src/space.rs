@@ -3,7 +3,7 @@
 //! Неверный приказ мира не портит: он пропускается, а в отчёт попадает, что с ним не так.
 
 use crate::record::Recorder;
-use crate::protocol::{BodyView, Bump, Cracked, Footing, Head, JointView, Loose, Moved, Order, Question, RoomView, Smashed, Snapped, Struck, Tread, Walker};
+use crate::protocol::{BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Question, RoomView, Smashed, Snapped, Struck, Tread, Walker};
 use crate::wire::{write_text, Boxes, Broken, Cells, Reader, Wire};
 use kernel::fluid::Fluid;
 use kernel::mass::{MAX_BLOCK, PER_KILOGRAM};
@@ -12,7 +12,7 @@ use kernel::section::{Block, Blocks, Packed, Section};
 use kernel::shape::{Box6, Shape, ShapeError, CUBE, REACH};
 use std::collections::HashMap;
 use std::time::Instant;
-use world::body::{Body, Kind};
+use world::body::{Body, Kind, FARTHEST};
 use world::group::Material;
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::{Air, Liquid};
@@ -25,6 +25,17 @@ use world::{Settings, World};
 const STALE: u32 = 600;
 /// Больше неполадок за тик не описываем: одна причина часто даёт их сотнями.
 const TROUBLES: usize = 32;
+
+/// Что о теле уже рассказано.
+#[derive(Clone, PartialEq, Default)]
+struct Told {
+    body: Id,
+    pose: Option<Pose>,
+    asleep: bool,
+    hull: u32,
+    /// Отпечаток количества воды в отсеках.
+    water: u64,
+}
 
 /// Какие формы и поверхности уже есть в таблицах.
 #[derive(Default)]
@@ -116,7 +127,7 @@ pub struct Space {
     tick: u64,
     micros: u32,
     /// Что Java уже знает о теле на этом месте.
-    told: Vec<(Id, Option<Pose>, bool)>,
+    told: Vec<Told>,
     forgotten: Vec<[i32; 3]>,
     troubles: Vec<String>,
     /// Сколько неполадок не поместилось.
@@ -307,7 +318,7 @@ impl Space {
                 }
             }
             Order::Section { body, at, states, placed, masses } => {
-                if at.iter().any(|c| c.unsigned_abs() > 1 << 12) {
+                if at.iter().any(|c| c.unsigned_abs() > FARTHEST) {
                     return Err("секция слишком далеко от нуля тела");
                 }
                 let section = self.section(states, &placed);
@@ -338,9 +349,17 @@ impl Space {
                     return Err("такого тела нет");
                 }
             }
-            Order::Pour { body, room, kind, water } => {
-                if !self.world.fill_room(body, room as usize, kind, water) {
-                    return Err("такого отсека нет");
+            Order::Pour { body, cell, kind, water } => {
+                if !self.world.pour(body, cell, kind, water) {
+                    return Err("такого отсека нет или в нём другая жидкость");
+                }
+            }
+            Order::Dry { body, at, cells } => {
+                if at.iter().any(|c| c.unsigned_abs() > FARTHEST) {
+                    return Err("секция слишком далеко от нуля тела");
+                }
+                if !self.world.keep_dry(body, at, cells.rows()) {
+                    return Err("такого тела нет");
                 }
             }
             Order::Tread { body, point, normal, velocity, mass } => {
@@ -423,19 +442,31 @@ impl Space {
         let start = out.len();
         out.extend_from_slice(&[0; 4]);
         let mut count = 0u32;
+        let mut filled = Vec::new();
         for (id, body) in self.world.bodies() {
             let place = id as u32 as usize;
             if self.told.len() <= place {
-                self.told.resize(place + 1, (0, None, false));
+                self.told.resize(place + 1, Told::default());
             }
-            let now = (id, Some(body.pose()), body.asleep());
+            let hull = body.hull_version();
+            let water = if hull == 0 { 0 } else { body.water_mark() };
+            let now = Told { body: id, pose: Some(body.pose()), asleep: body.asleep(), hull, water };
             if self.told[place] != now {
                 self.told[place] = now;
-                Moved { body: id, pose: body.pose(), velocity: body.velocity, spin: body.spin, mass: body.mass(), center: body.center(), asleep: body.asleep() }.write(out);
+                Moved { body: id, pose: body.pose(), velocity: body.velocity, spin: body.spin, mass: body.mass(), center: body.center(), asleep: body.asleep(), hull }.write(out);
                 count += 1;
+                if hull != 0 {
+                    for (room, view) in body.rooms().enumerate() {
+                        if let Some(surface) = view.surface {
+                            filled.push(Filled { body: id, room: room as u32, kind: view.kind, water: view.water, surface });
+                        }
+                    }
+                }
             }
         }
         out[start..start + 4].copy_from_slice(&count.to_le_bytes());
+        (filled.len() as u32).write(out);
+        filled.iter().for_each(|f| f.write(out));
 
         (self.world.hits().len() as u32).write(out);
         for hit in self.world.hits() {
@@ -547,17 +578,31 @@ impl Space {
                 }
                 if cells {
                     let hull = self.world.body(body).and_then(|b| b.hull());
-                    let sections = || hull.iter().flat_map(|h| &h.sections).filter(|s| !s.dry.is_empty());
-                    (sections().count() as u32).write(out);
-                    for section in sections() {
+                    let start = out.len();
+                    let mut count = 0u32;
+                    count.write(out);
+                    for section in hull.iter().flat_map(|h| &h.sections) {
+                        let mut walls = section.bulk;
+                        section.dry.iter().for_each(|d| walls[d.row as usize] &= !d.bits);
+                        let rows = section.dry.len() + walls.iter().filter(|&&bits| bits != 0).count();
+                        if rows == 0 {
+                            continue;
+                        }
+                        count += 1;
                         section.at.write(out);
-                        (section.dry.len() as u32).write(out);
+                        (rows as u32).write(out);
                         for dry in &section.dry {
                             dry.row.write(out);
                             dry.bits.write(out);
                             dry.room.write(out);
                         }
+                        for (row, bits) in walls.iter().enumerate().filter(|(_, bits)| **bits != 0) {
+                            (row as u8).write(out);
+                            bits.write(out);
+                            u32::MAX.write(out);
+                        }
                     }
+                    out[start..start + 4].copy_from_slice(&count.to_le_bytes());
                 }
             }
             Question::Fits { low, high } => self.world.fits(low, high).write(out),

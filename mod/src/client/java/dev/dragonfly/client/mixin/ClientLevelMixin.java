@@ -1,13 +1,19 @@
 package dev.dragonfly.client.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.client.Ambience;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Depths;
 import dev.dragonfly.yard.Yard;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
@@ -44,6 +50,14 @@ abstract class ClientLevelMixin implements Constructs.Holder {
 		}
 		Vec3 at = Constructs.toWorld((ClientLevel) (Object) this, x, y, z);
 		return original.call(eye, at.x, at.y, at.z);
+	}
+
+	/** Взвесь и капли бывают только там, где вода есть на самом деле: не в трюме от моря вокруг, зато в залитом отсеке. */
+	@ModifyExpressionValue(method = "doAnimateTick", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/client/multiplayer/ClientLevel;getFluidState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;"))
+	private FluidState dragonfly$murk(FluidState fluid, @Local(argsOnly = true) BlockPos.MutableBlockPos pos) {
+		ClientLevel level = (ClientLevel) (Object) this;
+		return fluid.isEmpty() || Yard.contains(pos) || Depths.hull(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) == null ? fluid : Fluids.EMPTY.defaultFluidState();
 	}
 
 	@Inject(method = "animateTick", at = @At("RETURN"))

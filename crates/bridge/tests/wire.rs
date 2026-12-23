@@ -157,9 +157,9 @@ macro_rules! trip {
 fn every_record_survives_the_trip() {
     let mut r = Random::new(2);
     for _ in 0..500 {
-        trip!(&mut r, Walker Footing Tread Bump BodyView RoomView JointView Head Moved Struck Smashed Cracked Loose Snapped Settings);
+        trip!(&mut r, Walker Footing Tread Bump BodyView RoomView JointView Head Moved Filled Struck Smashed Cracked Loose Snapped Settings);
     }
-    assert_eq!(RECORDS.len(), 15, "новая запись — допиши её выше");
+    assert_eq!(RECORDS.len(), 16, "новая запись — допиши её выше");
 }
 
 /// Любые байты дают либо сообщение, либо отказ: без паники и без памяти сверх присланного.

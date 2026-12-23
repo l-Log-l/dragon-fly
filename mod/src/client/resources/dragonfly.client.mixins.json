@@ -28,7 +28,8 @@
 		"ShaderManagerMixin",
 		"SoundEngineMixin",
 		"SubtitleOverlayMixin",
-		"ViewAreaAccessor"
+		"ViewAreaAccessor",
+		"WaterParticlesMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

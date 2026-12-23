@@ -228,6 +228,40 @@ fn place(hull: &Hull, at: [i32; 3]) -> Cell {
     }
 }
 
+/// Какая часть клетки лежит ниже уровня. `corner` — нуль тела от центра масс, `up` — верх мира в осях тела.
+fn under(corner: &V3, at: [i32; 3], up: &V3, level: f32) -> f32 {
+    let middle = [0, 1, 2].map(|i| corner[i] + at[i] as f32 + 0.5);
+    ((level - dot3(&middle, up)) / (up[0].abs() + up[1].abs() + up[2].abs()) + 0.5).clamp(0.0, 1.0)
+}
+
+/// Кому из отсеков корпуса `hull` досталась вода отсеков `old`: откуда, куда и какая её доля. Она делится по клеткам, где
+/// стояла; что оказалось снаружи — вытекло и сюда не входит.
+fn shares(old: &Skin, holds: &[Hold], up: &V3, hull: &Hull) -> Vec<(usize, usize, f32)> {
+    let levels: Vec<f32> = old.cabins.iter().zip(holds).map(|(c, h)| if h.water > 0.0 { c.level(old.hull.axis, up, h.water) } else { f32::MIN }).collect();
+    let corner = old.corner([0; 3]);
+    let mut parts: Vec<(usize, usize, f32)> = Vec::new();
+    let mut whole = vec![0.0f32; holds.len()];
+    each_dry(&old.hull, |from, at| {
+        let from = from as usize;
+        let share = under(&corner, at, up, levels[from]);
+        if share > 0.0 {
+            let to = match place(hull, at) {
+                Cell::Room(room) => room as usize,
+                Cell::Block => return, // вытеснена поставленным блоком
+                Cell::Out => usize::MAX,
+            };
+            whole[from] += share;
+            match parts.iter_mut().find(|p| (p.0, p.1) == (from, to)) {
+                Some(part) => part.2 += share,
+                None => parts.push((from, to, share)),
+            }
+        }
+    });
+    parts.retain(|p| p.1 != usize::MAX);
+    parts.iter_mut().for_each(|p| p.2 /= whole[p.0]);
+    parts
+}
+
 /// Клетки всех отсеков, в координатах тела.
 fn each_dry(hull: &Hull, mut visit: impl FnMut(u32, [i32; 3])) {
     for section in &hull.sections {
@@ -250,43 +284,25 @@ impl Body {
         let old_holds = std::mem::take(&mut self.around.cargo.holds);
         // стена пробита, но вода ещё не натекла: пока вокруг вода, отсек остаётся отсеком
         let kept: Vec<bool> = old_holds.iter().enumerate().map(|(i, h)| (wet || h.water > 0.0) && Some(i) != released).collect();
-        let hull = Hull::find(&self.volume, table, axis, old.as_ref().map(|s| (&s.hull, &kept[..])));
-        let skin = Skin::new(hull, table, self.center());
+        let memory = std::mem::take(&mut self.around.memory);
+        let remembered = (!memory.is_empty()).then(|| Hull::remembered(&memory));
+        let before = match (&old, &remembered) {
+            (Some(old), _) => Some((&old.hull, &kept[..])),
+            (None, Some(hull)) => Some((hull, &[true][..])),
+            (None, None) => None,
+        };
+        let hull = Hull::find(&self.volume, table, axis, before);
+        let same = old.as_ref().is_some_and(|old| old.hull.same(&hull));
+        let mut skin = Skin::new(hull, table, self.center());
         let mut holds = vec![Hold::default(); skin.cabins.len()];
         if let Some(mut old) = old.filter(|_| wet || old_holds.iter().any(|h| h.water > 0.0)) {
             old.fill();
             let turn = columns(&self.rot.matrix());
             let up = row(&turn, 1);
-            let tall = up[0].abs() + up[1].abs() + up[2].abs();
-            // какая часть клетки лежит ниже уровня
-            let under = |corner: &V3, at: [i32; 3], level: f32| {
-                let middle = [0, 1, 2].map(|i| corner[i] + at[i] as f32 + 0.5);
-                ((level - dot3(&middle, &up)) / tall + 0.5).clamp(0.0, 1.0)
-            };
-            // вода прежнего отсека делится между теми, кому достались его клетки; что оказалось снаружи — вытекло
-            let levels: Vec<f32> = old.cabins.iter().zip(&old_holds).map(|(c, h)| if h.water > 0.0 { c.level(old.hull.axis, &up, h.water) } else { f32::MIN }).collect();
-            let old_corner = old.corner([0; 3]);
-            let mut parts: Vec<(u32, u32, f32)> = Vec::new();
-            let mut whole = vec![0.0f32; old_holds.len()];
-            each_dry(&old.hull, |from, at| {
-                let share = under(&old_corner, at, levels[from as usize]);
-                if share > 0.0 {
-                    let to = match place(&skin.hull, at) {
-                        Cell::Room(room) => room,
-                        Cell::Block => return, // вытеснена поставленным блоком
-                        Cell::Out => u32::MAX,
-                    };
-                    whole[from as usize] += share;
-                    match parts.iter_mut().find(|p| (p.0, p.1) == (from, to)) {
-                        Some(part) => part.2 += share,
-                        None => parts.push((from, to, share)),
-                    }
-                }
-            });
-            for (from, to, share) in parts.into_iter().filter(|p| p.1 != u32::MAX) {
-                let hold = &mut holds[to as usize];
-                hold.water += old_holds[from as usize].water * share / whole[from as usize];
-                hold.kind = old_holds[from as usize].kind;
+            for (from, to, share) in shares(&old, &old_holds, &up, &skin.hull) {
+                let hold = &mut holds[to];
+                hold.water += old_holds[from].water * share;
+                hold.kind = old_holds[from].kind;
             }
             // а где до сих пор была вода снаружи, там она и осталась
             let corner = skin.corner([0; 3]);
@@ -303,7 +319,7 @@ impl Body {
                     }
                 };
                 if let Some((kind, level)) = sea {
-                    let share = under(&corner, at, level);
+                    let share = under(&corner, at, &up, level);
                     if share > 0.0 {
                         holds[room as usize].water += share;
                         holds[room as usize].kind = kind;
@@ -314,7 +330,13 @@ impl Body {
                 hold.water = hold.water.min(cabin.volume);
             }
         }
+        if holds.iter().any(|h| h.water > 0.0) {
+            skin.fill();
+        }
         self.around.skin = Some(Box::new(skin));
+        if !same {
+            self.around.version = self.around.version.wrapping_add(1).max(1);
+        }
         self.around.cargo.holds = holds;
         self.around.stale = false;
         self.around.forget();
@@ -409,16 +431,53 @@ impl Body {
         changed
     }
 
-    /// Находит отсеки, если до сих пор они никому не были нужны.
+    /// Находит отсеки, если до сих пор они никому не были нужны. Рядом с водой корпус обновит следующий тик: только он знает,
+    /// докуда она поднялась снаружи и что из неё окажется внутри. До тех пор верен прежний.
     pub(crate) fn enclose(&mut self, table: &Blocks) {
-        if self.around.skin.is_none() || self.around.stale {
+        if self.around.skin.is_none() || self.around.stale && !self.around.wet {
             let up = row(&columns(&self.rot.matrix()), 1);
             self.rebuild(table, leading(&up), &Sea::default(), None);
         }
     }
 
-    /// Наполняет отсек: насос, люк, команда. `water` — блоков воды всего.
-    pub(crate) fn pour(&mut self, room: usize, kind: u8, water: f32) -> bool {
+    /// Кусок отвалился вместе с целым баком: вода в нём осталась. Позы и клетки у обоих одни и те же.
+    pub(crate) fn share(&mut self, piece: &mut Body, table: &Blocks) {
+        let around = &mut self.around;
+        let Some(skin) = around.skin.as_deref_mut().filter(|_| !around.cargo.is_empty()) else { return };
+        skin.fill();
+        piece.rebuild(table, skin.hull.axis, &Sea::default(), None);
+        let Some(own) = piece.around.skin.as_deref_mut() else { return };
+        let up = row(&columns(&self.rot.matrix()), 1);
+        let holds = &mut around.cargo.holds;
+        let mut left = holds.clone();
+        for (from, to, share) in shares(skin, holds, &up, &own.hull) {
+            let water = holds[from].water * share;
+            left[from].water -= water;
+            piece.around.cargo.holds[to].water += water;
+            piece.around.cargo.holds[to].kind = holds[from].kind;
+        }
+        own.fill();
+        piece.around.forget();
+        for hold in left.iter_mut().filter(|h| h.water <= 1e-3) {
+            *hold = Hold::default();
+        }
+        *holds = left;
+        around.forget();
+    }
+
+    /// Прибавляет жидкость в отсек, где лежит эта клетка тела; меньше нуля — убавляет.
+    pub(crate) fn pour(&mut self, at: [i32; 3], kind: u8, water: f32) -> bool {
+        let Some(Cell::Room(room)) = self.hull().map(|hull| place(hull, at)) else { return false };
+        let hold = self.around.cargo.holds[room as usize];
+        let mixes = hold.water > 0.0 && hold.kind != kind || kind == 0;
+        if water > 0.0 && mixes {
+            return false;
+        }
+        self.fill_room(room as usize, if hold.water > 0.0 { hold.kind } else { kind }, hold.water + water)
+    }
+
+    /// Наполняет отсек. `water` — блоков жидкости всего.
+    pub(crate) fn fill_room(&mut self, room: usize, kind: u8, water: f32) -> bool {
         let Some(skin) = self.around.skin.as_deref_mut() else { return false };
         let (Some(cabin), Some(hold)) = (skin.cabins.get(room), self.around.cargo.holds.get_mut(room)) else { return false };
         *hold = Hold { kind, water: water.clamp(0.0, cabin.volume), level: 0.0 };
@@ -433,14 +492,28 @@ impl Body {
     /// Отсеки: сколько в каждом клеток и воды и на какой высоте мира её поверхность.
     pub fn rooms(&self) -> impl Iterator<Item = RoomView> + '_ {
         let skin = self.around.skin.as_deref();
+        let up = row(&columns(&self.rot.matrix()), 1);
         skin.into_iter().flat_map(move |skin| {
             skin.cabins.iter().zip(&self.around.cargo.holds).map(move |(cabin, hold)| RoomView {
                 volume: cabin.volume,
                 kind: hold.kind,
                 water: hold.water,
-                surface: (hold.water > 0.0).then(|| self.at[1] + fine(hold.level)),
+                surface: (hold.water > 0.0).then(|| self.at[1] + fine(cabin.level(skin.hull.axis, &up, hold.water))),
                 leaky: cabin.leaky,
             })
+        })
+    }
+
+    /// Номер корпуса, если от его отсеков что-то зависит: вокруг жидкость или она уже внутри. Иначе 0.
+    pub fn hull_version(&self) -> u32 {
+        let around = &self.around;
+        if around.skin.is_some() && (around.wet || !around.cargo.is_empty()) { around.version } else { 0 }
+    }
+
+    /// Отпечаток жидкости во всех отсеках: сменилось её количество — сменится и он.
+    pub fn water_mark(&self) -> u64 {
+        self.around.cargo.holds.iter().fold(0, |mark: u64, hold| {
+            (mark.rotate_left(5) ^ (hold.water.to_bits() as u64 | (hold.kind as u64) << 32)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
         })
     }
 

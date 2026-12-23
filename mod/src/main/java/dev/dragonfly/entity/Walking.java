@@ -38,6 +38,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.level.Level;
@@ -122,10 +123,13 @@ public class Walking {
 		return carried;
 	}
 
-	/** Двигают ли конструкции такое существо. Снаряды летят сами: конструкция для них — цель, пока они в ней не застрянут. */
+	/**
+	 * Двигают ли конструкции такое существо. Снаряды летят сами: конструкция для них — цель, пока они в ней не застрянут. Поплавок удочки
+	 * держит её вода.
+	 */
 	private static boolean rides(Entity entity) {
 		return !entity.noPhysics && !entity.isPassenger() && (!(entity instanceof BlockAttachedEntity) || entity instanceof LeashFenceKnotEntity && Ride.of(entity) != null)
-				&& (!(entity instanceof Projectile) || stuck(entity));
+				&& (!(entity instanceof Projectile) || stuck(entity) || entity instanceof FishingHook && Ride.of(entity) != null);
 	}
 
 	/** Сидит ли оно на месте намертво: застрявшая стрела, узел поводка, кристалл, стойка без веса. Такое едет вместе с блоками, как приклеенное. */
@@ -607,10 +611,35 @@ public class Walking {
 		}
 	}
 
+	/** Существо в воде этой конструкции. */
+	void bathe(Entity entity, Construct construct) {
+		if (rides(entity) || entity instanceof FishingHook) {
+			Ride ride = Ride.now(entity);
+			ride.bath = construct.id;
+			riders.add(entity);
+			if (entity instanceof FishingHook && own(entity)) {
+				// вода тормозит его в этот же миг, и тормозить надо то, чем он быстрее неё
+				ride.floats(entity, construct);
+			}
+		}
+	}
+
 	/** Куда теперь несёт того, кто не стоит на конструкции. */
 	private void fly(Entity entity, Ride ride, @Nullable Construct host) {
 		if (ride.perched && host != null) {
 			ride.drift = host.speed(host.ridden(entity.position()));
+			return;
+		}
+		Construct bath = constructs.get(ride.bath);
+		if (bath != null) {
+			ride.floats(entity, bath);
+			return;
+		}
+		ride.surfaces();
+		if (entity instanceof Projectile) {
+			// поплавок вытащили: дальше он снова летит сам
+			entity.setDeltaMovement(entity.getDeltaMovement().add(ride.drift));
+			ride.leave();
 			return;
 		}
 		boolean glides = entity instanceof LivingEntity living && living.isFallFlying();
@@ -975,11 +1004,11 @@ public class Walking {
 		}
 	}
 
-	/** Конец тика: стоящие давят весом. Спящую конструкцию будит только тот, кто перешёл на другое место. */
+	/** Конец тика: стоящие и плавающие в её воде давят весом. Спящую конструкцию будит только тот, кто перешёл на другое место. */
 	public void weigh(Orders orders) {
 		for (Entity entity : riders) {
 			Ride ride = Ride.of(entity);
-			Construct host = ride == null || !ride.onConstruct() && !ride.perched ? null : constructs.get(ride.onConstruct() ? ride.footing.body : ride.host);
+			Construct host = ride == null ? null : constructs.get(ride.onConstruct() ? ride.footing.body : ride.perched ? ride.host : ride.bath);
 			if (host == null || entity.isRemoved()) {
 				continue;
 			}

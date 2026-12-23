@@ -4,6 +4,7 @@ import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.Overlap;
+import dev.dragonfly.construct.Rooms;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -13,10 +14,12 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.InsideBlockEffectApplier;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import org.jspecify.annotations.Nullable;
 
 /** Блоки конструкций, внутри которых побывало существо: паутина, огонь, портал, нажимная плита. Правила — игры, проверка — повёрнутая. */
 public final class Touch {
@@ -27,7 +30,8 @@ public final class Touch {
 	/** Эффекты блоков, задетых одновременно, игра складывает. Одновременно — это в одну шестнадцатую пути. */
 	private static final int STEPS = 16, FIRST = 1000;
 
-	private record Met(BlockPos pos, BlockState state, double when, boolean solid, boolean fluid) {
+	/** @param fluid жидкость, если задета она; {@code null} — нет */
+	private record Met(BlockPos pos, BlockState state, double when, boolean solid, @Nullable FluidState fluid) {
 	}
 
 	private Touch() {
@@ -59,8 +63,8 @@ public final class Touch {
 						one.state.entityInside(level, one.pos, entity, effects, precise);
 						entity.onInsideBlock(one.state);
 					}
-					if (one.fluid) {
-						one.state.getFluidState().entityInside(level, one.pos, entity, effects);
+					if (one.fluid != null) {
+						one.fluid.entityInside(level, one.pos, entity, effects);
 					}
 				}
 			}
@@ -81,15 +85,21 @@ public final class Touch {
 		for (BlockPos at : BlockPos.betweenClosed(low, high)) {
 			BlockPos pos = at.offset(construct.zero);
 			BlockState state = level.getBlockState(pos);
-			if (state.isAir()) {
+			Rooms.Fill fill = construct.rooms().fill(construct.room(pos));
+			if (state.isAir() && fill == null) {
 				continue;
 			}
 			VoxelShape shape = state.getEntityInsideCollisionShape(level, pos, entity);
 			double solid = shape == Shapes.block() ? Overlap.meets(frame, start, way, new AABB(at)) : first(frame, start, way, shape.toAabbs(), at);
-			AABB fluid = state.getFluidState().getAABB(level, pos);
-			double wet = fluid == null ? Double.NaN : Overlap.meets(frame, start, way, fluid.move(construct.zero.multiply(-1)));
+			FluidState fluid = state.getFluidState();
+			AABB full = fluid.getAABB(level, pos);
+			double wet = full == null ? Double.NaN : Overlap.meets(frame, start, way, full.move(construct.zero.multiply(-1)));
+			if (Double.isNaN(wet) && fill != null && construct.surface(fill) > start.minY + way.y) {
+				fluid = fill.fluid().defaultFluidState();
+				wet = Overlap.meets(frame, start, way, new AABB(at));
+			}
 			if (!Double.isNaN(solid) || !Double.isNaN(wet)) {
-				met.add(new Met(pos, state, Double.isNaN(solid) ? wet : solid, !Double.isNaN(solid), !Double.isNaN(wet)));
+				met.add(new Met(pos, state, Double.isNaN(solid) ? wet : solid, !Double.isNaN(solid), Double.isNaN(wet) ? null : fluid));
 			}
 		}
 		return met;

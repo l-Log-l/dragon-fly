@@ -4,6 +4,7 @@ import dev.dragonfly.Rules;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Cracked;
+import dev.dragonfly.engine.protocol.Filled;
 import dev.dragonfly.engine.protocol.Head;
 import dev.dragonfly.engine.protocol.Loose;
 import dev.dragonfly.engine.protocol.Moved;
@@ -38,6 +39,7 @@ public final class Physics implements AutoCloseable {
 
 	private final Head head = new Head();
 	private final Moved moved = new Moved();
+	private final Filled filled = new Filled();
 	private final Struck struck = new Struck();
 	private final Smashed smashed = new Smashed();
 	private final Cracked cracked = new Cracked();
@@ -99,6 +101,10 @@ public final class Physics implements AutoCloseable {
 			constructs.moved(moved);
 		}
 		for (int i = report.getInt(); i > 0; i--) {
+			filled.read(report);
+			constructs.filled(filled);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
 			struck.read(report);
 			constructs.impacts().struck(struck);
 		}
@@ -129,6 +135,7 @@ public final class Physics implements AutoCloseable {
 			report.position(report.position() + size);
 			LOG.warn("{}: {}", level.dimension().identifier(), text);
 		}
+		constructs.refit(world);
 		return true;
 	}
 

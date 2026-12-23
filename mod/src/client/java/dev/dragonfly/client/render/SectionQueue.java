@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
-import net.minecraft.client.renderer.chunk.SectionBuffers;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -90,27 +89,22 @@ final class SectionQueue {
 	}
 
 	/**
-	 * Добавляет секцию конструкции.
+	 * Добавляет часть конструкции.
 	 *
-	 * @param distance квадрат расстояния от глаза до её середины
+	 * @param distance квадрат расстояния от глаза до её середины; у кого оно одинаково, рисуются в том порядке, в каком добавлены
 	 */
-	void add(SectionModel section, GpuBufferSlice info, int light, double distance) {
-		for (ChunkSectionLayer layer : LAYERS) {
-			SectionBuffers buffers = section.mesh.getBuffers(layer);
-			if (buffers == null) {
-				continue;
+	void add(Piece piece, GpuBufferSlice info, int light, double distance) {
+		piece.draw((layer, vertices, order, type, first, count) -> {
+			if (order == null) {
+				indices = Math.max(indices, first + count);
 			}
-			if (buffers.getIndexBuffer() == null) {
-				indices = Math.max(indices, buffers.getIndexCount());
-			}
-			One one = new One(new RenderPass.Draw<>(0, buffers.getVertexBuffer(), buffers.getIndexBuffer(), buffers.getIndexBuffer() == null ? null : buffers.getIndexType(),
-					0, buffers.getIndexCount(), (ignored, uniforms) -> uniforms.upload("ChunkSection", info)), light, distance);
+			One one = new One(new RenderPass.Draw<>(0, vertices, order, type, first, count, (ignored, uniforms) -> uniforms.upload("ChunkSection", info)), light, distance);
 			if (layer == ChunkSectionLayer.TRANSLUCENT) {
 				own.add(one);
 			} else {
 				ours.get(layer).add(one);
 			}
-		}
+		});
 	}
 
 	/** @param lights что вернул {@link Shine#send} */

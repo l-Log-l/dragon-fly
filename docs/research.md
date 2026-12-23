@@ -103,3 +103,123 @@
 
 [Сжатие снимков](https://www.gafferongames.com/post/snapshot_compression/): поворот — три меньшие части кватерниона, положение —
 разница с прошлым. Нам пока хватает того, что спящее тело не посылает ничего.
+
+## Обхват тел и отбор пар (AABB)
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Прямая коробка повёрнутого тела раздувается | [Gottschalk 1996](https://www.cs.cornell.edu/courses/cs667/2005sp/readings/gottschalk96.pdf), [обзор, Miami](https://www.cs.miami.edu/home/harald/papers/jgt_cab.pdf), [лекции UCSD](https://cseweb.ucsd.edu/classes/sp19/cse291-d/Files/CSE291_13_CollisionDetection.pdf), [Утрехт](https://perso.liris.cnrs.fr/nicolas.pronost/UUCourses/GamePhysics/lectures/lecture%206%20Collision%20Detection.pdf) | Пары и клетки отбираются по осям самого тела: 6 осей из 15 дают почти всё, остальные 9 стоят дороже, чем экономят |
+| Проверка по разделяющим осям | [Game Physics Cookbook](https://www.oreilly.com/library/view/game-physics-cookbook/9781787123663/ch09s07.html), [обсуждение](https://www.gamedev.net/forums/topic/388800-obb-and-sat-question/?page=0), [сравнение на GPU](https://pos.sissa.it/264/010/pdf) | Она же — у следа корабля на карте мира: 5 осей (`construct/Shadow`) |
+| Сортировка вдоль оси | [Bullet, статья](https://mathweb.ucsd.edu/~sbuss/ResearchWeb/EnhancedSweepPrune/SAP_paper_online.pdf), [обзор](https://en.wikipedia.org/wiki/Sweep_and_prune), [форум Bullet](https://pybullet.org/Bullet/phpBB3/viewtopic.php?p=23672) | Не берём: тела и так лежат в секциях рельефа |
+
+## Материалы
+
+Плотность, трение и прочность — из справочников, затем приведены к блоку. Дерево:
+[плотность](https://engineeringtoolbox.com/wood-density-d_40.html), [прочность](https://www.engineeringtoolbox.com/timber-mechanical-properties-d_1789.html),
+[MISUMI](https://us.misumi-ec.com/blog/density-of-wood/), [таблица](https://woodbin.com/ref/wood-strength-table/),
+[обзор](https://pmc.ncbi.nlm.nih.gov/articles/PMC4233722/table/RSIF20140321TB2). Грунты и камень:
+[Penn State](https://sites.psu.edu/tzhu/files/2016/10/Some-Useful-Numbers-1g1rkuu.pdf), [Фрайберг](https://tu-freiberg.de/sites/default/files/2023-11/56%20Useful%20Numbers%20for%20Geotechnical%20Engineers%206.pdf),
+[породы](https://www.ebsco.com/research-starters/geology/physical-properties-rocks), [AusIMM](https://www.ausimm.com/globalassets/insights-and-resources/minerals-processing-toolbox/rockprop-1.pdf),
+[сталь](https://hypertextbook.com/facts/2005/steel.shtml). Трение: [таблица](https://engineeringtoolbox.com/friction-coefficients-d_778.html),
+[ещё](https://engineersedge.com/coeffients_of_friction.htm), [MISUMI](https://us.misumi-ec.com/blog/coefficient-of-friction/),
+[Scribd](https://www.scribd.com/document/521459921/Friction-Coefficients).
+
+Опыт других модов: [масса копикатов](https://www.curseforge.com/minecraft/data-packs/valkyrien-skies-copycat-mass-fix),
+[масса для TFC](https://www.curseforge.com/minecraft/mc-mods/valkyrien-skies-tfc-compatibility-mass-adjusted) — массу чужих блоков
+приходится чинить датапаками. Поэтому неизвестный блок узнаётся по приметам (звук шагов, инструмент), а не получает «массу по
+умолчанию».
+
+## Липкость
+
+[Модель прилипания при касании](https://arxiv.org/html/2304.06372v3), [касание на 6 степенях свободы](https://www.cs.mcgill.ca/~kry/pubs/6d/6dContact.pdf),
+[адгезия](https://arxiv.org/pdf/2511.22719), [обзор](https://arxiv.org/pdf/1305.0781), [что такое липкость ленты](https://www.tesa.com/en-us/about-tesa/press-insights/stories/educate-applicate-let-s-talk-tack.html).
+Взяли главное: держит не сила, а давление отрыва, кПа, умноженное на площадь касания. Мёд 40 кПа, смола 10, ил 2.
+
+## Разрушение
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Энергия пробивания | [Recht, Ipson](https://scilit.net/publications/79294611cbc0df47771d308ca1a3958e), [отчёт DTIC](https://apps.dtic.mil/sti/pdfs/AD0851948.pdf), [обзор](https://arxiv.org/pdf/2207.11314), [ещё](https://arxiv.org/pdf/1911.11572), [LAJSS](https://www.lajss.org/index.php/LAJSS/article/download/239/210) | Блок ломает энергия, а не сила: пробив, тело летит дальше с остатком. Прочность — кДж на блок |
+| Поломка внутри шага | [Cracking Destruction](https://gamedeveloper.com/programming/cracking-destruction), [Li 2018](https://cal.cs.umbc.edu/Papers/Li-2018-ERB/), [текст](https://users.cs.utah.edu/~benjones/LiERBF2018.pdf), [gizmo-physics](https://docs.rs/crate/gizmo-physics/0.1.2/source/src/destruction.rs) | Подшаг повторяется без сломанного блока, поэтому тело не отскакивает от того, чего уже нет |
+| Опора не по всей площади | [SkyCiv](https://skyciv.com/docs/skyciv-foundation/isolated-footings/footing-subject-in-eccentricity/), [FHWA](https://rosap.ntl.bts.gov/view/dot/59858/dot_59858_DS1.pdf), [J-STAGE](https://www.jstage.jst.go.jp/article/sandf1972/29/3/29_3_83/_article/-char/en) | Удар делится по настоящему пятну касания, а не поровну |
+| Готовые системы | [NVIDIA Blast](https://docs.nvidia.com/gameworks/content/gameworkslibrary/blast/blast.htm), [Omniverse](https://docs-prod.omniverse.nvidia.com/extensions/latest/ext_blast.html), [обзор 2023](https://riordan-dc.github.io/gamedevelopment/2023/03/17/Real-Time-Destruction.html), [диплом 2025](https://gradex.staffs.ac.uk/wp-content/uploads/2025/05/5301_Aiden-Knight-Dissertation-pdf.pdf), [Domaradzki](https://dspace5old.zcu.cz/bitstream/11025/29529/1/Domaradzki.pdf) | Готовые куски им нужны, потому что тело — сетка. У нас куски — блоки |
+| Урон от удара в играх | [Source](https://developer.valvesoftware.com/wiki/Impact_Damage_Table), [Unreal](https://forums.unrealengine.com/t/vehicle-ragdoll-collision/295090.md), [Construct](https://www.construct.net/en/tutorials/using-physics-objects-momentum-to-assign-damage-298), [Unity](https://discussions.unity.com/t/damage-two-objects-based-on-their-relativ-speed-to-each-other/213582), [ещё](https://discussions.unity.com/t/damaging-a-car-depending-on-force-of-impact/37124), [Roblox](https://devforum.roblox.com/t/how-to-make-crash-physics/1875967), [ещё](https://discussions.unity.com/t/determining-speed-at-a-collision/419955) | Общая ошибка — мерить скорость после удара или суммировать повторные касания. У нас работу считает решатель |
+| Предел обломков | [Fab](https://www.fab.com/listings/d34c2766-56b0-4cdb-bf41-4658a8742373), [Chaos](https://forums.unrealengine.com/t/ending-debris-physics-without-removing-the-debris-how-my-chaos-destruction-plugin-manages-fragment-lifecycle/2856012), [Bugnet](https://bugnet.io/blog/how-to-fix-destructible-environment-performance) | За тик — не больше 8 новых конструкций; куски до двух блоков рассыпаются вещами |
+
+Патент US 12616900 (разрушение) — формулы не брать.
+
+## Раскол
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Поиск связных кусков по строкам | [двухпроходная разметка](https://cin.ufpe.br/~if751/projetos/artigos/A%20Run-Based%20Two-Scan%20Labeling%20Algorithm.pdf), [по отрезкам](https://iris.unimore.it/bitstream/11380/1247510/6/2021_IVPR_Fast_Run_Based_Connected_Components_Labeling_for_Bitonal_Images.pdf), [LSL3D](https://largo.lip6.fr/~lacas/Publications/BNBW22_LSL3D.pdf), [потоком](https://www.cs.unc.edu/~isenburg/papers/is-sccctvi-09.pdf), [Wu](https://www.osti.gov/servlets/purl/929013), [текст](https://sdm.lbl.gov/~kewu/ps/paa-final.pdf) | Отрезки по 16 бит склеиваются за один проход, соседние секции — через общие грани |
+| Опыт игр | [Space Engineers: решётки](https://spaceengineerswiki.com/Grid), [их жалоба](https://support.keenswh.com/spaceengineers2/pc/topic/58163-grids-split-but-dont-merge), [VSplit](https://www.curseforge.com/minecraft/mc-mods/vsplit), [ещё](https://www.modpackindex.com/mod/89807/vsplit), [Valkyrien Skies](https://github.com/valkyrienskies/valkyrien-skies-2), [Teardown](https://discussions.unity.com/t/want-to-recreate-teardown-destructable-voxel-physics/828648), [Roblox](https://devforum.roblox.com/t/how-to-do-group-voxel-system/4110972), [бой в космосе](https://www.gamedeveloper.com/design/epic-space-combat-blasting-a-ship-in-half-), [Orbital Tactics](https://zhaop.itch.io/orbital-tactics/devlog/836112/ship-breakup-physics-v0014), [VS Collision Damage](https://www.curseforge.com/minecraft/mc-mods/vs-collision-damage), [обзор](https://link.springer.com/article/10.1007/s11042-022-13049-x) | Меньшая часть уезжает, большая остаётся прежней конструкцией: её имя, шарниры и игроки не меняются |
+| Игрок на расколовшемся корабле | [SE2](https://support.keenswh.com/spaceengineers2/pc/topic/58900/vote/add/1), [рассинхрон](https://support.keenswh.com/spaceengineers/pc/topic/57110-very-long-grid-desync-in-multiplayer), [раскол при каждом перезапуске](https://support.keenswh.com/spaceengineers/multiplayer/topic/29904-server-keeps-splitting-on-each-reset), [обновление 1.187](https://www.moddb.com/news/space-engineers-update-1187-major-overhaul-of-multiplayer) | Кусок появляется у игрока сразу вместе с чанками, и до их прихода он стоит на прежнем |
+
+## Удары по существам
+
+**Сила удара.** Врачи и криминалисты меряют тяжесть удара сменой скорости, а не силой:
+[SAE 2000](https://saemobilus.sae.org/content/2000-01-0846), [2001](https://doi.org/10.4271/2001-01-0898), [1991](https://saemobilus.sae.org/content/910814),
+[2015](https://saemobilus.sae.org/content/2015-01-1418/), [обзор](https://core.ac.uk/download/323509605.pdf), [ещё](https://core.ac.uk/download/228145723.pdf),
+[2020](https://pubmed.ncbi.nlm.nih.gov/32413545/), [arXiv](https://arxiv.org/vc/arxiv/papers/0803/0803.2402v1.pdf), [Trinity](https://www.tara.tcd.ie/bitstreams/938d954d-22de-42da-bfce-fae14bc136c1/download),
+[Брашов](https://repository.unitbv.ro/bitstreams/9828c578-f77c-4780-8df5-5daeb4b8654a/download). У Minecraft смена скорости уже имеет цену —
+это падение. Поэтому стена на скорости `v` ранит как падение с той же скоростью.
+
+**Ошибки других.** Урон по силе скачет от кадра к кадру и считается по нескольку раз:
+[Unity](https://discussions.unity.com/t/impact-damage-after-multiple-hits/879807), [нулевой импульс в Unreal](https://forums.unrealengine.com/t/event-hit-normal-impulse-is-always-zero/290572),
+[Roblox](https://devforum.roblox.com/t/how-do-i-take-damage-based-on-the-velocity-of-an-object/626805/6), [раз](https://forums.unrealengine.com/t/how-can-you-make-a-physics-damage-system/88029),
+[два](https://forums.unrealengine.com/t/momentum-based-damage/2593369), [три](https://forums.unrealengine.com/t/calculate-impact-force/394682), [четыре](https://forums.unrealengine.com/t/player-knockback/414898/12),
+[пять](https://forums.unrealengine.com/t/detecting-magnitude-of-physics-impacts-on-the-player/2675298); что знает о столкновении сам контроллер:
+[Unity](https://docs.unity3d.com/Packages/com.unity.charactercontroller@1.0/api/Unity.CharacterController.KinematicCharacterHit.html), [ControllerColliderHit](https://docs.unity.com/en-us/engine/6000.5/script-reference/unityengine/controllercolliderhit.md).
+
+**Кто решает.** Сервер видит корабль раньше игрока, игрок — позже. Решает тот, кого ударило, а сервер проверяет, возможен ли такой удар:
+[компенсация задержки, Photon](https://doc.photonengine.com/fusion/v2/manual/advanced/lag-compensation), [Bolt](https://doc.photonengine.com/bolt/v1/community-wiki/bolt-essentials/lag_compensation),
+[Netick](https://netick.gitbook.io/v1/lag-compensation), [MechWarrior Online](https://www.gamedeveloper.com/programming/why-making-multiplayer-games-is-hard-lag-compensating-weapons-in-mechwarrior-online),
+[снаряды](https://medium.com/@geretti/netcode-series-part-4-projectiles-96427ac53633), [машины в Roblox](https://devforum.roblox.com/t/car-collisions-now-working-correctly-i-currently-understand-the-engine-issue/1416726),
+[ещё](https://devforum.roblox.com/t/collision-physics-lag/2303161), [ещё](https://devforum.roblox.com/t/cars-that-hit-and-be-hit/115505/14), [власть сервера](https://create.roblox.com/docs/en-us/projects/server-authority.md),
+[Unity](https://discussions.unity.com/t/car-collision-in-a-multiplayer-game/604288).
+
+## Звук и частицы
+
+- Громкость удара — по энергии, высота — по массе: [обзор Menzies](https://eprints.soton.ac.uk/371719/1/menzies2007b.pdf), [физическое аудио](https://eprints.soton.ac.uk/371717/1/10.1.1.149.9848.pdf),
+  [Microsoft Research](https://microsoft.com/en-us/research/?p=309038), [Sumo](https://forums.unrealengine.com/t/sumo-studio-ultimate-c-immersive-physics-sound/2877492), [Unreal](https://forums.unrealengine.com/t/dynamic-sound-playing-from-physicsactor/2843494.md),
+  [Construct](https://www.construct.net/forum/construct-2/beginners-questions-19/volume-depending-on-impact-for-111445), [Wwise](https://scil-wiki.su.edu/books/audio/page/posting-sounds-on-collision-9ti/export/pdf), [PlayCanvas](https://forum.playcanvas.com/t/dynamic-sound-volume-based-on-collision-weight/17376).
+- Частица рождается в осях корабля, а дальше живёт в мире и теряет скорость корабля в воздухе: [сетка, идущая с телом](https://research.nvidia.com/publication/2010-02_interactive-fluid-particle-simulation-using-translating-eulerian-grids),
+  [вихри](https://people.csail.mit.edu/boolzhu/papers/sph_vortex.pdf), [Unity](https://docs.unity3d.com/ScriptReference/ParticleSystemSimulationSpace.html), [ещё](https://docs.unity3d.com/ScriptReference/ParticleSystem.MainModule-simulationSpace.html),
+  [ещё](https://docs.unity3d.com/2017.3/Documentation/ScriptReference/ParticleSystem.VelocityOverLifetimeModule-space.html), [дым на ходу](https://discussions.unity.com/t/smoke-on-a-moving-object/783541), [jME](https://hub.jmonkeyengine.org/t/trail-particlemanager/450),
+  [Blender](https://developer.blender.org/T53297), [Houdini](https://www.sidefx.com/ja/forum/post/387302/), [дым поезда](https://blenderartists.org/t/smoke-out-of-a-moving-train/498927).
+- Эффект Доплера игре не нужен, источник звука просто едет с кораблём: [OpenAL](https://hackage.haskell.org/package/OpenAL-1.3/docs/Sound-OpenAL-AL-Doppler.html), [LWJGL](https://legacy.lwjgl.org/documentation_openal_07.php.html), [лекции](https://wiki.eecs.yorku.ca/course_archive/2020-21/F/4462/_media/module10-openal.pdf).
+
+## Блоки и руки на движущемся корабле
+
+Луч переводится в оси корабля, а не блоки — в мир. На время действия игрок «в гостях» во дворе (`entity/Visit`): чужой мод видит
+обычные блоки и обычного игрока рядом. Опыт: [палуба в Unreal](https://forums.unrealengine.com/t/walking-on-a-moving-ship-sea-of-thieves-space-engineers-style/210715), [задержка](https://forums.unrealengine.com/t/multiplayer-physics-lag/507485),
+[луч отстаёт от тела](https://discussions.unity.com/t/raycast-lagging-behind-collider/854306), [клиент отстаёт от корабля](https://discussions.unity.com/t/client-lagging-behind-spaceship/937463), [вложенные тела](https://discussions.unity.com/t/nested-entities-parts-not-rolled-back/1539256),
+[привязка к физическому кораблю](https://forums.unrealengine.com/t/problem-with-attaching-objects-to-a-moving-physics-based-actor-ship-in-ue5/2353277), [игрок на корабле](https://forums.unrealengine.com/t/how-to-replicate-player-on-ship/440318), [луч по блокам](https://docs.rs/parry3d/latest/src/parry3d/query/ray/ray_voxels.rs.html),
+[ещё](https://docs.rs/roxlap-scene/0.4.1/src/roxlap_scene/addr.rs.html), [грань блока](https://discussions.unity.com/t/how-can-i-detect-which-face-of-a-voxel-block-was-hit-using-a-raycast-in-unity/1690352), [разреженные октодеревья](https://www.nvidia.com/docs/IO/88889/laine2010i3d_paper.pdf),
+[Valkyrien Skies](https://modrinth.com/mod/valkyrien-skies), [их вопросы](https://blog.curseforge.com/valkyrien-skies-mod-faqs/), [War and Peace](https://www.curseforge.com/minecraft/mc-mods/valkyrien-skies-war-and-peace), [ещё](https://www.curseforge.com/projects/1524351).
+
+## Ходьба по сети и плавность
+
+- Место игрока передаётся от корабля, на котором он стоит: [Buoyancy и сеть](https://www.indiedb.com/news/advanced-buoyancy-movement-and-physics-networking-devblog-9-part-i), [Smooth Sync](https://forums.unrealengine.com/t/smooth-sync-sync-your-transforms-smoothly-across-the-network/112583/602),
+  [Unreal](https://forums.unrealengine.com/t/multiplayer-how-to-get-smooth-character-interpolation-on-moving-platforms-without-jittering/108500), [вращение](https://forums.unrealengine.com/t/character-movement-replication-not-working-on-moving-and-rotating-platform-base/2701381), [Unity](https://discussions.unity.com/t/moving-platform-client-desync/1576356),
+  [смена родителя](https://discussions.unity.com/t/how-to-reparent-an-object-in-unity-netcode/952393), [Godot](https://forum.godotengine.org/t/multiplayer-moving-platforms-stutter/148498.md), [контроллер Unity](https://docs.unity3d.com/Packages/com.unity.charactercontroller@1.2/manual/moving-platforms.html).
+- Прыжок уносит скорость палубы: [Unreal](https://forums.unrealengine.com/t/ue5-4-character-movement-not-inheriting-velocity-when-jumping-off-of-moving-object/1838175), [Roblox](https://devforum.roblox.com/t/inheriting-velocity-of-parts-below-while-jumping/243334), [лодка](https://devforum.roblox.com/t/maintain-momentum-on-boat-when-player-jumps/3828349).
+- Между снимками — путь по кривой с ровными часами: [Gaffer on Games](https://gafferongames.com/post/snapshot_interpolation), [GameDev](https://gamedev.net/forums/topic/694555-snapshot-interpolation/5368025/), [Unity](https://docs.unity3d.com/Packages/com.unity.netcode@1.6/manual/interpolation.html),
+  [дрожь на платформе](https://forums.unrealengine.com/t/players-jitters-on-moving-platform/551011). Дрожь вдали от нуля: [MC-185468](https://bugs-legacy.mojang.com/browse/MC-185468), [Дальние земли](https://minecraft.wiki/w/Far_Lands_(Java_Edition)), [Vector Render](https://modrinth.com/mod/vector-render).
+
+## Показ и свет
+
+- Порядок прозрачного: [Sodium](https://hackmd.io/@douira100/sodium-sl-gfni), [раз](https://hexahedra.blogspot.com/2012/06), [два](https://gamedev.net/forums/topic/702517-rendering-order-blending-and-performance/5407415/), [три](https://www.gamedev.net/forums/topic/342886-transparent-objects/?page=2). Внутри секции — по граням, между секциями — по расстоянию.
+- Свет мира на движущемся корабле и свет корабля на мире: [Contraption Lights](https://modrinth.com/mod/contraption-lights), [Iris и Flywheel](https://www.curseforge.com/minecraft/mc-mods/iris-flywheel-compat), [быстрые запросы видимости](https://www.cs.purdue.edu/cgvlab/papers/popescu/popescuFRSI_TVCG2018.pdf),
+  [воксельный свет](https://diglib.eg.org/bitstreams/16460d30-fb65-401e-8473-375c528bc25b/download), [конусы](https://cgvr.cs.uni-bremen.de/theses/finishedtheses/VoxelConeTracing/S4552-rt-voxel-based-global-illumination-gpus.pdf), [просветы в Space Engineers 2](https://support.keenswh.com/spaceengineers2/pc/topic/55246-bug-subgrid-light-sources-completely-bypass-main-grid-occlusion-light-tightness).
+
+## Сохранение
+
+Все теряют игрока одинаково: персонаж загружается раньше пола и проваливается. [Unreal](https://forums.unrealengine.com/t/preventing-player-from-falling-through-newly-streamed-levels/72248/22), [ещё](https://forums.unrealengine.com/t/level-streaming-character-falls-when-a-level-is-loaded/464323),
+[ещё](https://forums.unrealengine.com/t/open-level-causes-character-to-fall-through-everything/458519/6), [Empyrion](https://empyriononline.com/threads/powering-off-landed-ship-causes-repositioning-of-player-inside-it-7725.96611/), [ещё](https://empyriononline.com/goto/post?id=424983),
+[Space Engineers](https://support.keenswh.com/spaceengineers/pc/topic/25233-bug-death-when-exiting-cryocockpit-after-a-dedicated-server-restart), [криокамеры](https://spaceengineerswiki.com/Cryo_Chamber), [их сбои](https://support.keenswh.com/spaceengineers/pc/topic/cryo-chambers-functioning-badly),
+Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300015](https://mojira.dev/MC-300015), [Spigot](https://hub.spigotmc.org/jira/si/jira.issueviews:issue-html/SPIGOT-3894/SPIGOT-3894.html), [Sable Chunk Fix](https://www.modpackindex.com/mod/241598/sable-chunk-fix).
+
+Взяли из них одно правило: место хранится от корабля ([Unreal так и делает](https://docs.unrealengine.com/4.26/en-US/API/Runtime/Engine/GameFramework/ACharacter/SaveRelativeBasedMovement/index.html), [обсуждение](https://forums.unrealengine.com/t/use-relative-character-replication-when-attached-resolved/1913738.md),
+[платформы](https://code.tutsplus.com/platformer-mechanics-moving-platforms--cms-29344t)), а само существо — в файле корабля, поэтому раньше него появиться не может.

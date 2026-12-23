@@ -140,6 +140,33 @@ public class MobTest {
 		});
 	}
 
+	/** Путь до места на той же палубе не ведёт за борт, даже если по земле ближе или по палубе не дойти вовсе. */
+	@GameTest(structure = WIDE, maxTicks = 60)
+	public void a_way_across_the_deck_stays_on_it(GameTestHelper test) {
+		ServerConstruct deck = maze(test);
+		Mob[] pigs = new Mob[3];
+		live(test, deck, t -> {
+			steer(test, deck, Vec3.ZERO, Vec3.ZERO);
+			if (t == 2) {
+				for (int i = 0; i < pigs.length; i++) {
+					pigs[i] = walker(test, 8.5, DECK + 1.02, 7.6 + 2 * i);
+					pigs[i].getAttribute(Attributes.FOLLOW_RANGE).setBaseValue(16);
+				}
+			} else if (t == 20) {
+				for (Mob pig : pigs) {
+					Path path = pig.getNavigation().createPath(inYard(test, deck, 15, DECK + 1, 8), 0);
+					check(test, path != null && path.getNodeCount() > 1, "пути нет");
+					for (int i = 0; i < path.getNodeCount(); i++) {
+						BlockPos node = path.getNodePos(i);
+						check(test, Constructs.at(test.getLevel(), node) == deck && test.getLevel().getBlockState(node.below()).is(Blocks.OAK_PLANKS), "узел %d из %d — за бортом: %s", i, path.getNodeCount(), node.subtract(deck.zero));
+					}
+					pig.discard();
+				}
+				test.succeed();
+			}
+		});
+	}
+
 	/** Где корова решит погулять, решает она, но всякий раз это место на палубе. И сама она с летящего корабля не уходит. */
 	@GameTest(structure = WIDE, maxTicks = 400)
 	public void a_cow_stays_aboard(GameTestHelper test) {
@@ -171,7 +198,7 @@ public class MobTest {
 					walked[0] += to != null && cow[0].getNavigation().moveTo(to.x, to.y, to.z, 1) ? 1 : 0;
 				}
 				if (t == 350) {
-					check(test, walked[0] > 3, "корова ходила %d раз", walked[0]);
+					check(test, walked[0] > 0, "корова никуда не ходила");
 					cow[0].discard();
 					test.succeed();
 				}

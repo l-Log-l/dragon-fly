@@ -11,6 +11,7 @@ import dev.dragonfly.engine.protocol.Settings;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Walking;
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.MotionPayload;
@@ -19,6 +20,7 @@ import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.yard.Yard;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,6 +39,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /** Конструкции, которые видит игрок. */
@@ -51,6 +54,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	}
 
 	private final List<Parted> parted = new ArrayList<>();
+	/** Где в мире клетки кораблей, которых отсюда не видно: к ним ведут компасы. */
+	private final Map<BlockPos, BlockPos> beacons = new HashMap<>();
 	/** Севшие конструкции, чьих блоков мир ещё не показывает. */
 	private final List<Ghost> ghosts = new ArrayList<>();
 	/** Мир движка: он знает формы и позы конструкций, но сам ничего не двигает. */
@@ -128,6 +133,16 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		if (construct != null) {
 			drop(construct);
 		}
+	}
+
+	void beacon(BeaconPayload payload) {
+		payload.world().ifPresentOrElse(at -> beacons.put(payload.yard(), at), () -> beacons.remove(payload.yard()));
+	}
+
+	/** Где в мире эта клетка двора; {@code null} — корабля не видно, и сервер о нём не сказал. */
+	public @Nullable BlockPos where(BlockPos yard) {
+		ClientConstruct construct = at(yard.getX(), yard.getZ());
+		return construct == null ? beacons.get(yard) : BlockPos.containing(construct.toWorld(Vec3.atCenterOf(yard)));
 	}
 
 	/** Конструкция села: её блоки — уже блоки мира. Кто стоял на ней, стоит теперь на них. */

@@ -383,7 +383,7 @@ public class InteractTest {
 	}
 
 	/** Спящий лежит в кровати на лету, встаёт рядом с ней, а после гибели возрождается там же. */
-	@GameTest(maxTicks = 160)
+	@GameTest(environment = "dragonfly-test:night", maxTicks = 160)
 	public void a_bed_aboard_is_home(GameTestHelper test) {
 		fill(test, 1, 3, 1, 5, 3, 5, Blocks.OAK_PLANKS);
 		BlockState bed = Blocks.WHITE_BED.defaultBlockState().setValue(net.minecraft.world.level.block.BedBlock.FACING, Direction.EAST);
@@ -395,8 +395,6 @@ public class InteractTest {
 		voyage(test, deck, t -> {
 			if (t == 1) {
 				head[0] = inYard(test, deck, 3, 4, 3);
-				// днём игра разбудит сама
-				test.getLevel().setDayTime(18000);
 				player[0] = guest(test, GameType.SURVIVAL);
 				put(player[0], test.absoluteVec(new Vec3(3.5, 4, 1.8)));
 			} else {

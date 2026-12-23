@@ -397,10 +397,11 @@ public class Walking {
 			}
 			ride.host = ride.footing.body;
 			ride.drift = under;
-		} else if (entity.onGround() && !ride.perched) {
+		} else if (!ride.perched && (tread.footing.on == 1 || walker.footing.on != 2 && entity.onGround())) {
 			ride.leave();
 			host = null;
-		} else if (pace(host) > 0) {
+		} else if (walker.footing.on != 2 && pace(host) > 0) {
+			// из-под кого опора ушла, тот летит дальше с её скоростью
 			ride.drift = new Vec3(tread.driftX, tread.driftY, tread.driftZ).scale(1 / pace(host));
 		}
 		entity.setPos(now.x, now.y, now.z);
@@ -805,6 +806,14 @@ public class Walking {
 		} else {
 			// палубы под ногами нет, а оно стоит — значит, на том, кто едет рядом
 			ride.perched = entity.onGround();
+		}
+	}
+
+	/** Существо переступило на другое место той же палубы, минуя ход, — встало с кровати: прежний блок ему уже не опора. */
+	void stepped(Entity entity, Construct construct) {
+		Ride ride = Ride.of(entity);
+		if (ride != null && ride.host == construct.id && ride.onConstruct()) {
+			board(entity, construct);
 		}
 	}
 

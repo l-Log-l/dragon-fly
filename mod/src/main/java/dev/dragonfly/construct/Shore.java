@@ -30,6 +30,8 @@ public final class Shore extends PathNavigationRegion implements AutoCloseable {
 		private final long[] cells = new long[SIZE];
 		private final BlockState[] states = new BlockState[SIZE];
 		private final @Nullable PathType[] types = new PathType[SIZE];
+		/** Блок в клетке — чужой: берега, моря или соседнего корабля. */
+		private final boolean[] alien = new boolean[SIZE];
 		/** В каком поиске клетка осмотрена. */
 		private final int[] searches = new int[SIZE];
 		private int search;
@@ -46,10 +48,13 @@ public final class Shore extends PathNavigationRegion implements AutoCloseable {
 
 	private final Grid grid;
 	private final Memory memory;
+	/** Идти надо по своей палубе: берег и море — только преграда. */
+	private final boolean aboard;
 
-	private Shore(Level level, BlockPos from, Grid grid) {
+	private Shore(Level level, BlockPos from, Grid grid, boolean aboard) {
 		super(level, from, from);
 		this.grid = grid;
+		this.aboard = aboard;
 		memory = Constructs.of(level).memory();
 		memory.begin();
 	}
@@ -58,10 +63,11 @@ public final class Shore extends PathNavigationRegion implements AutoCloseable {
 	 * Местность вокруг моба.
 	 *
 	 * @param deck чья под ним палуба; {@code null} — он на земле, и клетки вокруг — мира
+	 * @param aboard тот, кому надо на другой конец своей палубы, за борт ради этого не прыгает
 	 * @param low  нижний угол, в этих же клетках
 	 * @return {@code null} — кораблей рядом нет, и хватит обычной
 	 */
-	public static @Nullable Shore open(Level level, @Nullable Construct deck, BlockPos low, BlockPos high) {
+	public static @Nullable Shore open(Level level, @Nullable Construct deck, boolean aboard, BlockPos low, BlockPos high) {
 		Constructs<?> constructs = Constructs.of(level);
 		if (constructs.isEmpty()) {
 			return null;
@@ -72,7 +78,7 @@ public final class Shore extends PathNavigationRegion implements AutoCloseable {
 		} else if (!constructs.touches(area)) {
 			return null;
 		}
-		return new Shore(level, low, Grid.of(level, deck, area));
+		return new Shore(level, low, Grid.of(level, deck, area), aboard);
 	}
 
 	/** Поиск окончен. */
@@ -92,6 +98,7 @@ public final class Shore extends PathNavigationRegion implements AutoCloseable {
 			memory.searches[slot] = memory.search;
 			memory.cells[slot] = cell;
 			memory.states[slot] = grid.at(x, y, z);
+			memory.alien[slot] = grid.alien();
 			memory.types[slot] = null;
 		}
 		return slot;
@@ -125,6 +132,15 @@ public final class Shore extends PathNavigationRegion implements AutoCloseable {
 			type = memory.types[slot] = WalkNodeEvaluator.getPathTypeFromState(this, pos);
 		}
 		return type;
+	}
+
+	/** За бортом ли эта клетка для того, кому туда нельзя: чужой блок в ней самой или под ней. */
+	public boolean overboard(int x, int y, int z) {
+		if (!aboard) {
+			return false;
+		}
+		int slot = look(x, y, z);
+		return memory.alien[slot] || memory.states[slot].isAir() && memory.alien[look(x, y - 1, z)];
 	}
 
 	/** Высота пола в этой клетке; {@code plain} — что решила игра. */

@@ -13,13 +13,15 @@
 			"dev.dragonfly.gametest.WaterTest",
 			"dev.dragonfly.gametest.SkyTest",
 			"dev.dragonfly.gametest.MobTest",
-			"dev.dragonfly.gametest.FigureTest"],
+			"dev.dragonfly.gametest.FigureTest",
+			"dev.dragonfly.gametest.RecallTest"],
 		"fabric-client-gametest": ["dev.dragonfly.gametest.client.ShowTest", "dev.dragonfly.gametest.client.BoardTest", "dev.dragonfly.gametest.client.HandsTest", "dev.dragonfly.gametest.client.PartTest", "dev.dragonfly.gametest.client.BlowClientTest",
 			"dev.dragonfly.gametest.client.SaveClientTest",
 			"dev.dragonfly.gametest.client.DockClientTest",
 			"dev.dragonfly.gametest.client.LightClientTest",
 			"dev.dragonfly.gametest.client.WaterClientTest",
-			"dev.dragonfly.gametest.client.RainClientTest"]
+			"dev.dragonfly.gametest.client.RainClientTest",
+			"dev.dragonfly.gametest.client.HomeClientTest"]
 	},
 	"mixins": ["dragonfly-test.mixins.json"],
 	"depends": {

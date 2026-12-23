@@ -57,6 +57,7 @@
 		"LivingEntityWalkMixin",
 		"LivingEntityWaterMixin",
 		"LivingEntityYardMixin",
+		"LodestoneTrackerMixin",
 		"LongJumpUtilMixin",
 		"LookControlMixin",
 		"MapItemSavedDataMixin",

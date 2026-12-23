@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
@@ -38,6 +39,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -115,6 +117,23 @@ public final class Shipyard {
 		} catch (AssemblyException refused) {
 			throw test.assertionException(refused.reason());
 		}
+	}
+
+	/** Где в клетке теста стоят такие блоки. */
+	static List<BlockPos> find(GameTestHelper test, Block block) {
+		return find(test, state -> state.is(block));
+	}
+
+	static List<BlockPos> find(GameTestHelper test, Predicate<BlockState> which) {
+		List<BlockPos> found = new ArrayList<>();
+		AABB cell = test.getBounds();
+		for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(cell.getMinPosition()), BlockPos.containing(cell.getMaxPosition()))) {
+			if (which.test(test.getLevel().getBlockState(pos))) {
+				// relativePos самой игры поворачивает место на пол-оборота
+				found.add(pos.subtract(test.absolutePos(BlockPos.ZERO)));
+			}
+		}
+		return found;
 	}
 
 	/** Спускает всё, что связано с этим блоком. */

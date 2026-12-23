@@ -9,6 +9,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
@@ -118,7 +119,8 @@ final class Ledger extends SavedData {
 	private static final Codec<Ledger> CODEC = RecordCodecBuilder.create(i -> i.group(
 			Entry.CODEC.listOf().fieldOf("constructs").forGetter(Ledger::everything),
 			Codec.INT.optionalFieldOf("next_plot", 0).forGetter(l -> l.next),
-			Ruin.CODEC.listOf().optionalFieldOf("ruins", List.of()).forGetter(l -> List.copyOf(l.ruins.values()))
+			Ruin.CODEC.listOf().optionalFieldOf("ruins", List.of()).forGetter(l -> List.copyOf(l.ruins.values())),
+			Trail.CODEC.optionalFieldOf("trail").forGetter(l -> Optional.of(l.trail))
 	).apply(i, Ledger::new));
 
 	static final SavedDataType<Ledger> TYPE = new SavedDataType<>("dragonfly_constructs", Ledger::new, CODEC, null);
@@ -131,14 +133,18 @@ final class Ledger extends SavedData {
 	Supplier<List<Entry>> living = List::of;
 	/** Место двора, с которого искать свободное. */
 	int next;
+	/** Куда переехали блоки, которые помнят по координатам. */
+	final Trail trail;
 
 	private Ledger() {
+		trail = new Trail();
 	}
 
-	private Ledger(List<Entry> entries, int next, List<Ruin> ruins) {
+	private Ledger(List<Entry> entries, int next, List<Ruin> ruins, Optional<Trail> trail) {
 		entries.forEach(entry -> resting.put(entry.uuid, entry));
 		ruins.forEach(ruin -> this.ruins.put(ruin.plot, ruin));
 		this.next = next;
+		this.trail = trail.orElseGet(Trail::new);
 	}
 
 	private List<Entry> everything() {

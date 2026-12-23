@@ -108,7 +108,15 @@ public final class Figure {
 
 	/** Ноги того, чья подошва стоит на этом месте двора, — в мире. */
 	public static Vec3 feet(Construct construct, Entity entity, Vec3 sole) {
-		double core = core(entity);
+		return feet(construct, core(entity), sole);
+	}
+
+	/** То же для того, кого там ещё нет: какой у него будет коробка. */
+	public static Vec3 feet(Construct construct, AABB box, Vec3 sole) {
+		return feet(construct, core(box), sole);
+	}
+
+	private static Vec3 feet(Construct construct, double core, Vec3 sole) {
 		return construct.toWorld(sole.x, sole.y + core, sole.z).subtract(0, core, 0);
 	}
 

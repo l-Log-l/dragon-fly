@@ -10,6 +10,7 @@
 		"ServerLevelAccessor"
 	],
 	"client": [
+		"NetworkSynchronizerMixin",
 		"ParticleAccessor",
 		"ParticleEngineAccessor",
 		"WindowMixin"

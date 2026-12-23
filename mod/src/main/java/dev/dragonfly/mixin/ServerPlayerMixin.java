@@ -3,7 +3,10 @@ package dev.dragonfly.mixin;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import dev.dragonfly.construct.Berth;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Course;
+import dev.dragonfly.entity.Recall;
 import dev.dragonfly.yard.Yard;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityProcessor;
 import net.minecraft.world.level.portal.TeleportTransition;
@@ -16,6 +19,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ServerPlayer.class)
 abstract class ServerPlayerMixin implements Berth.Holder {
@@ -57,13 +61,24 @@ abstract class ServerPlayerMixin implements Berth.Holder {
 		dragonfly$berth = null;
 	}
 
+	@Inject(method = "findRespawnPositionAndUseSpawnBlock", at = @At("HEAD"))
+	private void dragonfly$findBed(boolean use, TeleportTransition.PostTeleportTransition after, CallbackInfoReturnable<TeleportTransition> result) {
+		Recall.home((ServerPlayer) (Object) this);
+	}
+
 	/** Кровать во дворе, а возрождается игрок там, где корабль. */
 	@ModifyReturnValue(method = "findRespawnPositionAndUseSpawnBlock", at = @At("RETURN"))
 	private TeleportTransition dragonfly$aboard(TeleportTransition place) {
 		if (!Yard.contains(place.position().x)) {
 			return place;
 		}
-		TeleportTransition home = ServerConstructs.of(place.newLevel()).home(place);
+		TeleportTransition home = ServerConstructs.of(place.newLevel()).home((ServerPlayer) (Object) this, place);
 		return home != null ? home : TeleportTransition.missingRespawnBlock((ServerPlayer) (Object) this, place.postTeleportTransition());
+	}
+
+	/** Погибший на палубе оставил вещи на ней: компас возвращения ведёт туда, куда она уплыла. */
+	@ModifyArg(method = "die", at = @At(value = "INVOKE", target = "Lnet/minecraft/core/GlobalPos;of(Lnet/minecraft/resources/ResourceKey;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/GlobalPos;"))
+	private BlockPos dragonfly$diedAboard(BlockPos pos) {
+		return Course.place((ServerPlayer) (Object) this);
 	}
 }

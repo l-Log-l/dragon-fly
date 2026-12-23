@@ -35,6 +35,7 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.config.PrepareSpawnTask;
@@ -50,16 +51,20 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.chunk.storage.EntityStorage;
+import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /** Корабли на диске: уходят туда вместе со всеми, кто на них, и возвращаются такими же. */
 public class SaveTest {
 	/** Так далеко от клеток чанки держит только сам корабль. */
-	private static final int FAR = 1000, FARTHER = 1500;
+	private static final int FAR = 1000, FARTHER = 1500, FARTHEST = 2000;
 
 	/** Где кто-то на корабле и куда повёрнут — в осях корабля. */
 	private record Place(Vec3 at, float yaw, float pitch) {
@@ -431,6 +436,53 @@ public class SaveTest {
 					near(test, "место через секунду", 0, Place.of(find(level, built[0].uuid), player[0]).at.distanceTo(left[0].at), 0.05);
 					leave(player[0]);
 				})
+				.thenSucceed();
+	}
+
+	/** Кровать — на корабле, который ушёл на диск, пока игрок гулял по берегу. Погибнув, он возрождается на палубе. */
+	@GameTest(maxTicks = 900)
+	public void a_resting_ship_is_still_home(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		port(test, FARTHEST, true);
+		ServerConstruct[] built = {null};
+		ServerPlayer[] player = {null};
+		BlockPos[] bed = {null};
+		List<Long> columns = new ArrayList<>();
+		test.startSequence()
+				.thenWaitUntil(() -> ready(test, FARTHEST))
+				.thenExecute(() -> {
+					BlockState half = Blocks.RED_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.EAST);
+					test.setBlock(3, 61, FARTHEST + 4, half);
+					test.setBlock(4, 61, FARTHEST + 4, half.setValue(BedBlock.PART, BedPart.HEAD));
+					built[0] = ship(test, 60, FARTHEST);
+				})
+				.thenWaitUntil(() -> check(test, born(built[0]), "ещё не собран"))
+				.thenExecute(() -> {
+					bed[0] = Shipyard.inYard(test, built[0], 4, 61, FARTHEST + 4);
+					columns.addAll(built[0].columns());
+					player[0] = guest(test, GameType.SURVIVAL);
+					put(player[0], test.absoluteVec(new Vec3(4.5, 2, 4.5)));
+					player[0].setRespawnPosition(new ServerPlayer.RespawnConfig(LevelData.RespawnData.of(level.dimension(), bed[0], 0, 0), false), false);
+				})
+				.thenExecuteFor(20, () -> steer(test, built[0], new Vec3(0.5, 1, 0), new Vec3(0.3, 0.6, 0)))
+				.thenExecute(() -> port(test, FARTHEST, false))
+				.thenWaitUntil(() -> check(test, find(level, built[0].uuid) == null && Broom.idle(level, columns), "ещё не на диске"))
+				.thenExecute(() -> {
+					player[0] = level.getServer().getPlayerList().respawn(player[0], false, Entity.RemovalReason.KILLED);
+					player[0].connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+					Shipyard.accept(player[0]);
+				})
+				.thenExecuteFor(20, () -> {
+					player[0].connection.tick();
+					ServerConstruct back = find(level, built[0].uuid);
+					check(test, back != null, "корабль за игроком не вернулся");
+					check(test, back.frame().upright() < 0.99, "корабль не накренился: %.3f", back.frame().upright());
+					steer(test, back, Vec3.ZERO, Vec3.ZERO);
+					Vec3 at = Figure.sole(back, player[0]);
+					check(test, Ride.host(player[0]) == back && at.distanceTo(Vec3.atBottomCenterOf(bed[0])) < 3, "возродился в %s, а кровать в %s", at, bed[0]);
+					near(test, "стоит на палубе", bed[0].getY(), at.y, 0.01);
+				})
+				.thenExecute(() -> leave(player[0]))
 				.thenSucceed();
 	}
 }

@@ -3,7 +3,9 @@ package dev.dragonfly.construct;
 import com.mojang.logging.LogUtils;
 import dev.dragonfly.api.ShipPart;
 import dev.dragonfly.entity.Attached;
+import dev.dragonfly.entity.Recall;
 import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -18,11 +20,13 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.decoration.BlockAttachedEntity;
+import net.minecraft.world.level.BlockEventData;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -37,7 +41,8 @@ import net.minecraft.world.ticks.LevelChunkTicks;
 import org.slf4j.Logger;
 
 /**
- * Груз: блоки, снятые со своего места вместе со всем, что в них и на них, — вещами в сундуках, отложенными тиками, рамками, факелами.
+ * Груз: блоки, снятые со своего места вместе со всем, что в них и на них, — вещами в сундуках, отложенными тиками, рамками, факелами,
+ * памятью о них.
  * Их ставят в другое место того же измерения в тот же тик. Внутри груза перемены никто не замечает: ничего не выпадает и не
  * обрывается. Соседи на обоих местах узнают о ней, когда всё уже стоит.
  */
@@ -57,6 +62,11 @@ final class Cargo {
 	private final List<Content> contents = new ArrayList<>();
 	private final List<ScheduledTick<Block>> blockTicks = new ArrayList<>();
 	private final List<ScheduledTick<Fluid>> fluidTicks = new ArrayList<>();
+	/** Что вот-вот случится: поршень уже собрался шагнуть. */
+	private final List<BlockEventData> events = new ArrayList<>();
+	/** Кровати, ульи, магнетиты: их помнят по координатам. И сколько жителей за каждым числится. */
+	private final LongArrayList places = new LongArrayList();
+	private final IntArrayList owners = new IntArrayList();
 	private final List<BlockAttachedEntity> attached;
 	/** Клетки нового места, залитые водой: блок, который умеет держать её в себе, там промокнет. */
 	private final LongOpenHashSet soaked = new LongOpenHashSet();
@@ -66,6 +76,8 @@ final class Cargo {
 	/** Снимает эти блоки, а с ними и то, что без них не удержится: факелы, кнопки, вывески, траву. */
 	Cargo(ServerLevel level, LongSet blocks) {
 		this.level = level;
+		ServerConstructs constructs = ServerConstructs.of(level);
+		constructs.moving = true;
 		try (ProblemReporter.ScopedCollector problems = new ProblemReporter.ScopedCollector(LOG)) {
 			blocks.forEach(pos -> take(pos, problems));
 			for (int i = 0; i < order.size(); i++) {
@@ -76,9 +88,12 @@ final class Cargo {
 					}
 				}
 			}
+		} finally {
+			constructs.moving = false;
 		}
 		ticks(LevelChunk::getBlockTicks, blockTicks);
 		ticks(LevelChunk::getFluidTicks, fluidTicks);
+		level.blockEvents.removeIf(event -> cells.contains(event.pos().asLong()) && events.add(event));
 		attached = order.isEmpty() ? new ArrayList<>() : Attached.on(level, cells, space());
 	}
 
@@ -87,6 +102,10 @@ final class Cargo {
 		BlockState state = level.getBlockState(pos);
 		if (state.isAir() || !cells.add(at)) {
 			return;
+		}
+		if (Recall.matters(state)) {
+			places.add(at);
+			owners.add(Recall.owners(level, pos));
 		}
 		BlockEntity entity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
 		if (entity != null) {
@@ -184,15 +203,38 @@ final class Cargo {
 
 	/** Ставит всё на новое место. Не вышло — всё возвращается, откуда снято. */
 	void put(Placement there) {
+		ServerConstructs constructs = ServerConstructs.of(level);
+		constructs.moving = true;
 		try {
 			move(there);
+			remember(there);
 		} catch (Throwable failed) {
 			for (int i = 0; i < order.size(); i++) {
 				level.setBlock(there.of(at(i)), Blocks.AIR.defaultBlockState(), SILENT);
 			}
 			soaked.clear();
 			move(Placement.STAY);
+			remember(Placement.STAY);
 			throw failed;
+		} finally {
+			constructs.moving = false;
+		}
+	}
+
+	/** Кто помнит эти блоки по координатам, отныне помнит их на новом месте. А кого сейчас нет, узнает, когда вернётся. */
+	private void remember(Placement there) {
+		for (int i = 0; i < places.size(); i++) {
+			Recall.owned(level, BlockPos.of(there.of(places.getLong(i))), owners.getInt(i));
+		}
+		if (!isEmpty() && Yard.contains(at(0)) && !Yard.contains(there.of(at(0)))) {
+			// корабля больше нет: переехали все его клетки, и пустые тоже
+			int plot = Yard.plot(at(0).getX(), at(0).getZ());
+			Recall.moved(level, pos -> Yard.plot(pos.getX(), pos.getZ()) == plot ? there.of(pos) : null);
+		} else if (!places.isEmpty()) {
+			Recall.moved(level, pos -> cells.contains(pos.asLong()) ? there.of(pos) : null);
+		}
+		if (there != Placement.STAY) {
+			ServerConstructs.of(level).trail().moved(places, there);
 		}
 	}
 
@@ -214,13 +256,17 @@ final class Cargo {
 		}
 		schedule(level.getBlockTicks(), blockTicks, there);
 		schedule(level.getFluidTicks(), fluidTicks, there);
+		for (BlockEventData event : events) {
+			// поршень передаёт с собой, куда смотрит
+			int side = event.block() instanceof PistonBaseBlock ? there.turn().rotate(Direction.from3DDataValue(event.paramB())).get3DDataValue() : event.paramB();
+			level.blockEvent(there.of(event.pos()), event.block(), event.paramA(), side);
+		}
 		if (place != Placement.STAY) {
 			Placement back = place.back();
 			attached.replaceAll(entity -> Attached.move(level, entity, back));
 		}
 		if (there != Placement.STAY) {
 			attached.replaceAll(entity -> Attached.move(level, entity, there));
-			Attached.beds(level, cells, there);
 		}
 		place = there;
 	}

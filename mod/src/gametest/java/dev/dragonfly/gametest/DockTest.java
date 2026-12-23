@@ -4,6 +4,7 @@ import static dev.dragonfly.gametest.Shipyard.WIDE;
 import static dev.dragonfly.gametest.Shipyard.assemble;
 import static dev.dragonfly.gametest.Shipyard.check;
 import static dev.dragonfly.gametest.Shipyard.fill;
+import static dev.dragonfly.gametest.Shipyard.find;
 import static dev.dragonfly.gametest.Shipyard.floor;
 import static dev.dragonfly.gametest.Shipyard.guest;
 import static dev.dragonfly.gametest.Shipyard.inYard;
@@ -64,19 +65,6 @@ public class DockTest {
 
 	private static boolean landed(GameTestHelper test, ServerConstruct ship) {
 		return ServerConstructs.of(test.getLevel()).get(ship.id) == null;
-	}
-
-	/** Где в клетке теста стоят такие блоки. */
-	private static List<BlockPos> find(GameTestHelper test, Block block) {
-		List<BlockPos> found = new ArrayList<>();
-		AABB cell = test.getBounds();
-		for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(cell.getMinPosition()), BlockPos.containing(cell.getMaxPosition()))) {
-			if (test.getLevel().getBlockState(pos).is(block)) {
-				// relativePos самой игры поворачивает место на пол-оборота
-				found.add(pos.subtract(test.absolutePos(BlockPos.ZERO)));
-			}
-		}
-		return found;
 	}
 
 	/** Едет всё, что связано гранью или ребром, и то, что на нём держится. Земля, трава на ней и задетое только углом остаются. */

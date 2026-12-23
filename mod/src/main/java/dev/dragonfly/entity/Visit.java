@@ -168,6 +168,10 @@ public final class Visit implements AutoCloseable {
 			entity.setPos(home.x, home.y, home.z);
 			Stance.settle(entity);
 			entity.levelCallback.onMove();
+			Walking walking = Constructs.of(construct.level()).walking();
+			if (walking != null) {
+				walking.stepped(entity, construct);
+			}
 		}
 		Frame frame = construct.frame();
 		if (yaw != inside.yaw || pitch != inside.pitch) {

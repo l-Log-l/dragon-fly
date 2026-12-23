@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Shore;
@@ -13,6 +14,7 @@ import dev.dragonfly.yard.Yard;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.navigation.FlyingPathNavigation;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.PathNavigationRegion;
@@ -46,8 +48,10 @@ abstract class PathNavigationMixin {
 		method = "createPath(Ljava/util/Set;IZIF)Lnet/minecraft/world/level/pathfinder/Path;",
 		at = @At(value = "NEW", target = "(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/PathNavigationRegion;")
 	)
-	private PathNavigationRegion dragonfly$around(Level level, BlockPos low, BlockPos high, Operation<PathNavigationRegion> original) {
-		Shore shore = Shore.open(level, Course.here(mob), low, high);
+	private PathNavigationRegion dragonfly$around(Level level, BlockPos low, BlockPos high, Operation<PathNavigationRegion> original, @Local(argsOnly = true) Set<BlockPos> targets) {
+		Construct deck = Course.here(mob);
+		boolean aboard = deck != null && !((Object) this instanceof FlyingPathNavigation) && targets.stream().allMatch(target -> Constructs.at(level, target) == deck);
+		Shore shore = Shore.open(level, deck, aboard, low, high);
 		return shore == null ? original.call(level, low, high) : shore;
 	}
 

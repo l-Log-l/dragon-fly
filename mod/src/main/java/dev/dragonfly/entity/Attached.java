@@ -13,7 +13,6 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.protocol.game.ClientboundSetEntityLinkPacket;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Leashable;
@@ -22,7 +21,6 @@ import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.level.block.Rotation;
-import net.minecraft.world.level.storage.LevelData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -72,20 +70,6 @@ public final class Attached {
 		}
 		level.addFreshEntity(copy);
 		return copy;
-	}
-
-	/** Блоки переехали, и среди них кровати: кто в них спит и кто у них возрождается, свою не потеряет. */
-	public static void beds(ServerLevel level, LongSet blocks, Placement there) {
-		for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
-			ServerPlayer.RespawnConfig home = player.getRespawnConfig();
-			LevelData.RespawnData at = home == null ? null : home.respawnData();
-			if (at != null && at.dimension() == level.dimension() && blocks.contains(at.pos().asLong())) {
-				player.setRespawnPosition(new ServerPlayer.RespawnConfig(LevelData.RespawnData.of(level.dimension(), there.of(at.pos()), at.yaw(), at.pitch()), home.forced()), false);
-			}
-			if (player.level() == level) {
-				player.getSleepingPos().filter(bed -> blocks.contains(bed.asLong())).ifPresent(bed -> player.setSleepingPos(there.of(bed)));
-			}
-		}
 	}
 
 	/** Узел ли это на заборе конструкции. */

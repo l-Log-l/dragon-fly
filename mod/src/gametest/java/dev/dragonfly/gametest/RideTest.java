@@ -81,6 +81,38 @@ public class RideTest {
 		});
 	}
 
+	/** Под ногами пропал блок: падает она вместе с кораблём, а не остаётся на месте. */
+	@GameTest(maxTicks = 120, structure = Shipyard.WIDE)
+	public void a_hole_in_the_deck_keeps_the_speed(GameTestHelper test) {
+		fill(test, 0, 3, 1, 6, 3, 7, Blocks.STONE);
+		ServerConstruct deck = assemble(test, 0, 3, 1, 6, 3, 7);
+		Entity[] pig = {null};
+		Vec3[] place = {null};
+		int[] tick = {0};
+		test.onEachTick(() -> {
+			if (!born(deck)) {
+				return;
+			}
+			int t = ++tick[0];
+			steer(test, deck, t > 10 ? new Vec3(Math.min((t - 10) * 0.5, 6), 0, 0) : Vec3.ZERO, Vec3.ZERO);
+			if (t == 2) {
+				pig[0] = test.spawnWithNoFreeWill(EntityType.PIG, new Vec3(3.5, 4.1, 4.5));
+			} else if (t == 40) {
+				place[0] = Figure.sole(deck, pig[0]);
+				BlockPos under = BlockPos.containing(place[0]).below();
+				BlockPos.betweenClosed(under.offset(-1, 0, -1), under.offset(1, 0, 1)).forEach(pos -> test.getLevel().removeBlock(pos, false));
+			} else if (t > 40) {
+				Vec3 off = Figure.sole(deck, pig[0]).subtract(place[0]);
+				check(test, off.horizontalDistance() < 0.1, "на тике %d отстала от корабля: %s", t, off);
+				if (t == 50) {
+					check(test, off.y < -1, "не упала: %s", off);
+					pig[0].discard();
+					test.succeed();
+				}
+			}
+		});
+	}
+
 	/** Подпрыгнул на летящей палубе — приземлился туда же. */
 	@GameTest(maxTicks = 120, structure = Shipyard.WIDE)
 	public void a_jump_lands_on_the_same_place(GameTestHelper test) {

@@ -1,5 +1,7 @@
 package dev.dragonfly.construct;
 
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.world.level.block.Rotation;
@@ -10,6 +12,12 @@ import org.jspecify.annotations.Nullable;
 
 /** Переезд клеток: {@code from} встаёт на место {@code to}, остальные — вокруг неё, повернувшись на четверти оборота. */
 public record Placement(Vec3i from, Rotation turn, Vec3i to) {
+	static final Codec<Placement> CODEC = RecordCodecBuilder.create(i -> i.group(
+			Vec3i.CODEC.fieldOf("from").forGetter(Placement::from),
+			Rotation.CODEC.fieldOf("turn").forGetter(Placement::turn),
+			Vec3i.CODEC.fieldOf("to").forGetter(Placement::to)
+	).apply(i, Placement::new));
+
 	/** Все на прежних местах. */
 	public static final Placement STAY = shift(Vec3i.ZERO);
 	/** Сильнее накренившуюся конструкцию на сетку не поставить, а её палуба уже не пол: 45°. */
@@ -68,6 +76,11 @@ public record Placement(Vec3i from, Rotation turn, Vec3i to) {
 			}
 		}
 		return best;
+	}
+
+	/** Где в мире клетки конструкции, если она стоит так: примерно, до блока и до четверти оборота. */
+	static Placement about(Vec3i zero, Frame frame) {
+		return new Placement(zero, quarter(frame), BlockPos.containing(frame.out(0.5, 0.5, 0.5)));
 	}
 
 	/**

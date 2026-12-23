@@ -1,6 +1,7 @@
 package dev.dragonfly.client;
 
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LimitPayload;
 import dev.dragonfly.net.MotionPayload;
@@ -20,6 +21,7 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(LandPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).land(payload));
 		ClientPlayNetworking.registerGlobalReceiver(RidePayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).ride(payload));
 		ClientPlayNetworking.registerGlobalReceiver(RoomsPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).rooms(payload));
+		ClientPlayNetworking.registerGlobalReceiver(BeaconPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).beacon(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LimitPayload.TYPE, (payload, context) -> Preview.get().most(payload.blocks()));
 		ClientTickEvents.START_WORLD_TICK.register(level -> ClientConstructs.of(level).tick());
 		ClientTickEvents.END_CLIENT_TICK.register(Preview.get()::tick);

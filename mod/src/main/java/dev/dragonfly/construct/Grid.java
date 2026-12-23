@@ -147,6 +147,11 @@ public final class Grid {
 		return turn == Rotation.NONE ? state : state.rotate(turn);
 	}
 
+	/** Чужой ли блок был в последней клетке. */
+	boolean alien() {
+		return owner != deck;
+	}
+
 	/** Где на самом деле стоит блок, который виден в этой клетке. */
 	public BlockPos source(int x, int y, int z) {
 		at(x, y, z);

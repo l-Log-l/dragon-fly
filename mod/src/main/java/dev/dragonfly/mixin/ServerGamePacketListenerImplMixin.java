@@ -133,7 +133,10 @@ abstract class ServerGamePacketListenerImplMixin implements Standing.Listener {
 	@Inject(method = "teleport(Lnet/minecraft/world/entity/PositionMoveRotation;Ljava/util/Set;)V", at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/server/network/ServerGamePacketListenerImpl;send(Lnet/minecraft/network/protocol/Packet;)V"))
 	private void dragonfly$placed(PositionMoveRotation destination, Set<Relative> relatives, CallbackInfo info) {
-		ServerConstructs.of(player.level()).placed(player);
+		// погибшего уже сменил новый, а этот пакет — тому
+		if (!player.isRemoved()) {
+			ServerConstructs.of(player.level()).placed(player);
+		}
 	}
 
 	/** Стоящий на конструкции не висит в воздухе, и за полёт его выгонять не за что. */

@@ -18,6 +18,7 @@ import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -67,6 +68,16 @@ abstract class ServerLevelMixin implements Constructs.Holder {
 	private void dragonfly$strayed(Entity entity, CallbackInfo info) {
 		if (Yard.contains(entity.getX())) {
 			dragonfly$constructs().walking().release(entity);
+		}
+	}
+
+	/** Игра записывает кровати и ульи после всех дел, а груз переезжает целиком и сразу: в этот же миг их уже ищут на новом месте. */
+	@WrapOperation(method = {"method_66017", "method_66019"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;execute(Ljava/lang/Runnable;)V"))
+	private void dragonfly$atOnce(MinecraftServer server, Runnable record, Operation<Void> original) {
+		if (server.isSameThread() && dragonfly$constructs().moving) {
+			record.run();
+		} else {
+			original.call(server, record);
 		}
 	}
 

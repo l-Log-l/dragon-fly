@@ -12,6 +12,7 @@ import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
 import dev.dragonfly.entity.Attached;
 import dev.dragonfly.entity.Crew;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Stance;
 import dev.dragonfly.entity.Walking;
@@ -101,6 +102,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private boolean hurry;
 	/** Записать на диск, какие есть конструкции: появилась новая или пропала старая. */
 	private boolean record;
+	/** Прямо сейчас переезжает {@link Cargo груз}: что игра обычно откладывает на потом, надо сделать сразу. */
+	public boolean moving;
 	/** Места двора, которые сейчас подметают, и те, что подмести не вышло: до следующего запуска их не трогают. */
 	private final Set<Integer> swept = new HashSet<>();
 	/** Стала блоками мира в этой позе. */
@@ -198,6 +201,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return ledger;
 	}
 
+	/** Куда переехали блоки, которые помнят по координатам. */
+	public Trail trail() {
+		return ledger().trail;
+	}
+
 	// рождение и смерть
 
 	/**
@@ -210,6 +218,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	ServerConstruct create(int plot, Frame frame, LongSet columns) {
 		ServerConstruct construct = new ServerConstruct(level, UUID.randomUUID(), handles.next(), plot, frame);
 		untouched.add(construct.plot);
+		trail().vacate(plot);
 		record = true;
 		construct.live(true);
 		for (long column : columns) {
@@ -353,6 +362,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		Cargo cargo = new Cargo(level, construct.cells());
 		Waters.clear(construct, cargo, goal);
 		cargo.put(goal);
+		trail().ashore(construct.plot, goal);
 		Waters.land(construct, cargo);
 		Frame frame = goal.frame();
 		walking.land(construct, frame);
@@ -415,6 +425,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (hurry || level.getGameTime() % LOOK == 0 || stranded()) {
 			hurry = false;
 			look();
+			Beacons.tell(level, this);
 			if (!level.noSave()) {
 				sweep();
 			}
@@ -459,7 +470,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 					gone.add(construct);
 				}
 			}
-			gone.forEach(this::discard);
+			for (ServerConstruct construct : gone) {
+				// от неё ничего не осталось, но где она была, ещё помнят
+				trail().ashore(construct.plot, Placement.about(construct.zero, construct.frame()));
+				discard(construct);
+			}
 			ledger().setDirty();
 		}
 		if (physics != null) {
@@ -757,25 +772,55 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return construct.embodied() ? construct : null;
 	}
 
-	/** Игрок возрождается у кровати на корабле: место — в мире, а сам корабль, если его тут нет, пора загрузить. */
-	public @Nullable TeleportTransition home(TeleportTransition yard) {
-		Vec3 at = yard.position();
-		int plot = Yard.plot(Mth.floor(at.x), Mth.floor(at.z));
-		for (Ledger.Entry entry : List.copyOf(ledger().resting.values())) {
-			if (entry.plot() == plot) {
-				wake(entry);
+	/** Поднимает с диска корабль, чья это клетка двора, и ждёт его; {@code null} — корабля там больше нет. */
+	public @Nullable ServerConstruct fetch(BlockPos yard) {
+		if (!Yard.contains(yard)) {
+			return null;
+		}
+		Ledger.Entry entry = resting(yard);
+		ServerConstruct construct = entry != null ? wake(entry) : at(yard.getX(), yard.getZ());
+		if (construct != null) {
+			construct.called = level.getGameTime() + CALLED;
+			if (!construct.embodied()) {
+				bring(construct);
 			}
 		}
-		ServerConstruct construct = onPlot(plot);
+		return construct;
+	}
+
+	private Ledger.@Nullable Entry resting(BlockPos yard) {
+		int plot = Yard.plot(yard.getX(), yard.getZ());
+		return ledger().resting.values().stream().filter(entry -> entry.plot() == plot).findFirst().orElse(null);
+	}
+
+	/** Игрок возрождается у кровати на корабле: место — в мире. */
+	public @Nullable TeleportTransition home(ServerPlayer player, TeleportTransition yard) {
+		Vec3 at = yard.position();
+		ServerConstruct construct = fetch(BlockPos.containing(at));
 		if (construct == null) {
 			return null;
 		}
-		if (!construct.embodied()) {
-			bring(construct);
-		}
-		construct.called = level.getGameTime() + CALLED;
 		Vec3 look = construct.frame().turnOut(Vec3.directionFromRotation(yard.xRot(), yard.yRot()));
-		return yard.withPosition(construct.toWorld(at)).withRotation(Stance.yaw(look, yard.yRot()), Stance.pitch(look));
+		// сам он ещё лежит мёртвый, а встанет во весь рост
+		Vec3 feet = Figure.feet(construct, player.getDimensions(net.minecraft.world.entity.Pose.STANDING).makeBoundingBox(Vec3.ZERO), at);
+		return yard.withPosition(feet).withRotation(Stance.yaw(look, yard.yRot()), Stance.pitch(look));
+	}
+
+	/** Где сейчас в мире эта клетка двора, даже если корабль не загружен или уже стал блоками мира; {@code null} — о нём больше не помнят. */
+	@Nullable BlockPos where(BlockPos yard) {
+		int plot = Yard.plot(yard.getX(), yard.getZ());
+		Placement ashore = trail().ashore(plot);
+		if (ashore != null) {
+			return ashore.of(yard);
+		}
+		ServerConstruct construct = onPlot(plot);
+		Ledger.Entry entry = construct == null ? resting(yard) : null;
+		Frame frame = construct != null ? construct.frame() : entry != null ? Frame.of(entry.pose()) : null;
+		if (frame == null) {
+			return null;
+		}
+		Vec3 at = Vec3.atCenterOf(yard.subtract(Yard.zero(plot, level.getMinY(), level.getHeight())));
+		return BlockPos.containing(frame.out(at.x, at.y, at.z));
 	}
 
 	// что случилось в мире

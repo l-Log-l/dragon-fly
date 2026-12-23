@@ -63,6 +63,34 @@
 | Персонаж не тело, а запрос к миру | [Jolt CharacterVirtual](https://jrouwe.github.io/JoltPhysics/class_character_virtual.html), [список правок](https://raw.githubusercontent.com/jrouwe/JoltPhysics/master/Docs/ReleaseNotes.md) | Так же. Отдельное тело в решателе дрожит и спорит с движением игры |
 | Игрок и корабль по сети | [Space Engineers, GDC 2023](https://gdcvault.com/play/1028839/Online-Game-Technology-Summit-Predicted) | На корабле положение считать относительно корабля. Прочитана только аннотация |
 
+**Коробка существа на накренённой палубе.** Обычно она не поворачивается никогда: [Valve](https://developer.valvesoftware.com/wiki/OBB),
+[PhysX](https://nvidia-omniverse.github.io/PhysX/physx/5.4.0/docs/CharacterControllers.html). Quake держит её вдоль осей движущейся модели:
+на вращающихся дверях это работает, на наклонном полу — нет ([раз](https://forums.insideqc.com/viewtopic.php?p=9527),
+[два](https://icculus.org/pipermail/quake3/2006-August/001284.html)). Ход существ по кораблям в Minecraft пишут каждый по-своему
+([пример](https://www.planetminecraft.com/blog/ships-mod-custom-collision/)).
+
+У нас третий способ, готового описания его не нашлось: внизу куб, который стоит на одном месте, как палубу ни крени, а остальное тело
+вытянуто вдоль той оси корабля, что ближе всех к вертикали. Коробка прямая в осях решётки, поэтому проёмы впору при любом крене, а касание
+двух прямых коробок в восемь раз дешевле, чем повёрнутых.
+
+## Путь мобов по палубе
+
+- **Сетка пути живёт в осях корабля**, а не мира. Sea of Thieves держит для этого неподвижную копию корабля: [раз](https://forums.unrealengine.com/t/pathfinding-in-moving-ship-navmesh/668475),
+  [два](https://forums.unrealengine.com/t/ai-navigation-on-a-moving-platform-e-g-ship-deck/117156), [три](https://forums.unrealengine.com/t/pathfinding-on-a-moving-object-local-space-pathfinding/302618),
+  [Unity](https://discussions.unity.com/t/dynamically-translating-rotating-a-navmesh-surface-navmesh-agent/662660). У нас копия уже есть — двор: поиск пути самой игры идёт по нему как по обычным блокам.
+- Дальше обычно не идут: [путь только внутри одной конструкции](https://www.curseforge.com/minecraft/mc-mods/sable-mob-paths), [мобы встают, когда сетка негодна](https://support.keenswh.com/spaceengineers/pc/topic/58706-npc-bug-bots-stand-still-because-they-get-an-unusable-navmesh-2-different-causes-full-analysis).
+  У нас путь переходит с корабля на берег, на соседний корабль и обратно: клетки у края продолжаются блоками мира.
+
+## Память о переехавших блоках
+
+Поиск от 2026-12-23. Беда известна, но каждый раз решается только для кровати игрока.
+
+- Место на корабле хранят как «какой корабль и где на нём»: [Valheim](https://thunderstore.io/c/valheim/p/Viking_Aquatic_Longship_Hazard_Emergency_Intervention_Mission/ValheimRaftBedFix/), [поезда Create](https://metamods.net/en/mods/sleepable-create),
+  [выход из игры на корабле](https://modrinth.com/mod/valkyrien-relogs), [блок-якорь вместо кровати](https://www.curseforge.com/minecraft/mc-mods/create-sable-spawn-platform-anchor). У нас двор даёт это сам: клетка двора и есть «корабль и место на нём».
+- Жители теряют кровать и работу и в самой игре, стоит увезти их подальше: [MC-235097](https://bugs-legacy.mojang.com/browse/MC-235097), [MC-187649](https://bugs-legacy.mojang.com/browse/MC-187649), [MC-252824](https://bugs-legacy.mojang.com/browse/MC-252824).
+  Модов, которые чинят это на кораблях, не нашлось, как и компаса, который ведёт к кораблю.
+- Решение своё: переезд блоков сообщается всем, кто их помнит, а для отсутствующих остаётся след (`Trail`) — как переадресация писем.
+
 ## Колёса
 
 - Шина «щётка»: на малой скорости ведёт себя как пружина, на большой — срывается в скольжение

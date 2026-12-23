@@ -8,7 +8,9 @@ import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Tickets;
 import dev.dragonfly.content.Contents;
 import dev.dragonfly.engine.Engines;
+import dev.dragonfly.entity.Recall;
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
 import dev.dragonfly.entity.Standing;
 import dev.dragonfly.net.LandPayload;
@@ -24,6 +26,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
@@ -49,6 +52,7 @@ public final class DragonFly implements ModInitializer {
 		Contents.register();
 
 		PayloadTypeRegistry.playS2C().register(AppearPayload.TYPE, AppearPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(BeaconPayload.TYPE, BeaconPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(VanishPayload.TYPE, VanishPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LandPayload.TYPE, LandPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LimitPayload.TYPE, LimitPayload.CODEC);
@@ -72,6 +76,7 @@ public final class DragonFly implements ModInitializer {
 		ServerTickEvents.START_WORLD_TICK.register(level -> ServerConstructs.of(level).begin());
 		ServerTickEvents.END_WORLD_TICK.register(level -> ServerConstructs.of(level).end());
 		ServerTickEvents.END_SERVER_TICK.register(server -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).start()));
+		ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> Recall.wake(level, entity));
 		ServerChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
 			if (Yard.containsChunk(chunk.getPos().x)) {
 				Border.light(level, chunk);

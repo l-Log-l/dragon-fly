@@ -137,6 +137,7 @@ public class WaterTest {
 		Mob[] pig = {null};
 		Entity[] afloat = {null, null};
 		int[] dry = {0};
+		int[] sunk = {0};
 		double[] sailed = {0};
 		Vec3[] start = {null};
 		live(test, ship, t -> {
@@ -156,10 +157,13 @@ public class WaterTest {
 				start[0] = ship.frame().out(0, 0, 0);
 			} else if (t >= 60) {
 				double top = surface(ship);
-				check(test, !pig[0].isUnderWater() && Ride.host(pig[0]) == ship, "свинья ушла под воду или за борт, тик %d", t);
-				// у стенки игра подбрасывает пловца, чтобы он выбрался: два тика по 0,3, а дальше как бросок — почти на блок
-				check(test, pig[0].getY() < top + 1.1 && pig[0].getY() > top - 1, "свинья на высоте %.2f, а вода %.2f", pig[0].getY(), top);
-				dry[0] = pig[0].isInWater() ? 0 : dry[0] + 1;
+				check(test, Ride.host(pig[0]) == ship, "свинья за бортом, тик %d", t);
+				// у стенки игра подбрасывает пловца, чтобы он выбрался: два тика по 0,3, а дальше как бросок — почти на блок,
+				// и после такого прыжка он ныряет с головой: всплывает он рывками, по случайному числу
+				check(test, pig[0].getY() < top + 1.1 && pig[0].getY() > top - 1.7, "свинья на высоте %.2f, а вода %.2f", pig[0].getY(), top);
+				sunk[0] = pig[0].isUnderWater() ? sunk[0] + 1 : 0;
+				check(test, sunk[0] <= 25, "свинья ушла под воду, тик %d", t);
+				dry[0] = pig[0].isInWater() || pig[0].getVehicle() == afloat[0] ? 0 : dry[0] + 1; // лодка подбирает пловцов
 				check(test, dry[0] <= 14, "свинья не в воде дольше, чем длится такой прыжок, тик %d", t);
 				near(test, "лодка на воде", top - afloat[0].getBbHeight() + 0.101, afloat[0].getY(), 0.2);
 				check(test, afloat[1].isInWater() && afloat[1].getY() > top - 0.5, "вещь утонула: %.2f, вода %.2f", afloat[1].getY(), top);

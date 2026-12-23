@@ -14,6 +14,7 @@ import dev.dragonfly.entity.Stance;
 import dev.dragonfly.entity.Walking;
 import dev.dragonfly.mixin.LevelAccessor;
 import dev.dragonfly.net.RidePayload;
+import dev.dragonfly.yard.Broom;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -21,6 +22,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -47,9 +49,12 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Конструкции измерения на сервере: рождение, загрузка вместе с местностью, физика, рассылка игрокам. */
 public final class ServerConstructs extends Constructs<ServerConstruct> implements AutoCloseable {
+	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/yard");
 	/** Раз во сколько тиков смотреть, кто кому нужен. */
 	private static final int LOOK = 20;
 	/** Конструкция поднимается с диска чуть раньше, чем покажется на глаза, а ложится на диск чуть позже, чем скроется: блоков. */
@@ -60,6 +65,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private static final int CALLED = 100;
 	/** Чанки мира загружаются с таким запасом вокруг неё, блоков: столько же рядом с ней летит тот, кто подпрыгнул. */
 	private static final double MARGIN = 4;
+	/** Пока она не сдвинулась дальше этого, чанки под ней те же. */
+	private static final double STEP = 1;
 	/** Сколько ждать света новой конструкции, нс. */
 	private static final long LIGHT_WAIT = 100_000_000;
 
@@ -84,6 +91,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private boolean hurry;
 	/** Записать на диск, какие есть конструкции: появилась новая или пропала старая. */
 	private boolean record;
+	/** Места двора, которые сейчас подметают, и те, что подмести не вышло: до следующего запуска их не трогают. */
+	private final Set<Integer> swept = new HashSet<>();
 	/** Родившиеся в этом тике: им ещё считают свет. */
 	private final List<ServerConstruct> newborn = new ArrayList<>();
 
@@ -195,7 +204,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		Ledger ledger = ledger();
 		for (int i = 0; i < Yard.PLOTS; i++) {
 			int plot = (ledger.next + i) % Yard.PLOTS;
-			if (onPlot(plot) == null && ledger.resting.values().stream().noneMatch(entry -> entry.plot() == plot) && !littered(plot)) {
+			if (onPlot(plot) == null && !ledger.ruins.containsKey(plot) && ledger.resting.values().stream().noneMatch(entry -> entry.plot() == plot) && !littered(plot)) {
 				ledger.next = (plot + 1) % Yard.PLOTS;
 				ledger.setDirty();
 				return plot;
@@ -205,7 +214,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	}
 
 	/** Осталось ли на диске что-нибудь от прежней конструкции: сервер мог упасть раньше, чем записал, что она была. */
-	private boolean littered(int plot) {
+	boolean littered(int plot) {
 		BlockPos zero = Yard.zero(plot, 0, 0);
 		String file = "r." + (zero.getX() >> 9) + "." + (zero.getZ() >> 9) + ".mca";
 		Path folder = DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT));
@@ -219,9 +228,29 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Убирает конструкцию насовсем. Блоков на её месте остаться не должно. */
 	public void discard(ServerConstruct construct) {
+		ledger().ruins.put(construct.plot, new Ledger.Ruin(construct.plot, List.copyOf(construct.columns())));
 		drop(construct);
 		ledger().setDirty();
 		record = true;
+	}
+
+	/** Стирает с диска места исчезнувших конструкций, когда их чанки выгрузятся. */
+	private void sweep() {
+		for (Ledger.Ruin ruin : ledger().ruins.values()) {
+			if (swept.contains(ruin.plot()) || !Broom.idle(level, ruin.columns())) {
+				continue;
+			}
+			swept.add(ruin.plot());
+			Broom.sweep(level, ruin.columns()).whenCompleteAsync((done, failed) -> {
+				if (failed == null) {
+					swept.remove(ruin.plot());
+					ledger().ruins.remove(ruin.plot());
+					ledger().setDirty();
+				} else {
+					LOG.warn("{}: место {} во дворе не подмести, попробую после перезапуска", level.dimension().identifier(), ruin.plot(), failed);
+				}
+			}, level.getServer());
+		}
 	}
 
 	private void drop(ServerConstruct construct) {
@@ -231,7 +260,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		}
 		construct.release();
 		untouched.remove(construct.plot);
-		cover(construct, null);
+		cover(construct, new LongOpenHashSet());
 		remove(construct);
 		handles.release(construct.id);
 		arriving.remove(construct);
@@ -278,6 +307,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (hurry || level.getGameTime() % LOOK == 0) {
 			hurry = false;
 			look();
+			if (!level.noSave()) {
+				sweep();
+			}
 		}
 		for (ServerConstruct construct : List.copyOf(arriving)) {
 			if (construct.arrived()) {
@@ -397,7 +429,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Кого пора поднять с диска, кого — положить, а кто живёт или замирает вместе с миром вокруг. */
 	private void look() {
 		for (Ledger.Entry entry : List.copyOf(ledger().resting.values())) {
-			if (lives(entry.bounds()) || seen(entry.bounds(), EARLY)) {
+			Shadow shadow = entry.shadow();
+			if (lives(shadow) || seen(shadow, EARLY)) {
 				wake(entry);
 			}
 		}
@@ -405,12 +438,13 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			if (!construct.embodied()) {
 				continue;
 			}
-			boolean lives = lives(construct.bounds());
+			Shadow shadow = new Shadow(construct.frame(), construct.box());
+			boolean lives = lives(shadow);
 			if (construct.live() != lives) {
 				construct.live(lives);
 				physicsNow().orders().hold(construct.id, !lives);
 			}
-			if (lives || seen(construct.bounds(), LATE) || construct.called > level.getGameTime()) {
+			if (lives || seen(shadow, LATE) || construct.called > level.getGameTime()) {
 				construct.lonely = 0;
 				Crew.disembark(level, construct);
 			} else if (++construct.lonely > PATIENCE) {
@@ -420,50 +454,36 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	}
 
 	/** Тикает ли мир хоть под одним её краем: живёт она только целиком. */
-	private boolean lives(AABB space) {
+	private boolean lives(Shadow shadow) {
 		DistanceManager distances = level.getChunkSource().chunkMap.getDistanceManager();
-		int highX = Mth.floor(space.maxX) >> 4, highZ = Mth.floor(space.maxZ) >> 4;
-		for (int x = Mth.floor(space.minX) >> 4; x <= highX; x++) {
-			for (int z = Mth.floor(space.minZ) >> 4; z <= highZ; z++) {
-				if (distances.inEntityTickingRange(ChunkPos.asLong(x, z))) {
-					return true;
-				}
-			}
-		}
-		return false;
+		boolean[] lives = {false};
+		shadow.chunks(chunk -> lives[0] |= distances.inEntityTickingRange(chunk));
+		return lives[0];
 	}
 
-	private boolean seen(AABB space, double margin) {
+	private boolean seen(Shadow shadow, double margin) {
 		for (ServerPlayer player : level.players()) {
-			if (watching.sees(player, space, margin)) {
+			if (watching.sees(player, shadow, margin)) {
 				return true;
 			}
 		}
 		return false;
 	}
 
-	/** Берёт билеты на чанки мира под ней и отпускает те, откуда она ушла. {@code null} — отпустить все. */
-	private void cover(ServerConstruct construct, @Nullable AABB space) {
-		int lowX = 0, lowZ = 0, highX = Integer.MIN_VALUE, highZ = 0;
-		if (space != null) {
-			lowX = Mth.floor(space.minX - MARGIN) >> 4;
-			lowZ = Mth.floor(space.minZ - MARGIN) >> 4;
-			highX = Mth.floor(space.maxX + MARGIN) >> 4;
-			highZ = Mth.floor(space.maxZ + MARGIN) >> 4;
-		}
-		if (lowX == construct.hullLowX && lowZ == construct.hullLowZ && highX == construct.hullHighX && highZ == construct.hullHighZ) {
+	/** Чанки мира под конструкцией должны быть загружены. */
+	private void cover(ServerConstruct construct, Frame frame, AABB box) {
+		if (construct.hullFrame != null && box.equals(construct.hullBox) && construct.hullFrame.apart(frame, box) < STEP) {
 			return;
 		}
-		construct.hullLowX = lowX;
-		construct.hullLowZ = lowZ;
-		construct.hullHighX = highX;
-		construct.hullHighZ = highZ;
+		construct.hullFrame = frame;
+		construct.hullBox = box;
 		LongOpenHashSet now = new LongOpenHashSet();
-		for (int x = lowX; x <= highX; x++) {
-			for (int z = lowZ; z <= highZ; z++) {
-				now.add(ChunkPos.asLong(x, z));
-			}
-		}
+		new Shadow(frame, box.inflate(MARGIN + STEP)).chunks(now::add);
+		cover(construct, now);
+	}
+
+	/** Берёт билеты на эти чанки мира и отпускает прежние. */
+	private void cover(ServerConstruct construct, LongOpenHashSet now) {
 		ServerChunkCache chunks = level.getChunkSource();
 		for (long chunk : now) {
 			if (!construct.hull.contains(chunk) && hulls.addTo(chunk, 1) == 0) {
@@ -476,15 +496,14 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				chunks.removeTicketWithRadius(Tickets.HULL, new ChunkPos(chunk), Tickets.RADIUS);
 			}
 		}
-		construct.hull.clear();
-		construct.hull.addAll(now);
+		construct.hull = now;
 	}
 
 	@Override
 	protected void track(ServerConstruct construct) {
 		super.track(construct);
 		if (construct.box().getXsize() > 0) {
-			cover(construct, construct.bounds());
+			cover(construct, construct.frame(), construct.box());
 		}
 	}
 
@@ -495,10 +514,10 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		ServerConstruct construct = new ServerConstruct(level, entry.uuid(), handles.next(), entry.plot(), Frame.of(entry.pose()));
 		construct.saved = entry;
 		construct.motion(entry.velocity(), entry.spin());
-		construct.live(lives(entry.bounds()));
+		construct.live(lives(entry.shadow()));
 		entry.columns().forEach(construct::take);
 		add(construct);
-		cover(construct, entry.bounds());
+		cover(construct, construct.frame(), entry.box());
 		arriving.add(construct);
 		return construct;
 	}
@@ -542,12 +561,12 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Поднимает с диска всех, кто лежит в этой коробке мира: туда сейчас поставят игрока. */
 	private void rouse(AABB space) {
 		for (Ledger.Entry entry : List.copyOf(ledger().resting.values())) {
-			if (entry.bounds().intersects(space)) {
+			if (entry.touches(space)) {
 				wake(entry);
 			}
 		}
 		for (ServerConstruct construct : List.copyOf(arriving)) {
-			if (construct.saved != null && construct.saved.bounds().intersects(space)) {
+			if (construct.saved != null && construct.saved.touches(space)) {
 				bring(construct);
 			}
 		}

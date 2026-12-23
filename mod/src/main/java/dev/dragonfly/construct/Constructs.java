@@ -183,15 +183,10 @@ public abstract class Constructs<C extends Construct> {
 
 	/** Задевает ли эта коробка мира коробку хоть одной конструкции. */
 	public boolean touches(AABB box) {
-		for (C construct : near(box)) {
-			if (construct.frame().in(box).intersects(construct.box())) {
-				return true;
-			}
-		}
-		return false;
+		return !near(box).isEmpty();
 	}
 
-	/** Конструкции, прямая коробка которых задевает эту коробку мира. */
+	/** Конструкции, чью коробку задевает эта коробка мира. */
 	public List<C> near(AABB box) {
 		if (byColumn.isEmpty()) {
 			return Collections.emptyList();
@@ -205,7 +200,7 @@ public abstract class Constructs<C extends Construct> {
 					continue;
 				}
 				for (C construct : here) {
-					if (construct.bounds().intersects(box) && !found.contains(construct)) {
+					if (construct.bounds().intersects(box) && construct.frame().in(box).intersects(construct.box()) && !found.contains(construct)) {
 						if (found.isEmpty()) {
 							found = new ArrayList<>(4);
 						}

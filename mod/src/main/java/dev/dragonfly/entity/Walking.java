@@ -290,8 +290,12 @@ public class Walking {
 		near.clear();
 		for (Construct construct : constructs.all()) {
 			if (construct.moving()) {
-				AABB space = construct.before().out(construct.box()).minmax(construct.bounds()).inflate(REACH);
+				AABB space = construct.before().out(construct.box()).minmax(construct.bounds()).inflate(REACH), box = construct.box().inflate(REACH);
 				for (Entity entity : level.getEntities((Entity) null, space, Walking::rides)) {
+					AABB who = entity.getBoundingBox();
+					if (!construct.before().in(who).minmax(construct.frame().in(who)).intersects(box)) {
+						continue;
+					}
 					near.mergeDouble(entity, construct.ridden(entity.position()).distanceTo(entity.position()), Math::max);
 				}
 			}
@@ -479,7 +483,7 @@ public class Walking {
 			return;
 		}
 		double rush = wall instanceof ServerConstruct construct ? construct.rush() : 0;
-		if (wall != null && !wall.bounds().inflate(REACH + rush * TICKS).intersects(entity.getBoundingBox())) {
+		if (wall != null && !wall.frame().in(entity.getBoundingBox()).intersects(wall.box().inflate(REACH + rush * TICKS))) {
 			return;
 		}
 		Ride ride = Ride.now(entity);

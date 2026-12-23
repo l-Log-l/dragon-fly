@@ -36,30 +36,54 @@ final class Ledger extends SavedData {
 	/**
 	 * Одна конструкция.
 	 *
-	 * @param bounds  коробка мира, внутри которой она лежит: по ней видно, что она кому-то нужна
+	 * @param box     коробка её блоков, от нуля
 	 * @param columns чанки двора с её блоками
 	 */
-	record Entry(UUID uuid, int plot, Pose pose, Vec3 velocity, Vec3 spin, AABB bounds, List<Long> columns) {
+	record Entry(UUID uuid, int plot, Pose pose, Vec3 velocity, Vec3 spin, AABB box, List<Long> columns) {
 		static final Codec<Entry> CODEC = RecordCodecBuilder.create(i -> i.group(
 				UUIDUtil.CODEC.fieldOf("uuid").forGetter(Entry::uuid),
 				Codec.INT.fieldOf("plot").forGetter(Entry::plot),
 				POSE.fieldOf("pose").forGetter(Entry::pose),
 				Vec3.CODEC.optionalFieldOf("velocity", Vec3.ZERO).forGetter(Entry::velocity),
 				Vec3.CODEC.optionalFieldOf("spin", Vec3.ZERO).forGetter(Entry::spin),
-				BOX.fieldOf("bounds").forGetter(Entry::bounds),
+				BOX.fieldOf("box").forGetter(Entry::box),
 				Codec.LONG.listOf().fieldOf("columns").forGetter(Entry::columns)
 		).apply(i, Entry::new));
+
+		/** Задевает ли её эта коробка мира. */
+		boolean touches(AABB space) {
+			return Frame.of(pose).in(space).intersects(box);
+		}
+
+		Shadow shadow() {
+			return new Shadow(Frame.of(pose), box);
+		}
+	}
+
+	/**
+	 * Место двора, с которого конструкция исчезла, а файлы ещё лежат.
+	 *
+	 * @param columns чанки, которые она занимала
+	 */
+	record Ruin(int plot, List<Long> columns) {
+		static final Codec<Ruin> CODEC = RecordCodecBuilder.create(i -> i.group(
+				Codec.INT.fieldOf("plot").forGetter(Ruin::plot),
+				Codec.LONG.listOf().fieldOf("columns").forGetter(Ruin::columns)
+		).apply(i, Ruin::new));
 	}
 
 	private static final Codec<Ledger> CODEC = RecordCodecBuilder.create(i -> i.group(
 			Entry.CODEC.listOf().fieldOf("constructs").forGetter(Ledger::everything),
-			Codec.INT.optionalFieldOf("next_plot", 0).forGetter(l -> l.next)
+			Codec.INT.optionalFieldOf("next_plot", 0).forGetter(l -> l.next),
+			Ruin.CODEC.listOf().optionalFieldOf("ruins", List.of()).forGetter(l -> List.copyOf(l.ruins.values()))
 	).apply(i, Ledger::new));
 
 	static final SavedDataType<Ledger> TYPE = new SavedDataType<>("dragonfly_constructs", Ledger::new, CODEC, null);
 
 	/** Те, что сейчас не загружены. */
 	final Map<UUID, Entry> resting = new LinkedHashMap<>();
+	/** Места двора, которые пора подмести. */
+	final Map<Integer, Ruin> ruins = new LinkedHashMap<>();
 	/** Те, что загружены, — какими они стали к этой минуте. */
 	Supplier<List<Entry>> living = List::of;
 	/** Место двора, с которого искать свободное. */
@@ -68,8 +92,9 @@ final class Ledger extends SavedData {
 	private Ledger() {
 	}
 
-	private Ledger(List<Entry> entries, int next) {
+	private Ledger(List<Entry> entries, int next, List<Ruin> ruins) {
 		entries.forEach(entry -> resting.put(entry.uuid, entry));
+		ruins.forEach(ruin -> this.ruins.put(ruin.plot, ruin));
 		this.next = next;
 	}
 

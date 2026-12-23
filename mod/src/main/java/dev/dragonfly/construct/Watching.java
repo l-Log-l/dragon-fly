@@ -14,11 +14,9 @@ import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.PlayerChunkSender;
-import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.phys.AABB;
 
 /** Кто какие конструкции видит и что ему о них послать. Чанки шлёт сама игра, здесь — только появление и движение. */
 final class Watching {
@@ -56,25 +54,24 @@ final class Watching {
 		for (ServerConstruct construct : constructs.all()) {
 			construct.watchers.keySet().removeIf(player -> player.level() != level || player.isRemoved() || player.hasDisconnected());
 			if (construct.embodied()) {
+				Shadow shadow = new Shadow(construct.frame(), construct.box());
 				for (ServerPlayer player : level.players()) {
-					watch(construct, player);
+					watch(construct, shadow, player);
 				}
 				construct.from = 0;
 			}
 		}
 	}
 
-	/** Достаёт ли до этой коробки мира взгляд игрока; {@code margin} — на сколько блоков дальше обычного. */
-	boolean sees(ServerPlayer player, AABB box, double margin) {
-		double far = Math.min(player.requestedViewDistance(), level.getServer().getPlayerList().getViewDistance()) * 16 + margin;
-		double dx = player.getX() - Mth.clamp(player.getX(), box.minX, box.maxX), dz = player.getZ() - Mth.clamp(player.getZ(), box.minZ, box.maxZ);
-		return dx * dx + dz * dz <= far * far;
+	/** Достаёт ли досюда взгляд игрока; {@code margin} — на сколько блоков дальше обычного. */
+	boolean sees(ServerPlayer player, Shadow shadow, double margin) {
+		return shadow.distance(player.getX(), player.getZ()) <= Math.min(player.requestedViewDistance(), level.getServer().getPlayerList().getViewDistance()) * 16 + margin;
 	}
 
-	private void watch(ServerConstruct construct, ServerPlayer player) {
+	private void watch(ServerConstruct construct, Shadow shadow, ServerPlayer player) {
 		LongOpenHashSet given = construct.watchers.get(player);
 		boolean watches = given != null;
-		boolean sees = sees(player, construct.bounds(), watches ? SLACK : 0) && ServerPlayNetworking.canSend(player, AppearPayload.TYPE);
+		boolean sees = sees(player, shadow, watches ? SLACK : 0) && ServerPlayNetworking.canSend(player, AppearPayload.TYPE);
 		if (sees && !watches) {
 			given = new LongOpenHashSet();
 			construct.watchers.put(player, given);

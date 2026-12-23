@@ -77,6 +77,17 @@ public final class Frame {
 		return around(box, in(center(box.minX, box.maxX), center(box.minY, box.maxY), center(box.minZ, box.maxZ)), false);
 	}
 
+	/** Дальше этого ни одна точка коробки между двумя позами не сдвинулась. */
+	public double apart(Frame other, AABB box) {
+		if (this == other) {
+			return 0;
+		}
+		double middleX = center(box.minX, box.maxX), middleY = center(box.minY, box.maxY), middleZ = center(box.minZ, box.maxZ);
+		Vec3 alongX = new Vec3(box.getXsize() / 2, 0, 0), alongY = new Vec3(0, box.getYsize() / 2, 0), alongZ = new Vec3(0, 0, box.getZsize() / 2);
+		return out(middleX, middleY, middleZ).distanceTo(other.out(middleX, middleY, middleZ))
+				+ turnOut(alongX).distanceTo(other.turnOut(alongX)) + turnOut(alongY).distanceTo(other.turnOut(alongY)) + turnOut(alongZ).distanceTo(other.turnOut(alongZ));
+	}
+
 	private static double center(double low, double high) {
 		return (low + high) / 2;
 	}

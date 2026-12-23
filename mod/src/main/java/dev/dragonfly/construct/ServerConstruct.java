@@ -15,6 +15,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -46,9 +47,10 @@ public final class ServerConstruct extends Construct {
 	int lonely;
 	/** До этого тика её ждёт тот, кто позвал. */
 	long called;
-	/** Чанки мира под ней, на которые взят билет, и углы их прямоугольника. */
-	final LongOpenHashSet hull = new LongOpenHashSet();
-	int hullLowX, hullLowZ, hullHighX = Integer.MIN_VALUE, hullHighZ;
+	/** Чанки мира под ней, на которые взят билет, и какой она была, когда их брали. */
+	LongOpenHashSet hull = new LongOpenHashSet();
+	@Nullable Frame hullFrame;
+	@Nullable AABB hullBox;
 
 	/** Сдвинулась ли с прошлой рассылки. */
 	boolean moved = true;
@@ -249,7 +251,7 @@ public final class ServerConstruct extends Construct {
 
 	/** Что о ней записать на диск; {@code null} — она ещё не родилась. */
 	Ledger.@Nullable Entry entry() {
-		return embodied ? new Ledger.Entry(uuid, plot, frame().pose(), velocity, spin, bounds(), List.copyOf(columns)) : saved;
+		return embodied ? new Ledger.Entry(uuid, plot, frame().pose(), velocity, spin, box(), List.copyOf(columns)) : saved;
 	}
 
 	/** Не осталось ли от неё ни одного блока. */

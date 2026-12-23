@@ -1,6 +1,7 @@
 package dev.dragonfly.gametest;
 
 import static dev.dragonfly.gametest.Shipyard.assemble;
+import static dev.dragonfly.gametest.Shipyard.check;
 import static dev.dragonfly.gametest.Shipyard.fill;
 import static dev.dragonfly.gametest.Shipyard.floor;
 import static dev.dragonfly.gametest.Shipyard.inYard;
@@ -11,16 +12,24 @@ import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.yard.Yard;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HopperBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -112,5 +121,41 @@ public class ConstructTest {
 					test.assertTrue(there == null, Component.literal("место занято"));
 				})
 				.thenSucceed();
+	}
+
+	/** От исчезнувшей конструкции на диске не остаётся ни блоков, ни существ, ни дел жителей. */
+	@GameTest(maxTicks = 400)
+	public void a_dead_construct_leaves_no_files(GameTestHelper test) {
+		floor(test);
+		fill(test, 2, 1, 2, 4, 1, 4, Blocks.OAK_PLANKS);
+		test.setBlock(3, 2, 3, Blocks.LECTERN);
+		ItemFrame frame = new ItemFrame(test.getLevel(), test.absolutePos(new BlockPos(2, 2, 2)), Direction.UP);
+		test.getLevel().addFreshEntity(frame);
+		ServerConstruct construct = assemble(test, 2, 1, 2, 4, 2, 4);
+		BlockPos zero = construct.zero;
+		int[] tick = {0};
+		test.onEachTick(() -> {
+			if (++tick[0] == 5) {
+				test.getLevel().save(null, true, false);
+				check(test, files(test, zero).equals(List.of("region", "entities", "poi")), "на диске только %s", files(test, zero));
+				frame.discard();
+				for (BlockPos pos : BlockPos.betweenClosed(zero.offset(-3, -3, -3), zero.offset(3, 3, 3))) {
+					test.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+				}
+			} else if (tick[0] == 8) {
+				check(test, ServerConstructs.of(test.getLevel()).get(construct.id) == null, "конструкция без блоков ещё жива");
+			} else if (tick[0] > 8 && files(test, zero).isEmpty()) {
+				// запись мира не ждёт стёртого
+				test.getLevel().save(null, true, false);
+				check(test, files(test, zero).isEmpty(), "файлы появились снова: %s", files(test, zero));
+				test.succeed();
+			}
+		});
+	}
+
+	/** В каких папках лежит регион, где стояла конструкция. */
+	private static List<String> files(GameTestHelper test, BlockPos zero) {
+		Path folder = DimensionType.getStorageFolder(test.getLevel().dimension(), test.getLevel().getServer().getWorldPath(LevelResource.ROOT));
+		return Stream.of("region", "entities", "poi").filter(kind -> Files.exists(folder.resolve(kind).resolve("r.%d.%d.mca".formatted(zero.getX() >> 9, zero.getZ() >> 9)))).toList();
 	}
 }

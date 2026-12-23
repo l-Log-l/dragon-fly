@@ -10,6 +10,7 @@ import static dev.dragonfly.gametest.Shipyard.near;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -103,9 +104,7 @@ public class WreckTest {
 				check(test, items(test, Items.TORCH) + items(test, Items.ITEM_FRAME) + items(test, Items.DIAMOND) + items(test, Items.CHEST) == 0, "что-то выпало");
 			} else if (t == 24) {
 				check(test, Ride.of(leaves).host() == half.id && Ride.of(stays).host() == stick.id, "курица едет с %d, свинья с %d, а палки — %d и %d", Ride.of(leaves).host(), Ride.of(stays).host(), half.id, stick.id);
-				// палку к этому тику накренило: прямая коробка курицы стоит на её ребре
-				double tilt = Math.acos(half.frame().turnOut(new Vec3(0, 1, 0)).y);
-				near(test, "курица на куске", 1, half.frame().in(leaves.getX(), leaves.getY(), leaves.getZ()).y - half.box().minY, 0.05 + leaves.getBbWidth() * Math.sin(tilt));
+				near(test, "курица на куске", 1, Figure.sole(half, leaves).y - half.zero.getY() - half.box().minY, 0.05);
 				for (List<Vec3> way : List.of(path, other)) {
 					for (int i = 2; i < way.size(); i++) {
 						// тяготение и вращение вместе меняют скорость не больше чем на 0,05 блока за тик

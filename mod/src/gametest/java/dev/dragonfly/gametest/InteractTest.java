@@ -15,6 +15,7 @@ import static dev.dragonfly.gametest.Shipyard.voyage;
 
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.Sight;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Visit;
 import dev.dragonfly.yard.Yard;
@@ -91,7 +92,7 @@ public class InteractTest {
 			}
 			if (t == 40) {
 				Vec3 at = player[0].position();
-				near(test, "игрок едет с палубой", 0, at.distanceTo(deck.toWorld(spot[0])), 1e-3);
+				near(test, "игрок едет с палубой", 0, Figure.sole(deck, player[0]).distanceTo(spot[0]), 1e-3);
 				BlockHitResult hit = look(player[0], deck.toWorld(Vec3.atCenterOf(chest[0])));
 				check(test, hit.getBlockPos().equals(chest[0]), "видит %s, а не сундук %s", hit.getBlockPos(), chest[0]);
 				check(test, hit.getLocation().distanceTo(at) < 5, "точка встречи не в мире: %s", hit.getLocation());
@@ -406,10 +407,10 @@ public class InteractTest {
 				try (Visit visit = Visit.reach(player[0], head[0])) {
 					player[0].startSleeping(head[0]);
 				}
-				near(test, "лёг в кровать", 0, player[0].position().distanceTo(pillow), 0.01);
+				near(test, "лёг в кровать", 0, Figure.sole(deck, player[0]).distanceTo(Vec3.upFromBottomCenterOf(head[0], 0.6875)), 0.01);
 			} else if (t == 60) {
 				check(test, player[0].isSleeping(), "проснулся сам");
-				near(test, "спит на лету", 0, player[0].position().distanceTo(pillow), 0.01);
+				near(test, "спит на лету", 0, Figure.sole(deck, player[0]).distanceTo(Vec3.upFromBottomCenterOf(head[0], 0.6875)), 0.01);
 				player[0].stopSleepInBed(true, true);
 				Shipyard.accept(player[0]);
 				Vec3 at = deck.toYard(player[0].position());
@@ -439,13 +440,12 @@ public class InteractTest {
 			} else if (t == 20) {
 				pig[0] = test.spawnWithNoFreeWill(EntityType.PIG, test.relativeVec(deck.toWorld(Vec3.atBottomCenterOf(piston[0]).add(1, 0.05, 0))));
 			} else if (t == 40) {
-				was[0] = deck.toYard(pig[0].position());
+				was[0] = Figure.sole(deck, pig[0]);
 				test.getLevel().setBlockAndUpdate(piston[0].west(), Blocks.REDSTONE_BLOCK.defaultBlockState());
 			} else if (t == 50) {
 				check(test, test.getLevel().getBlockState(piston[0].east()).is(Blocks.PISTON_HEAD), "поршень не выдвинулся");
-				Vec3 now = deck.toYard(pig[0].position());
-				// коробка свиньи стоит по миру, а палуба повёрнута и накренена: к головке она прижата ближним углом
-				near(test, "свинья у самой головки поршня", 2, deck.toYard(pig[0].getBoundingBox()).minX - piston[0].getX(), 0.05);
+				Vec3 now = Figure.sole(deck, pig[0]);
+				near(test, "свинья у самой головки поршня", 2, Figure.of(deck, pig[0]).minX - piston[0].getX(), 0.05);
 				near(test, "поршень не сдвинул поперёк", 0, now.z - was[0].z, 0.1);
 				near(test, "и не поднял", was[0].y, now.y, 0.1);
 				pig[0].discard();

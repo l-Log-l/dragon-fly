@@ -15,6 +15,7 @@ import static dev.dragonfly.gametest.Shipyard.steer;
 
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.net.BlowPayload;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -196,9 +197,9 @@ public class BlowTest {
 			if (t == 2) {
 				pig[0] = pig(test, 3.5, 4, 3.5);
 			} else if (t == 9) {
-				place[0] = deck.frame().in(pig[0].getX(), pig[0].getY(), pig[0].getZ());
+				place[0] = Figure.sole(deck, pig[0]);
 			} else if (t > 9 && t <= 40) {
-				Vec3 now = deck.frame().in(pig[0].getX(), pig[0].getY(), pig[0].getZ());
+				Vec3 now = Figure.sole(deck, pig[0]);
 				check(test, Ride.of(pig[0]).onConstruct() && now.distanceTo(place[0]) < 0.05, "тик %d: плавный ход сдвинул свинью на %s", t, now.subtract(place[0]));
 			} else if (t == 43) {
 				check(test, Ride.of(pig[0]).host() == 0 && !pig[0].onGround(), "рывок не сорвал свинью с палубы");

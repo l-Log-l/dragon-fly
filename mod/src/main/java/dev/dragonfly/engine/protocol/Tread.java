@@ -7,10 +7,11 @@ import java.nio.ByteBuffer;
 /** Где существо оказалось. */
 public final class Tread {
 	/** Байт в сообщении. */
-	public static final int SIZE = 93;
+	public static final int SIZE = 102;
 
 	public long feetX, feetY, feetZ;
 	public final Footing footing = new Footing();
+	public final Spine spine = new Spine();
 	/** На сколько за последний тик сдвинулось место, где оно стоит. Того, кто в воздухе, — куда несёт дальше. */
 	public float driftX, driftY, driftZ;
 
@@ -19,6 +20,7 @@ public final class Tread {
 		feetY = bytes.getLong();
 		feetZ = bytes.getLong();
 		footing.read(bytes);
+		spine.read(bytes);
 		driftX = bytes.getFloat();
 		driftY = bytes.getFloat();
 		driftZ = bytes.getFloat();
@@ -29,6 +31,7 @@ public final class Tread {
 		bytes.putLong(feetY);
 		bytes.putLong(feetZ);
 		footing.write(bytes);
+		spine.write(bytes);
 		bytes.putFloat(driftX);
 		bytes.putFloat(driftY);
 		bytes.putFloat(driftZ);

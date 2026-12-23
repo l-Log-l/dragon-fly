@@ -14,7 +14,7 @@ public final class Questions extends Messages {
 	 * @param through Сквозь какие тела он проходит, только толкая их плечом: игрок сделал этот шаг у себя, где они стояли иначе.
 	 */
 	public void walk(Walker who, float motionX, float motionY, float motionZ, long baseX, long baseY, long baseZ, Solids boxes, Ids through) {
-		ByteBuffer bytes = begin(1, 129 + boxes.size() + through.size());
+		ByteBuffer bytes = begin(1, 138 + boxes.size() + through.size());
 		who.write(bytes);
 		bytes.putFloat(motionX);
 		bytes.putFloat(motionY);
@@ -32,7 +32,7 @@ public final class Questions extends Messages {
 	 * @param driftX Куда за тик несло того, кто в воздухе, блоков.
 	 */
 	public void carry(Walker who, float driftX, float driftY, float driftZ, long baseX, long baseY, long baseZ, Solids boxes) {
-		ByteBuffer bytes = begin(2, 129 + boxes.size());
+		ByteBuffer bytes = begin(2, 138 + boxes.size());
 		who.write(bytes);
 		bytes.putFloat(driftX);
 		bytes.putFloat(driftY);
@@ -77,7 +77,7 @@ public final class Questions extends Messages {
 		bytes.putLong(joint);
 	}
 
-	/** Нет ли в коробке мира блоков конструкций. Ответ: 1 — свободно. */
+	/** Нет ли в коробке мира блоков конструкций. Ответ: 1 — свободно. Место для существа так не проверить: в осях конструкции оно прямое, и там его видит сама игра. */
 	public void fits(long lowX, long lowY, long lowZ, long highX, long highY, long highZ) {
 		ByteBuffer bytes = begin(7, 48);
 		bytes.putLong(lowX);

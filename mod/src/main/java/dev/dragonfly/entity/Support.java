@@ -31,7 +31,7 @@ public final class Support {
 			return null;
 		}
 		// чужое существо здесь не ходит само: блок под ним ищется по месту
-		BlockPos under = BlockPos.containing(host.toYard(entity.getX(), entity.getY() - 0.1, entity.getZ()));
+		BlockPos under = Figure.cell(host, entity, -0.1);
 		return entity.level().getBlockState(under).isAir() ? null : under;
 	}
 
@@ -52,12 +52,11 @@ public final class Support {
 		if (depth <= 0.5 && state.is(BlockTags.FENCES) || state.is(BlockTags.WALLS) || state.getBlock() instanceof FenceGateBlock) {
 			return support;
 		}
-		Vec3 up = construct.frame().turnIn(new Vec3(0, 1, 0));
-		Direction down = Direction.getApproximateNearest(-up.x, -up.y, -up.z);
+		Direction down = Figure.up(construct, entity).getOpposite();
 		Ride ride = Ride.of(entity);
 		Vec3 sole = ride != null && ride.footing.on == 2 && ride.footing.body == construct.id
 				? new Vec3(Pose.blocks(ride.footing.localX), Pose.blocks(ride.footing.localY), Pose.blocks(ride.footing.localZ)).add(Vec3.atLowerCornerOf(construct.zero))
-				: construct.toYard(entity.position());
+				: Figure.sole(construct, entity);
 		Direction.Axis axis = down.getAxis();
 		int layer = Mth.floor(sole.get(axis) + down.getAxisDirection().getStep() * (double) depth);
 		return switch (axis) {

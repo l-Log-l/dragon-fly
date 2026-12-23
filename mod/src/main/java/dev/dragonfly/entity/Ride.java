@@ -5,6 +5,7 @@ import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Depths;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.engine.protocol.Footing;
+import dev.dragonfly.engine.protocol.Spine;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.server.level.ServerPlayer;
@@ -34,6 +35,8 @@ public final class Ride {
 
 	/** Опора под ногами, какой её помнит движок. */
 	final Footing footing = new Footing();
+	/** Вдоль какой стороны какой конструкции оно вытянуто, см. {@link Figure}. */
+	final Spine spine = new Spine();
 	/** Конструкция, с которой оно живёт: стоит на ней, держится за неё или только что подпрыгнуло. 0 — с миром. */
 	long host;
 	/** Стоит не на самой конструкции, а на том, кто на ней едет: на лодке, на шалкере. */
@@ -105,7 +108,7 @@ public final class Ride {
 	/** Место из пакета — где оно у игрока: конструкция у него чуть позади той, что на сервере. */
 	public static Vec3 seen(Entity entity, Vec3 at) {
 		Construct origin = origin(entity);
-		return origin == null ? at : moved(at, origin.known(), origin.frame());
+		return origin == null ? at : moved(entity, at, origin.known(), origin.frame());
 	}
 
 	/** То же для взгляда по компасу. */
@@ -125,11 +128,17 @@ public final class Ride {
 
 	/** Больше ни на чём не стоит и ни с кем не едет. */
 	void leave() {
-		host = 0;
+		part();
 		drift = Vec3.ZERO;
 		footing.on = 0;
 		perched = false;
 		steady();
+	}
+
+	/** Рядом конструкции больше нет. Куда несёт, туда и несёт. */
+	void part() {
+		host = 0;
+		spine.body = 0;
 	}
 
 	/** Под ногами новая опора: рывки прежней забыты. */
@@ -209,6 +218,11 @@ public final class Ride {
 		to.localZ = from.localZ;
 	}
 
+	static void copy(Spine from, Spine to) {
+		to.body = from.body;
+		to.side = from.side;
+	}
+
 	/**
 	 * Ход окончен: опора могла смениться, а с нею и то, от чего отсчитывается скорость.
 	 *
@@ -216,7 +230,7 @@ public final class Ride {
 	 */
 	void stand(Entity entity, Footing now, @Nullable Construct with) {
 		if (now.on != 0) {
-			Vec3 under = with == null ? Vec3.ZERO : with.speed(entity.position());
+			Vec3 under = with == null ? Vec3.ZERO : with.speed(Figure.pivot(entity));
 			long next = with == null ? 0 : with.id;
 			if (footing.on == 0 || host != next) {
 				lands(entity, under.y);
@@ -224,7 +238,7 @@ public final class Ride {
 			}
 			drift = under;
 			host = next;
-			deck = with == null ? Vec3.ZERO : with.speedNow(entity.position());
+			deck = with == null ? Vec3.ZERO : with.speedNow(Figure.pivot(entity));
 		}
 		footing(now);
 	}
@@ -252,7 +266,7 @@ public final class Ride {
 	 * летел быстрее неё, осталось при нём.
 	 */
 	void floats(Entity entity, Construct in) {
-		Vec3 under = in.speed(in.ridden(entity.position()));
+		Vec3 under = in.speed(in.ridden(Figure.pivot(entity)));
 		if (afloat != in.id) {
 			entity.setDeltaMovement(entity.getDeltaMovement().add(drift).subtract(under));
 			afloat = in.id;
@@ -307,12 +321,12 @@ public final class Ride {
 		}
 		InterpolationHandler way = entity.getInterpolation();
 		if (way != null) {
-			way.interpolationData.position = moved(way.interpolationData.position, from, to);
+			way.interpolationData.position = moved(entity, way.interpolationData.position, from, to);
 			if (way.previousTickPosition != null) {
-				way.previousTickPosition = moved(way.previousTickPosition, from, to);
+				way.previousTickPosition = moved(entity, way.previousTickPosition, from, to);
 			}
 		}
-		Vec3 at = moved(entity.position(), from, to);
+		Vec3 at = moved(entity, entity.position(), from, to);
 		entity.setPos(at.x, at.y, at.z);
 		old(entity, from, to);
 		if (entity instanceof Projectile) {
@@ -332,7 +346,7 @@ public final class Ride {
 	static void aim(Entity entity, Frame from, Frame to) {
 		InterpolationHandler way = entity.getInterpolation();
 		if (way != null && way.hasActiveInterpolation()) {
-			way.interpolationData.position = moved(way.interpolationData.position, from, to);
+			way.interpolationData.position = moved(entity, way.interpolationData.position, from, to);
 			way.interpolationData.yRot += from.yawTo(to);
 		}
 		if (entity instanceof LivingEntity living) {
@@ -342,7 +356,7 @@ public final class Ride {
 
 	/** Место прошлого тика: от него игра рисует существо между тиками и по нему решает, шло ли оно. */
 	static void old(Entity entity, Frame from, Frame to) {
-		Vec3 old = moved(new Vec3(entity.xo, entity.yo, entity.zo), from, to);
+		Vec3 old = moved(entity, new Vec3(entity.xo, entity.yo, entity.zo), from, to);
 		entity.xo = entity.xOld = old.x;
 		entity.yo = entity.yOld = old.y;
 		entity.zo = entity.zOld = old.z;
@@ -388,6 +402,12 @@ public final class Ride {
 		entity.yRotO += side;
 		entity.setXRot(entity.getXRot() + up);
 		entity.xRotO += up;
+	}
+
+	/** Куда переехали ноги существа. За конструкцию оно держится серединой нижнего куба, а стоит по-прежнему отвесно. */
+	public static Vec3 moved(Entity entity, Vec3 feet, Frame from, Frame to) {
+		double core = Figure.core(entity);
+		return moved(feet.add(0, core, 0), from, to).subtract(0, core, 0);
 	}
 
 	public static Vec3 moved(Vec3 at, Frame from, Frame to) {

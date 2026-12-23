@@ -4,8 +4,10 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.client.render.Lean;
 import dev.dragonfly.construct.Depths;
+import dev.dragonfly.entity.Figure;
 import net.minecraft.client.Camera;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FluidState;
@@ -37,6 +39,22 @@ abstract class CameraMixin {
 	private Level level;
 	@Shadow
 	private Vec3 position;
+	@Shadow
+	private float eyeHeight;
+	@Shadow
+	private float eyeHeightOld;
+
+	@Shadow
+	protected abstract void setPosition(Vec3 position);
+
+	/** У стены, нависшей над накренённой палубой, глаза перед ней, а не внутри. */
+	@Inject(method = "setup", at = @At(value = "INVOKE", shift = At.Shift.AFTER, target = "Lnet/minecraft/client/Camera;setPosition(DDD)V"))
+	private void dragonfly$eyes(Level level, Entity entity, boolean detached, boolean mirror, float part, CallbackInfo info) {
+		Vec3 eye = Figure.eyes(entity, position, Mth.lerp(part, eyeHeightOld, eyeHeight));
+		if (eye != position) {
+			setPosition(eye);
+		}
+	}
 
 	/** Спящий на корабле качается вместе с кроватью. */
 	@Inject(method = "setup", at = @At(value = "INVOKE", ordinal = 3, shift = At.Shift.AFTER, target = "Lnet/minecraft/client/Camera;setRotation(FF)V"))

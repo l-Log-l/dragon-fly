@@ -176,7 +176,7 @@ public class BlowClientTest implements FabricClientGameTest {
 	}
 
 	private Vec3 local() {
-		return context.computeOnClient(client -> Deck.of(client).frame().in(client.player.getX(), client.player.getY(), client.player.getZ()));
+		return context.computeOnClient(client -> Deck.sole(Deck.of(client), client.player));
 	}
 
 	private Vec3 feet() {

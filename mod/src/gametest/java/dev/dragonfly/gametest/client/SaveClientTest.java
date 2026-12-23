@@ -66,7 +66,7 @@ public class SaveClientTest implements FabricClientGameTest {
 	private static volatile @Nullable AssertionError failure;
 
 	private static Vec3 place(Construct ship, Entity entity) {
-		return ship.frame().in(entity.getX(), entity.getY(), entity.getZ());
+		return Deck.sole(ship, entity);
 	}
 
 	private static Vec3 bearing(Construct ship, Entity entity) {

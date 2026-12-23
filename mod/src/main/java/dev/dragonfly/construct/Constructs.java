@@ -10,12 +10,16 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.function.ToIntBiFunction;
+import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -38,6 +42,13 @@ public abstract class Constructs<C extends Construct> {
 	private @Nullable List<C> answer;
 	/** Кто сейчас в гостях во дворе: почти всегда никто. */
 	private final List<Visit> visits = new ArrayList<>(2);
+	/** Поток мира; {@code null} — конструкций здесь ещё не было. */
+	private @Nullable Thread thread;
+	/** Что поиск пути видел вокруг. */
+	private Shore.@Nullable Memory memory;
+
+	/** Миры этой программы, где есть конструкции: сервер и игрок живут в ней разными потоками, и у каждого они свои. Меняется только целиком. */
+	private static volatile Constructs<?>[] inhabited = {};
 
 	/** Для чужих миров — тех, что моды заводят для своих нужд: в них конструкций не бывает. */
 	private static final Constructs<Construct> NONE = new Constructs<>() {
@@ -80,6 +91,52 @@ public abstract class Constructs<C extends Construct> {
 	/** Квадрат расстояния между местами, одно из которых во дворе, а другое в мире. */
 	public static double across(Level level, double x, double y, double z, double toX, double toY, double toZ) {
 		return toWorld(level, x, y, z).distanceToSqr(toWorld(level, toX, toY, toZ));
+	}
+
+	// когда мир не назван: места двора не повторяются, и чьё оно, видно и так
+
+	/** Чьё это место двора. {@code null} — ничьё или спросили из постороннего потока. */
+	private static @Nullable Construct owner(double x, double z) {
+		int cellX = Mth.floor(x), cellZ = Mth.floor(z);
+		for (Constructs<?> one : inhabited) {
+			Construct construct = one.thread == Thread.currentThread() ? one.at(cellX, cellZ) : null;
+			if (construct != null) {
+				return construct;
+			}
+		}
+		return null;
+	}
+
+	/** Где в мире это место. {@code null} — его конструкции уже нет. */
+	public static @Nullable Vec3 anywhere(double x, double y, double z) {
+		Construct construct = Yard.contains(x) ? owner(x, z) : null;
+		return construct != null ? construct.toWorld(x, y, z) : Yard.contains(x) ? null : new Vec3(x, y, z);
+	}
+
+	/**
+	 * Квадрат расстояния между местами, которые меряются разными мерками.
+	 *
+	 * @param far что насчитала игра: так и останется, если одной из конструкций уже нет
+	 */
+	public static double apart(double far, double x, double y, double z, double toX, double toY, double toZ) {
+		Vec3 from = anywhere(x, y, z), to = anywhere(toX, toY, toZ);
+		return from == null || to == null ? far : from.distanceToSqr(to);
+	}
+
+	/** Сколько между ними клеток, — на той сетке, где меньше: соседние клетки мира повёрнутый корабль разводит по диагонали. */
+	public static int steps(int far, Vec3i from, Vec3i to, ToIntBiFunction<Vec3i, Vec3i> count) {
+		Vec3 start = anywhere(from.getX() + 0.5, from.getY() + 0.5, from.getZ() + 0.5), end = anywhere(to.getX() + 0.5, to.getY() + 0.5, to.getZ() + 0.5);
+		if (start == null || end == null) {
+			return far;
+		}
+		int least = count.applyAsInt(BlockPos.containing(start), BlockPos.containing(end));
+		if (Yard.contains(from.getX())) {
+			least = Math.min(least, count.applyAsInt(from, BlockPos.containing(owner(from.getX(), from.getZ()).toYard(end))));
+		}
+		if (Yard.contains(to.getX())) {
+			least = Math.min(least, count.applyAsInt(BlockPos.containing(owner(to.getX(), to.getZ()).toYard(start)), to));
+		}
+		return least;
 	}
 
 	/** В этом мире сменился блок: обычный или во дворе. */
@@ -135,6 +192,10 @@ public abstract class Constructs<C extends Construct> {
 		Constructs<? extends Construct> dragonfly$constructs();
 	}
 
+	Shore.Memory memory() {
+		return Thread.currentThread() == thread ? memory = Shore.memory(memory) : new Shore.Memory();
+	}
+
 	/** Существа этого мира, которые сейчас стоят во дворе. */
 	public List<Visit> visits() {
 		return visits;
@@ -161,6 +222,10 @@ public abstract class Constructs<C extends Construct> {
 	}
 
 	protected void add(C construct) {
+		if (byId.isEmpty()) {
+			thread = construct.level().thread;
+			inhabit(true);
+		}
 		byId.put(construct.id, construct);
 		Int2ObjectOpenHashMap<C> plots = byPlot.clone();
 		plots.put(construct.plot, construct);
@@ -175,6 +240,17 @@ public abstract class Constructs<C extends Construct> {
 		byPlot = plots;
 		stale.remove(construct);
 		unlist(construct);
+		if (byId.isEmpty()) {
+			inhabit(false);
+		}
+	}
+
+	/** Есть ли здесь теперь конструкции. */
+	protected final void inhabit(boolean now) {
+		synchronized (Constructs.class) {
+			Stream<Constructs<?>> others = Arrays.stream(inhabited).filter(one -> one != this);
+			inhabited = (now ? Stream.concat(others, Stream.of(this)) : others).toArray(Constructs<?>[]::new);
+		}
 	}
 
 	/** Звать, когда конструкция сдвинулась или выросла. */

@@ -44,8 +44,9 @@ public final class Standing {
 					: new ServerboundMovePlayerPacket.Rot(yaw + turn(seen, now), packet.getXRot(0), packet.isOnGround(), packet.horizontalCollision());
 		}
 		Vec3 at = new Vec3(packet.getX(0), packet.getY(0), packet.getZ(0));
+		hold(player, host, stand);
 		if (now != null) {
-			at = place(host, now, seen);
+			at = place(player, host, now, seen);
 			packet = new ServerboundMovePlayerPacket.PosRot(at.x, at.y, at.z, yaw + turn(seen, now), packet.getXRot(player.getXRot()), packet.isOnGround(),
 					packet.horizontalCollision());
 		}
@@ -63,9 +64,10 @@ public final class Standing {
 		}
 		Construct host = host(player, stand);
 		Frame now = now(player, stand);
+		hold(vehicle, host, stand);
 		if (now != null) {
 			Frame seen = Frame.of(stand.at());
-			packet = new ServerboundMoveVehiclePacket(place(host, now, seen), packet.yRot() + turn(seen, now), packet.xRot(), packet.onGround());
+			packet = new ServerboundMoveVehiclePacket(place(vehicle, host, now, seen), packet.yRot() + turn(seen, now), packet.xRot(), packet.onGround());
 		}
 		if (cross(vehicle, host, packet.position())) {
 			crossed.run();
@@ -89,8 +91,17 @@ public final class Standing {
 		return stand == null || host != null ? host == null ? null : host.frame() : ServerConstructs.of(player.level()).landed(stand.host());
 	}
 
-	private static Vec3 place(@Nullable Construct host, Frame now, Frame seen) {
-		return now.out(seen.x, seen.y, seen.z).add(0, host == null ? Walking.LIFT : 0, 0);
+	private static Vec3 place(Entity who, @Nullable Construct host, Frame now, Frame seen) {
+		return now.out(seen.x, seen.y, seen.z).add(0, (host == null ? Figure.LIFT : 0) - Figure.core(who), 0);
+	}
+
+	/** Стоит он в опрокинутом корабле или лежит, решил движок у него: сервер видит корабль уже в другой позе и мог бы решить иначе. */
+	private static void hold(Entity who, @Nullable Construct host, @Nullable StandPayload stand) {
+		Ride ride = host == null ? Ride.of(who) : Ride.now(who);
+		if (ride != null) {
+			ride.spine.body = host == null ? 0 : host.id;
+			ride.spine.side = stand == null ? 0 : stand.side();
+		}
 	}
 
 	private static float turn(Frame seen, Frame now) {

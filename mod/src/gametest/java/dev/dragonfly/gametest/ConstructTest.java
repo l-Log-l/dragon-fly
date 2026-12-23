@@ -38,14 +38,14 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import org.spongepowered.asm.mixin.MixinEnvironment;
 
 /** Конструкции в настоящем мире Minecraft, без окна. */
 public class ConstructTest {
 	/** Все наши вставки в код игры встают на место, даже в тех классах, до которых проверки не доходят. */
 	@GameTest
 	public void every_mixin_fits(GameTestHelper test) {
-		MixinEnvironment.getCurrentEnvironment().audit();
+		List<String> missing = Fit.missing("dragonfly.mixins.json");
+		check(test, missing.isEmpty(), "не встали на место: %s", missing);
 		test.succeed();
 	}
 

@@ -325,6 +325,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	/** Игрок ушёл из этого мира. */
 	@Override
 	public void close() {
+		inhabit(false);
 		all().forEach(construct -> construct.model.close());
 		ghosts.forEach(Ghost::close);
 		ghosts.clear();

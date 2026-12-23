@@ -4,9 +4,11 @@ import com.mojang.blaze3d.platform.NativeImage;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.gametest.Fit;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -44,6 +46,10 @@ public class ShowTest implements FabricClientGameTest {
 		if (!Chosen.has("show")) {
 			return;
 		}
+		context.runOnClient(client -> {
+			List<String> missing = Fit.missing("dragonfly.client.mixins.json");
+			Deck.check(missing.isEmpty(), "не встали на место: %s", missing);
+		});
 		try (TestSingleplayerContext game = context.worldBuilder().create(); Hush ignored = new Hush(context, game.getServer())) {
 			TestServerContext server = game.getServer();
 			server.runCommand("gamerule minecraft:advance_time false");

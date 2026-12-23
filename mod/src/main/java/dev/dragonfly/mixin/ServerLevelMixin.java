@@ -14,6 +14,7 @@ import dev.dragonfly.entity.Visit;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
@@ -136,6 +137,13 @@ abstract class ServerLevelMixin implements Constructs.Holder {
 			target = "Lnet/minecraft/server/level/ServerLevel;getHeightmapPos(Lnet/minecraft/world/level/levelgen/Heightmap$Types;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/BlockPos;"))
 	private BlockPos dragonfly$mast(BlockPos ground) {
 		return dragonfly$constructs().storm.over(ground);
+	}
+
+	/** Громоотводы кораблей ищет сама гроза: игра сравнила бы их высоту с высотой столбца мира. */
+	@ModifyArg(method = "findLightningRod", index = 1, at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/entity/ai/village/poi/PoiManager;findClosest(Ljava/util/function/Predicate;Ljava/util/function/Predicate;Lnet/minecraft/core/BlockPos;ILnet/minecraft/world/entity/ai/village/poi/PoiManager$Occupancy;)Ljava/util/Optional;"))
+	private Predicate<BlockPos> dragonfly$groundRods(Predicate<BlockPos> highest) {
+		return pos -> !Yard.contains(pos) && highest.test(pos);
 	}
 
 	@ModifyReturnValue(method = "findLightningRod", at = @At("RETURN"))

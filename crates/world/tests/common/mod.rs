@@ -45,6 +45,10 @@ pub const HOLD: f32 = 40_000.0 * 14.0 * 14.0 / 256.0;
 pub const GLASS: u32 = 20;
 /// 1000 кг, ломается от 100 кДж.
 pub const BRICK: u32 = 21;
+/// Открытая дверь у левого края клетки: толщина 3/16, проход рядом с ней — 13/16.
+pub const LEAF: u32 = 22;
+/// Верхний полублок.
+pub const EAVE: u32 = 23;
 
 /// Поверхность воды над низом своей клетки.
 pub const SURFACE: f64 = 228.0 / 256.0;
@@ -60,6 +64,8 @@ pub fn scene_world(settings: Settings) -> World {
     let slab = w.blocks_mut().add_shape(Shape::from_boxes(&[[0, 0, 0, 256, 128, 256]]).unwrap());
     let pane = w.blocks_mut().add_shape(Shape::from_boxes(&[[112, 0, 0, 144, 256, 256]]).unwrap());
     let honey = w.blocks_mut().add_shape(Shape::from_boxes(&[[16, 0, 16, 240, 240, 240]]).unwrap());
+    let leaf = w.blocks_mut().add_shape(Shape::from_boxes(&[[0, 0, 0, 48, 256, 256]]).unwrap());
+    let eave = w.blocks_mut().add_shape(Shape::from_boxes(&[[0, 128, 0, 256, 256, 256]]).unwrap());
     let table = [
         (STONE, CUBE, 0, 1000.0),
         (ICE, CUBE, 1, 1000.0),
@@ -72,6 +78,8 @@ pub fn scene_world(settings: Settings) -> World {
         (HONEY, honey, 3, 1000.0),
         (GLASS, CUBE, 4, 1000.0),
         (BRICK, CUBE, 5, 1000.0),
+        (LEAF, leaf, 0, 100.0),
+        (EAVE, eave, 0, 500.0),
     ];
     for (state, shape, material, kg) in table {
         w.blocks_mut().set_state(state, Block { shape, material, solid: true, sticky: state == HONEY, ..Block::default() });

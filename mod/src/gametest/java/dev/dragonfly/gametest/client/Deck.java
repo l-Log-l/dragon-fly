@@ -2,12 +2,17 @@ package dev.dragonfly.gametest.client;
 
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
+import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Figure;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 
 /** Палуба в проверке с окном: ведёт её сервер, а смотрят на неё глазами игрока. */
@@ -49,6 +54,25 @@ record Deck(ClientGameTestContext context, TestServerContext server) {
 	private static Vec3 toward(Vec3 from, Vec3 to, double most) {
 		Vec3 change = to.subtract(from);
 		return change.length() <= most ? to : from.add(change.scale(most / change.length()));
+	}
+
+	/** Место подошвы на палубе: существо держится за неё серединой нижнего куба, а рисуется отвесно. */
+	static Vec3 sole(Frame frame, Entity entity, Vec3 feet) {
+		double core = Figure.core(entity);
+		return frame.in(feet.x, feet.y + core, feet.z).subtract(0, core, 0);
+	}
+
+	static Vec3 sole(Construct construct, Entity entity) {
+		return sole(construct.frame(), entity, entity.position());
+	}
+
+	/** То же в кадре {@code part}. */
+	static Vec3 sole(Construct construct, Entity entity, float part) {
+		return sole(construct.frame(), entity, feet(entity, part));
+	}
+
+	static Vec3 feet(Entity entity, float part) {
+		return new Vec3(Mth.lerp(part, entity.xo, entity.getX()), Mth.lerp(part, entity.yo, entity.getY()), Mth.lerp(part, entity.zo, entity.getZ()));
 	}
 
 	static void check(boolean good, String what, Object... parts) {

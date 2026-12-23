@@ -4,16 +4,16 @@ mod common;
 use common::*;
 use kernel::check::{in_parallel, Random};
 use kernel::fixed::{add, sub, Point, BLOCK};
-use kernel::rot::{Pose, Quat};
+use kernel::rot::{Pose, Quat, ROT_ONE};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use world::body::Kind;
-use world::walk::{Around, Walk, Walker};
+use world::walk::{Around, Spine, Walk, Walker};
 use world::{Settings, World};
 
 const GRAVITY: f32 = -0.0784;
 
 fn player(feet: Point) -> Walker {
-    Walker { feet, width: 0.6, height: 1.8, step: 0.6, footing: None }
+    Walker { feet, width: 0.6, height: 1.8, step: 0.6, footing: None, spine: None }
 }
 
 /// Мир без рельефа: только конструкции.
@@ -39,44 +39,189 @@ fn turn(yaw: f32, pitch: f32, roll: f32) -> Quat {
     turned([0.0, 1.0, 0.0], yaw).after(turned([1.0, 0.0, 0.0], pitch)).after(turned([0.0, 0.0, 1.0], roll))
 }
 
+fn moved(who: &mut Walker, walk: Walk) -> Walk {
+    (who.feet, who.footing, who.spine) = (walk.feet, walk.footing, walk.spine);
+    walk
+}
+
 fn go(w: &World, who: &mut Walker, motion: [f32; 3]) -> Walk {
     let walk = w.walk(who, motion, &Around::default());
-    (who.feet, who.footing) = (walk.feet, walk.footing);
-    walk
+    moved(who, walk)
+}
+
+/// Тело поехало, а с ним и существо, которое потом стоит под своим весом.
+fn ride(w: &mut World, id: u64, who: &mut Walker, pose: Pose) -> (Walk, Walk) {
+    w.body_mut(id).unwrap().drive(pose);
+    let carried = w.carry(who, [0.0; 3], &Around::default());
+    let carried = moved(who, carried);
+    (carried, go(w, who, [0.0, GRAVITY, 0.0]))
+}
+
+/// Ось тела, самая близкая к вертикали, и в какую сторону она смотрит.
+fn upright(w: &World, id: u64) -> (usize, f64) {
+    let m = w.body(id).unwrap().frame().axes.m[1];
+    let axis = (0..3).max_by_key(|&i| (m[i].abs(), i == 1)).unwrap();
+    (axis, m[axis].signum() as f64)
+}
+
+/// Коробка существа в осях тела, от его нуля. Внизу у неё куб с серединой прямо над ногами, а остальное вытянуто вдоль оси тела.
+fn figure(w: &World, id: u64, who: &Walker) -> [[f64; 3]; 2] {
+    let (axis, sign) = who.spine.filter(|s| s.body == id).map_or_else(|| upright(w, id), |s| (s.side as usize % 3, if s.side < 3 { -1.0 } else { 1.0 }));
+    let (width, height) = (who.width as f64, who.height as f64);
+    let core = width.min(height) / 2.0;
+    let pivot = blocks(w.body(id).unwrap().frame().local(add(who.feet, at(0.0, core, 0.0))));
+    let (mut low, mut high) = (pivot.map(|c| c - width / 2.0), pivot.map(|c| c + width / 2.0));
+    (low[axis], high[axis]) = if sign > 0.0 { (pivot[axis] - core, pivot[axis] + height - core) } else { (pivot[axis] - height + core, pivot[axis] + core) };
+    [low, high]
+}
+
+/// Ставит существо серединой нижнего куба в точку тела.
+fn put(w: &World, id: u64, who: Walker, local: Point) -> Walker {
+    let pivot = w.body(id).unwrap().frame().point(local);
+    Walker { feet: sub(pivot, at(0.0, who.width.min(who.height) as f64 / 2.0, 0.0)), ..who }
 }
 
 /// Глубина коробки существа в блоках тела, прямым счётом по мелким точкам самой коробки.
 fn sunk(w: &World, id: u64, who: &Walker) -> f64 {
     let b = w.body(id).unwrap();
-    let frame = b.frame();
     let solid = |p: Point| {
         let cell = p.map(|c| (c >> 32) as i32);
         let Some(s) = b.volume().get(cell.map(|c| c >> 4)) else { return false };
         let i = kernel::section::cell((cell[0] & 15) as usize, (cell[1] & 15) as usize, (cell[2] & 15) as usize);
         s.full[i >> 4] >> (i & 15) & 1 == 1 || s.partial[i >> 4] >> (i & 15) & 1 == 1 && (p[1] & (BLOCK - 1)) < BLOCK / 2
     };
+    let [low, high] = figure(w, id, who);
     let mut worst = 0.0f64;
     // точка, ушедшая внутрь: насколько надо сжать коробку к середине, чтобы она вышла
-    let n = 12;
-    for i in 0..=n {
-        for j in 0..=3 * n {
-            for k in 0..=n {
-                let edge = [i == 0 || i == n, j == 0 || j == 3 * n, k == 0 || k == n].iter().filter(|e| **e).count();
-                if edge == 0 {
-                    continue;
-                }
-                let own = [(i as f64 / n as f64 - 0.5) * who.width as f64, (j as f64 / (3 * n) as f64) * who.height as f64, (k as f64 / n as f64 - 0.5) * who.width as f64];
-                for shrink in [0.0, 0.01, 0.03, 0.1] {
-                    let to = [own[0].signum() * (own[0].abs() - shrink).max(0.0), own[1].clamp(shrink, who.height as f64 - shrink), own[2].signum() * (own[2].abs() - shrink).max(0.0)];
-                    let p = [0, 1, 2].map(|a| who.feet[a] + (to[a] * BLOCK as f64) as i64);
-                    if solid(frame.local(p)) {
-                        worst = worst.max(shrink + 0.004);
-                    }
-                }
+    let n = 18;
+    for i in (0..(n + 1) * (n + 1) * (n + 1)).map(|i| [i % (n + 1), i / (n + 1) % (n + 1), i / (n + 1) / (n + 1)]).filter(|i| i.iter().any(|&c| c == 0 || c == n)) {
+        for shrink in [0.0, 0.01, 0.03, 0.1] {
+            let p = [0, 1, 2].map(|a| low[a] + shrink + (high[a] - low[a] - 2.0 * shrink) * i[a] as f64 / n as f64);
+            if solid(at(p[0], p[1], p[2])) {
+                worst = worst.max(shrink + 0.004);
             }
         }
     }
     worst
+}
+
+/// Корпус вокруг прохода: шириной и высотой `size`, длиной `length` вдоль z. Внутри он от нуля.
+fn passage(size: [i32; 2], length: i32) -> Vec<([i32; 3], u32)> {
+    let inside = |c: [i32; 3]| (0..size[0]).contains(&c[0]) && (0..size[1]).contains(&c[1]) && (0..length).contains(&c[2]);
+    let all = (-1..=size[0]).flat_map(move |x| (-1..=size[1]).flat_map(move |y| (-1..=length).map(move |z| [x, y, z])));
+    all.filter(|&c| !inside(c)).map(|c| (c, STONE)).collect()
+}
+
+/// Проход в блок шириной впору всем, кому и на земле, а дверь — игроку, как бы корабль ни стоял. Идут по нему не задевая стен.
+#[test]
+fn any_passage_fits_at_any_turn() {
+    in_parallel(200, |round| {
+        let mut r = Random::new(5100 + round as u64);
+        let (width, height) = [(0.6, 1.8), (0.6, 1.95), (0.9, 1.4), (0.9, 0.9)][round % 4];
+        let mut cells = passage([1, 2], 12);
+        if width < 0.8 {
+            cells.extend([([0, 0, 6], LEAF), ([0, 1, 6], LEAF)]);
+        }
+        let mut w = empty();
+        let id = driven(&mut w, &cells, [0; 3], turn(r.signed() as f32 * 180.0, r.signed() as f32 * 30.0, r.signed() as f32 * 30.0));
+        let mut who = put(&w, id, Walker { width, height, ..player([0; 3]) }, at(0.5, width as f64 / 2.0 + 0.02, 0.6));
+        // вдоль прохода, насколько это видно по компасу
+        let m = w.body(id).unwrap().frame().axes.m;
+        let ahead = [m[0][2] as f32, m[2][2] as f32];
+        let size = (ahead[0] * ahead[0] + ahead[1] * ahead[1]).sqrt();
+        for n in 0..48 {
+            let walk = go(&w, &mut who, [ahead[0] / size * 0.2, GRAVITY, ahead[1] / size * 0.2]);
+            assert!(walk.bumps.is_empty() && walk.footing.is_some(), "раунд {round}, шаг {n}: {:?}, в проходе {:?}", walk.bumps, figure(&w, id, &who));
+        }
+        let [low, high] = figure(&w, id, &who);
+        assert!(low[2] > 9.0 && low[0] > 0.0 && high[0] < 1.0 && low[1] < 0.002 && high[1] < 2.0, "раунд {round}: дошло до {low:?}…{high:?}");
+    });
+}
+
+/// Под потолок ровно по росту существо проходит, как и на земле: пригнувшийся игрок — под полублок.
+#[test]
+fn a_passage_of_ones_own_height_is_high_enough() {
+    in_parallel(100, |round| {
+        let mut r = Random::new(5300 + round as u64);
+        let (height, roof) = [(1.5, EAVE), (1.0, STONE)][round % 2];
+        let mut cells = passage([3, 4], 12);
+        cells.extend((0..3).flat_map(|x| (4..8).map(move |z| ([x, 1, z], roof))));
+        let mut w = empty();
+        let id = driven(&mut w, &cells, [0; 3], turn(r.signed() as f32 * 180.0, r.signed() as f32 * 30.0, r.signed() as f32 * 30.0));
+        let mut who = put(&w, id, Walker { height, ..player([0; 3]) }, at(1.5, 0.3 + 0.02, 1.0));
+        let m = w.body(id).unwrap().frame().axes.m;
+        let ahead = [m[0][2] as f32, m[2][2] as f32];
+        let size = (ahead[0] * ahead[0] + ahead[1] * ahead[1]).sqrt();
+        for n in 0..38 {
+            let walk = go(&w, &mut who, [ahead[0] / size * 0.2, GRAVITY, ahead[1] / size * 0.2]);
+            assert!(walk.bumps.is_empty() && walk.footing.is_some(), "раунд {round}, шаг {n}: {:?} у {:?}", walk.bumps, figure(&w, id, &who));
+        }
+        assert!(figure(&w, id, &who)[0][2] > 8.0, "раунд {round}: дошло до {:?}", figure(&w, id, &who));
+    });
+}
+
+/// Корабль качается и крутится, а тот, кто стоит в тесном проходе, стоит где стоял: стены поворачиваются вместе с ним.
+#[test]
+fn a_turning_ship_squeezes_nobody() {
+    for (width, height) in [(0.6, 1.8), (0.9, 1.4), (0.98, 1.98)] {
+        let mut w = empty();
+        let id = driven(&mut w, &passage([1, 2], 4), [0; 3], Quat::IDENTITY);
+        let mut who = put(&w, id, Walker { width, height, ..player([0; 3]) }, at(0.5, width as f64 / 2.0 + 0.001, 2.0));
+        go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+        let from = figure(&w, id, &who);
+        for n in 1..600 {
+            let t = n as f32 * 0.05;
+            let pose = Pose { at: at((t * 7.0) as f64, (t * 0.9).sin() as f64 * 3.0, 0.0), rot: turn(t * 90.0, (t * 2.3).sin() * 28.0, (t * 1.7).sin() * 28.0) };
+            let (carried, stands) = ride(&mut w, id, &mut who, pose);
+            assert!(carried.bumps.is_empty() && stands.bumps.is_empty() && stands.footing.is_some(), "ширина {width}, тик {n}: {:?} {:?}", carried.bumps, stands.bumps);
+            let now = figure(&w, id, &who);
+            assert!((0..3).all(|i| (now[0][i] - from[0][i]).abs() < 1e-3), "ширина {width}, тик {n}: {from:?} → {now:?}");
+        }
+    }
+}
+
+/// Корабль переворачивается. В просторном трюме существо каждый раз встаёт на то, что стало полом, а в тесном проходе лежит, пока тот не
+/// станет снова ему по росту. Наружу сквозь стены никто не выпадает.
+#[test]
+fn a_capsized_ship_keeps_its_crew() {
+    for (size, width, height, lies) in [([4, 4], 0.6, 1.8, false), ([5, 5], 0.6, 2.9, false), ([1, 2], 0.6, 1.8, true), ([1, 2], 0.9, 1.4, true), ([2, 2], 0.25, 0.25, false)] {
+        for sign in [1.0, -1.0] {
+            let mut w = empty();
+            let id = driven(&mut w, &passage(size, 5), [0; 3], Quat::IDENTITY);
+            let mut who = put(&w, id, Walker { width, height, ..player([0; 3]) }, at(size[0] as f64 / 2.0, width as f64 / 2.0 + 0.001, 2.5));
+            go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+            for n in 1..=440 {
+                // четверть оборота за две секунды, потом столько же стоит на боку
+                let angle = (sign * ((n / 80) as f32 * 90.0 + ((n % 80) as f32 * 2.25).min(90.0)) + 180.0).rem_euclid(360.0) - 180.0;
+                ride(&mut w, id, &mut who, Pose { at: [0; 3], rot: turn(20.0, 0.0, angle) });
+                let depth = sunk(&w, id, &who);
+                assert!(depth < 0.02, "проход {size:?}, рост {height}, тик {n}, крен {angle}: ушло в стену на {depth}, {:?}", figure(&w, id, &who));
+                if n % 80 == 79 {
+                    let (up, spine) = (upright(&w, id), who.spine.unwrap());
+                    let stands = (spine.side as usize % 3, if spine.side < 3 { -1.0 } else { 1.0 }) == up;
+                    // на боку проход в блок высотой: выпрямиться негде
+                    let room = !lies || up.0 == 1;
+                    assert_eq!(stands, room, "проход {size:?}, рост {height}, тик {n}, крен {angle}: {spine:?}");
+                    assert!(who.footing.is_some_and(|f| f.normal[1] > 0.999), "проход {size:?}, тик {n}: не стоит");
+                }
+            }
+        }
+    }
+}
+
+/// Палуба качается у самого предела, где бок вот-вот станет полом: стоящий на ней не дёргается с боку на бок.
+#[test]
+fn a_deck_near_the_limit_does_not_shake_its_rider() {
+    let mut w = empty();
+    let id = driven(&mut w, &passage([4, 4], 5), [0; 3], turn(0.0, 0.0, 40.0));
+    let mut who = put(&w, id, player([0; 3]), at(2.0, 0.301, 2.5));
+    go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+    let from = figure(&w, id, &who);
+    for n in 0..200 {
+        ride(&mut w, id, &mut who, Pose { at: [0; 3], rot: turn(0.0, 0.0, 45.5 + (n % 2) as f32 * 2.0) });
+        let now = figure(&w, id, &who);
+        assert!(who.spine == Some(Spine { body: id, side: 4 }) && (0..3).all(|i| (now[0][i] - from[0][i]).abs() < 2e-3), "тик {n}: {from:?} → {now:?}");
+    }
 }
 
 /// На палубе, наклонённой до 45°, существо стоит и не ползёт; с крутого склона съезжает.
@@ -192,6 +337,42 @@ fn slides_along_a_turned_wall() {
     }
 }
 
+/// И на накренённой палубе тоже: там стена стоит косо, а пол уходит вниз. Идёт существо вдоль линии, где они сходятся, — и у самой стены,
+/// и мимо её торца.
+#[test]
+fn slides_along_a_wall_on_any_deck() {
+    in_parallel(200, |round| {
+        let mut r = Random::new(5500 + round as u64);
+        let mut w = empty();
+        let mut cells = deck(12);
+        cells.extend((-12..12).flat_map(|x| (1..4).map(move |y| ([x, y, 3], STONE))));
+        let id = driven(&mut w, &cells, [0; 3], turn(r.signed() as f32 * 180.0, r.signed() as f32 * 30.0, r.signed() as f32 * 30.0));
+        let size = [(0.6, 1.8), (0.9, 0.9), (0.9, 1.4)][round % 3];
+        let mut who = put(&w, id, Walker { width: size.0, height: size.1, ..player([0; 3]) }, at(0.0, 1.0 + size.0 as f64 / 2.0 + 0.01, 3.0 - size.0 as f64 / 2.0 - 0.1));
+        // вдоль стены и в неё, под любым углом до 80°
+        let m = w.body(id).unwrap().frame().axes.m.map(|row| row.map(|c| c as f64 / ROT_ONE as f64));
+        let angle = (r.signed() * 80.0).to_radians();
+        let ahead = [0, 1, 2].map(|i| m[i][0] * angle.cos() + m[i][2] * angle.sin().abs());
+        let stride = [ahead[0] as f32 * 0.2, GRAVITY, ahead[2] as f32 * 0.2];
+        // линия, где палуба сходится со стеной, — ось X корпуса; по горизонтали шаг меряется вдоль неё
+        let line = [m[0][0], m[2][0]];
+        let expected = (stride[0] as f64 * line[0] + stride[2] as f64 * line[1]) / (line[0] * line[0] + line[1] * line[1]);
+        let mut touched = false;
+        for n in 0..20 {
+            let from = figure(&w, id, &who);
+            let walk = go(&w, &mut who, stride);
+            let to = figure(&w, id, &who);
+            assert!(walk.footing.is_some(), "раунд {round}, шаг {n}: оторвалось от палубы");
+            assert!(to[1][2] < 3.0 + 1e-4 && (to[0][1] - 1.0).abs() < 0.003, "раунд {round}, шаг {n}: вошло в стену или в палубу {to:?}");
+            if touched {
+                assert!((to[0][0] - from[0][0] - expected).abs() < 1e-3, "раунд {round}, шаг {n}: вдоль стены прошло {:.4}, а должно {expected:.4}", to[0][0] - from[0][0]);
+            }
+            touched = !walk.bumps.is_empty();
+        }
+        assert!(touched || angle.abs() < 0.3, "раунд {round}: до стены не дошло");
+    });
+}
+
 /// На полублок поднимается само и на наклонной палубе, на целый блок — нет.
 #[test]
 fn climbs_a_slab_but_not_a_block() {
@@ -225,10 +406,7 @@ fn rides_the_deck() {
     for n in 1..400 {
         let t = n as f32 * 0.05;
         let pose = Pose { at: at((t * 12.0) as f64, (t * 0.9).sin() as f64 * 3.0, 0.0), rot: turn(t * 60.0, (t * 1.3).sin() * 20.0, (t * 0.7).sin() * 15.0) };
-        w.body_mut(id).unwrap().drive(pose);
-        let ride = w.carry(&who, [0.0; 3], &Around::default());
-        (who.feet, who.footing) = (ride.feet, ride.footing);
-        go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+        ride(&mut w, id, &mut who, pose);
         let now = who.footing.map(|f| blocks(f.local));
         assert!(now.is_some_and(|l| (0..3).all(|i| (l[i] - spot[i]).abs() < 0.01)), "тик {n}: было {spot:?}, стало {now:?}");
     }
@@ -247,7 +425,7 @@ fn a_moving_wall_pushes() {
             place += speed as f64 * 0.05;
             w.body_mut(id).unwrap().drive(Pose { at: at(place, 0.0, 0.0), rot: turn(12.0, 0.0, 0.0) });
             let ride = w.carry(&who, [0.0; 3], &Around::default());
-            (who.feet, who.footing) = (ride.feet, ride.footing);
+            moved(&mut who, ride);
         }
         assert!(blocks(who.feet)[0] > place + 0.3, "скорость {speed}: стена на {place}, существо на {:?}", blocks(who.feet));
         assert!(blocks(who.feet)[0] < place + 2.5, "скорость {speed}: отброшено слишком далеко");
@@ -256,10 +434,7 @@ fn a_moving_wall_pushes() {
     let id = driven(&mut w, &deck(3), at(0.0, 0.0, 0.0), Quat::IDENTITY);
     let mut who = player(at(0.0, 1.5, 0.0));
     for n in 1..100 {
-        w.body_mut(id).unwrap().drive(Pose { at: at(0.0, n as f64 * 0.4, 0.0), rot: Quat::IDENTITY });
-        let ride = w.carry(&who, [0.0; 3], &Around::default());
-        (who.feet, who.footing) = (ride.feet, ride.footing);
-        go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+        ride(&mut w, id, &mut who, Pose { at: at(0.0, n as f64 * 0.4, 0.0), rot: Quat::IDENTITY });
     }
     assert!((blocks(who.feet)[1] - 99.0 * 0.4 - 1.0).abs() < 0.01, "{:?}", blocks(who.feet));
 }
@@ -267,7 +442,7 @@ fn a_moving_wall_pushes() {
 /// Тик того, кто сам держит, куда его несёт: перенос, потом свой шаг.
 fn tick(w: &World, who: &mut Walker, drift: &mut [f32; 3], motion: [f32; 3]) -> Walk {
     let ride = w.carry(who, *drift, &Around::default());
-    (who.feet, who.footing, *drift) = (ride.feet, ride.footing, ride.drift);
+    *drift = moved(who, ride).drift;
     go(w, who, motion)
 }
 
@@ -328,10 +503,10 @@ fn a_rider_stops_at_a_parked_construct() {
         assert!(sunk(&w, parked, &who) < 0.02, "тик {n}: вошёл на {}", sunk(&w, parked, &who));
         assert!(who.footing.is_some_and(|f| f.body == Some(id)), "тик {n}: сошёл с палубы");
     }
-    // стоит углом к стене, а вдоль неё его сносит
+    // стоит к ней боком, а вдоль неё его сносит
     let (sin, cos) = 20.0f64.to_radians().sin_cos();
     let feet = blocks(who.feet);
-    let expected = 8.0 + feet[2] * sin / cos - 0.3 * (cos + sin) / cos;
+    let expected = 8.0 + feet[2] * sin / cos - 0.3 / cos;
     assert!((feet[0] - expected).abs() < 0.01, "{feet:?}, а стена на {expected}");
 }
 
@@ -377,9 +552,9 @@ fn a_wall_tells_how_hard_it_hits() {
         w.body_mut(id).unwrap().place(pose(0.0));
         w.body_mut(id).unwrap().kind = Kind::Driven;
         w.body_mut(id).unwrap().drive(pose(1.0));
-        // существо стоит перед стеной, на четверть блока в стороне от её середины
+        // существо стоит перед стеной, на четверть блока в стороне от её середины, и она уже вошла в него на сотую
         let frame = w.body(id).unwrap().frame();
-        let mut middle = blocks(frame.point(at(2.0 + 0.3, 1.0, 1.25)));
+        let mut middle = blocks(frame.point(at(2.0 + 0.29, 1.0, 1.25)));
         middle[1] -= 0.9;
         let walk = w.carry(&player(at(middle[0], middle[1], middle[2])), [0.0; 3], &Around::default());
         let bump = walk.bumps.iter().find(|b| b.body == Some(id)).expect("стена не задела");
@@ -467,9 +642,9 @@ fn terrain_does_not_give_way() {
     for n in 1..80 {
         w.body_mut(id).unwrap().drive(Pose { at: at(n as f64 * 0.1, 0.0, 0.0), rot: Quat::IDENTITY });
         let ride = w.carry(&who, [0.0; 3], &around);
-        (who.feet, who.footing) = (ride.feet, ride.footing);
+        moved(&mut who, ride);
         let walk = w.walk(&who, [0.1, GRAVITY, 0.05], &around);
-        (who.feet, who.footing) = (walk.feet, walk.footing);
+        moved(&mut who, walk);
         assert!(blocks(who.feet)[0] <= 1.7 + 1e-6, "{:?}", blocks(who.feet));
     }
     assert!(blocks(who.feet)[0] > 1.69 && blocks(who.feet)[2] > 3.0, "{:?}", blocks(who.feet));

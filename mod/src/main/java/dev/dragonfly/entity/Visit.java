@@ -22,26 +22,24 @@ import org.jspecify.annotations.Nullable;
  * поршнем, — он и в мире окажется на новом месте.
  */
 public final class Visit implements AutoCloseable {
-	/** Стоящий на палубе после пересчёта не должен оказаться в самой палубе, блоков. */
-	private static final double LIFT = 1 / 1024.0;
-
 	private final Entity entity;
 	private final Construct construct;
 	private final Stance outside, inside;
-	/** На какой высоте от подошвы его точка, которая встаёт на место при возвращении. */
-	private final double exit;
 	private final int movements;
 	private boolean over;
 
-	private Visit(Entity entity, Construct construct, double anchor, double exit) {
+	/**
+	 * @param point  точка существа в мире: во дворе она будет там, где её видно
+	 * @param height на какой она высоте от подошвы
+	 */
+	private Visit(Entity entity, Construct construct, Vec3 point, double height) {
 		this.entity = entity;
 		this.construct = construct;
-		this.exit = exit;
 		movements = entity.movementThisTick.size();
 		outside = new Stance(entity);
 		Frame frame = construct.frame();
 		Vec3 at = outside.position;
-		Vec3 place = construct.toYard(at.x, at.y + anchor, at.z).subtract(0, anchor - LIFT, 0);
+		Vec3 place = construct.toYard(point).subtract(0, height - Figure.LIFT, 0);
 		Vec3 back = frame.turnIn(new Vec3(entity.xo - at.x, entity.yo - at.y, entity.zo - at.z));
 		entity.position = place;
 		entity.bb = outside.box.move(place.subtract(at));
@@ -56,16 +54,23 @@ public final class Visit implements AutoCloseable {
 		Constructs.of(entity.level()).visits().add(this);
 	}
 
-	/** Существо тянется к блоку. {@code null} — это блок мира или оно уже в гостях. */
+	/** Существо смотрит на блок и тянется к нему: на месте глаза. {@code null} — это блок мира или оно уже в гостях. */
 	public static @Nullable Visit reach(Entity entity, BlockPos pos) {
 		Construct construct = Constructs.at(entity.level(), pos);
-		return construct == null || of(entity) != null ? null : new Visit(entity, construct, entity.getEyeHeight(), 0);
+		return construct == null || of(entity) != null ? null : new Visit(entity, construct, entity.getEyePosition(), entity.getEyeHeight());
 	}
 
-	/** Блок сам взялся за существо: оно внутри него, на нём или на его пути. */
-	public static @Nullable Visit stand(Entity entity, Construct construct) {
-		double middle = entity.getBbHeight() / 2;
-		return of(entity) != null ? null : new Visit(entity, construct, middle, middle);
+	/**
+	 * Существо стоит среди блоков: идёт по палубе, попало в паутину, на него едет поршень. На месте его коробка, см. {@link Figure}.
+	 *
+	 * @param construct чьи это блоки; {@code null} — блоки мира, и оно уже среди них
+	 */
+	public static @Nullable Visit stand(Entity entity, @Nullable Construct construct) {
+		if (construct == null || of(entity) != null) {
+			return null;
+		}
+		double core = Figure.core(entity);
+		return new Visit(entity, construct, entity.position().add(0, core, 0), core);
 	}
 
 	public static @Nullable Visit of(Entity entity) {
@@ -81,6 +86,11 @@ public final class Visit implements AutoCloseable {
 		return entity;
 	}
 
+	/** У кого оно в гостях. */
+	public Construct construct() {
+		return construct;
+	}
+
 	/** Коробка существа в мире, даже если оно в гостях. */
 	public static AABB box(Entity entity) {
 		Visit visit = Yard.contains(entity.getX()) ? of(entity) : null;
@@ -90,7 +100,7 @@ public final class Visit implements AutoCloseable {
 	/** Где его место в мире. */
 	private Vec3 home() {
 		Vec3 at = entity.position;
-		return at == inside.position ? outside.position : construct.toWorld(at.x, at.y + exit, at.z).subtract(0, exit, 0);
+		return at == inside.position ? outside.position : Figure.feet(construct, entity, at);
 	}
 
 	/** Блок сам берётся за всех, кто рядом: на это время они в гостях разом. */
@@ -156,6 +166,7 @@ public final class Visit implements AutoCloseable {
 		outside.restore();
 		if (at != inside.position || resized) {
 			entity.setPos(home.x, home.y, home.z);
+			Stance.settle(entity);
 			entity.levelCallback.onMove();
 		}
 		Frame frame = construct.frame();

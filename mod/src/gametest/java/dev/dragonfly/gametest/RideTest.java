@@ -11,6 +11,7 @@ import static dev.dragonfly.gametest.Shipyard.steer;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.ServerConstruct;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.yard.Yard;
 import java.util.ArrayList;
@@ -58,13 +59,13 @@ public class RideTest {
 				for (int i = 0; i < riders.size(); i++) {
 					Entity rider = riders.get(i);
 					check(test, Ride.of(rider) != null && Ride.of(rider).onConstruct(), "%s не стоит на палубе: %s", rider.getName().getString(), rider.position());
-					places.add(deck.frame().in(rider.getX(), rider.getY(), rider.getZ()));
+					places.add(Figure.sole(deck, rider));
 					yaw[i] = rider.getYRot();
 				}
 			} else if (moves) {
 				for (int i = 0; i < riders.size(); i++) {
 					Entity rider = riders.get(i);
-					Vec3 off = deck.frame().in(rider.getX(), rider.getY(), rider.getZ()).subtract(places.get(i));
+					Vec3 off = Figure.sole(deck, rider).subtract(places.get(i));
 					worst[0] = Math.max(worst[0], Math.hypot(off.x, off.z));
 					worst[1] = Math.max(worst[1], Math.abs(off.y));
 					worst[2] = Math.max(worst[2], Math.abs(Mth.wrapDegrees(rider.getYRot() - yaw[i] - start[0].yawTo(deck.frame()))));
@@ -98,13 +99,13 @@ public class RideTest {
 			if (t == 2) {
 				pig[0] = test.spawnWithNoFreeWill(EntityType.PIG, new Vec3(1.5, 4.1, 3.5));
 			} else if (t == 30) {
-				place[0] = deck.frame().in(pig[0].getX(), pig[0].getY(), pig[0].getZ());
+				place[0] = Figure.sole(deck, pig[0]);
 				pig[0].setDeltaMovement(0, 0.42, 0);
 			} else if (t > 30) {
-				height[0] = Math.max(height[0], deck.frame().in(pig[0].getX(), pig[0].getY(), pig[0].getZ()).y - place[0].y);
+				height[0] = Math.max(height[0], Figure.sole(deck, pig[0]).y - place[0].y);
 			}
 			if (t == 50) {
-				Vec3 now = deck.frame().in(pig[0].getX(), pig[0].getY(), pig[0].getZ());
+				Vec3 now = Figure.sole(deck, pig[0]);
 				check(test, height[0] > 1, "не подпрыгнула: %.3f", height[0]);
 				check(test, Ride.of(pig[0]).onConstruct(), "не приземлилась: %s", now);
 				near(test, "вдоль хода", place[0].x, now.x, 0.1);

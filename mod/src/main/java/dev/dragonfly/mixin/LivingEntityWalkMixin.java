@@ -2,6 +2,7 @@ package dev.dragonfly.mixin;
 
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
@@ -42,8 +43,8 @@ abstract class LivingEntityWalkMixin extends Entity {
 		if (result.getReturnValue() || isSpectator() || isFallFlying()) {
 			return;
 		}
-		for (Construct construct : Constructs.of(level()).near(getBoundingBox())) {
-			BlockPos at = BlockPos.containing(construct.toYard(position()));
+		for (Construct construct : Constructs.of(level()).near(getBoundingBox().inflate(getBbWidth() / 2))) {
+			BlockPos at = Figure.cell(construct, this, 0);
 			BlockState state = level().getBlockState(at);
 			if (state.is(BlockTags.CLIMBABLE) || state.getBlock() instanceof TrapDoorBlock && trapdoorUsableAsLadder(at, state)) {
 				lastClimbablePos = Optional.of(at);

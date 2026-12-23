@@ -315,11 +315,12 @@ fn questions_are_answered() {
     assert_eq!(near, [&1u32.to_le_bytes()[..], &id.to_le_bytes()].concat());
 
     let nothing = Footing { on: 0, body: 0, block: [0; 3], normal: [0.0; 3], local: [0; 3] };
-    let who = Walker { feet: at(2.0, 1.5, 2.0), width: 0.6, height: 1.8, step: 0.6, footing: nothing };
+    let who = Walker { feet: at(2.0, 1.5, 2.0), width: 0.6, height: 1.8, step: 0.6, footing: nothing, spine: Spine { body: 0, side: 0 } };
     let answer = game.ask(Question::Walk { who, motion: [0.0, -1.0, 0.0], base: [0; 3], boxes: vec![], through: vec![other] });
     let mut from = Reader::new(&answer);
     let tread = Tread::read(&mut from).unwrap();
     assert!((tread.footing.on, tread.footing.body, tread.footing.block[1]) == (2, id, 0), "{tread:?}");
+    assert_eq!((tread.spine.body, tread.spine.side), (id, 4));
     assert!((tread.feet[1] as f64 / 4294967296.0 - 1.0).abs() < 2e-3);
 }
 

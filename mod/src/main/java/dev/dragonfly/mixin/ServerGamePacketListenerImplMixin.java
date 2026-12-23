@@ -69,7 +69,7 @@ abstract class ServerGamePacketListenerImplMixin implements Standing.Listener {
 		resetPosition();
 		dragonfly$resetVehicle();
 		if (awaitingPositionFromClient != null) {
-			awaitingPositionFromClient = Ride.moved(awaitingPositionFromClient, from, to);
+			awaitingPositionFromClient = Ride.moved(player, awaitingPositionFromClient, from, to);
 		}
 	}
 

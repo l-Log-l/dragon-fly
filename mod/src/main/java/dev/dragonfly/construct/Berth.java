@@ -51,7 +51,7 @@ public record Berth(UUID ship, Pose pose, Vec3 at, float yaw) {
 			((Holder) player).dragonfly$berth(null);
 			return;
 		}
-		Vec3 at = berth.at(ship.frame());
+		Vec3 at = Ride.moved(player, berth.at, Frame.of(berth.pose), ship.frame());
 		player.snapTo(at.x, at.y, at.z, berth.yaw + Frame.of(berth.pose).yawTo(ship.frame()), player.getXRot());
 		constructs.walking().join(player, ship);
 	}

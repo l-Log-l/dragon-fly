@@ -1,6 +1,7 @@
 package dev.dragonfly.yard;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 
 /**
  * Двор — полоса того же измерения сразу за краем мира. Блоки конструкций стоят здесь в обычных чанках, поэтому для игры и модов
@@ -50,6 +51,11 @@ public final class Yard {
 
 	public static int plotOfChunk(int chunkX, int chunkZ) {
 		return plot(chunkX << 4, chunkZ << 4);
+	}
+
+	/** Разными ли мерками меряются эти места: одно в мире, а другое во дворе или на разных местах двора. Разность их координат ничего не значит. */
+	public static boolean apart(double x, double z, double toX, double toZ) {
+		return (x >= START || toX >= START) && plot(Mth.floor(x), Mth.floor(z)) != plot(Mth.floor(toX), Mth.floor(toZ));
 	}
 
 	/** Блок, нижний угол которого — нуль конструкции на этом месте. По высоте он посередине мира. */

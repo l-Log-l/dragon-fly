@@ -1,11 +1,17 @@
 package dev.dragonfly.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.entity.Course;
 import dev.dragonfly.entity.Touch;
+import dev.dragonfly.entity.Walking;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.InsideBlockEffectApplier;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -14,6 +20,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -41,26 +48,49 @@ abstract class EntityYardMixin {
 		return Yard.contains(x) ? x : Math.clamp(x, low, high);
 	}
 
+	/** Портал стоит на корабле: грузить надо чанки вокруг корабля. */
+	@ModifyVariable(method = "placePortalTicket", at = @At("HEAD"), argsOnly = true)
+	private BlockPos dragonfly$portal(BlockPos pos) {
+		return Constructs.place(level, pos);
+	}
+
 	// расстояние до блока двора — то, которое видно
 
 	@Unique
-	private boolean dragonfly$apart(double x) {
-		return Yard.contains(x) != Yard.contains(getX());
+	private boolean dragonfly$apart(double x, double z) {
+		return Yard.apart(x, z, getX(), getZ());
 	}
 
 	@ModifyReturnValue(method = "distanceToSqr(DDD)D", at = @At("RETURN"))
 	private double dragonfly$farPlace(double far, double x, double y, double z) {
-		return dragonfly$apart(x) ? Constructs.across(level, getX(), getY(), getZ(), x, y, z) : far;
+		return dragonfly$apart(x, z) ? Constructs.across(level, getX(), getY(), getZ(), x, y, z) : far;
 	}
 
 	@ModifyReturnValue(method = "distanceToSqr(Lnet/minecraft/world/phys/Vec3;)D", at = @At("RETURN"))
 	private double dragonfly$farPoint(double far, Vec3 at) {
-		return dragonfly$apart(at.x) ? Constructs.across(level, getX(), getY(), getZ(), at.x, at.y, at.z) : far;
+		return dragonfly$apart(at.x, at.z) ? Constructs.across(level, getX(), getY(), getZ(), at.x, at.y, at.z) : far;
 	}
 
 	@ModifyReturnValue(method = "distanceTo", at = @At("RETURN"))
 	private float dragonfly$farEntity(float far, Entity other) {
-		return dragonfly$apart(other.getX()) ? (float) Math.sqrt(Constructs.across(level, getX(), getY(), getZ(), other.getX(), other.getY(), other.getZ())) : far;
+		return dragonfly$apart(other.getX(), other.getZ()) ? (float) Math.sqrt(Constructs.across(level, getX(), getY(), getZ(), other.getX(), other.getY(), other.getZ())) : far;
+	}
+
+	/** Предмет, на который поставили блок корабля, выбирается из него в сторону, свободную на корабле. */
+	@WrapMethod(method = "moveTowardsClosestSpace")
+	private void dragonfly$outOfHull(double x, double y, double z, Operation<Void> original) {
+		Entity self = (Entity) (Object) this;
+		Vec3 middle = new Vec3(x, y, z);
+		Walking.unstick(self, () -> {
+			Vec3 at = Course.local(self, middle);
+			original.call(at.x, at.y, at.z);
+		});
+	}
+
+	@WrapMethod(method = "fudgePositionAfterSizeChange")
+	private boolean dragonfly$growAboard(EntityDimensions before, Operation<Boolean> original) {
+		Walking walking = Constructs.of(level).walking();
+		return walking == null ? original.call(before) : walking.grow((Entity) (Object) this, () -> original.call(before));
 	}
 
 	/** Паутина, огонь и плиты конструкций действуют на того, кто в них, так же, как обычные. */

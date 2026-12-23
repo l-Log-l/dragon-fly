@@ -14,7 +14,7 @@ public final class Footing {
 	public long body;
 	public int blockX, blockY, blockZ;
 	public float normalX, normalY, normalZ;
-	/** Место на опоре под серединой подошвы, в координатах тела. */
+	/** Середина подошвы в координатах тела. */
 	public long localX, localY, localZ;
 
 	public void read(ByteBuffer bytes) {

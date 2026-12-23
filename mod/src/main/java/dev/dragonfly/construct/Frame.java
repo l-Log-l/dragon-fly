@@ -61,6 +61,11 @@ public final class Frame {
 		return new Vec3(m.m00 * way.x + m.m10 * way.y + m.m20 * way.z, m.m01 * way.x + m.m11 * way.y + m.m21 * way.z, m.m02 * way.x + m.m12 * way.y + m.m22 * way.z);
 	}
 
+	/** Насколько ровно она стоит: косинус крена. Лежит на боку — ноль, вверх дном — минус единица. */
+	public double upright() {
+		return matrix.m11;
+	}
+
 	/** Направление мира — в осях конструкции. */
 	public Vec3 turnIn(Vec3 way) {
 		Matrix3d m = matrix;

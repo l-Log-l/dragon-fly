@@ -25,9 +25,6 @@ import org.jspecify.annotations.Nullable;
  * <p>Двор для них — каюта: корабль ещё не здесь или под ними не загружен мир, и они стоят там, где лежат, и ничего не делают.
  */
 public final class Crew {
-	/** Стоявший на палубе после пересчёта не должен оказаться в самой палубе, блоков. */
-	private static final double LIFT = 1 / 1024.0;
-
 	private Crew() {
 	}
 
@@ -80,7 +77,7 @@ public final class Crew {
 		});
 		for (Entity entity : waiting) {
 			Ride.shift(entity, cabin(ship), ship.frame());
-			entity.setPos(entity.getX(), entity.getY() + LIFT, entity.getZ());
+			entity.setPos(entity.getX(), entity.getY() + Figure.LIFT, entity.getZ());
 			entity.setOldPosAndRot();
 			ServerConstructs.of(level).walking().board(entity, ship);
 		}
@@ -154,7 +151,7 @@ public final class Crew {
 
 	/** На миг, пока его записывают, ставит существо в каюту. Игра об этом не узнаёт: меняются только поля, которые вернёт {@link Stance}. */
 	private static void recast(Entity entity, Frame from, Frame to) {
-		entity.position = Ride.moved(entity.position, from, to);
+		entity.position = Ride.moved(entity, entity.position, from, to);
 		if (entity instanceof Projectile) {
 			Ride.point(entity, from, to);
 		} else {

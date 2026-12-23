@@ -12,6 +12,9 @@ import net.minecraft.world.phys.AABB;
 
 /** Кто у блоков конструкции. Плита, воронка или поршень ищут существ вокруг себя, во дворе, а те — в мире. */
 public final class Aboard {
+	/** Существ выше этого, блоков, на накренённой палубе ищут, только если они задевают место и своей прямой коробкой. */
+	private static final double TALL = 3;
+
 	private Aboard() {
 	}
 
@@ -21,13 +24,15 @@ public final class Aboard {
 		if (construct == null) {
 			return;
 		}
-		for (Entity entity : level.getEntities((Entity) null, construct.toWorld(yard), entity -> !Yard.contains(entity.getX()))) {
-			if (touches(construct, yard, entity)) {
+		// на накренённой палубе голова среди блоков не там, где её коробка в мире
+		double upright = construct.frame().turnOut(Figure.up(construct).getUnitVec3()).y, aside = TALL * Math.sqrt(Math.max(1 - upright * upright, 0));
+		for (Entity entity : level.getEntities((Entity) null, construct.toWorld(yard).inflate(aside), entity -> !Yard.contains(entity.getX()))) {
+			if (Figure.of(construct, entity).intersects(yard)) {
 				then.accept(entity);
 			}
 		}
 		for (Visit visit : Constructs.of(level).visits()) {
-			if (touches(construct, yard, visit.entity())) {
+			if (Figure.of(construct, visit.entity()).intersects(yard)) {
 				then.accept(visit.entity());
 			}
 		}
@@ -42,9 +47,5 @@ public final class Aboard {
 				}
 			});
 		}
-	}
-
-	private static boolean touches(Construct construct, AABB yard, Entity entity) {
-		return Overlap.touches(construct.frame(), Visit.box(entity), yard.move(construct.zero.multiply(-1)));
 	}
 }

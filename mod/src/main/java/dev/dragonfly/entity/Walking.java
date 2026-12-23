@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
@@ -84,8 +85,6 @@ public class Walking {
 	private static final double GRIP = 0.15, HOLD = 0.3;
 	/** Столько тиков прижатый не задыхается: пакеты игрока опаздывают меньше. */
 	private static final int BREATH = 10;
-	/** На столько приподнимают того, под кем палуба стала блоками мира. */
-	static final double LIFT = 1 / 1024.0;
 	/** Дальше этого за тик не ходят, а телепортируются, блоков. */
 	private static final double LEAP = 5;
 
@@ -164,11 +163,12 @@ public class Walking {
 		}
 		double far = motion.length() * SPREAD + SKIN;
 		AABB space = entity.getBoundingBox().inflate(far, far + entity.maxUpStep(), far);
-		EngineWorld engine = constructs.touches(space) ? constructs.engine() : null;
+		EngineWorld engine = constructs.touches(Figure.room(space)) ? constructs.engine() : null;
 		if (engine == null) {
 			if (ride != null) {
 				ride.walked = ride.perched = false;
 				ride.footing.on = 0;
+				ride.spine.body = 0;
 			}
 			return null;
 		}
@@ -220,12 +220,14 @@ public class Walking {
 		}
 		press(entity, ride, motion, own);
 		if (own) {
+			Ride.copy(tread.spine, ride.spine);
 			ride.stand(entity, tread.footing, tread.footing.on == 2 ? constructs.get(tread.footing.body) : perch);
 			remember(entity, ride);
 		} else {
+			// чем он опирается, видно и здесь, а как он при этом держится, сказал его клиент
 			ride.footing(tread.footing);
 			Construct deck = ride.onConstruct() ? constructs.get(ride.footing.body) : null;
-			ride.deck = deck == null ? Vec3.ZERO : deck.speedNow(entity.position());
+			ride.deck = deck == null ? Vec3.ZERO : deck.speedNow(Figure.pivot(entity));
 		}
 		return touched ? way : null;
 	}
@@ -273,8 +275,10 @@ public class Walking {
 		walker.step = entity.maxUpStep();
 		if (ride == null) {
 			walker.footing.on = 0;
+			walker.spine.body = 0;
 		} else {
 			Ride.copy(ride.footing, walker.footing);
+			Ride.copy(ride.spine, walker.spine);
 		}
 		baseX = Math.floor(box.minX);
 		baseY = Math.floor(box.minY);
@@ -305,7 +309,8 @@ public class Walking {
 					if (!construct.before().in(who).minmax(construct.frame().in(who)).intersects(box)) {
 						continue;
 					}
-					near.mergeDouble(entity, construct.ridden(entity.position()).distanceTo(entity.position()), Math::max);
+					Vec3 pivot = Figure.pivot(entity);
+					near.mergeDouble(entity, construct.ridden(pivot).distanceTo(pivot), Math::max);
 				}
 			}
 		}
@@ -334,10 +339,10 @@ public class Walking {
 			if (host != null) {
 				ride.slip(Vec3.ZERO);
 				Ride.shift(entity, host.before(), host.frame());
-				Vec3 under = host.speed(entity.position());
+				Vec3 under = host.speed(Figure.pivot(entity));
 				if (ride.onConstruct() && !stuck(entity)) {
 					// удержался ли игрок, решит его клиент, а насколько его вдавило, видно и здесь
-					jolt(entity, ride, host.speedNow(entity.position()));
+					jolt(entity, ride, host.speedNow(Figure.pivot(entity)));
 				}
 				ride.drift = under;
 				carried.add(entity);
@@ -376,13 +381,15 @@ public class Walking {
 		boolean stood = walker.footing.on == 2 && tread.footing.on == 2 && walker.footing.body == tread.footing.body;
 		boolean ground = entity.onGround();
 		ride.footing(tread.footing);
+		Ride.copy(tread.spine, ride.spine);
 		Vec3 now = still ? old : old.add(Pose.blocks(tread.feetX - walker.feetX), Pose.blocks(tread.feetY - walker.feetY), Pose.blocks(tread.feetZ - walker.feetZ));
 		Vec3 loose = null;
 		if (ride.onConstruct()) {
 			host = constructs.get(ride.footing.body);
-			Vec3 under = host == null ? Vec3.ZERO : host.speed(now);
+			Vec3 pivot = now.add(0, Figure.core(entity), 0);
+			Vec3 under = host == null ? Vec3.ZERO : host.speed(pivot);
 			if (stood && host != null) {
-				loose = jolt(entity, ride, host.speedNow(now));
+				loose = jolt(entity, ride, host.speedNow(pivot));
 			} else {
 				// палуба догнала его снизу
 				ride.lands(entity, under.y - Math.max(entity.getY() - entity.yo, 0));
@@ -400,7 +407,7 @@ public class Walking {
 		if (host != null && host.moving()) {
 			Ride.old(entity, host.before(), host.frame());
 			Ride.turn(entity, host.before().yawTo(host.frame()));
-			ride.slip(old.subtract(Ride.moved(now, host.frame(), host.before())));
+			ride.slip(old.subtract(Ride.moved(entity, now, host.frame(), host.before())));
 			for (Entity passenger : entity.getIndirectPassengers()) {
 				Ride.old(passenger, host.before(), host.frame());
 				Ride.turn(passenger, host.before().yawTo(host.frame()));
@@ -580,12 +587,9 @@ public class Walking {
 	 * игрок, поэтому душит он не сразу.
 	 */
 	public boolean smothered(Entity entity) {
-		Vec3 eyes = entity.getEyePosition();
-		double half = entity.getBbWidth() * 0.4;
 		boolean inside = false;
-		for (Construct construct : constructs.near(AABB.ofSize(eyes, 2 * half, 0.01, 2 * half))) {
-			inside |= within(construct, eyes) || within(construct, eyes.add(half, 0, half)) || within(construct, eyes.add(half, 0, -half))
-					|| within(construct, eyes.add(-half, 0, half)) || within(construct, eyes.add(-half, 0, -half));
+		for (Construct construct : constructs.near(Figure.room(entity.getBoundingBox()))) {
+			inside |= buried(Figure.head(construct, entity));
 		}
 		Ride ride = inside ? Ride.now(entity) : Ride.of(entity);
 		if (ride == null) {
@@ -595,12 +599,12 @@ public class Walking {
 		return ride.buried > BREATH;
 	}
 
-	private boolean within(Construct construct, Vec3 point) {
-		Vec3 at = construct.toYard(point);
-		BlockPos pos = BlockPos.containing(at);
-		BlockState state = level.getBlockState(pos);
-		return !state.isAir() && state.isSuffocating(level, pos)
-				&& Shapes.joinIsNotEmpty(state.getCollisionShape(level, pos).move(pos), Shapes.create(AABB.ofSize(at, 1e-3, 1e-3, 1e-3)), BooleanOp.AND);
+	/** Так же игра судит о блоках мира. */
+	private boolean buried(AABB head) {
+		return BlockPos.betweenClosedStream(head).anyMatch(pos -> {
+			BlockState state = level.getBlockState(pos);
+			return !state.isAir() && state.isSuffocating(level, pos) && Shapes.joinIsNotEmpty(state.getCollisionShape(level, pos).move(pos), Shapes.create(head), BooleanOp.AND);
+		});
 	}
 
 	/** Существо опустилось на землю мира, и ход посчитала сама игра. Если его при этом несло вверх или вниз, ударило иначе. */
@@ -627,7 +631,7 @@ public class Walking {
 	/** Куда теперь несёт того, кто не стоит на конструкции. */
 	private void fly(Entity entity, Ride ride, @Nullable Construct host) {
 		if (ride.perched && host != null) {
-			ride.drift = host.speed(host.ridden(entity.position()));
+			ride.drift = host.speed(host.ridden(Figure.pivot(entity)));
 			return;
 		}
 		Construct bath = constructs.get(ride.bath);
@@ -646,15 +650,15 @@ public class Walking {
 		if (entity.onGround() || glides || entity.isInWater() || entity.isInLava()) {
 			// сел на землю, упал в воду или раскрыл крылья: разгон становится его собственной скоростью
 			ride.rebase(entity, Vec3.ZERO);
-			ride.host = 0;
+			ride.part();
 			return;
 		}
-		Vec3 at = entity.position();
+		Vec3 at = Figure.pivot(entity);
 		if (host != null && !host.box().inflate(REACH).contains(host.before().in(at.x, at.y, at.z))) {
 			host = null;
 		}
 		if (host == null) {
-			ride.host = 0;
+			ride.part();
 			double keeps = entity instanceof Player player && player.getAbilities().flying ? 1 - AIR : 1 - Math.min(DRAG * ride.drift.length(), 1);
 			ride.drift = ride.drift.scale(keeps);
 		} else {
@@ -796,7 +800,8 @@ public class Walking {
 		tread.read(engine.ask());
 		if (tread.footing.on == 2 && tread.footing.body == construct.id) {
 			ride.footing(tread.footing);
-			ride.deck = construct.speedNow(entity.position());
+			Ride.copy(tread.spine, ride.spine);
+			ride.deck = construct.speedNow(Figure.pivot(entity));
 		} else {
 			// палубы под ногами нет, а оно стоит — значит, на том, кто едет рядом
 			ride.perched = entity.onGround();
@@ -817,7 +822,7 @@ public class Walking {
 		Ride ride = Ride.of(entity);
 		Construct host = ride == null ? null : constructs.get(ride.host);
 		if (host != null) {
-			entity.setDeltaMovement(entity.getDeltaMovement().add(host.speed(entity.position())));
+			entity.setDeltaMovement(entity.getDeltaMovement().add(host.speed(Figure.pivot(entity))));
 			leave(entity);
 		}
 	}
@@ -836,6 +841,9 @@ public class Walking {
 			if (ride.footing.body == whole.id) {
 				ride.footing.body = piece.id;
 			}
+			if (ride.spine.body == whole.id) {
+				ride.spine.body = piece.id;
+			}
 			remember(entity, ride);
 		}
 	}
@@ -851,7 +859,7 @@ public class Walking {
 				return true;
 			}
 		}
-		Vec3 local = whole.frame().in(entity.getX(), entity.getY(), entity.getZ());
+		Vec3 at = Figure.pivot(entity), local = whole.frame().in(at.x, at.y, at.z);
 		return away(piece, local) < away(whole, local);
 	}
 
@@ -877,7 +885,7 @@ public class Walking {
 			if (ride != null && ride.host == construct.id) {
 				Ride.shift(entity, construct.frame(), goal);
 				// ступни, утонувшие в блоке хоть на волос, проваливаются сквозь него
-				entity.setPos(entity.getX(), entity.getY() + LIFT, entity.getZ());
+				entity.setPos(entity.getX(), entity.getY() + Figure.LIFT, entity.getZ());
 				leave(entity);
 			}
 		}
@@ -885,7 +893,7 @@ public class Walking {
 
 	/** Дальше существо движется вместе с этой конструкцией. Снаряду достаётся её скорость: он летит сам. */
 	public void join(Entity entity, Construct construct) {
-		Vec3 drift = construct.speed(entity.position());
+		Vec3 drift = construct.speed(Figure.pivot(entity));
 		if (entity instanceof Projectile && !stuck(entity)) {
 			entity.setDeltaMovement(entity.getDeltaMovement().add(drift));
 			return;
@@ -951,7 +959,7 @@ public class Walking {
 		Construct now = constructs.get(ride.told);
 		ride.leave();
 		ride.host = ride.told;
-		ride.drift = now == null ? Vec3.ZERO : now.speed(entity.position());
+		ride.drift = now == null ? Vec3.ZERO : now.speed(Figure.pivot(entity));
 		remember(entity, ride);
 	}
 
@@ -1022,6 +1030,99 @@ public class Walking {
 	}
 
 	// что нужно игре
+
+	/** Уместится ли существо в этой коробке мира, не задев блоков конструкций. Для каждой оно встаёт прямо в её осях, а форму блоков называет игра. */
+	public boolean fits(Entity entity, AABB box) {
+		return fits(entity, box, null);
+	}
+
+	private boolean fits(Entity entity, AABB box, @Nullable Construct except) {
+		for (Construct construct : constructs.near(Figure.room(box))) {
+			if (construct != except && !level.noBlockCollision(entity, Figure.of(construct, box, Figure.up(construct, entity)).deflate(Figure.GRAZE))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Пусто ли рядом с палубой, у гостя которой под ногами кончились её блоки: там может быть причал, лодка или борт другого корабля.
+	 *
+	 * @param yard коробка двора, в которой блоков самой палубы нет
+	 */
+	public boolean overboard(Entity guest, Construct deck, AABB yard) {
+		AABB box = AABB.ofSize(deck.toWorld(yard.getCenter()), yard.getXsize(), yard.getYsize(), yard.getZsize());
+		for (VoxelShape shape : level.getPreMoveCollisions(guest, box, new Vec3(0, box.maxY, 0))) {
+			if (!shape.isEmpty()) {
+				return false;
+			}
+		}
+		return fits(guest, box, deck);
+	}
+
+	/**
+	 * Среди чьих блоков существо: своего корабля или того, что рядом.
+	 *
+	 * @param reach насколько близко должен быть блок; меньше нуля — насколько глубоко
+	 */
+	public @Nullable Construct among(Entity entity, double reach) {
+		Construct host = Ride.host(entity);
+		if (host != null && touches(host, entity, reach)) {
+			return host;
+		}
+		for (Construct construct : constructs.near(Figure.room(entity.getBoundingBox()).inflate(Math.max(reach, 0)))) {
+			if (construct != host && touches(construct, entity, reach)) {
+				return construct;
+			}
+		}
+		return null;
+	}
+
+	private boolean touches(Construct construct, Entity entity, double reach) {
+		return !level.noBlockCollision(entity, Figure.of(construct, entity).inflate(reach));
+	}
+
+	/**
+	 * Выросшему игра ищет место вокруг его прежней середины, среди блоков мира. Палубы там не видно, и телёнок, став коровой, оказался
+	 * бы ногами под ней. Поэтому место ищется там, где он стоит, а если его там заняли чужие блоки — ещё раз, среди них.
+	 */
+	public boolean grow(Entity entity, BooleanSupplier search) {
+		Vec3 before = entity.position();
+		Construct host = Ride.host(entity);
+		boolean found = grow(entity, host, search);
+		if (level.noBlockCollision(entity, entity.getBoundingBox())) {
+			return found;
+		}
+		Construct hull = host == null ? among(entity, -Figure.GRAZE) : null;
+		if (hull == host) {
+			return found;
+		}
+		Vec3 first = entity.position();
+		entity.setPos(before);
+		found |= grow(entity, hull, search);
+		if (!level.noBlockCollision(entity, entity.getBoundingBox())) {
+			entity.setPos(first);
+		}
+		return found;
+	}
+
+	private static boolean grow(Entity entity, @Nullable Construct among, BooleanSupplier search) {
+		if (among != null && Figure.up(among, entity) != Direction.UP) {
+			// в опрокинутом корабле оно лежит, и тело вытянулось вдоль стены: двигать нечего
+			return true;
+		}
+		try (Visit visit = Visit.stand(entity, among)) {
+			return search.getAsBoolean();
+		}
+	}
+
+	/** Делает что-то среди блоков той конструкции, в которых существо застряло; не застряло — среди блоков мира. */
+	public static void unstick(Entity entity, Runnable action) {
+		Walking walking = Constructs.of(entity.level()).walking();
+		try (Visit visit = Visit.stand(entity, walking == null ? null : walking.among(entity, -Figure.GRAZE))) {
+			action.run();
+		}
+	}
 
 	/** Нет ли в этой коробке мира блоков конструкций. */
 	public boolean fits(AABB box) {

@@ -1,10 +1,12 @@
 package dev.dragonfly.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Visit;
 import dev.dragonfly.entity.Walking;
@@ -19,7 +21,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** Игра сама ставит существо на место рядом с блоком: в кровать, из кровати, из лодки. */
+/** Существо среди блоков корабля: игра ставит его в кровать, из кровати, из лодки и спрашивает, кого ему видно. */
 @Mixin(LivingEntity.class)
 abstract class LivingEntityYardMixin extends Entity {
 	private LivingEntityYardMixin(EntityType<?> type, Level level) {
@@ -41,7 +43,7 @@ abstract class LivingEntityYardMixin extends Entity {
 		if (visit != null) {
 			visit.close();
 		}
-		Vec3 at = construct.toWorld(x, y, z);
+		Vec3 at = Figure.feet(construct, self, new Vec3(x, y, z));
 		original.call(self, at.x, at.y, at.z);
 		Walking walking = Constructs.of(level()).walking();
 		if (walking != null) {
@@ -55,6 +57,20 @@ abstract class LivingEntityYardMixin extends Entity {
 		try (Visit visit = bed == null ? null : Visit.reach(this, bed)) {
 			original.call();
 		}
+	}
+
+	// и свои глаза, и чужая голова у нависшей стены — перед ней
+
+	@ModifyExpressionValue(method = "hasLineOfSight(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/level/ClipContext$Block;Lnet/minecraft/world/level/ClipContext$Fluid;D)Z",
+			at = @At(value = "NEW", ordinal = 0, target = "(DDD)Lnet/minecraft/world/phys/Vec3;"))
+	private Vec3 dragonfly$ownEyes(Vec3 eye) {
+		return Figure.eyes(this, eye, getEyeHeight());
+	}
+
+	@ModifyExpressionValue(method = "hasLineOfSight(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/level/ClipContext$Block;Lnet/minecraft/world/level/ClipContext$Fluid;D)Z",
+			at = @At(value = "NEW", ordinal = 1, target = "(DDD)Lnet/minecraft/world/phys/Vec3;"))
+	private Vec3 dragonfly$itsHead(Vec3 head, Entity target) {
+		return Figure.eyes(target, head, head.y - target.getY());
 	}
 
 	/** Место, куда выйти, ищется на той же палубе, где стоит транспорт; нет такого — рядом в мире. */
@@ -71,6 +87,6 @@ abstract class LivingEntityYardMixin extends Entity {
 			place = original.call(vehicle, self);
 			nowhere = place.x == vehicle.getX() && place.z == vehicle.getZ();
 		}
-		return nowhere ? original.call(vehicle, self) : host.toWorld(place);
+		return nowhere ? original.call(vehicle, self) : Figure.feet(host, self, place);
 	}
 }

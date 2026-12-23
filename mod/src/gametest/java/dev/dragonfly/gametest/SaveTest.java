@@ -18,6 +18,7 @@ import com.mojang.authlib.GameProfile;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.yard.Broom;
 import dev.dragonfly.yard.Yard;
@@ -64,8 +65,8 @@ public class SaveTest {
 	private record Place(Vec3 at, float yaw, float pitch) {
 		static Place of(ServerConstruct ship, Entity entity) {
 			// рамки и узлы живут во дворе, остальные — в мире
-			Vec3 at = Yard.contains(entity.getX()) ? entity.position().subtract(Vec3.atLowerCornerOf(ship.zero)) : ship.frame().in(entity.getX(), entity.getY(), entity.getZ());
-			return new Place(at, entity.getYRot(), entity.getXRot());
+			Vec3 at = Yard.contains(entity.getX()) ? entity.position() : Figure.sole(ship, entity);
+			return new Place(at.subtract(Vec3.atLowerCornerOf(ship.zero)), entity.getYRot(), entity.getXRot());
 		}
 	}
 

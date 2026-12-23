@@ -4,10 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -33,7 +30,6 @@ final class Ray {
 			&& (state.isCollisionShapeFullBlock(ray.level, ray.yard()) || ray.meets(state.getCollisionShape(ray.level, ray.yard())));
 	static final Stop ANY = (state, ray) -> true;
 
-	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 	private static final Direction.Axis[] AXES = Direction.Axis.VALUES;
 	private static final Vec3 UP = new Vec3(0, 1, 0);
 	/** Наклон меньше этого — всё равно что никакого. */
@@ -42,27 +38,23 @@ final class Ray {
 	private static final double WORLD = Level.MAX_LEVEL_SIZE;
 
 	private final Level level;
-	/** Сквозь чьи блоки он идёт; {@code null} — мира. */
-	private final @Nullable Construct ship;
+	private final Reader blocks;
 	private final BlockPos zero;
 	private final AABB box;
 	/** Куда он ведёт в осях этих блоков и где начинается. */
 	private final double[] way, base;
 
 	private final int[] cell = new int[3];
-	private BlockState state = AIR;
+	private BlockState state = Reader.AIR;
 	/** Где он вошёл в эту клетку и где вышел бы из неё. */
 	private double enter, leave;
 	/** Поперёк какой оси грань, сквозь которую он вошёл; −1 — начался прямо здесь. */
 	private int side;
 	private boolean down;
 
-	private int sectionX, sectionY = Integer.MIN_VALUE, sectionZ;
-	private @Nullable LevelChunkSection section;
-
 	private Ray(Level level, @Nullable Construct ship, Vec3 from, Vec3 way) {
 		this.level = level;
-		this.ship = ship;
+		blocks = new Reader(level, ship);
 		zero = ship == null ? BlockPos.ZERO : ship.zero;
 		box = ship == null ? new AABB(-WORLD, level.getMinY(), -WORLD, WORLD, level.getMaxY() + 1, WORLD) : ship.box();
 		Vec3 along = ship == null ? way : ship.frame().turnIn(way), start = ship == null ? from : ship.frame().in(from.x, from.y, from.z);
@@ -127,7 +119,7 @@ final class Ray {
 			double end = Math.min(next[out], length);
 			enter = down ? start - done : start + done;
 			leave = down ? start - end : start + end;
-			state = read();
+			state = blocks.at(zero.getX() + cell[0], zero.getY() + cell[1], zero.getZ() + cell[2]);
 			if (!state.isAir() && stop.at(state, this)) {
 				return true;
 			}
@@ -140,19 +132,6 @@ final class Ray {
 			next[out] += 1 / Math.abs(way[out]);
 			side = out;
 		}
-	}
-
-	private BlockState read() {
-		int x = zero.getX() + cell[0], y = zero.getY() + cell[1], z = zero.getZ() + cell[2];
-		if (sectionX != x >> 4 || sectionY != y >> 4 || sectionZ != z >> 4) {
-			sectionX = x >> 4;
-			sectionY = y >> 4;
-			sectionZ = z >> 4;
-			LevelChunk chunk = ship == null ? level.getChunkSource().getChunkNow(sectionX, sectionZ) : ship.chunk(sectionX, sectionZ);
-			int index = level.getSectionIndexFromSectionY(sectionY);
-			section = chunk == null || index < 0 || index >= chunk.getSectionsCount() || chunk.getSection(index).hasOnlyAir() ? null : chunk.getSection(index);
-		}
-		return section == null ? AIR : section.getBlockState(x & 15, y & 15, z & 15);
 	}
 
 	/** Задевает ли он в этой клетке такую форму. */

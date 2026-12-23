@@ -2,6 +2,7 @@ package dev.dragonfly.mixin;
 
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.yard.Yard;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -28,7 +29,7 @@ abstract class EntityCollisionContextMixin {
 		if (entity != null && Yard.contains(pos) && !Yard.contains(entity.getX())) {
 			Construct construct = Constructs.at(entity.level(), pos);
 			if (construct != null) {
-				result.setReturnValue(construct.toYard(entity.position()).y > pos.getY() + shape.max(Direction.Axis.Y) - 1e-5);
+				result.setReturnValue(Figure.of(construct, entity).minY > pos.getY() + shape.max(Direction.Axis.Y) - 1e-5);
 			}
 		}
 	}

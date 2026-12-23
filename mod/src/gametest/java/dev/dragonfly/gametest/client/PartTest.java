@@ -141,9 +141,9 @@ public class PartTest implements FabricClientGameTest {
 			try (Glimpse ignored = new Glimpse(client.level, part)) {
 				LocalPlayer player = client.player;
 				Ride ride = Ride.of(player);
-				Vec3 at = new Vec3(Mth.lerp(part, player.xo, player.getX()), Mth.lerp(part, player.yo, player.getY()), Mth.lerp(part, player.zo, player.getZ()));
+				Vec3 at = Deck.feet(player, part);
 				ClientConstruct construct = ride == null ? null : ClientConstructs.of(client.level).get(ride.host());
-				return new Shot(construct == null ? 0 : construct.id, construct == null ? at : construct.frame().in(at.x, at.y, at.z), at);
+				return new Shot(construct == null ? 0 : construct.id, construct == null ? at : Deck.sole(construct.frame(), player, at), at);
 			}
 		});
 	}

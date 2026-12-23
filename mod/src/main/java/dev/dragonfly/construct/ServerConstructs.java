@@ -19,6 +19,7 @@ import dev.dragonfly.mixin.LevelAccessor;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.yard.Broom;
 import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -231,12 +232,19 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		}
 	}
 
-	/** Свободное место двора; -1 — все заняты. */
+	/** Свободное место двора; -1 — все заняты. Номера не повторяются ни в одном измерении: по месту видно, чьё оно, даже если измерение не названо. */
 	int freePlot() {
+		IntOpenHashSet taken = new IntOpenHashSet();
+		for (ServerLevel other : level.getServer().getAllLevels()) {
+			ServerConstructs constructs = of(other);
+			constructs.all().forEach(construct -> taken.add(construct.plot));
+			constructs.ledger().resting.values().forEach(entry -> taken.add(entry.plot()));
+			taken.addAll(constructs.ledger().ruins.keySet());
+		}
 		Ledger ledger = ledger();
 		for (int i = 0; i < Yard.PLOTS; i++) {
 			int plot = (ledger.next + i) % Yard.PLOTS;
-			if (onPlot(plot) == null && !ledger.ruins.containsKey(plot) && ledger.resting.values().stream().noneMatch(entry -> entry.plot() == plot) && !littered(plot)) {
+			if (!taken.contains(plot) && !littered(plot)) {
 				ledger.next = (plot + 1) % Yard.PLOTS;
 				ledger.setDirty();
 				return plot;
@@ -862,6 +870,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	@Override
 	public void close() {
+		inhabit(false);
 		if (physics != null) {
 			physics.close();
 			physics = null;

@@ -3,9 +3,11 @@ package dev.dragonfly.mixin;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Overlap;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Visit;
 import dev.dragonfly.entity.Walking;
 import dev.dragonfly.yard.Yard;
@@ -14,7 +16,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.EntityGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
@@ -23,26 +24,11 @@ import org.spongepowered.asm.mixin.injection.At;
 /** Не занято ли место, куда ставят блок. */
 @Mixin(EntityGetter.class)
 interface EntityGetterMixin {
+	/** Блок ставят на конструкцию, а существо стоит в мире: мешает ли оно, видно среди её блоков. */
 	@WrapOperation(method = "isUnobstructed", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getBoundingBox()Lnet/minecraft/world/phys/AABB;"))
-	private AABB dragonfly$realBox(Entity entity, Operation<AABB> original) {
-		return Visit.box(entity);
-	}
-
-	/** Блок ставят на конструкцию, а существо стоит в мире: сравнить их можно только повёрнутыми. */
-	@WrapOperation(method = "isUnobstructed", at = @At(value = "INVOKE",
-			target = "Lnet/minecraft/world/phys/shapes/Shapes;joinIsNotEmpty(Lnet/minecraft/world/phys/shapes/VoxelShape;Lnet/minecraft/world/phys/shapes/VoxelShape;Lnet/minecraft/world/phys/shapes/BooleanOp;)Z"))
-	private boolean dragonfly$inTheWay(VoxelShape block, VoxelShape who, BooleanOp both, Operation<Boolean> original) {
-		AABB box = who.bounds();
-		Construct construct = this instanceof Level level && !Yard.contains(box.minX) ? Constructs.at(level, block.min(Direction.Axis.X), block.min(Direction.Axis.Z)) : null;
-		if (construct == null) {
-			return original.call(block, who, both);
-		}
-		for (AABB part : block.toAabbs()) {
-			if (Overlap.touches(construct.frame(), box, part.move(construct.zero.multiply(-1)))) {
-				return true;
-			}
-		}
-		return false;
+	private AABB dragonfly$beside(Entity entity, Operation<AABB> original, @Local(argsOnly = true) VoxelShape block) {
+		Construct construct = this instanceof Level level ? Constructs.at(level, block.min(Direction.Axis.X), block.min(Direction.Axis.Z)) : null;
+		return construct == null ? Visit.box(entity) : Figure.of(construct, entity);
 	}
 
 	/** Блок мира не поставить внутрь конструкции, а блок конструкции — внутрь горы. */

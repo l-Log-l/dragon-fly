@@ -89,8 +89,7 @@ public class BoardTest implements FabricClientGameTest {
 			context.takeScreenshot("board-0");
 			double[] still = stand("стоит, палуба кружится", place, 40, t -> new Vec3(4, 0.5, 2), t -> new Vec3(0, 1, 0), 0.004);
 			context.takeScreenshot("board-1");
-			// палуба качается: коробка игрока прямая, поэтому подошва на склоне чуть сдвигается
-			double[] sway = stand("стоит, палуба качается", place(1), 60, t -> new Vec3(-2, 0.5, 3 * Math.cos(t * 0.1)), t -> new Vec3(0.25 * Math.cos(t * 0.1), 0.7, 0.2 * Math.sin(t * 0.1)), 0.05);
+			double[] sway = stand("стоит, палуба качается", place(1), 60, t -> new Vec3(-2, 0.5, 3 * Math.cos(t * 0.1)), t -> new Vec3(0.25 * Math.cos(t * 0.1), 0.7, 0.2 * Math.sin(t * 0.1)), 0.01);
 			context.takeScreenshot("board-2");
 			check(teleports() == teleports, "сервер переставлял игрока: %d раз", teleports() - teleports);
 
@@ -184,7 +183,7 @@ public class BoardTest implements FabricClientGameTest {
 			}
 			Vec3 there = server.computeOnServer(minecraft -> {
 				ServerPlayer player = minecraft.getPlayerList().getPlayers().getFirst();
-				return Deck.of(minecraft.overworld()).frame().in(player.getX(), player.getY(), player.getZ());
+				return Deck.sole(Deck.of(minecraft.overworld()), player);
 			});
 			double apart = Math.hypot(there.x - place.feet.x, there.z - place.feet.z);
 			check(apart < 2 * error + 0.01, "%s: тик %d — на сервере в стороне на %.4f", what, t, apart);
@@ -229,7 +228,7 @@ public class BoardTest implements FabricClientGameTest {
 				Vec3[] at = new Vec3[3];
 				for (int i = 0; i < 3; i++) {
 					Entity entity = minecraft.overworld().getEntity(ids[i]);
-					at[i] = Deck.of(minecraft.overworld()).frame().in(entity.getX(), entity.getY(), entity.getZ());
+					at[i] = Deck.sole(Deck.of(minecraft.overworld()), entity);
 				}
 				return at;
 			});
@@ -240,7 +239,7 @@ public class BoardTest implements FabricClientGameTest {
 						for (int i = 0; i < 3; i++) {
 							Entity entity = client.level.getEntity(ids[i]);
 							check(entity != null, "существа %d у игрока нет", i);
-							Vec3 at = construct.frame().in(Mth.lerp(part, entity.xOld, entity.getX()), Mth.lerp(part, entity.yOld, entity.getY()), Mth.lerp(part, entity.zOld, entity.getZ()));
+							Vec3 at = Deck.sole(construct, entity, part);
 							if (places[i] == null) {
 								places[i] = at;
 							}
@@ -304,9 +303,7 @@ public class BoardTest implements FabricClientGameTest {
 			ClientConstruct construct = Deck.of(client);
 			try (Glimpse ignored = new Glimpse(client.level, part)) {
 				LocalPlayer player = client.player;
-				Frame frame = construct.frame();
-				Vec3 at = frame.in(Mth.lerp(part, player.xo, player.getX()), Mth.lerp(part, player.yo, player.getY()), Mth.lerp(part, player.zo, player.getZ()));
-				return new Place(at, player.getViewYRot(part) - Frame.ZERO.yawTo(frame));
+				return new Place(Deck.sole(construct, player, part), player.getViewYRot(part) - Frame.ZERO.yawTo(construct.frame()));
 			}
 		});
 	}
@@ -316,7 +313,7 @@ public class BoardTest implements FabricClientGameTest {
 			ClientConstruct construct = Deck.of(client);
 			LocalPlayer player = client.player;
 			Ride ride = Ride.of(player);
-			Vec3 at = construct.frame().in(player.getX(), player.getY(), player.getZ());
+			Vec3 at = Deck.sole(construct, player);
 			return "место %s, палуба в %.3f %.3f %.3f, едет %s, с ней %s, опора %d, перенос %s, поправка %s".formatted(at, construct.frame().x, construct.frame().y,
 					construct.frame().z, construct.moving(), ride.host() == construct.id, ride.footing().on, Walking.drift(player), ride.slip());
 		});

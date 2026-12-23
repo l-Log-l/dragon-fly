@@ -114,10 +114,10 @@ fn strolls() {
     w.body_mut(id).unwrap().kind = world::body::Kind::Driven;
     for (name, motion) in [("стоит", [0.0, -0.0784, 0.0]), ("идёт", [0.15, -0.0784, 0.1]), ("падает быстро", [0.5, -3.9, 0.5])] {
         let middle = w.body(id).unwrap().center_in_world();
-        let mut who = world::walk::Walker { feet: middle, width: 0.6, height: 1.8, step: 0.6, footing: None };
+        let mut who = world::walk::Walker { feet: middle, width: 0.6, height: 1.8, step: 0.6, footing: None, spine: None };
         for _ in 0..200 {
             let walk = w.walk(&who, [0.0, -0.1, 0.0], &Default::default());
-            (who.feet, who.footing) = (walk.feet, walk.footing);
+            (who.feet, who.footing, who.spine) = (walk.feet, walk.footing, walk.spine);
         }
         let start = Instant::now();
         let mut bumps = 0;

@@ -38,7 +38,7 @@ public final class Glimpse implements AutoCloseable {
 		if (host != null && host.moving()) {
 			Frame exact = host.exact(), shown = host.frame();
 			Vec3 at = new Vec3(between(entity.xo, entity.getX()), between(entity.yo, entity.getY()), between(entity.zo, entity.getZ()));
-			by = by.add(Ride.moved(at, exact, shown)).subtract(at);
+			by = by.add(Ride.moved(entity, at, exact, shown)).subtract(at);
 			turn = exact.yawTo(shown);
 		}
 		moved.add(new Stance(entity));

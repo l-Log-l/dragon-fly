@@ -7,7 +7,7 @@ import java.nio.ByteBuffer;
 /** Существо. */
 public final class Walker {
 	/** Байт в сообщении. */
-	public static final int SIZE = 93;
+	public static final int SIZE = 102;
 
 	/** Середина подошвы. */
 	public long feetX, feetY, feetZ;
@@ -16,6 +16,7 @@ public final class Walker {
 	/** На ступень не выше этой поднимается само. */
 	public float step;
 	public final Footing footing = new Footing();
+	public final Spine spine = new Spine();
 
 	public void read(ByteBuffer bytes) {
 		feetX = bytes.getLong();
@@ -25,6 +26,7 @@ public final class Walker {
 		height = bytes.getFloat();
 		step = bytes.getFloat();
 		footing.read(bytes);
+		spine.read(bytes);
 	}
 
 	public void write(ByteBuffer bytes) {
@@ -35,5 +37,6 @@ public final class Walker {
 		bytes.putFloat(height);
 		bytes.putFloat(step);
 		footing.write(bytes);
+		spine.write(bytes);
 	}
 }

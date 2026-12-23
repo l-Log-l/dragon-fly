@@ -3,7 +3,7 @@
 //! Неверный приказ мира не портит: он пропускается, а в отчёт попадает, что с ним не так.
 
 use crate::record::Recorder;
-use crate::protocol::{BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Question, RoomView, Smashed, Snapped, Struck, Tread, Walker};
+use crate::protocol::{BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Question, RoomView, Smashed, Snapped, Spine, Struck, Tread, Walker};
 use crate::wire::{write_text, Boxes, Broken, Cells, Reader, Wire};
 use kernel::fluid::Fluid;
 use kernel::mass::{MAX_BLOCK, PER_KILOGRAM};
@@ -623,7 +623,8 @@ impl Space {
 fn walker(who: &Walker) -> walk::Walker {
     let f = &who.footing;
     let footing = (f.on != 0).then_some(walk::Footing { body: (f.on == 2).then_some(f.body), block: f.block, normal: f.normal, local: f.local });
-    walk::Walker { feet: who.feet, width: who.width.clamp(0.0, 64.0), height: who.height.clamp(0.0, 64.0), step: who.step.clamp(0.0, 64.0), footing }
+    let spine = (who.spine.body != 0).then_some(walk::Spine { body: who.spine.body, side: who.spine.side % 6 });
+    walk::Walker { feet: who.feet, width: who.width.clamp(0.0, 64.0), height: who.height.clamp(0.0, 64.0), step: who.step.clamp(0.0, 64.0), footing, spine }
 }
 
 fn tell_walk(walk: &walk::Walk, out: &mut Vec<u8>) {
@@ -631,7 +632,8 @@ fn tell_walk(walk: &walk::Walk, out: &mut Vec<u8>) {
         None => Footing { on: 0, body: 0, block: [0; 3], normal: [0.0; 3], local: [0; 3] },
         Some(f) => Footing { on: if f.body.is_some() { 2 } else { 1 }, body: f.body.unwrap_or(0), block: f.block, normal: f.normal, local: f.local },
     };
-    Tread { feet: walk.feet, footing, drift: walk.drift }.write(out);
+    let spine = walk.spine.map_or(Spine { body: 0, side: 0 }, |s| Spine { body: s.body, side: s.side });
+    Tread { feet: walk.feet, footing, spine, drift: walk.drift }.write(out);
     (walk.bumps.len() as u32).write(out);
     for bump in &walk.bumps {
         Bump { body: bump.body.unwrap_or(0), block: bump.block, normal: bump.normal, speed: bump.speed, yields: bump.yields }.write(out);

@@ -266,6 +266,25 @@ fn ship_askew_asks_only_for_the_land_along_it() {
     assert!(w.stats().waiting == 0 && w.wanted().count() == 0);
 }
 
+/// Рельеф просят заранее: если его присылают к следующему тику, корабль летит через секции без единой остановки.
+#[test]
+fn flight_over_new_land_never_stops() {
+    for (velocity, spin) in [([30.0, 0.0, 0.0], [0.0; 3]), ([-12.0, 6.0, 21.0], [0.5, 2.0, -1.0]), ([3.0, -160.0, 70.0], [0.0, 0.0, 3.0])] {
+        let mut w = scene_world(Settings { gravity: 9.81, laws: true, heights: [-1000, 1000], ..Settings::default() });
+        let id = body(&mut w, &brick([20, 3, 5], WOOL), at(0.3, 20.0, 0.7), turned([0.0, 1.0, 0.0], 30.0));
+        (w.body_mut(id).unwrap().velocity, w.body_mut(id).unwrap().spin) = (velocity, spin);
+        for tick in 0..60 {
+            w.step(TICK);
+            assert!(tick == 0 || w.stats().waiting == 0, "{velocity:?}: на тике {tick} встал");
+            for at in w.wanted().collect::<Vec<_>>() {
+                let air = kernel::section::Section::new(kernel::section::Packed::single(AIR), Vec::new(), w.blocks());
+                w.put_terrain(at, air);
+            }
+        }
+        assert!(center(&w, id).iter().zip(velocity).any(|(c, v)| c.abs() > v.abs() as f64 * 2.5));
+    }
+}
+
 /// Корабли летят рядом наискосок: прямые коробки пересеклись, а сами они далеко. Такие считаются порознь.
 #[test]
 fn ships_side_by_side_askew_are_not_neighbours() {

@@ -1,6 +1,7 @@
 package dev.dragonfly.terrain;
 
 import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.engine.protocol.CellShapes;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.States;
@@ -91,11 +92,21 @@ public final class Terrain {
 		States states = book.states(section);
 		CellShapes shapes = book.shapes(section, states, at);
 		orders.terrain(at.x(), at.y(), at.z(), states, shapes);
-		present.add(key);
+		if (present.add(key)) {
+			ServerConstructs.protect(level, at, orders, 0, at, true);
+		}
 		if (book.restless()) {
 			restless.add(key);
 		} else {
 			restless.remove(key);
+		}
+	}
+
+	/** Сменилось, что под защитой. */
+	public void protect() {
+		for (long key : present) {
+			SectionPos at = SectionPos.of(key);
+			ServerConstructs.protect(level, at, orders, 0, at, false);
 		}
 	}
 

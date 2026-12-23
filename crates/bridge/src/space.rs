@@ -284,6 +284,11 @@ impl Space {
             Order::Gravity { value } => self.world.set_gravity(value),
             Order::Refresh {} => self.world.refresh(|_, _| Vec::new()),
             Order::Breaks { on } => self.world.set_breaks(on),
+            Order::Spare { body, at, cells } => {
+                if !self.world.spare((body != 0).then_some(body), at, cells.rows()) {
+                    return Err("такого тела нет");
+                }
+            }
 
             Order::Terrain { at, states, placed } => {
                 let section = self.section(states, &placed);

@@ -173,11 +173,22 @@ public final class ServerConstruct extends Construct {
 	// блоки
 
 	@Override
-	protected void occupied(SectionPos at, int box) {
+	protected void occupied(Orders orders, SectionPos at, int box, boolean first) {
 		LongOpenHashSet needed = new LongOpenHashSet(5);
 		reach(needed, at.minBlockX() + (box & 15), at.minBlockZ() + (box >> 8 & 15));
 		reach(needed, at.minBlockX() + (box >> 12 & 15), at.minBlockZ() + (box >> 20 & 15));
 		needed.forEach(this::take);
+		if (first) {
+			ServerConstructs.protect(level, at, orders, id, section(at), true);
+		}
+	}
+
+	/** Сменилось, что в ней под защитой. */
+	void protect(Orders orders) {
+		for (long key : occupied()) {
+			SectionPos at = SectionPos.of(key);
+			ServerConstructs.protect(level, at, orders, id, section(at), false);
+		}
 	}
 
 	/** Перечитать всё: тела в движке ещё нет или движок сменился. */

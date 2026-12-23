@@ -4,6 +4,7 @@ import dev.dragonfly.construct.ServerConstruct;
 import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.EventFactory;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
@@ -11,16 +12,21 @@ import org.jspecify.annotations.Nullable;
 /** Что происходит с конструкциями. Всё зовётся в потоке сервера. */
 public final class ConstructEvents {
 	/**
-	 * Можно ли удару сломать этот блок. Хватит одного «нет»: блок останется, а то, что в него врезалось, вытолкнет обратно. Для защиты
-	 * территорий и для блоков, которые ломаются по-своему.
+	 * Какие блоки удары не ломают: земля под защитой, чужой дом. Спрашивают заранее, о каждой секции один раз — когда рядом с ней
+	 * появляется конструкция, — потому что в миг удара движку ждать некогда. Врезавшийся в защищённую стену ломается о неё сам.
+	 * Границы сменились — позовите {@link dev.dragonfly.construct.ServerConstructs#protectionChanged}, и всех спросят снова.
 	 */
-	public static final Event<AllowBreak> ALLOW_BREAK = EventFactory.createArrayBacked(AllowBreak.class, listeners -> (level, pos, state, hit) -> {
-		for (AllowBreak listener : listeners) {
-			if (!listener.allow(level, pos, state, hit)) {
-				return false;
-			}
+	public static final Event<Protect> PROTECT = EventFactory.createArrayBacked(Protect.class, listeners -> (level, section, protection) -> {
+		for (Protect listener : listeners) {
+			listener.protect(level, section, protection);
 		}
-		return true;
+	});
+
+	/** Удар ломает блок. Блок ещё стоит, со всем, что в нём, и сейчас рассыплется на вещи. Запретить это уже нельзя: см. {@link #PROTECT}. */
+	public static final Event<Smash> SMASH = EventFactory.createArrayBacked(Smash.class, listeners -> (level, pos, state, of, by, speed) -> {
+		for (Smash listener : listeners) {
+			listener.smash(level, pos, state, of, by, speed);
+		}
 	});
 
 	/**
@@ -37,22 +43,23 @@ public final class ConstructEvents {
 	}
 
 	@FunctionalInterface
-	public interface AllowBreak {
+	public interface Protect {
 		/**
-		 * @param pos место блока; у конструкции — во дворе
-		 * @param hit удар
+		 * @param section    секция мира, а у конструкции — её место во дворе
+		 * @param protection сюда ответить
 		 */
-		boolean allow(ServerLevel level, BlockPos pos, BlockState state, Hit hit);
+		void protect(ServerLevel level, SectionPos section, Protection protection);
 	}
 
-	/**
-	 * Удар, который ломает блок.
-	 *
-	 * @param of    чей это блок; {@code null} — мира
-	 * @param by    что в него врезалось; {@code null} — мир
-	 * @param speed скорость сближения, блоков в секунду
-	 */
-	public record Hit(@Nullable ServerConstruct of, @Nullable ServerConstruct by, float speed) {
+	@FunctionalInterface
+	public interface Smash {
+		/**
+		 * @param pos   место блока; у конструкции — во дворе
+		 * @param of    чей это блок; {@code null} — мира
+		 * @param by    обо что он разбился; {@code null} — о мир
+		 * @param speed скорость сближения, блоков в секунду
+		 */
+		void smash(ServerLevel level, BlockPos pos, BlockState state, @Nullable ServerConstruct of, @Nullable ServerConstruct by, float speed);
 	}
 
 	@FunctionalInterface

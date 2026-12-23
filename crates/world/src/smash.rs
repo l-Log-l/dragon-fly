@@ -6,7 +6,8 @@
 //!
 //! - **Пятно.** Касания есть только у углов и рёбер, но плоский борт давит всей плоскостью. Сила раскладывается по всем
 //!   прижатым друг к другу блокам так, чтобы сохранились и она сама, и её момент.
-//! - **Кто ломается.** Всю работу принимает слабый из двух блоков; равные делят её пополам.
+//! - **Кто ломается.** Всю работу принимает слабый из двух блоков; равные делят её пополам. Блок под защитой прочнее любого:
+//!   ломается то, что в него врезалось.
 //! - **Трещины.** Недобитый блок помнит, сколько в него уже вложено ([`Wear`]), и следующий удар его добивает.
 //! - **Вес не ломает**: работы он не совершает.
 
@@ -376,6 +377,9 @@ impl Group {
         let state = volume.get(at.map(|c| c >> 4)).map_or(0, |s| s.state(cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize)));
         let strength = ground.materials.get(ground.blocks.state(state).material as usize).map_or(f32::INFINITY, |m| m.strength * 1000.0);
         let key = (of.map_or(0, |i| self.members[i].id), at);
+        if ground.spares(key.0, at) {
+            return (f32::INFINITY, f32::INFINITY, state);
+        }
         let taken = |wear: Option<&Wear>| wear.filter(|w| w.state == state).map_or(0.0, |w| w.taken);
         ((strength - taken(ground.wear.get(&key)) - taken(self.dents.get(&key))).max(0.0), strength, state)
     }

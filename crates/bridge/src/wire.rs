@@ -4,7 +4,7 @@
 
 use kernel::fixed::Point;
 use kernel::rot::{Pose, Quat, ROT};
-use kernel::section::Packed;
+use kernel::section::{Packed, Rows, ROWS};
 use kernel::shape::Box6;
 use solver::small::V3;
 
@@ -290,6 +290,55 @@ impl Wire for Cells<f32> {
 
     fn write(&self, to: &mut Vec<u8>) {
         self.write_cells(to);
+    }
+}
+
+/// Часть клеток секции.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mask {
+    None,
+    All,
+    Some(Box<Rows>),
+}
+
+impl Mask {
+    pub fn rows(&self) -> &Rows {
+        match self {
+            Mask::None => &[0; ROWS],
+            Mask::All => &[u16::MAX; ROWS],
+            Mask::Some(rows) => rows,
+        }
+    }
+}
+
+impl Wire for Mask {
+    const NAME: &'static str = "mask";
+
+    fn read(from: &mut Reader) -> Result<Self, Broken> {
+        match u8::read(from)? {
+            0 => Ok(Mask::None),
+            1 => Ok(Mask::All),
+            2 => {
+                let mut bytes = Reader::new(from.slice(2 * ROWS)?);
+                let mut rows = Box::new([0; ROWS]);
+                for row in rows.iter_mut() {
+                    *row = u16::read(&mut bytes)?;
+                }
+                Ok(Mask::Some(rows))
+            }
+            _ => Err(Broken),
+        }
+    }
+
+    fn write(&self, to: &mut Vec<u8>) {
+        match self {
+            Mask::None => to.push(0),
+            Mask::All => to.push(1),
+            Mask::Some(rows) => {
+                to.push(2);
+                rows.iter().for_each(|row| row.write(to));
+            }
+        }
     }
 }
 

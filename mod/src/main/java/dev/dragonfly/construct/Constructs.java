@@ -8,11 +8,14 @@ import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -26,15 +29,13 @@ public abstract class Constructs<C extends Construct> {
 	private final Int2ObjectOpenHashMap<C> byPlot = new Int2ObjectOpenHashMap<>();
 	/** Кто есть над каждым столбцом чанков мира. Существ рядом с конструкциями немного, остальным хватает одного взгляда сюда. */
 	private final Long2ObjectOpenHashMap<List<C>> byColumn = new Long2ObjectOpenHashMap<>();
+	/** Чьи блоки сменились, а движку об этом ещё не сказали. */
+	private final Set<C> stale = new ReferenceLinkedOpenHashSet<>();
 	/** Кто сейчас в гостях во дворе: почти всегда никто. */
 	private final List<Visit> visits = new ArrayList<>(2);
 
 	/** Для чужих миров — тех, что моды заводят для своих нужд: в них конструкций не бывает. */
 	private static final Constructs<Construct> NONE = new Constructs<>() {
-		@Override
-		public void changed(BlockPos pos) {
-		}
-
 		@Override
 		public @Nullable EngineWorld engine() {
 			return null;
@@ -72,7 +73,25 @@ public abstract class Constructs<C extends Construct> {
 	}
 
 	/** В этом мире сменился блок: обычный или во дворе. */
-	public abstract void changed(BlockPos pos);
+	public void changed(BlockPos pos) {
+		C construct = Yard.contains(pos) ? at(pos.getX(), pos.getZ()) : null;
+		if (construct != null) {
+			construct.changed(SectionPos.asLong(pos));
+			stale.add(construct);
+		}
+	}
+
+	/** Рассказывает движку, что сменилось в этой конструкции. */
+	protected void tell(C construct) {
+		stale.remove(construct);
+	}
+
+	/** Чтобы на сломанном блоке никто не стоял, а рождённое на его месте не выталкивало: вопросы видят блоки такими, какие они сейчас. */
+	protected void renew() {
+		while (!stale.isEmpty()) {
+			tell(stale.iterator().next());
+		}
+	}
 
 	/** Движок, готовый отвечать; {@code null} — конструкций ещё не было. */
 	public abstract @Nullable EngineWorld engine();
@@ -126,6 +145,7 @@ public abstract class Constructs<C extends Construct> {
 	protected void remove(C construct) {
 		byId.remove(construct.id);
 		byPlot.remove(construct.plot);
+		stale.remove(construct);
 		unlist(construct);
 	}
 

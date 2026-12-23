@@ -1,0 +1,230 @@
+package dev.dragonfly.gametest;
+
+import static dev.dragonfly.gametest.Shipyard.assemble;
+import static dev.dragonfly.gametest.Shipyard.check;
+import static dev.dragonfly.gametest.Shipyard.fill;
+import static dev.dragonfly.gametest.Shipyard.inYard;
+import static dev.dragonfly.gametest.Shipyard.live;
+import static dev.dragonfly.gametest.Shipyard.near;
+
+import dev.dragonfly.api.ConstructEvents;
+import dev.dragonfly.construct.ServerConstruct;
+import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Ride;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/** Крушения: блоки ломаются от ударов, а конструкции — на части. */
+public class WreckTest {
+	/** Эти блоки под защитой: ударам их ломать не разрешено. */
+	private static final Block SACRED = Blocks.TINTED_GLASS;
+	/** Куски, отвалившиеся от каждой конструкции. */
+	private static final Map<Long, List<ServerConstruct>> PIECES = new HashMap<>();
+
+	static {
+		ConstructEvents.PARTED.register((whole, piece) -> PIECES.computeIfAbsent(whole.id, id -> new ArrayList<>()).add(piece));
+		ConstructEvents.PROTECT.register((level, section, protection) -> protection.where(pos -> level.getBlockState(pos).is(SACRED)));
+	}
+
+	private static List<ServerConstruct> pieces(ServerConstruct whole) {
+		return PIECES.getOrDefault(whole.id, List.of());
+	}
+
+	private static int count(ServerConstruct construct, Block block) {
+		AABB box = construct.box();
+		int count = 0;
+		for (BlockPos pos : BlockPos.betweenClosed(construct.zero.offset((int) box.minX, (int) box.minY, (int) box.minZ), construct.zero.offset((int) box.maxX, (int) box.maxY, (int) box.maxZ))) {
+			count += construct.level().getBlockState(pos).is(block) ? 1 : 0;
+		}
+		return count;
+	}
+
+	private static int items(GameTestHelper test, Item item) {
+		return test.getLevel().getEntitiesOfClass(ItemEntity.class, test.getBounds().inflate(4), entity -> entity.getItem().is(item)).stream().mapToInt(entity -> entity.getItem().getCount()).sum();
+	}
+
+	/** Палку сломали посередине: половины живут отдельно, каждая со своим добром и своими пассажирами, и летят дальше, как летели. */
+	@GameTest(maxTicks = 100, skyAccess = true)
+	public void a_stick_broken_in_the_middle_is_two(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		fill(test, 0, 3, 3, 2, 4, 3, Blocks.OAK_PLANKS);
+		fill(test, 3, 4, 3, 6, 4, 3, Blocks.OAK_PLANKS);
+		test.setBlock(5, 5, 3, Blocks.CHEST);
+		test.getBlockEntity(new BlockPos(5, 5, 3), BaseContainerBlockEntity.class).setItem(3, new ItemStack(Items.DIAMOND, 7));
+		test.setBlock(6, 5, 3, Blocks.TORCH);
+		ItemFrame hung = new ItemFrame(level, test.absolutePos(new BlockPos(4, 4, 4)), Direction.SOUTH);
+		level.addFreshEntity(hung);
+		Mob stays = test.spawnWithNoFreeWill(EntityType.PIG, new Vec3(1.5, 5, 3.5)), leaves = test.spawnWithNoFreeWill(EntityType.CHICKEN, new Vec3(4.5, 5, 3.5));
+		ServerConstruct stick = assemble(test, 0, 3, 3, 6, 5, 3);
+		BlockPos chest = inYard(test, stick, 5, 5, 3).subtract(stick.zero), torch = chest.east(), end = inYard(test, stick, 0, 4, 3).subtract(stick.zero);
+		List<Vec3> path = new ArrayList<>(), other = new ArrayList<>();
+		live(test, stick, t -> {
+			if (t == 5) {
+				ServerConstructs.of(level).launch(stick, new Vec3(0.4, 7, 0.2), new Vec3(0, 0.8, 0));
+			}
+			ServerConstruct half = pieces(stick).isEmpty() ? stick : pieces(stick).getFirst();
+			if (t > 6) {
+				// где на самом деле сундук и дальний конец палки
+				path.add(half.toWorld(Vec3.atCenterOf(half.zero.offset(chest))));
+				other.add(stick.toWorld(Vec3.atCenterOf(stick.zero.offset(end))));
+			}
+			if (t == 12) {
+				level.destroyBlock(inYardNow(stick, chest.offset(-2, -1, 0)), false);
+			} else if (t == 15) {
+				check(test, pieces(stick).size() == 1, "кусков %d", pieces(stick).size());
+				check(test, count(stick, Blocks.OAK_PLANKS) == 6 && count(half, Blocks.OAK_PLANKS) == 3, "досок %d и %d", count(stick, Blocks.OAK_PLANKS), count(half, Blocks.OAK_PLANKS));
+				check(test, level.getBlockEntity(half.zero.offset(chest)) instanceof BaseContainerBlockEntity there && there.getItem(3).is(Items.DIAMOND) && there.getItem(3).getCount() == 7, "сундук пуст или пропал");
+				check(test, level.getBlockState(half.zero.offset(torch)).is(Blocks.TORCH), "факел остался: %s", level.getBlockState(half.zero.offset(torch)));
+				check(test, level.getBlockState(stick.zero.offset(torch)).isAir() && level.getBlockState(stick.zero.offset(chest)).isAir(), "на прежнем месте что-то осталось");
+				List<ItemFrame> frames = level.getEntitiesOfClass(ItemFrame.class, half.box().inflate(1).move(half.zero));
+				check(test, frames.size() == 1 && frames.getFirst().survives(), "рамок на куске %d", frames.size());
+				check(test, items(test, Items.TORCH) + items(test, Items.ITEM_FRAME) + items(test, Items.DIAMOND) + items(test, Items.CHEST) == 0, "что-то выпало");
+			} else if (t == 24) {
+				check(test, Ride.of(leaves).host() == half.id && Ride.of(stays).host() == stick.id, "курица едет с %d, свинья с %d, а палки — %d и %d", Ride.of(leaves).host(), Ride.of(stays).host(), half.id, stick.id);
+				// палку к этому тику накренило: прямая коробка курицы стоит на её ребре
+				double tilt = Math.acos(half.frame().turnOut(new Vec3(0, 1, 0)).y);
+				near(test, "курица на куске", 1, half.frame().in(leaves.getX(), leaves.getY(), leaves.getZ()).y - half.box().minY, 0.05 + leaves.getBbWidth() * Math.sin(tilt));
+				for (List<Vec3> way : List.of(path, other)) {
+					for (int i = 2; i < way.size(); i++) {
+						// тяготение и вращение вместе меняют скорость не больше чем на 0,05 блока за тик
+						double jerk = way.get(i).subtract(way.get(i - 1)).subtract(way.get(i - 1).subtract(way.get(i - 2))).length();
+						check(test, jerk < 0.05, "на тике %d конец палки дёрнулся на %.3f", i + 7, jerk);
+					}
+				}
+				check(test, half.velocity().distanceTo(stick.velocity()) > 1, "концы вращавшейся палки не разлетаются");
+				stays.discard();
+				leaves.discard();
+				test.succeed();
+			}
+		});
+	}
+
+	private static BlockPos inYardNow(ServerConstruct construct, BlockPos cell) {
+		return construct.zero.offset(cell);
+	}
+
+	/** Мостик держится и на открытой калитке. Убрали её — он распался, хотя лежал и спал. */
+	@GameTest(maxTicks = 200)
+	public void a_gate_holds_a_bridge(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		Shipyard.floor(test);
+		fill(test, 1, 2, 3, 6, 2, 3, Blocks.STONE);
+		test.setBlock(4, 2, 3, Blocks.OAK_FENCE_GATE);
+		ServerConstruct bridge = assemble(test, 1, 2, 3, 6, 2, 3);
+		BlockPos gate = inYard(test, bridge, 4, 2, 3);
+		test.startSequence()
+				.thenWaitUntil(() -> check(test, bridge.asleep(), "не засыпает"))
+				.thenExecute(() -> level.setBlock(gate, level.getBlockState(gate).setValue(FenceGateBlock.OPEN, true), Block.UPDATE_ALL))
+				.thenExecuteAfter(6, () -> check(test, pieces(bridge).isEmpty(), "калитку открыли, и мостик распался"))
+				.thenExecute(() -> level.setBlock(gate, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL))
+				.thenWaitUntil(() -> check(test, pieces(bridge).size() == 1 && count(bridge, Blocks.STONE) == 3 && count(pieces(bridge).getFirst(), Blocks.STONE) == 2, "кусков %d", pieces(bridge).size()))
+				.thenSucceed();
+	}
+
+	/** Плита рассыпалась под частоколом: столбов больше, чем можно завести за тик, но отдельным станет каждый. */
+	@GameTest(maxTicks = 100)
+	public void many_pieces_part_in_turn(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		Shipyard.floor(test);
+		fill(test, 0, 2, 0, 7, 2, 7, Blocks.OAK_PLANKS);
+		for (int i = 0; i < 16; i++) {
+			fill(test, i % 4 * 2, 3, i / 4 * 2, i % 4 * 2, 5, i / 4 * 2, Blocks.STONE);
+		}
+		ServerConstruct fence = assemble(test, 0, 2, 0, 7, 5, 7);
+		BlockPos low = inYard(test, fence, 0, 2, 0);
+		live(test, fence, t -> {
+			if (t == 3) {
+				BlockPos.betweenClosed(low, low.offset(7, 0, 7)).forEach(pos -> level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL));
+			} else if (t == 5) {
+				check(test, pieces(fence).size() == 8, "за первый тик отделилось %d", pieces(fence).size());
+			} else if (t == 12) {
+				check(test, pieces(fence).size() == 15, "всего отделилось %d", pieces(fence).size());
+				int stone = count(fence, Blocks.STONE);
+				for (ServerConstruct piece : pieces(fence)) {
+					stone += count(piece, Blocks.STONE);
+				}
+				check(test, stone == 48 && items(test, Items.COBBLESTONE) == 0, "камня %d, выпало %d", stone, items(test, Items.COBBLESTONE));
+				test.succeed();
+			}
+		});
+	}
+
+	/** Железный куб пробивает стекло и вязнет в земле: вещей выпало столько, сколько сломано блоков. */
+	@GameTest(maxTicks = 200)
+	public void a_falling_block_breaks_what_is_weaker(GameTestHelper test) {
+		fill(test, 0, 0, 0, 7, 0, 7, Blocks.OBSIDIAN);
+		fill(test, 0, 1, 0, 7, 1, 7, Blocks.DIRT);
+		fill(test, 0, 3, 0, 7, 3, 7, Blocks.GLASS);
+		fill(test, 3, 5, 3, 4, 6, 4, Blocks.IRON_BLOCK);
+		ServerConstruct cube = assemble(test, 3, 5, 3, 4, 6, 4);
+		live(test, cube, t -> {
+			if (t == 3) {
+				ServerConstructs.of(test.getLevel()).launch(cube, new Vec3(0, -8, 0), Vec3.ZERO);
+			} else if (t == 60) {
+				int glass = 0, dirt = 0;
+				for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, 7, 0, 7)) {
+					glass += test.getBlockState(pos.above(3)).isAir() ? 1 : 0;
+					dirt += test.getBlockState(pos.above()).isAir() ? 1 : 0;
+				}
+				check(test, glass >= 4 && glass <= 16, "стекла сломано %d", glass);
+				check(test, dirt >= 4 && dirt <= 16, "земли сломано %d", dirt);
+				check(test, items(test, Items.DIRT) == dirt, "земли выпало %d из %d", items(test, Items.DIRT), dirt);
+				check(test, count(cube, Blocks.IRON_BLOCK) == 8, "железа осталось %d", count(cube, Blocks.IRON_BLOCK));
+				near(test, "лежит на обсидиане", test.absolutePos(BlockPos.ZERO).getY() + 1, cube.bounds().minY, 0.05);
+				test.getLevel().getEntitiesOfClass(ItemEntity.class, test.getBounds().inflate(4)).forEach(Entity::discard);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Блоки под защитой чужого мода целы, а куб лежит на них. Динамит от удара загорается. */
+	@GameTest(maxTicks = 200)
+	public void a_protected_block_stands_and_tnt_lights(GameTestHelper test) {
+		fill(test, 0, 0, 0, 7, 0, 7, Blocks.OBSIDIAN);
+		fill(test, 0, 1, 0, 2, 1, 2, SACRED);
+		test.setBlock(6, 1, 6, Blocks.TNT);
+		fill(test, 0, 4, 0, 1, 5, 1, Blocks.IRON_BLOCK);
+		fill(test, 6, 4, 6, 6, 5, 6, Blocks.IRON_BLOCK);
+		ServerConstruct calm = assemble(test, 0, 4, 0, 1, 5, 1), hot = assemble(test, 6, 4, 6, 6, 5, 6);
+		boolean[] lit = {false};
+		live(test, calm, t -> {
+			for (PrimedTnt tnt : test.getLevel().getEntitiesOfClass(PrimedTnt.class, test.getBounds().inflate(4))) {
+				lit[0] = true;
+				tnt.discard();
+			}
+			if (t == 3) {
+				ServerConstructs.of(test.getLevel()).launch(calm, new Vec3(0, -8, 0), Vec3.ZERO);
+				ServerConstructs.of(test.getLevel()).launch(hot, new Vec3(0, -8, 0), Vec3.ZERO);
+			} else if (t == 100) {
+				for (BlockPos pos : BlockPos.betweenClosed(0, 1, 0, 2, 1, 2)) {
+					test.assertBlockPresent(SACRED, pos);
+				}
+				near(test, "куб лежит на защищённом", test.absolutePos(BlockPos.ZERO).getY() + 2, calm.bounds().minY, 0.05);
+				check(test, lit[0], "динамит не загорелся");
+				test.succeed();
+			}
+		});
+	}
+}

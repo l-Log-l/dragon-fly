@@ -93,6 +93,20 @@ public final class Orders extends Messages {
 	}
 
 	/**
+	 * Какие блоки секции удар не ломает: земля под чужой защитой. Прежний ответ о ней забывается, а вместе с секцией рельефа или с телом — и этот.
+	 *
+	 * @param body Чья секция; 0 — рельефа.
+	 */
+	public void spare(long body, int atX, int atY, int atZ, Mask cells) {
+		ByteBuffer bytes = begin(7, 20 + cells.size());
+		bytes.putLong(body);
+		bytes.putInt(atX);
+		bytes.putInt(atY);
+		bytes.putInt(atZ);
+		cells.write(bytes);
+	}
+
+	/**
 	 * Секция рельефа.
 	 *
 	 * @param atX Номер секции, {@code SectionPos}.

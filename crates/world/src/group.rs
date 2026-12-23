@@ -15,7 +15,7 @@ use crate::world::REST;
 use kernel::contact::{find, Known, Limits, Relative, Scratch, Touch, SKIN};
 use kernel::fixed::{add, from_block, sub, Point, BLOCK, UNITS};
 use kernel::rot::{Frame, Quat};
-use kernel::section::{cell, Blocks};
+use kernel::section::{cell, Blocks, Rows};
 use kernel::volume::Volume;
 use solver::laws::{judge, outside};
 use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE};
@@ -59,6 +59,15 @@ pub(crate) struct Ground {
     pub weakest: f32,
     /// Трещины: чей блок (0 — рельефа), какой и сколько в него вложено.
     pub wear: BTreeMap<(Id, [i32; 3]), Wear>,
+    /// Блоки, которые удар не ломает: чья секция (0 — рельефа), какая и какие в ней клетки.
+    pub spared: BTreeMap<(Id, [i32; 3]), Rows>,
+}
+
+impl Ground {
+    /// Под защитой ли этот блок.
+    pub fn spares(&self, of: Id, block: [i32; 3]) -> bool {
+        !self.spared.is_empty() && self.spared.get(&(of, block.map(|c| c >> 4))).is_some_and(|rows| rows[((block[1] & 15) << 4 | block[2] & 15) as usize] >> (block[0] & 15) & 1 == 1)
+    }
 }
 
 /// Удар: тела сошлись быстрее, чем [`HARD`].

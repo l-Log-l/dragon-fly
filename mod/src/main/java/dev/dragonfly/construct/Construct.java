@@ -8,6 +8,7 @@ import dev.dragonfly.engine.protocol.States;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.Level;
@@ -146,8 +147,17 @@ public abstract class Construct {
 		}
 	}
 
-	/** В этой секции есть блоки, и занимают они такую коробку. */
-	protected void occupied(SectionPos at, int box) {
+	/**
+	 * В этой секции двора есть блоки, и занимают они такую коробку.
+	 *
+	 * @param first раньше их там не было
+	 */
+	protected void occupied(Orders orders, SectionPos at, int box, boolean first) {
+	}
+
+	/** Секции двора, где есть блоки. */
+	protected LongSet occupied() {
+		return sections.keySet();
 	}
 
 	protected void forgetBlocks() {
@@ -189,8 +199,9 @@ public abstract class Construct {
 				continue;
 			}
 			int box = box(section);
-			occupied(at, box);
-			grown |= !sections.containsKey(key) || sections.get(key) != box;
+			boolean first = !sections.containsKey(key);
+			occupied(orders, at, box, first);
+			grown |= first || sections.get(key) != box;
 			sections.put(key, box);
 			States states = book.states(section);
 			orders.section(id, own.x(), own.y(), own.z(), states, book.shapes(section, states, at), CellMasses.NONE);

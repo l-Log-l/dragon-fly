@@ -1,6 +1,9 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.api.ConstructEvents;
+import dev.dragonfly.api.Protection;
 import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.Mask;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
@@ -117,6 +120,24 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void breaks(boolean breaks) {
 		if (physics != null) {
 			physics.orders().breaks(breaks);
+		}
+	}
+
+	/** Сменилось, какие блоки под защитой: движку скажут заново. */
+	public void protectionChanged() {
+		if (physics != null) {
+			physics.terrain().protect();
+			all().forEach(construct -> construct.protect(physics.orders()));
+		}
+	}
+
+	/** Спрашивает, что в этой секции под защитой, и говорит движку. {@code body} — чья она, 0 — мира; {@code at} — её номер у движка. */
+	public static void protect(ServerLevel level, SectionPos section, Orders orders, long body, SectionPos at, boolean first) {
+		Protection protection = new Protection(section);
+		ConstructEvents.PROTECT.invoker().protect(level, section, protection);
+		Mask mask = protection.mask();
+		if (!first || mask != Mask.NONE) {
+			orders.spare(body, at.x(), at.y(), at.z(), mask);
 		}
 	}
 
@@ -249,7 +270,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			all().stream().filter(construct -> !construct.embodied() && !arriving.contains(construct)).toList().forEach(this::tell);
 		}
 		if (physics != null) {
-			parting.act(impacts, impacts.act());
+			impacts.act();
+			parting.act(impacts);
 		}
 		if (hurry || level.getGameTime() % LOOK == 0) {
 			hurry = false;
@@ -275,11 +297,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (!isEmpty()) {
 			List<ServerConstruct> gone = new ArrayList<>();
 			for (ServerConstruct construct : List.copyOf(all())) {
-				if (!arriving.contains(construct)) {
-					tell(construct);
-					if (construct.gone()) {
-						gone.add(construct);
-					}
+				tell(construct);
+				if (construct.gone()) {
+					gone.add(construct);
 				}
 			}
 			gone.forEach(this::discard);
@@ -322,6 +342,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			return null;
 		}
 		settle();
+		renew();
 		return physics.world();
 	}
 
@@ -491,8 +512,13 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return untouched.contains(construct.plot) && newborn.contains(construct);
 	}
 
-	/** Рассказывает движку, что в ней сменилось. О новой — сразу, не дожидаясь конца тика: в этот же тик на неё могут встать. */
-	void tell(ServerConstruct construct) {
+	/** О новой конструкции — сразу, не дожидаясь конца тика: в этот же тик на неё могут встать. */
+	@Override
+	protected void tell(ServerConstruct construct) {
+		super.tell(construct);
+		if (arriving.contains(construct)) {
+			return;
+		}
 		Physics physics = physicsNow();
 		boolean born = !construct.embodied();
 		construct.tell(physics.orders(), physics.book());
@@ -603,12 +629,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	@Override
 	public void changed(BlockPos pos) {
 		impacts.changed(pos);
-		if (Yard.contains(pos)) {
-			ServerConstruct construct = at(pos.getX(), pos.getZ());
-			if (construct != null) {
-				construct.changed(SectionPos.asLong(pos));
-			}
-		} else if (physics != null) {
+		super.changed(pos);
+		if (physics != null && !Yard.contains(pos)) {
 			physics.terrain().changed(SectionPos.asLong(pos));
 		}
 	}

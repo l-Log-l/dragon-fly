@@ -43,6 +43,7 @@ fn object(kind: &str) -> (&str, Option<usize>) {
         "boxes" => ("Boxes", None),
         "shapes" => ("CellShapes", None),
         "masses" => ("CellMasses", None),
+        "mask" => ("Mask", None),
         "solids" => ("Solids", None),
         record => {
             let note = RECORDS.iter().find(|n| n.name == record);

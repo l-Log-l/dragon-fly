@@ -275,6 +275,33 @@ fn a_sleeper_takes_the_hit_not_the_rock() {
 }
 
 #[test]
+fn a_spared_block_outlives_everything() {
+    // стекло под защитой: каменный куб отскакивать не умеет и останавливается, стеклянный разбивается сам
+    let place = [20 >> 4, 64 >> 4, 0];
+    let mut rows = [0; 256];
+    rows[(64 & 15) << 4] = 1 << (20 & 15);
+    for (cube, dead) in [(STONE, false), (GLASS, true)] {
+        let mut w = range([([20, 64, 0], GLASS)]);
+        assert!(w.spare(None, place, &rows));
+        let b = shot(&mut w, &brick([1, 1, 1], cube), 15.0, 30.0);
+        let broken = fly(&mut w, 40);
+        assert_eq!(broken, if dead { vec![(Some(b), [0; 3])] } else { vec![] });
+        if !dead {
+            assert!(center(&w, b)[0] < 19.51, "защищённое не пройти: {:?}", center(&w, b));
+            // защиту сняли — стекло обычное
+            assert!(w.spare(None, place, &[0; 256]));
+            w.body_mut(b).unwrap().velocity = [20.0, 0.0, 0.0];
+            assert_eq!(fly(&mut w, 40), [(None, [20, 64, 0])]);
+        }
+    }
+    // у тела — свои блоки
+    let mut w = range([([20, 64, 0], STONE)]);
+    let b = shot(&mut w, &brick([1, 1, 1], GLASS), 15.0, 30.0);
+    assert!(w.spare(Some(b), [0; 3], &[u16::MAX; 256]) && !w.spare(Some(b + 1), [0; 3], &rows));
+    assert_eq!(fly(&mut w, 40), []);
+}
+
+#[test]
 fn switched_off_nothing_breaks() {
     let mut w = range([([20, 64, 0], GLASS)]);
     w.set_breaks(false);

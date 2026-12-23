@@ -97,6 +97,7 @@ public final class ConstructModel implements AutoCloseable {
 				section.dirty = false;
 				section.close();
 				sections.remove(section.node);
+				seen.remove(section);
 			} else if (!section.busy && lit(x, z, section.mesh == null ? 0 : 1)) {
 				boolean now = distance < NEAR && (section.mesh == null || nearNow || playerNow && section.urgent) && System.nanoTime() < deadline;
 				if (!builder.ready()) {

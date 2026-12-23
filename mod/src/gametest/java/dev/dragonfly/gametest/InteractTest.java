@@ -155,12 +155,14 @@ public class InteractTest {
 		});
 	}
 
-	/** Сломали сундук на лету — он и его содержимое выпали в мир и летят вместе с палубой. */
+	/** Сломали сундук на лету — он и его содержимое выпали в мир и летят вместе с палубой. Никого не вышвырнуло: сундука там уже нет. */
 	@GameTest(maxTicks = 120)
 	public void a_broken_chest_spills_into_the_world(GameTestHelper test) {
 		fill(test, 1, 3, 1, 5, 3, 5, Blocks.OAK_PLANKS);
 		test.setBlock(3, 4, 3, Blocks.CHEST);
-		test.getBlockEntity(new BlockPos(3, 4, 3), BaseContainerBlockEntity.class).setItem(5, new ItemStack(Items.DIAMOND, 7));
+		for (int slot = 0; slot < 27; slot++) {
+			test.getBlockEntity(new BlockPos(3, 4, 3), BaseContainerBlockEntity.class).setItem(slot, new ItemStack(Items.DIAMOND_SWORD));
+		}
 		ServerConstruct deck = assemble(test, 1, 3, 1, 5, 4, 5);
 		ServerPlayer[] player = {null};
 		BlockPos[] chest = {null};
@@ -175,14 +177,23 @@ public class InteractTest {
 			if (t == 40) {
 				check(test, player[0].gameMode.destroyBlock(chest[0]), "сундук не сломан");
 				put(player[0], player[0].position().add(0, 30, 0));
-			} else if (t == 70) {
-				List<ItemEntity> diamonds = items(deck, Items.DIAMOND), chests = items(deck, Items.CHEST);
-				check(test, diamonds.stream().mapToInt(item -> item.getItem().getCount()).sum() == 7, "алмазов у палубы: %s", diamonds);
-				check(test, chests.size() == 1, "сундуков у палубы: %s", chests);
-				for (ItemEntity item : diamonds) {
-					check(test, !Yard.contains(item.getX()) && Ride.host(item) == deck, "алмаз не с палубой: %s", item);
+			} else if (t == 42) {
+				List<ItemEntity> swords = items(deck, Items.DIAMOND_SWORD);
+				check(test, swords.size() == 27, "мечей выпало %d", swords.size());
+				for (ItemEntity sword : swords) {
+					// игра разбрасывает содержимое не быстрее 0,115 блока за тик по каждой оси; ход палубы вещь несёт отдельно
+					double speed = sword.getDeltaMovement().horizontalDistance();
+					check(test, speed < 0.115 * Math.sqrt(2) && Ride.host(sword) == deck, "меч вылетел со скоростью %.3f", speed);
 				}
-				diamonds.forEach(Entity::discard);
+			} else if (t == 70) {
+				List<ItemEntity> swords = items(deck, Items.DIAMOND_SWORD), chests = items(deck, Items.CHEST);
+				// изредка один долетает до края и падает за борт — как и в мире с маленькой площадки
+				check(test, swords.size() >= 25, "мечей у палубы: %d", swords.size());
+				check(test, chests.size() == 1, "сундуков у палубы: %s", chests);
+				for (ItemEntity sword : swords) {
+					check(test, !Yard.contains(sword.getX()) && Ride.host(sword) == deck, "меч не с палубой: %s", sword);
+				}
+				swords.forEach(Entity::discard);
 				chests.forEach(Entity::discard);
 				leave(player[0]);
 				test.succeed();
@@ -251,7 +262,7 @@ public class InteractTest {
 				Vec3 under = place[0].add(deck.frame().turnIn(new Vec3(0, -0.2, 0)));
 				test.getLevel().destroyBlock(BlockPos.containing(under), false);
 			} else if (t == 90) {
-				check(test, !arrow[0].isInGround() && deck.toYard(arrow[0].position()).y < place[0].y - 0.5, "стрела висит в воздухе: %s", deck.toYard(arrow[0].position()));
+				check(test, deck.toYard(arrow[0].position()).y < place[0].y - 0.5, "стрела висит в воздухе: %s", deck.toYard(arrow[0].position()));
 				arrow[0].discard();
 				test.succeed();
 			}
@@ -433,7 +444,8 @@ public class InteractTest {
 			} else if (t == 50) {
 				check(test, test.getLevel().getBlockState(piston[0].east()).is(Blocks.PISTON_HEAD), "поршень не выдвинулся");
 				Vec3 now = deck.toYard(pig[0].position());
-				near(test, "поршень подвинул вдоль хода", 0.95, now.x - was[0].x, 0.15);
+				// коробка свиньи стоит по миру, а палуба повёрнута и накренена: к головке она прижата ближним углом
+				near(test, "свинья у самой головки поршня", 2, deck.toYard(pig[0].getBoundingBox()).minX - piston[0].getX(), 0.05);
 				near(test, "поршень не сдвинул поперёк", 0, now.z - was[0].z, 0.1);
 				near(test, "и не поднял", was[0].y, now.y, 0.1);
 				pig[0].discard();

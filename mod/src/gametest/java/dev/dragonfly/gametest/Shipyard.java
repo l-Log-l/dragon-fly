@@ -22,6 +22,7 @@ import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -53,12 +54,23 @@ final class Shipyard {
 		ServerConstructs.of(test.getLevel()).launch(construct, velocity.add(LIFT), spin);
 	}
 
+	/** Убирает стены клетки: палуба, кружась, билась бы о них углами и ломалась. */
+	private static void open(GameTestHelper test) {
+		AABB cell = test.getBounds();
+		for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(cell.minX - 1, cell.minY, cell.minZ - 1), BlockPos.containing(cell.maxX, cell.maxY, cell.maxZ))) {
+			if (test.getLevel().getBlockState(pos).is(Blocks.BARRIER)) {
+				test.getLevel().removeBlock(pos, false);
+			}
+		}
+	}
+
 	/**
 	 * Рейс: палуба стоит десять тиков, потом ходит взад и вперёд, кружится и качается.
 	 *
 	 * @param script что делать на каждом тике; первый — когда она родилась
 	 */
 	static void voyage(GameTestHelper test, ServerConstruct deck, IntConsumer script) {
+		open(test);
 		live(test, deck, t -> {
 			double phase = (t - 10) * 0.1;
 			steer(test, deck, t > 10 ? new Vec3(2 * Math.cos(phase), Math.cos(phase * 2), 0) : Vec3.ZERO,

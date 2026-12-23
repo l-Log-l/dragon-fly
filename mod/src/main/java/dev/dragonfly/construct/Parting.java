@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.phys.Vec3;
 
 /**
  * Раскол. Самый большой кусок остаётся прежней конструкцией, а всё, что за него больше не держится, улетает отдельными — с той же
@@ -30,7 +29,8 @@ final class Parting {
 	private record Fragment(ServerConstruct whole, LongOpenHashSet cells) {
 	}
 
-	private record Piece(ServerConstruct whole, ServerConstruct construct, Cargo cargo) {
+	/** @param torn часть его блоков пропала раньше, чем он отделился: он сам мог распасться */
+	private record Piece(ServerConstruct whole, ServerConstruct construct, Cargo cargo, boolean torn) {
 	}
 
 	private final ServerLevel level;
@@ -60,24 +60,23 @@ final class Parting {
 		}
 	}
 
-	/** @param refused конструкции, которым вернули сломанные блоки: кусок, возможно, держится за них */
-	void act(Impacts impacts, Set<ServerConstruct> refused) {
-		if (loose.isEmpty() && refused.isEmpty()) {
+	void act(Impacts impacts) {
+		if (loose.isEmpty()) {
 			return;
 		}
-		Set<ServerConstruct> later = new LinkedHashSet<>(refused);
+		Set<ServerConstruct> later = new LinkedHashSet<>();
 		List<Piece> pieces = new ArrayList<>();
 		int blocks = 0;
 		loose.sort(Comparator.comparingInt((Fragment one) -> one.cells.size()).reversed());
 		for (Fragment one : loose) {
 			// с прошлого шага блоки могли сменить
-			one.cells.removeIf(cell -> level.getBlockState(BlockPos.of(cell)).isAir());
-			if (one.cells.isEmpty() || refused.contains(one.whole)) {
+			boolean torn = one.cells.removeIf(cell -> level.getBlockState(BlockPos.of(cell)).isAir());
+			if (one.cells.isEmpty()) {
 				continue;
 			}
 			if (pieces.size() < MOST && blocks < BLOCKS) {
 				blocks += one.cells.size();
-				pieces.add(cut(one));
+				pieces.add(cut(one, torn));
 			} else if (one.cells.size() <= CRUMB) {
 				impacts.crumble(one.cells);
 			} else {
@@ -91,14 +90,14 @@ final class Parting {
 	}
 
 	/** Снимает кусок с прежнего места и заводит для него новое. */
-	private Piece cut(Fragment one) {
+	private Piece cut(Fragment one, boolean torn) {
 		ServerConstruct whole = one.whole;
 		Cargo cargo = new Cargo(level, one.cells);
 		ServerConstruct piece = constructs.create(whole.frame(), cargo.columns(whole.zero));
 		piece.motion(whole.velocity(), whole.spin());
 		piece.live(whole.live());
 		piece.from = whole.id;
-		return new Piece(whole, piece, cargo);
+		return new Piece(whole, piece, cargo, torn);
 	}
 
 	private void fly(List<Piece> pieces) {
@@ -109,6 +108,9 @@ final class Parting {
 			constructs.tell(piece.construct);
 			// каждый блок куска летит дальше, как летел
 			constructs.orders().inherit(piece.construct.id, piece.whole.id);
+			if (piece.torn) {
+				constructs.orders().doubt(piece.construct.id);
+			}
 		}
 		for (Piece piece : pieces) {
 			constructs.tell(piece.whole);

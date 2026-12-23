@@ -18,7 +18,7 @@ use kernel::hull::{DryRow, Hull, HullSection, Opening, Part, Room, Slope, SIDES}
 use kernel::mass::{Sums, Weights};
 use kernel::pieces::Holes;
 use kernel::rot::{Frame, Mat3, Pose, Quat};
-use kernel::section::{Block, Blocks, Packed, Section, CELLS, ROWS};
+use kernel::section::{Block, Blocks, Packed, Rows, Section, CELLS, ROWS};
 use kernel::shape::Shape;
 use kernel::volume::Volume;
 use std::collections::BTreeMap;
@@ -512,6 +512,9 @@ impl Whole<'_> {
         let mut wear: Vec<((Id, [i32; 3]), Wear)> = std::mem::take(&mut ground.wear).into_iter().collect();
         tape.pass(&mut wear);
         ground.wear = wear.into_iter().collect();
+        let mut spared: Vec<((Id, [i32; 3]), Rows)> = std::mem::take(&mut ground.spared).into_iter().collect();
+        tape.list(&mut spared, || ((0, [0; 3]), [0; ROWS]), |one, tape| tape.pass(one));
+        ground.spared = spared.into_iter().collect();
         pass_volume(&mut ground.terrain, tape, &ground.blocks);
         tape.pass(self.weights);
         let origin = Pose { at: [0; 3], rot: Quat::IDENTITY };

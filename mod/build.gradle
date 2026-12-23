@@ -60,22 +60,28 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('test') {
 	useJUnitPlatform()
-	dependsOn 'cargo'
+	dependsOn 'cargo', 'cargoLive'
 	systemProperty 'dragonfly.engine', engine
 	systemProperty 'java.io.tmpdir', "${engine}/.cache/tmp"
 }
 
 // Библиотеки движка для этой машины. Готовые для других систем кладутся в natives/ заранее.
-def cargo = tasks.register('cargo', Exec) {
-	workingDir = engine
-	environment 'CARGO_HOME', "${engine}/.cache/cargo"
-	environment 'CARGO_TARGET_DIR', "${engine}/target"
-	commandLine 'cargo', 'build', '--release', '--quiet', '-p', 'bridge', '-p', 'loader'
-	inputs.files fileTree(engine) {
+def build = { Exec task, String profile, List<String> crates, List<String> libraries ->
+	task.workingDir = engine
+	task.environment 'CARGO_HOME', "${engine}/.cache/cargo"
+	task.environment 'CARGO_TARGET_DIR', "${engine}/target"
+	task.commandLine(['cargo', 'build', '--profile', profile, '--quiet'] + crates.collectMany { ['-p', it] })
+	task.inputs.files fileTree(engine) {
 		include 'crates/**/*.rs', '**/Cargo.toml', 'Cargo.lock'
 		exclude 'target', '.cache', 'mod'
 	}
-	outputs.files "${engine}/target/release/dragonfly_engine.dll", "${engine}/target/release/dragonfly_loader.dll"
+	task.outputs.files libraries.collect { "${engine}/target/${profile}/${it}.dll" }
+}
+def cargo = tasks.register('cargo', Exec) { build(it, 'release', ['bridge', 'loader'], ['dragonfly_engine', 'dragonfly_loader']) }
+// Та же сборка, что у /dragonengine reloadbuild: на ней проверяют замену движка на ходу.
+tasks.register('cargoLive', Exec) {
+	build(it, 'live', ['bridge'], ['dragonfly_engine'])
+	mustRunAfter cargo
 }
 
 def values = [version: project.version, minecraft: minecraft_version, loader: loader_version]

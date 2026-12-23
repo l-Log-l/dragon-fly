@@ -16,7 +16,7 @@ use kernel::fixed::{Point, BLOCK, FRAC};
 use kernel::mass::{Sums, Weights};
 use kernel::pieces::{loose_pieces, Piece};
 use kernel::rot::{Frame, Pose, Quat};
-use kernel::section::{cell, Blocks, Section};
+use kernel::section::{cell, Blocks, Rows, Section};
 use kernel::volume::Volume;
 use crate::walk::meet;
 use solver::small::{dot3, V3};
@@ -106,6 +106,7 @@ impl World {
                 breaks: settings.breaks,
                 weakest: f32::INFINITY,
                 wear: BTreeMap::new(),
+                spared: BTreeMap::new(),
             },
             weights: Weights::new(),
             bodies: Slots::default(),
@@ -241,7 +242,7 @@ impl World {
         &self.broken
     }
 
-    /// Секции рельефа, без которых тела стоят и ждут.
+    /// Секции рельефа, без которых тела стоят и ждут, и те, что понадобятся им через тик.
     pub fn wanted(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
         self.wanted.iter().copied()
     }
@@ -260,8 +261,24 @@ impl World {
     pub fn remove_terrain(&mut self, at: [i32; 3]) {
         if self.ground.terrain.remove(at) {
             self.mend(0, at, None);
+            self.ground.spared.remove(&(0, at));
             self.wake_near(at);
         }
+    }
+
+    /// Какие блоки секции удар не ломает; `of` — чья она, `None` — рельефа. Прежний ответ забывается, а вместе с секцией рельефа
+    /// или с телом — и этот.
+    pub fn spare(&mut self, of: Option<Id>, at: [i32; 3], cells: &Rows) -> bool {
+        if of.is_some_and(|id| self.bodies.get(id).is_none()) {
+            return false;
+        }
+        let key = (of.unwrap_or(0), at);
+        if cells.iter().all(|row| *row == 0) {
+            self.ground.spared.remove(&key);
+        } else {
+            self.ground.spared.insert(key, *cells);
+        }
+        true
     }
 
     /// Секция сменилась: у заменённых блоков трещин нет.
@@ -368,6 +385,7 @@ impl World {
         }
         self.memory.retain(|(a, b), _| *a != id && *b != id);
         self.ground.wear.retain(|(owner, _), _| *owner != id);
+        self.ground.spared.retain(|(owner, _), _| *owner != id);
         true
     }
 
@@ -541,6 +559,27 @@ impl World {
             let pieces = if holes.may_split(&body.volume) { loose_pieces(&body.volume) } else { Vec::new() };
             if !pieces.is_empty() {
                 self.loose.push((id, pieces));
+            }
+        }
+        self.foresee(time);
+    }
+
+    /// Просит рельеф, который понадобится телам через тик: его как раз успеют прислать, и на границе секций никто не встанет.
+    fn foresee(&mut self, time: f32) {
+        let [bottom, top] = self.settings.heights;
+        for (_, body) in self.bodies.iter().filter(|(_, b)| b.is_free() && !b.held && !b.asleep()) {
+            let route = Route::new(body, self.ground.gravity, time).spared(SPARE);
+            let (Some(space), Some(girth)) = (route.space(body), route.girth(body)) else { continue };
+            let (space, girth) = (wider(space, fine(SKIRT)), girth.wider(SKIRT));
+            let [low, high] = around(&space);
+            for y in low[1].max(bottom)..=high[1].min(top - 1) {
+                for z in low[2]..=high[2] {
+                    for x in low[0]..=high[0] {
+                        if self.ground.terrain.find([x, y, z]).is_none() && girth.needs([x, y, z]) {
+                            self.wanted.insert([x, y, z]);
+                        }
+                    }
+                }
             }
         }
     }

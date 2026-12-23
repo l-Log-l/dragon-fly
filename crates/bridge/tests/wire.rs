@@ -87,6 +87,11 @@ fn fill(r: &mut Random, kind: &str, out: &mut Vec<u8>) {
                 fill(r, if kind == "shapes" { "boxes" } else { "float" }, out);
             }
         }
+        "mask" => {
+            let kind = below(r, 3) as u8;
+            out.push(kind);
+            (0..if kind == 2 { 256 } else { 0 }).for_each(|_| fill(r, "short", out));
+        }
         "solids" => {
             let count = below(r, 5);
             list(r, out, count, &mut |r, out| (0..6).for_each(|_| fill(r, "float", out)));

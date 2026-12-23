@@ -5,7 +5,8 @@
 	"name": "Dragon Fly: проверки в игре",
 	"environment": "*",
 	"entrypoints": {
-		"fabric-gametest": ["dev.dragonfly.gametest.ConstructTest", "dev.dragonfly.gametest.RideTest", "dev.dragonfly.gametest.InteractTest", "dev.dragonfly.gametest.AttachedTest", "dev.dragonfly.gametest.MaterialsTest"],
+		"fabric-gametest": ["dev.dragonfly.gametest.ConstructTest", "dev.dragonfly.gametest.RideTest", "dev.dragonfly.gametest.InteractTest", "dev.dragonfly.gametest.AttachedTest", "dev.dragonfly.gametest.MaterialsTest",
+			"dev.dragonfly.gametest.WreckTest"],
 		"fabric-client-gametest": ["dev.dragonfly.gametest.client.ShowTest", "dev.dragonfly.gametest.client.BoardTest", "dev.dragonfly.gametest.client.HandsTest"]
 	},
 	"mixins": ["dragonfly-test.mixins.json"],

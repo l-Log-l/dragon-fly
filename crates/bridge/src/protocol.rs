@@ -7,7 +7,7 @@
 //! Классы Java пишет `cargo run -p bridge --bin java`, руками их не правят. Отпечаток описания ([`stamp`]) есть в обеих
 //! половинах: движок с чужим протоколом не запустится, а не прочитает мусор.
 
-use crate::wire::{Boxes, Broken, Cells, Reader, Wire};
+use crate::wire::{Boxes, Broken, Cells, Mask, Reader, Wire};
 use kernel::fixed::Point;
 use kernel::rot::{Pose, Quat};
 use kernel::section::Packed;
@@ -156,6 +156,14 @@ messages! {
         Refresh = 5 {}
         /// Ломаются ли блоки от ударов.
         Breaks = 6 { on: bool }
+        /// Какие блоки секции удар не ломает: земля под чужой защитой. Прежний ответ о ней забывается, а вместе с секцией
+        /// рельефа или с телом — и этот.
+        Spare = 7 {
+            /// Чья секция; 0 — рельефа.
+            body: u64,
+            at: [i32; 3],
+            cells: Mask,
+        }
 
         /// Секция рельефа.
         Terrain = 10 {

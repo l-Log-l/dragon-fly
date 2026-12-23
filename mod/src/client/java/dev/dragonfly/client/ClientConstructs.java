@@ -19,8 +19,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.SectionPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
 import net.minecraft.world.entity.Entity;
@@ -137,7 +135,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		world.follow();
 		for (ClientConstruct construct : all()) {
 			construct.advance(clock.was(), clock.now());
-			construct.tell(world.orders(), book);
+			construct.move(world.orders());
+			tell(construct);
 			track(construct);
 		}
 		world.obey();
@@ -157,7 +156,16 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 
 	@Override
 	public @Nullable EngineWorld engine() {
+		if (world != null) {
+			renew();
+		}
 		return world;
+	}
+
+	@Override
+	protected void tell(ClientConstruct construct) {
+		super.tell(construct);
+		construct.tell(world.orders(), book);
 	}
 
 	// кадр
@@ -241,16 +249,6 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		ClientConstruct construct = onPlot(Yard.plotOfChunk(x, z));
 		if (construct != null) {
 			construct.changedColumn(x, z);
-		}
-	}
-
-	@Override
-	public void changed(BlockPos pos) {
-		if (Yard.contains(pos)) {
-			ClientConstruct construct = at(pos.getX(), pos.getZ());
-			if (construct != null) {
-				construct.changed(SectionPos.asLong(pos));
-			}
 		}
 	}
 

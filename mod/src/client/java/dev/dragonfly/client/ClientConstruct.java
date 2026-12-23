@@ -174,8 +174,8 @@ public final class ClientConstruct extends Construct {
 		super.changedColumn(chunkX, chunkZ);
 	}
 
-	@Override
-	protected void tell(Orders orders, BlockBook book) {
+	/** Куда она перешла в этом тике. Раз в тик: по двум позам движок судит о скорости. */
+	void move(Orders orders) {
 		if (!embodied) {
 			orders.body(id, false, before().pose());
 			embodied = true;
@@ -186,7 +186,11 @@ public final class ClientConstruct extends Construct {
 			orders.move(id, frame().pose());
 		}
 		moved = moving();
-		if (hasNews()) {
+	}
+
+	@Override
+	protected void tell(Orders orders, BlockBook book) {
+		if (embodied && hasNews()) {
 			super.tell(orders, book);
 		}
 	}

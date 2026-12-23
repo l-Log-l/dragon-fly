@@ -64,6 +64,8 @@ public final class Assembly {
 		constructs.load(construct);
 		cargo.put(construct.zero.subtract(anchor));
 		constructs.tell(construct);
+		// конструкция — всегда одно целое: что с остальным не связано, тут же станет отдельным
+		constructs.orders().doubt(construct.id);
 		return construct;
 	}
 }

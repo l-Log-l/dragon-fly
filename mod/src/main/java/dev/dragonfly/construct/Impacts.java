@@ -12,10 +12,8 @@ import it.unimi.dsi.fastutil.objects.Object2ObjectOpenCustomHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
@@ -114,17 +112,15 @@ final class Impacts {
 
 	// что случилось в игре
 
-	/** @return конструкции, у которых кто-то запретил ломать блоки: что от них отвалилось, движку надо решить заново */
-	Set<ServerConstruct> act() {
+	void act() {
 		if (!blows.isEmpty()) {
 			sound();
 		}
-		Set<ServerConstruct> refused = new HashSet<>();
 		if (!broken.isEmpty()) {
 			Drops drops = new Drops(broken.size() > RUIN);
 			int every = Mth.positiveCeilDiv(broken.size(), SHOWN);
 			for (int i = 0; i < broken.size(); i++) {
-				smash(broken.get(i), i % every == 0, drops, refused);
+				smash(broken.get(i), i % every == 0, drops);
 			}
 			drops.fall();
 			broken.clear();
@@ -136,7 +132,6 @@ final class Impacts {
 		if (level.getGameTime() % HEAL == 0) {
 			cracks.values().removeIf(crack -> crack.until < level.getGameTime());
 		}
-		return refused;
 	}
 
 	/** Где этот блок в игре: у рельефа — в мире, у конструкции — во дворе. {@code null} — его уже негде искать. */
@@ -146,20 +141,13 @@ final class Impacts {
 		return pos != null && level.isLoaded(pos) ? pos : null;
 	}
 
-	private void smash(Broken one, boolean shown, Drops drops, Set<ServerConstruct> refused) {
+	private void smash(Broken one, boolean shown, Drops drops) {
 		BlockPos pos = place(one.of, one.block);
 		BlockState state = pos == null ? null : level.getBlockState(pos);
 		if (state == null || state.isAir()) {
 			return;
 		}
-		ServerConstruct of = constructs.get(one.of);
-		if (!ConstructEvents.ALLOW_BREAK.invoker().allow(level, pos, state, new ConstructEvents.Hit(of, constructs.get(one.by), one.speed))) {
-			constructs.changed(pos);
-			if (of != null) {
-				refused.add(of);
-			}
-			return;
-		}
+		ConstructEvents.SMASH.invoker().smash(level, pos, state, constructs.get(one.of), constructs.get(one.by), one.speed);
 		if (shown) {
 			level.levelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos, Block.getId(state));
 		}

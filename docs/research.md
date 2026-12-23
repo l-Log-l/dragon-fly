@@ -192,6 +192,13 @@
 [ещё](https://devforum.roblox.com/t/collision-physics-lag/2303161), [ещё](https://devforum.roblox.com/t/cars-that-hit-and-be-hit/115505/14), [власть сервера](https://create.roblox.com/docs/en-us/projects/server-authority.md),
 [Unity](https://discussions.unity.com/t/car-collision-in-a-multiplayer-game/604288).
 
+## Взрывы
+
+Движки игр толкают тело одной силой в ближайшую точку, спадающей с расстоянием: [Unity](https://docs.unity3d.com/ScriptReference/Rigidbody.AddExplosionForce.html), [ещё](https://docs.unity3d.com/Packages/com.unity.physics@1.1/api/Unity.Physics.Extensions.PhysicsComponentExtensions.ApplyExplosionForce.html).
+Стены обычно не считают, советуют проверять лучами: [Urho3D](https://discourse-urho3d.github.io/t/rocket-explosions/5955), [Godot](https://ask.godotengine.org/3050/best-way-to-blow-objects-away-from-an-explosion).
+Для корабля одной точки мало: плот должно подбрасывать плашмя, а рванувшее у борта — разворачивать. Поэтому давление берём на каждую видимую грань. Силу — у самой игры: человек у взрыва отлетает
+на блок за тик, отсюда 1300 кг·блок/с на блок², спад до двух радиусов. И закон сохранения: взрыв внутри закрытого корпуса его не двигает.
+
 ## Звук и частицы
 
 - Громкость удара — по энергии, высота — по массе: [обзор Menzies](https://eprints.soton.ac.uk/371719/1/menzies2007b.pdf), [физическое аудио](https://eprints.soton.ac.uk/371717/1/10.1.1.149.9848.pdf),

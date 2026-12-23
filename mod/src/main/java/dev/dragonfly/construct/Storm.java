@@ -73,7 +73,7 @@ public final class Storm {
 			return false;
 		}
 		for (Construct ship : ServerConstructs.of(level).over(top.x, top.z)) {
-			if (ship.bounds().maxY > top.y && new Plumb(ship, top.x, top.z).find(top.y, ship.bounds().maxY + 1, (state, plumb) -> ship != own || !plumb.yard().equals(rod))) {
+			if (ship.bounds().maxY > top.y && Ray.plumb(ship, top.x, top.z).find(top.y, ship.bounds().maxY + 1, (state, plumb) -> ship != own || !plumb.yard().equals(rod))) {
 				return false;
 			}
 		}
@@ -93,12 +93,12 @@ public final class Storm {
 	// уже ударила
 
 	/** Блок корабля, в который ударила молния из этой точки; {@code null} — она ударила в мир. */
-	private static @Nullable Plumb hit(Level level, Vec3 bolt, BlockPos world) {
-		Plumb found = null;
+	private static @Nullable Ray hit(Level level, Vec3 bolt, BlockPos world) {
+		Ray found = null;
 		if (level.getBlockState(world).isAir() || Depths.hull(level, bolt.x, world.getY() + 0.5, bolt.z) != null) {
 			for (Construct ship : Constructs.of(level).over(bolt.x, bolt.z)) {
-				Plumb plumb = new Plumb(ship, bolt.x, bolt.z);
-				if (plumb.find(bolt.y + ABOVE, bolt.y - BELOW, Plumb.ANY) && (found == null || plumb.height() > found.height())) {
+				Ray plumb = Ray.plumb(ship, bolt.x, bolt.z);
+				if (plumb.find(bolt.y + ABOVE, bolt.y - BELOW, Ray.ANY) && (found == null || plumb.at() > found.at())) {
 					found = plumb;
 				}
 			}
@@ -108,13 +108,13 @@ public final class Storm {
 
 	/** Блок, в который ударила молния. {@code world} — что думает об этом игра. */
 	public static BlockPos struck(Level level, Vec3 bolt, BlockPos world) {
-		Plumb hit = hit(level, bolt, world);
+		Ray hit = hit(level, bolt, world);
 		return hit == null ? world : hit.yard();
 	}
 
 	/** Клетка, где загорится огонь: на палубе — над тем блоком, в который ударило. */
 	public static BlockPos fire(Level level, Vec3 bolt, BlockPos world) {
-		Plumb hit = hit(level, bolt, BlockPos.containing(bolt.x, bolt.y - 1e-6, bolt.z));
+		Ray hit = hit(level, bolt, BlockPos.containing(bolt.x, bolt.y - 1e-6, bolt.z));
 		return hit == null ? world : hit.before();
 	}
 }

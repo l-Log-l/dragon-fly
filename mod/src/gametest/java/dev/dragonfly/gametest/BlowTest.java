@@ -5,6 +5,7 @@ import static dev.dragonfly.gametest.Shipyard.assemble;
 import static dev.dragonfly.gametest.Shipyard.check;
 import static dev.dragonfly.gametest.Shipyard.fill;
 import static dev.dragonfly.gametest.Shipyard.guest;
+import static dev.dragonfly.gametest.Shipyard.launch;
 import static dev.dragonfly.gametest.Shipyard.leave;
 import static dev.dragonfly.gametest.Shipyard.live;
 import static dev.dragonfly.gametest.Shipyard.near;
@@ -25,6 +26,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
@@ -291,6 +293,92 @@ public class BlowTest {
 				pig.discard();
 				test.succeed();
 			}
+		});
+	}
+
+	/** Что взрыв сделал со скоростью и вращением корабля за два тика. */
+	private interface Blasted {
+		void check(ServerConstruct ship, Vec3 pushed, Vec3 spun);
+	}
+
+	/** Взрыв без поломок в этом месте от середины корабля; корабль висит неподвижно. */
+	private static void blast(GameTestHelper test, ServerConstruct ship, Vec3 aside, float radius, Blasted blasted) {
+		live(test, ship, t -> {
+			if (t < 10) {
+				steer(test, ship, Vec3.ZERO, Vec3.ZERO);
+			} else if (t == 10) {
+				Vec3 at = ship.toWorld(ship.box().getCenter().add(Vec3.atLowerCornerOf(ship.zero)).add(aside));
+				test.getLevel().explode(null, at.x, at.y, at.z, radius, Level.ExplosionInteraction.NONE);
+			} else if (t == 11) {
+				// тяготение: полтика до взрыва и целый после
+				blasted.check(ship, ship.velocity().add(0, 9.81 * 0.05 * 1.5, 0), ship.spin());
+				test.succeed();
+			}
+		});
+	}
+
+	/** Плот 7×7 подбросит взрывом под ним ровно так, как считается по закону: давление спадает к двум радиусам и давит на всё днище. */
+	@GameTest(maxTicks = 60, structure = WIDE)
+	public void a_blast_lifts_a_raft(GameTestHelper test) {
+		fill(test, 8, 5, 8, 14, 5, 14, Blocks.OAK_PLANKS);
+		ServerConstruct ship = launch(test, 8, 5, 8);
+		double expected = 0;
+		for (double x = -3.45; x < 3.5; x += 0.1) {
+			for (double z = -3.45; z < 3.5; z += 0.1) {
+				expected += 1296 * Math.max(1 - Math.sqrt(x * x + z * z + 1.5 * 1.5) / 8, 0) * 0.01;
+			}
+		}
+		double impulse = expected;
+		blast(test, ship, new Vec3(0, -2, 0), 4, (raft, pushed, spun) -> {
+			near(test, "скорость плота", impulse / raft.mass(), pushed.y, 0.03 * impulse / raft.mass());
+			check(test, pushed.y > 0.5 && Math.abs(pushed.x) + Math.abs(pushed.z) < 0.01 && spun.length() < 0.01, "плот унесло вбок: %s, вращение %s", pushed, spun);
+		});
+	}
+
+	/** Взрыв под носом задирает нос, а лежащий на палубе — давит её вниз. */
+	@GameTest(maxTicks = 60, structure = WIDE)
+	public void a_blast_under_the_bow_lifts_it(GameTestHelper test) {
+		fill(test, 6, 5, 10, 17, 5, 12, Blocks.OAK_PLANKS);
+		blast(test, launch(test, 6, 5, 10), new Vec3(6, -1, 0), 3, (raft, pushed, spun) -> {
+			check(test, pushed.y > 0.2 && spun.z > 0.05 && Math.abs(spun.x) + Math.abs(spun.y) < 0.01, "нос не поднялся: скорость %s, вращение %s", pushed, spun);
+		});
+	}
+
+	@GameTest(maxTicks = 60, structure = WIDE)
+	public void a_blast_on_the_deck_presses_it_down(GameTestHelper test) {
+		fill(test, 8, 5, 8, 14, 5, 14, Blocks.OAK_PLANKS);
+		blast(test, launch(test, 8, 5, 8), new Vec3(0, 0.56, 0), 4, (raft, pushed, spun) -> {
+			check(test, pushed.y < -1 && spun.length() < 0.02, "взрыв на палубе: скорость %s, вращение %s", pushed, spun);
+		});
+	}
+
+	/** За стеной мира тихо. */
+	@GameTest(maxTicks = 60, structure = WIDE)
+	public void a_wall_shades_a_blast(GameTestHelper test) {
+		fill(test, 8, 5, 8, 14, 5, 14, Blocks.OAK_PLANKS);
+		fill(test, 0, 3, 0, 22, 3, 22, Blocks.OBSIDIAN);
+		blast(test, launch(test, 8, 5, 8), new Vec3(0, -3, 0), 4, (raft, pushed, spun) -> {
+			check(test, pushed.length() < 0.01, "сквозь стену плот толкнуло на %s", pushed);
+		});
+	}
+
+	/** Взрыв в закрытой каюте корабль не сдвинет, где бы в ней ни рвануло: иначе он летал бы на собственных взрывах. Открыли крышу — тянет. */
+	@GameTest(maxTicks = 60, structure = WIDE)
+	public void a_blast_in_a_closed_cabin_moves_nothing(GameTestHelper test) {
+		fill(test, 8, 1, 8, 14, 6, 14, Blocks.OAK_PLANKS);
+		fill(test, 9, 2, 9, 13, 5, 13, Blocks.AIR);
+		blast(test, launch(test, 8, 1, 8), new Vec3(1.5, 0, 1), 4, (raft, pushed, spun) -> {
+			// две тысячных — это выталкивает воздух
+			check(test, pushed.length() < 0.004 && spun.length() < 0.001, "закрытую каюту толкнуло на %s, вращение %s", pushed, spun);
+		});
+	}
+
+	@GameTest(maxTicks = 60, structure = WIDE)
+	public void a_blast_in_an_open_barrel_drives_it(GameTestHelper test) {
+		fill(test, 8, 1, 8, 14, 6, 14, Blocks.OAK_PLANKS);
+		fill(test, 9, 2, 9, 13, 6, 13, Blocks.AIR);
+		blast(test, launch(test, 8, 1, 8), new Vec3(0, 0, 0), 4, (raft, pushed, spun) -> {
+			check(test, pushed.y < -0.03 && Math.abs(pushed.x) + Math.abs(pushed.z) < 0.01, "бочку без крышки толкнуло на %s", pushed);
 		});
 	}
 }

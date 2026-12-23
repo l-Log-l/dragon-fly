@@ -1,16 +1,21 @@
 package dev.dragonfly.gametest;
 
+import static dev.dragonfly.gametest.Shipyard.WIDE;
 import static dev.dragonfly.gametest.Shipyard.assemble;
 import static dev.dragonfly.gametest.Shipyard.check;
 import static dev.dragonfly.gametest.Shipyard.fill;
 import static dev.dragonfly.gametest.Shipyard.floor;
 import static dev.dragonfly.gametest.Shipyard.inYard;
+import static dev.dragonfly.gametest.Shipyard.launch;
+import static dev.dragonfly.gametest.Shipyard.live;
 import static dev.dragonfly.gametest.Shipyard.near;
+import static dev.dragonfly.gametest.Shipyard.steer;
 
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.engine.Engines;
 import dev.dragonfly.yard.Yard;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +26,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -165,5 +171,52 @@ public class ConstructTest {
 	private static List<String> files(GameTestHelper test, BlockPos zero) {
 		Path folder = DimensionType.getStorageFolder(test.getLevel().dimension(), test.getLevel().getServer().getWorldPath(LevelResource.ROOT));
 		return Stream.of("region", "entities", "poi").filter(kind -> Files.exists(folder.resolve(kind).resolve("r.%d.%d.mca".formatted(zero.getX() >> 9, zero.getZ() >> 9)))).toList();
+	}
+
+	/** {@code /dragonengine reloadbuild}: движок собирается заново и меняется под летящим кораблём, а тот этого не замечает. */
+	@GameTest(maxTicks = 100000, structure = WIDE)
+	public void the_engine_is_replaced_in_flight(GameTestHelper test) {
+		fill(test, 10, 4, 10, 13, 4, 13, Blocks.OAK_PLANKS);
+		ServerConstruct ship = launch(test, 10, 4, 10);
+		MinecraftServer server = test.getLevel().getServer();
+		String before = Engines.about();
+		int[] changed = {0};
+		double[] mass = {0};
+		Vec3[] was = {null};
+		live(test, ship, t -> {
+			if (t == 5) {
+				mass[0] = ship.mass();
+				server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), "dragonengine reloadbuild");
+			}
+			if (changed[0] == 0 && t > 5) {
+				steer(test, ship, Vec3.ZERO, new Vec3(0, 0.5, 0));
+				if (Engines.about().equals(before)) {
+					pause();
+				} else {
+					changed[0] = t;
+				}
+			} else if (changed[0] > 0) {
+				steer(test, ship, new Vec3(1, 0, 0), new Vec3(0, 0.5, 0));
+				if (t > changed[0] + 2) {
+					near(test, "ход за тик", 0.05, ship.toWorld(ship.box().getCenter().add(Vec3.atLowerCornerOf(ship.zero))).x - was[0].x, 0.002);
+				}
+				if (t == changed[0] + 30) {
+					check(test, ship.mass() == mass[0] && ServerConstructs.of(test.getLevel()).get(ship.id) == ship, "корабль подменён или потерял блоки");
+					test.succeed();
+				}
+			} else {
+				steer(test, ship, Vec3.ZERO, Vec3.ZERO);
+			}
+			was[0] = ship.toWorld(ship.box().getCenter().add(Vec3.atLowerCornerOf(ship.zero)));
+		});
+	}
+
+	/** Сервер проверок не ждёт конца тика, а сборка идёт секунды. */
+	private static void pause() {
+		try {
+			Thread.sleep(20);
+		} catch (InterruptedException stopped) {
+			Thread.currentThread().interrupt();
+		}
 	}
 }

@@ -115,9 +115,9 @@ public final class Sky {
 			if (bounds.maxY <= low || !stands(ship, x, z)) {
 				continue;
 			}
-			Plumb plumb = new Plumb(ship, x, z);
-			if (plumb.find(bounds.maxY + 1, Math.max(low, bounds.minY - 1), Plumb.RAIN)) {
-				low = plumb.height();
+			Ray plumb = Ray.plumb(ship, x, z);
+			if (plumb.find(bounds.maxY + 1, Math.max(low, bounds.minY - 1), Ray.RAIN)) {
+				low = plumb.at();
 				found = new Roof(ship, plumb.state(), x, z, low, touch(level, plumb));
 			}
 			// у воды, натёкшей в трюм, блоков нет, а капли бьют и по ней
@@ -132,7 +132,7 @@ public final class Sky {
 		return found;
 	}
 
-	private static double touch(Level level, Plumb plumb) {
+	private static double touch(Level level, Ray plumb) {
 		FluidState fluid = plumb.state().getFluidState();
 		double touch = plumb.touch(plumb.state().getCollisionShape(level, plumb.yard()));
 		return fluid.isEmpty() ? touch : Math.max(touch, plumb.touch(fluid.getShape(level, plumb.yard())));
@@ -140,13 +140,13 @@ public final class Sky {
 
 	// что над головой
 
-	private static Cover over(Level level, double x, double y, double z, Plumb.Stop stop) {
+	private static Cover over(Level level, double x, double y, double z, Ray.Stop stop) {
 		for (Construct ship : near(level, x, z)) {
 			AABB bounds = ship.bounds();
 			if (bounds.maxY <= y || !stands(ship, x, z)) {
 				continue;
 			}
-			Plumb plumb = new Plumb(ship, x, z);
+			Ray plumb = Ray.plumb(ship, x, z);
 			if (plumb.find(y, bounds.maxY + 1, stop)) {
 				return plumb.stuck() ? Cover.INSIDE : Cover.ROOFED;
 			}
@@ -161,7 +161,7 @@ public final class Sky {
 	}
 
 	/** Закрывает ли эту клетку мира крыша корабля. */
-	private static boolean roofed(Level level, BlockPos pos, Plumb.Stop stop) {
+	private static boolean roofed(Level level, BlockPos pos, Ray.Stop stop) {
 		if (near(level, pos.getX(), pos.getZ()).isEmpty()) {
 			return false;
 		}
@@ -213,7 +213,7 @@ public final class Sky {
 
 	/** Видно ли из этой точки мира небо: не закрывают его ни мир, ни корабли. */
 	public static boolean open(Level level, double x, double y, double z) {
-		return bare(level, sky(level, x, y, z)) >= OPEN && over(level, x, y, z, Plumb.SUN) == Cover.OPEN;
+		return bare(level, sky(level, x, y, z)) >= OPEN && over(level, x, y, z, Ray.SUN) == Cover.OPEN;
 	}
 
 	/** Что падает в эту точку мира. */
@@ -222,7 +222,7 @@ public final class Sky {
 			return Biome.Precipitation.NONE;
 		}
 		BlockPos sky = sky(level, x, y, z);
-		return clear(level, sky) && over(level, x, y, z, Plumb.RAIN) == Cover.OPEN ? climate(level, sky) : Biome.Precipitation.NONE;
+		return clear(level, sky) && over(level, x, y, z, Ray.RAIN) == Cover.OPEN ? climate(level, sky) : Biome.Precipitation.NONE;
 	}
 
 	// клетки
@@ -243,7 +243,7 @@ public final class Sky {
 			Vec3 at = middle(level, pos);
 			return open(level, at.x, at.y, at.z);
 		}
-		return bare(level, sky(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) >= OPEN && !roofed(level, pos, Plumb.SUN);
+		return bare(level, sky(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5)) >= OPEN && !roofed(level, pos, Ray.SUN);
 	}
 
 	/** Что падает на эту клетку, мира или двора. */
@@ -256,14 +256,14 @@ public final class Sky {
 			return Biome.Precipitation.NONE;
 		}
 		BlockPos sky = sky(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-		return clear(level, sky) && !roofed(level, pos, Plumb.RAIN) ? climate(level, sky) : Biome.Precipitation.NONE;
+		return clear(level, sky) && !roofed(level, pos, Ray.RAIN) ? climate(level, sky) : Biome.Precipitation.NONE;
 	}
 
 	/** Ляжет ли снег и встанет ли лёд на верх этого столбца, в мире или во дворе. {@code top} — клетка над его последним блоком. */
 	public static boolean settles(ServerLevel level, BlockPos top) {
 		if (!Yard.contains(top)) {
 			// под кораблём снега нет, а море внутри корпуса и вплотную к нему не замерзает
-			return plain(level, top) || !roofed(level, top, Plumb.RAIN) && Depths.hull(level, top.getX() + 0.5, top.getY() - 0.5, top.getZ() + 0.5) == null
+			return plain(level, top) || !roofed(level, top, Ray.RAIN) && Depths.hull(level, top.getX() + 0.5, top.getY() - 0.5, top.getZ() + 0.5) == null
 					&& ServerConstructs.of(level).walking().fits(new AABB(top).expandTowards(0, -1, 0).deflate(1 / 16.0));
 		}
 		Construct ship = Constructs.at(level, top);
@@ -271,7 +271,7 @@ public final class Sky {
 			return false;
 		}
 		Vec3 at = middle(level, top);
-		return open(level, at.x, at.y, at.z) && clear(level, sky(level, at.x, at.y, at.z)) && over(level, at.x, at.y, at.z, Plumb.RAIN) == Cover.OPEN;
+		return open(level, at.x, at.y, at.z) && clear(level, sky(level, at.x, at.y, at.z)) && over(level, at.x, at.y, at.z, Ray.RAIN) == Cover.OPEN;
 	}
 
 	// свет, по которому живёт сервер: растут ли растения, появятся ли монстры. У игрока он считается точнее, в client/light
@@ -298,7 +298,7 @@ public final class Sky {
 		}
 		Vec3 at = middle(level, yard);
 		int world = bare(level, sky(level, at.x, at.y, at.z));
-		return world == 0 ? 0 : Math.min(world, over(level, at.x, at.y, at.z, Plumb.SUN) == Cover.OPEN ? OPEN : Math.min(own, SHADE));
+		return world == 0 ? 0 : Math.min(world, over(level, at.x, at.y, at.z, Ray.SUN) == Cover.OPEN ? OPEN : Math.min(own, SHADE));
 	}
 
 	/** Сколько неба в этой клетке мира: внутри корабля — столько же, сколько в его клетке на том же месте. */

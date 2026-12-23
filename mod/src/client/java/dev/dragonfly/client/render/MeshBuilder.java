@@ -97,7 +97,10 @@ final class MeshBuilder {
 	}
 
 	private SectionCompiler.Results compile(SectionModel section, RenderSectionRegion region, Vec3 eye, SectionBufferBuilderPack buffers) {
-		return compiler.compile(SectionPos.of(section.node), region, sorting(section, eye), buffers);
+		SectionPos at = SectionPos.of(section.node);
+		SectionCompiler.Results results = compiler.compile(at, region, sorting(section, eye), buffers);
+		Flat.mark(results, region, at);
+		return results;
 	}
 
 	private static VertexSorting sorting(SectionModel section, Vec3 eye) {

@@ -5,6 +5,7 @@
 	"client": [
 		"BlockEntityRenderDispatcherAccessor",
 		"CameraMixin",
+		"ChunkSectionsToRenderMixin",
 		"ClientChunkCacheMixin",
 		"ClientLevelMixin",
 		"ClientPacketListenerMixin",
@@ -24,6 +25,7 @@
 		"ParticleGroupMixin",
 		"ParticleMixin",
 		"QuadParticleGroupMixin",
+		"ShaderManagerMixin",
 		"SoundEngineMixin",
 		"SubtitleOverlayMixin",
 		"ViewAreaAccessor"

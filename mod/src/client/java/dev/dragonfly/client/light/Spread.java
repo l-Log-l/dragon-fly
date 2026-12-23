@@ -1,0 +1,297 @@
+package dev.dragonfly.client.light;
+
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
+import java.util.Arrays;
+import java.util.List;
+import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.lighting.LightEngine;
+import net.minecraft.world.phys.shapes.Shapes;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Считает {@link ShipLight}. Правила — самой игры: клетка отнимает единицу или свою непрозрачность, плиты и ступени закрывают
+ * грани, небо по чистому столбцу падает без потерь. Но вокруг конструкции здесь пусто, а не чанки двора, которых за её краем нет,
+ * и «вверх» — та её сторона, что сейчас смотрит в небо.
+ *
+ * <p>Открытость считается так же, как небо, но со всех шести сторон сразу: в закрытую каюту не попадёт и свет факелов мира.
+ */
+final class Spread {
+	/** Блоки одной секции; номер — от нуля конструкции. */
+	record Blocks(SectionPos at, PalettedContainer<BlockState> states) {
+	}
+
+	private static final Direction[] WAYS = Direction.values();
+	/** Шаг по клеткам страницы в каждую из шести сторон: вниз, вверх, север, юг, запад, восток. */
+	private static final int[] STEP = {-256, 256, -16, 16, -1, 1};
+	/** У края страницы с этой стороны такие биты номера клетки. */
+	private static final int[] EDGE = {0xF00, 0xF00, 0xF0, 0xF0, 0xF, 0xF}, EDGE_AT = {0, 0xF00, 0, 0xF0, 0, 0xF};
+
+	// что делает со светом состояние блока: непрозрачность, яркость, закрытые целиком и частично грани
+	private static final int GLOW = 4, SOLID = 1 << 8, WHOLE = 9, PARTLY = 15, KNOWN = 1 << 31;
+	/** По номеру состояния. Потоки могут сосчитать одно и то же дважды, и только. */
+	private static volatile int[] kinds = new int[0];
+
+	private final int count;
+	private final SectionPos[] places;
+	/** Блоки страницы и то, что они делают со светом; {@code null} — пусто. */
+	private final @Nullable PalettedContainer<BlockState>[] states;
+	private final int @Nullable [][] kind;
+	/** Соседние страницы, по шесть на каждую; −1 — там уже чистое небо. */
+	private final int[] neighbours;
+	private final IntArrayList[] levels = new IntArrayList[16];
+
+	@SuppressWarnings("unchecked")
+	private Spread(List<Blocks> blocks) {
+		Long2IntLinkedOpenHashMap index = new Long2IntLinkedOpenHashMap();
+		index.defaultReturnValue(-1);
+		for (Blocks one : blocks) {
+			index.putIfAbsent(one.at.asLong(), index.size());
+		}
+		for (Blocks one : blocks) {
+			for (int i = 0; i < 27; i++) {
+				index.putIfAbsent(SectionPos.asLong(one.at.x() + i % 3 - 1, one.at.y() + i / 9 - 1, one.at.z() + i / 3 % 3 - 1), index.size());
+			}
+		}
+		count = index.size();
+		places = new SectionPos[count];
+		neighbours = new int[count * 6];
+		index.forEach((at, page) -> {
+			places[page] = SectionPos.of(at);
+			for (int way = 0; way < 6; way++) {
+				neighbours[page * 6 + way] = index.get(SectionPos.offset(at, WAYS[way]));
+			}
+		});
+		states = new PalettedContainer[count];
+		kind = new int[count][];
+		for (int page = 0; page < blocks.size(); page++) {
+			states[page] = blocks.get(page).states;
+			int[] here = kind[page] = new int[4096];
+			for (int cell = 0; cell < 4096; cell++) {
+				here[cell] = kind(states[page].get(cell & 15, cell >> 8, cell >> 4 & 15));
+			}
+		}
+		Arrays.setAll(levels, level -> new IntArrayList());
+	}
+
+	/**
+	 * @param blocks секции, где есть блоки, — свои копии
+	 * @param up сторона конструкции, которая смотрит в небо
+	 */
+	static ShipLight of(List<Blocks> blocks, Direction up) {
+		Spread spread = new Spread(blocks);
+		byte[] sky = new byte[spread.count << 12], open = new byte[spread.count << 12], lamp = new byte[spread.count << 12];
+		spread.fall(sky, up.getOpposite());
+		spread.spill(sky);
+		for (Direction way : WAYS) {
+			spread.fall(open, way);
+		}
+		spread.spill(open);
+		spread.shine(lamp);
+		return spread.pack(up == Direction.UP, lamp, sky, open);
+	}
+
+	private static int kind(BlockState state) {
+		int id = Block.BLOCK_STATE_REGISTRY.getId(state);
+		int[] known = kinds;
+		if (id >= known.length) {
+			kinds = known = Arrays.copyOf(known, Math.max(Block.BLOCK_STATE_REGISTRY.size(), id + 1));
+		}
+		int kind = known[id];
+		if (kind == 0) {
+			kind = KNOWN | Math.min(state.getLightBlock(), 15) | Math.min(state.getLightEmission(), 15) << GLOW | (state.isSolidRender() ? SOLID : 0);
+			for (int way = 0; way < 6; way++) {
+				var face = LightEngine.getOcclusionShape(state, WAYS[way]);
+				if (Shapes.faceShapeOccludes(face, Shapes.empty())) {
+					kind |= 1 << WHOLE + way;
+				} else if (!face.isEmpty()) {
+					kind |= 1 << PARTLY + way;
+				}
+			}
+			known[id] = kind;
+		}
+		return kind;
+	}
+
+	private int kind(int cell) {
+		int[] here = kind[cell >> 12];
+		return here == null ? KNOWN : here[cell & 4095];
+	}
+
+	/** Соседняя клетка; −1 — там чистое небо. */
+	private int step(int cell, int way) {
+		if ((cell & EDGE[way]) != EDGE_AT[way]) {
+			return cell + STEP[way];
+		}
+		int page = neighbours[(cell >> 12) * 6 + way];
+		return page < 0 ? -1 : (page << 12) + (cell & 4095) - 15 * STEP[way];
+	}
+
+	/** Не закрывают ли свету дорогу грани, которыми эти клетки соприкасаются. */
+	private boolean passes(int from, int fromKind, int to, int toKind, int way) {
+		int sides = fromKind >> WHOLE + way | toKind >> WHOLE + (way ^ 1);
+		if ((sides & 1) != 0) {
+			return false;
+		}
+		if ((fromKind >> PARTLY + way & toKind >> PARTLY + (way ^ 1) & 1) == 0) {
+			return true;
+		}
+		return !Shapes.faceShapeOccludes(LightEngine.getOcclusionShape(state(from), WAYS[way]), LightEngine.getOcclusionShape(state(to), WAYS[way ^ 1]));
+	}
+
+	private BlockState state(int cell) {
+		return states[cell >> 12].get(cell & 15, cell >> 8 & 15, cell >> 4 & 15);
+	}
+
+	/** Свет падает снаружи по прямой и не слабеет, пока не встретит блок. */
+	private void fall(byte[] field, Direction direction) {
+		int way = direction.ordinal(), step = STEP[way];
+		int[] last = new int[256];
+		for (int first = 0; first < count; first++) {
+			if (neighbours[first * 6 + (way ^ 1)] >= 0) {
+				continue;
+			}
+			boolean[] dark = new boolean[256];
+			Arrays.fill(last, -1);
+			for (int page = first; page >= 0; page = neighbours[page * 6 + way]) {
+				boolean empty = kind[page] == null;
+				for (int column = 0; column < 256; column++) {
+					int cell = (page << 12) + entry(column, way), from = last[column];
+					for (int i = 0; i < 16 && !dark[column]; i++, cell += step) {
+						if (i == 0 || !empty) {
+							int here = kind(cell);
+							if ((here & 15) != 0 || !passes(from, from < 0 ? KNOWN : kind(from), cell, here, way)) {
+								dark[column] = true;
+								break;
+							}
+						}
+						field[cell] = 15;
+						from = cell;
+					}
+					last[column] = from;
+				}
+			}
+		}
+	}
+
+	/** Клетка у края страницы, с которого по этому столбцу начинают падать. */
+	private static int entry(int column, int way) {
+		int low = column & 15, high = column >> 4;
+		return EDGE_AT[way ^ 1] | switch (way >> 1) {
+			case 0 -> high << 4 | low;
+			case 1 -> high << 8 | low;
+			default -> high << 8 | low << 4;
+		};
+	}
+
+	/** Дальше свет затекает вбок, теряя по единице на клетку. */
+	private void spill(byte[] field) {
+		boolean[] full = new boolean[count];
+		for (int page = 0; page < count; page++) {
+			full[page] = kind[page] == null;
+			for (int cell = page << 12; full[page] && cell < page + 1 << 12; cell++) {
+				full[page] = field[cell] == 15;
+			}
+		}
+		for (int page = 0; page < count; page++) {
+			boolean quiet = full[page];
+			for (int way = 0; way < 6; way++) {
+				int next = neighbours[page * 6 + way];
+				quiet &= next < 0 || full[next];
+			}
+			if (quiet) {
+				continue;
+			}
+			for (int cell = page << 12; cell < page + 1 << 12; cell++) {
+				if (field[cell] != 15) {
+					continue;
+				}
+				for (int way = 0; way < 6; way++) {
+					int next = step(cell, way);
+					if (next >= 0 && field[next] < 14) {
+						levels[15].add(cell);
+						break;
+					}
+				}
+			}
+		}
+		spread(field);
+	}
+
+	private void shine(byte[] field) {
+		for (int page = 0; page < count; page++) {
+			for (int cell = page << 12; kind[page] != null && cell < page + 1 << 12; cell++) {
+				int glow = kind(cell) >> GLOW & 15;
+				if (glow > 0) {
+					field[cell] = (byte) glow;
+					levels[glow].add(cell);
+				}
+			}
+		}
+		spread(field);
+	}
+
+	private void spread(byte[] field) {
+		for (int level = 15; level > 0; level--) {
+			IntArrayList cells = levels[level];
+			for (int i = 0; i < cells.size() && level > 1; i++) {
+				int cell = cells.getInt(i);
+				if (field[cell] != level) {
+					continue; // с другой стороны сюда пришло больше
+				}
+				int here = kind(cell);
+				for (int way = 0; way < 6; way++) {
+					int next = step(cell, way);
+					if (next < 0 || field[next] >= level - 1) {
+						continue;
+					}
+					int there = kind(next), left = level - Math.max(there & 15, 1);
+					if (left > field[next] && passes(cell, here, next, there, way)) {
+						field[next] = (byte) left;
+						levels[left].add(next);
+					}
+				}
+			}
+			cells.clear();
+		}
+	}
+
+	private ShipLight pack(boolean upright, byte[] lamp, byte[] sky, byte[] open) {
+		int lowX = Integer.MAX_VALUE, lowY = Integer.MAX_VALUE, lowZ = Integer.MAX_VALUE;
+		int highX = Integer.MIN_VALUE, highY = Integer.MIN_VALUE, highZ = Integer.MIN_VALUE;
+		for (SectionPos at : places) {
+			lowX = Math.min(lowX, at.x());
+			lowY = Math.min(lowY, at.y());
+			lowZ = Math.min(lowZ, at.z());
+			highX = Math.max(highX, at.x());
+			highY = Math.max(highY, at.y());
+			highZ = Math.max(highZ, at.z());
+		}
+		int sizeX = highX - lowX + 1, sizeY = highY - lowY + 1, sizeZ = highZ - lowZ + 1;
+		byte[][] pages = new byte[sizeX * sizeY * sizeZ][];
+		for (int page = 0; page < count; page++) {
+			boolean plain = kind[page] == null;
+			for (int cell = page << 12; plain && cell < page + 1 << 12; cell++) {
+				plain = lamp[cell] == 0 && sky[cell] == 15 && open[cell] == 15;
+			}
+			if (plain) {
+				continue;
+			}
+			byte[] bytes = new byte[ShipLight.PAGE];
+			for (int cell = 0; cell < 4096; cell++) {
+				int from = (page << 12) + cell, to = cell * ShipLight.CELL;
+				bytes[to + ShipLight.LAMP] = (byte) (lamp[from] << 4);
+				bytes[to + ShipLight.SKY] = (byte) (sky[from] << 4);
+				bytes[to + ShipLight.OPEN] = (byte) (open[from] << 4);
+				bytes[to + ShipLight.KIND] = (kind(from) & SOLID) != 0 ? ShipLight.SOLID : 0;
+			}
+			SectionPos at = places[page];
+			pages[((at.y() - lowY) * sizeZ + at.z() - lowZ) * sizeX + at.x() - lowX] = bytes;
+		}
+		return new ShipLight(upright, SectionPos.of(lowX, lowY, lowZ), sizeX, sizeY, sizeZ, pages);
+	}
+}

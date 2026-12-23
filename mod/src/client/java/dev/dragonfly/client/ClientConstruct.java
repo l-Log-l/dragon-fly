@@ -1,13 +1,17 @@
 package dev.dragonfly.client;
 
 import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.client.light.OwnLight;
 import dev.dragonfly.client.render.ConstructModel;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.engine.protocol.Orders;
 import java.util.ArrayDeque;
 import java.util.Iterator;
+import java.util.function.BiConsumer;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -35,6 +39,7 @@ public final class ClientConstruct extends Construct {
 	/** Есть ли её тело в движке клиента. */
 	private boolean embodied;
 	public final ConstructModel model;
+	public final OwnLight light = new OwnLight(this);
 
 	ClientConstruct(ClientConstructs home, long id, int plot, int step, int chunks, Frame frame) {
 		super(home.level(), id, plot, frame);
@@ -181,8 +186,26 @@ public final class ClientConstruct extends Construct {
 	}
 
 	@Override
+	public void changed(long section) {
+		super.changed(section);
+		light.changed();
+	}
+
+	@Override
 	protected void changedColumn(int chunkX, int chunkZ) {
 		super.changedColumn(chunkX, chunkZ);
+		light.changed();
+	}
+
+	/** Перебирает её секции, где есть блоки; номера — от нуля. */
+	public void blocks(BiConsumer<SectionPos, LevelChunkSection> each) {
+		for (LevelChunk chunk : home.chunksOf(plot)) {
+			for (int i = 0; i < chunk.getSectionsCount(); i++) {
+				if (!chunk.getSection(i).hasOnlyAir()) {
+					each.accept(section(SectionPos.of(chunk.getPos(), chunk.getSectionYFromSectionIndex(i))), chunk.getSection(i));
+				}
+			}
+		}
 	}
 
 	/** Куда она перешла в этом тике. Раз в тик: по двум позам движок судит о скорости. */
@@ -208,7 +231,7 @@ public final class ClientConstruct extends Construct {
 
 	/** Пришла ли она целиком: на неё можно ступить. */
 	boolean whole() {
-		return embodied && home.chunksOf(plot) >= chunks;
+		return embodied && home.chunksOf(plot).size() >= chunks;
 	}
 
 	/** Движок сменился: рассказать ему всё заново. */

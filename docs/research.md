@@ -223,6 +223,10 @@
 
 ## Показ и свет
 
+- **Объём света на видеокарте, а не в сетке.** Так делает [Flywheel](https://git.grimmauld.de/mirrors/Flywheel/src/commit/2837762cbf37b13b13ce780fabf741bf53052063) ([раз](https://git.grimmauld.de/mirrors/Flywheel/commit/246939b6a53802608f825b61593a3493f83044e8.diff), [два](https://git.grimmauld.de/mirrors/Flywheel/commit/1ea94a859edeb24d2543d1e478d612f54f34a28e)): секции света и таблица номеров в буфере. В [Teardown](https://acko.net/blog/teardown-frame-teardown/) свой объём у каждого предмета.
+  У нас вместе: у корабля свой объём, у мира свои страницы, и каждая вершина читает оба. Поэтому корабль и мир освещают и затеняют друг друга, а сетки при полёте прежние.
+- Освещённость с убыванием по заполненности вокруг точки закрыта патентом [US 9,245,376](https://patents.justia.com/patent/9245376): её формулы не берём. Свет считаем по правилам самой игры.
+- Ещё о свете в клетках: [Luminal spaces](https://lisyarus.itch.io/luminal-spaces). В 26.2 устройство конвейеров игры меняется: [список](https://docs.neoforged.net/primer/docs/26.2/).
 - Порядок прозрачного: [Sodium](https://hackmd.io/@douira100/sodium-sl-gfni), [раз](https://hexahedra.blogspot.com/2012/06), [два](https://gamedev.net/forums/topic/702517-rendering-order-blending-and-performance/5407415/), [три](https://www.gamedev.net/forums/topic/342886-transparent-objects/?page=2). Внутри секции — по граням, между секциями — по расстоянию.
 - Свет мира на движущемся корабле и свет корабля на мире: [Contraption Lights](https://modrinth.com/mod/contraption-lights), [Iris и Flywheel](https://www.curseforge.com/minecraft/mc-mods/iris-flywheel-compat), [быстрые запросы видимости](https://www.cs.purdue.edu/cgvlab/papers/popescu/popescuFRSI_TVCG2018.pdf),
   [воксельный свет](https://diglib.eg.org/bitstreams/16460d30-fb65-401e-8473-375c528bc25b/download), [конусы](https://cgvr.cs.uni-bremen.de/theses/finishedtheses/VoxelConeTracing/S4552-rt-voxel-based-global-illumination-gpus.pdf), [просветы в Space Engineers 2](https://support.keenswh.com/spaceengineers2/pc/topic/55246-bug-subgrid-light-sources-completely-bypass-main-grid-occlusion-light-tightness).

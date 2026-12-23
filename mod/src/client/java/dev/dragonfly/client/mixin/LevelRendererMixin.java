@@ -1,5 +1,6 @@
 package dev.dragonfly.client.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -9,6 +10,8 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.client.Preview;
+import dev.dragonfly.client.light.Glow;
+import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.ConstructRenderer;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -32,6 +35,7 @@ import net.minecraft.client.renderer.state.LevelRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4fc;
@@ -72,7 +76,14 @@ abstract class LevelRendererMixin {
 				ConstructRenderer.get().dirty(level, x, y, z, byPlayer);
 			}
 			call.cancel();
+		} else {
+			Shine.changed(x, y, z);
 		}
+	}
+
+	@ModifyReturnValue(method = "getLightColor(Lnet/minecraft/world/level/BlockAndTintGetter;Lnet/minecraft/core/BlockPos;)I", at = @At("RETURN"))
+	private static int dragonfly$light(int light, BlockAndTintGetter world, BlockPos pos) {
+		return world instanceof ClientLevel level ? Glow.block(level, pos, light) : light;
 	}
 
 	/** Обход видимых секций начинается от игрока и до двора не доходит. */
@@ -117,7 +128,7 @@ abstract class LevelRendererMixin {
 
 	@Inject(method = "prepareChunkRenders", at = @At("RETURN"), cancellable = true)
 	private void dragonfly$draw(Matrix4fc view, double camX, double camY, double camZ, CallbackInfoReturnable<ChunkSectionsToRender> result) {
-		result.setReturnValue(ConstructRenderer.get().draw(result.getReturnValue(), view, new Vec3(camX, camY, camZ), visibleSections));
+		result.setReturnValue(ConstructRenderer.get().draw(level, result.getReturnValue(), view, new Vec3(camX, camY, camZ), visibleSections));
 	}
 
 	@Inject(method = "extractVisibleBlockEntities", at = @At("RETURN"))

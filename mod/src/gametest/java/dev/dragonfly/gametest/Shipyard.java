@@ -43,7 +43,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 /** Чем проверки строят и двигают конструкции. */
-final class Shipyard {
+public final class Shipyard {
 	/** Просторная клетка, 24×8×24: в ней конструкция разгоняется, не залетая к соседям. Обычная — 8×8×8. */
 	static final String WIDE = "dragonfly-test:wide";
 	/** Столько тяготение отнимает у скорости за тик. */
@@ -83,7 +83,8 @@ final class Shipyard {
 		}
 	}
 
-	private static void scrap(ServerConstruct built) {
+	/** Убирает её вместе со всеми блоками. */
+	public static void scrap(ServerConstruct built) {
 		ServerLevel level = built.level();
 		// с диска она возвращается другим объектом
 		ServerConstruct construct = ServerConstructs.of(level).all().stream().filter(one -> one.uuid.equals(built.uuid)).findFirst().orElse(null);

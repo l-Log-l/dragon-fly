@@ -1,6 +1,7 @@
 package dev.dragonfly.client.render;
 
 import dev.dragonfly.client.ClientConstruct;
+import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.construct.Frame;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
@@ -34,6 +35,8 @@ public final class ConstructModel implements AutoCloseable {
 	Vec3 eye = Vec3.ZERO, yardEye = Vec3.ZERO;
 	/** Квадрат расстояния от глаза до её коробки. */
 	double distance;
+	/** Попадает ли в кадр её свет: он достаёт дальше блоков. */
+	boolean shines;
 	/** Секции с сетками, которые попали в кадр. */
 	final List<SectionModel> seen = new ArrayList<>();
 	final List<BlockEntityRenderState> blockEntities = new ArrayList<>();
@@ -77,7 +80,8 @@ public final class ConstructModel implements AutoCloseable {
 		yardEye = eye.add(construct.zero.getX(), construct.zero.getY(), construct.zero.getZ());
 		distance = construct.box().distanceToSqr(eye);
 		seen.clear();
-		if (frustum.isVisible(frame.out(construct.box()))) {
+		shines = frustum.isVisible(frame.out(construct.box().inflate(Shine.REACH)));
+		if (shines && frustum.isVisible(frame.out(construct.box()))) {
 			for (SectionModel section : sections.values()) {
 				if (section.mesh != null && frustum.isVisible(frame.out(new AABB(section.x, section.y, section.z, section.x + 16, section.y + 16, section.z + 16)))) {
 					seen.add(section);
@@ -158,6 +162,7 @@ public final class ConstructModel implements AutoCloseable {
 
 	@Override
 	public void close() {
+		Shine.forget(construct.light);
 		sections.values().forEach(SectionModel::close);
 		sections.clear();
 		dirty.clear();

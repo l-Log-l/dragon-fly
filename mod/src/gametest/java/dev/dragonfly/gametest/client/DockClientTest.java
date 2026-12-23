@@ -7,11 +7,7 @@ import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.content.Contents;
 import dev.dragonfly.content.Corners;
 import dev.dragonfly.gametest.mixin.ServerGamePacketListenerImplAccessor;
-import java.awt.image.BufferedImage;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
-import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -108,7 +104,7 @@ public class DockClientTest implements FabricClientGameTest {
 				Path now = context.takeScreenshot("dock-3-land-%02d".formatted(t));
 				boolean landed = context.computeOnClient(client -> ClientConstructs.of(client.level).isEmpty());
 				if (landed && last != null) {
-					double changed = changed(last, now);
+					double changed = Frames.changed(last, now);
 					worst = Math.max(worst, changed);
 					check(changed < 0.04, "через %d тиков после посадки сменилось %.1f%% картинки", after, changed * 100);
 				}
@@ -134,23 +130,5 @@ public class DockClientTest implements FabricClientGameTest {
 
 	private int teleports() {
 		return server.computeOnServer(minecraft -> ((ServerGamePacketListenerImplAccessor) minecraft.getPlayerList().getPlayers().getFirst().connection).dragonfly$teleports());
-	}
-
-	/** Доля заметно сменившихся точек. Низ с рукой и панелью не в счёт. */
-	private static double changed(Path before, Path after) {
-		try {
-			BufferedImage a = ImageIO.read(before.toFile()), b = ImageIO.read(after.toFile());
-			int height = a.getHeight() * 3 / 4, count = 0;
-			for (int x = 0; x < a.getWidth(); x++) {
-				for (int y = 0; y < height; y++) {
-					int one = a.getRGB(x, y), other = b.getRGB(x, y);
-					int far = Math.max(Math.abs((one >> 16 & 255) - (other >> 16 & 255)), Math.max(Math.abs((one >> 8 & 255) - (other >> 8 & 255)), Math.abs((one & 255) - (other & 255))));
-					count += far > 40 ? 1 : 0;
-				}
-			}
-			return (double) count / (a.getWidth() * height);
-		} catch (IOException problem) {
-			throw new UncheckedIOException(problem);
-		}
 	}
 }

@@ -1,18 +1,18 @@
 package dev.dragonfly.client.render;
 
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
-import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
+import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.mixin.BlockEntityRenderDispatcherAccessor;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.SortedSet;
 import net.minecraft.client.Camera;
@@ -24,10 +24,8 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
-import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
 import net.minecraft.client.renderer.chunk.RenderRegionCache;
-import net.minecraft.client.renderer.chunk.SectionBuffers;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
@@ -82,6 +80,7 @@ public final class ConstructRenderer {
 	public void reset(ClientLevel level) {
 		ClientConstructs.of(level).all().forEach(construct -> construct.model.reset());
 		ClientConstructs.of(level).ghosts().forEach(Ghost::close);
+		Flat.forget();
 	}
 
 	// кадр
@@ -123,55 +122,40 @@ public final class ConstructRenderer {
 		}
 	}
 
-	private record Clear(double distance, RenderPass.Draw<GpuBufferSlice[]> draw) {
-	}
-
-	/** Добавляет секции конструкций к секциям мира, которые сейчас будут нарисованы. */
-	public ChunkSectionsToRender draw(ChunkSectionsToRender world, Matrix4fc view, Vec3 camera, List<SectionRenderDispatcher.RenderSection> visible) {
-		EnumMap<ChunkSectionLayer, List<RenderPass.Draw<GpuBufferSlice[]>>> draws = world.drawsPerLayer();
-		List<DynamicUniforms.ChunkSectionInfo> infos = new ArrayList<>();
-		for (ConstructModel model : models) {
-			for (SectionModel section : model.seen) {
-				if (section.mesh != null) {
-					infos.add(place(model, section, view, camera, world.textureView().getWidth(0), world.textureView().getHeight(0)));
-				}
-			}
-		}
-		if (infos.isEmpty()) {
+	/** Добавляет секции конструкций к секциям мира, которые сейчас будут нарисованы, и отдаёт нашему шейдеру те, до которых достаёт их свет. */
+	public ChunkSectionsToRender draw(ClientLevel level, ChunkSectionsToRender world, Matrix4fc view, Vec3 camera, List<SectionRenderDispatcher.RenderSection> visible) {
+		List<ConstructModel> here = models.stream().filter(model -> model.shines).toList();
+		if (here.isEmpty()) {
 			return world;
 		}
-		GpuBufferSlice[] placed = RenderSystem.getDynamicUniforms().writeChunkSections(infos.toArray(new DynamicUniforms.ChunkSectionInfo[0]));
-		int next = 0, indices = world.maxIndicesRequired();
-		List<Clear> clear = new ArrayList<>();
-		for (ConstructModel model : models) {
-			for (SectionModel section : model.seen) {
-				if (section.mesh == null) {
-					continue;
-				}
-				GpuBufferSlice info = placed[next++];
-				for (ChunkSectionLayer layer : ChunkSectionLayer.values()) {
-					SectionBuffers buffers = section.mesh.getBuffers(layer);
-					if (buffers == null) {
-						continue;
-					}
-					if (buffers.getIndexBuffer() == null) {
-						indices = Math.max(indices, buffers.getIndexCount());
-					}
-					RenderPass.Draw<GpuBufferSlice[]> draw = new RenderPass.Draw<>(0, buffers.getVertexBuffer(), buffers.getIndexBuffer(),
-							buffers.getIndexBuffer() == null ? null : buffers.getIndexType(), 0, buffers.getIndexCount(),
-							(ignored, uniforms) -> uniforms.upload("ChunkSection", info));
-					if (layer == ChunkSectionLayer.TRANSLUCENT) {
-						clear.add(new Clear(model.eye.distanceToSqr(section.x + 8, section.y + 8, section.z + 8), draw));
-					} else {
-						draws.get(layer).add(draw);
-					}
+		Shine shine = Shine.get().start(camera) ? Shine.get() : null;
+		int[] numbers = here.stream().mapToInt(model -> shine == null ? 0 : shine.add(model.construct)).toArray();
+
+		// сначала всё записывается, потом одним куском уходит на видеокарту, и только тогда известно, что подставлять при рисовании
+		SectionQueue queue = new SectionQueue(world, shine);
+		queue.world(visible, camera);
+		List<DynamicUniforms.ChunkSectionInfo> infos = new ArrayList<>();
+		IntArrayList lights = new IntArrayList();
+		for (int i = 0; i < numbers.length; i++) {
+			for (SectionModel section : here.get(i).seen) {
+				if (section.mesh != null) {
+					infos.add(place(here.get(i), section, view, camera, world.textureView().getWidth(0), world.textureView().getHeight(0)));
+					lights.add(numbers[i] == 0 ? -1 : shine.own(numbers[i], section.x, section.y, section.z));
 				}
 			}
 		}
-		if (!clear.isEmpty()) {
-			mix(draws.get(ChunkSectionLayer.TRANSLUCENT), clear, camera, visible);
+		GpuBufferSlice[] placed = RenderSystem.getDynamicUniforms().writeChunkSections(infos.toArray(new DynamicUniforms.ChunkSectionInfo[0]));
+		GpuBufferSlice[] lit = shine == null ? new GpuBufferSlice[0] : shine.send(level);
+		int next = 0;
+		for (ConstructModel model : here) {
+			for (SectionModel section : model.seen) {
+				if (section.mesh != null) {
+					queue.add(section, placed[next], lights.getInt(next), model.eye.distanceToSqr(section.x + 8, section.y + 8, section.z + 8));
+					next++;
+				}
+			}
 		}
-		return new ChunkSectionsToRender(world.textureView(), draws, indices, world.chunkSectionInfos());
+		return queue.finish(lit);
 	}
 
 	/**
@@ -186,30 +170,6 @@ public final class ConstructRenderer {
 		int wholeX = Mth.floor(x), wholeY = Mth.floor(y), wholeZ = Mth.floor(z);
 		Matrix4f matrix = new Matrix4f(view).rotate(new Quaternionf(model.frame.turn())).translate((float) (x - wholeX), (float) (y - wholeY), (float) (z - wholeZ));
 		return new DynamicUniforms.ChunkSectionInfo(matrix, blockX + wholeX, blockY + wholeY, blockZ + wholeZ, 1, width, height);
-	}
-
-	/** Прозрачные секции мира идут от ближних к дальним (рисуют их с конца); каждая секция конструкции встаёт на своё место среди них. */
-	private static void mix(List<RenderPass.Draw<GpuBufferSlice[]>> world, List<Clear> clear, Vec3 camera, List<SectionRenderDispatcher.RenderSection> visible) {
-		double[] distances = new double[world.size()];
-		int count = 0;
-		for (SectionRenderDispatcher.RenderSection section : visible) {
-			if (section.getSectionMesh().getBuffers(ChunkSectionLayer.TRANSLUCENT) != null) {
-				if (count == distances.length) {
-					break;
-				}
-				distances[count++] = section.getBoundingBox().getCenter().distanceToSqr(camera);
-			}
-		}
-		clear.sort(Comparator.comparingDouble(Clear::distance).reversed());
-		for (Clear one : clear) {
-			int nearer = 0;
-			for (int i = 0; i < count; i++) {
-				if (distances[i] < one.distance) {
-					nearer++;
-				}
-			}
-			world.add(nearer, one.draw);
-		}
 	}
 
 	// блок-сущности

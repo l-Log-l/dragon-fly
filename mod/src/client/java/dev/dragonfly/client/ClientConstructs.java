@@ -1,6 +1,7 @@
 package dev.dragonfly.client;
 
 import dev.dragonfly.block.BlockBook;
+import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.Ghost;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Frame;
@@ -95,10 +96,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			parted.add(new Parted(whole, construct));
 		}
 		add(construct);
-		for (LevelChunk chunk : chunks.values()) {
-			if (Yard.plotOfChunk(chunk.getPos().x, chunk.getPos().z) == construct.plot) {
-				construct.changedColumn(chunk.getPos().x, chunk.getPos().z);
-			}
+		for (LevelChunk chunk : chunksOf(construct.plot)) {
+			construct.changedColumn(chunk.getPos().x, chunk.getPos().z);
 		}
 	}
 
@@ -258,12 +257,14 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		return chunks.get(ChunkPos.asLong(x, z));
 	}
 
-	int chunksOf(int plot) {
-		int count = 0;
+	List<LevelChunk> chunksOf(int plot) {
+		List<LevelChunk> its = new ArrayList<>();
 		for (LevelChunk chunk : chunks.values()) {
-			count += Yard.plotOfChunk(chunk.getPos().x, chunk.getPos().z) == plot ? 1 : 0;
+			if (Yard.plotOfChunk(chunk.getPos().x, chunk.getPos().z) == plot) {
+				its.add(chunk);
+			}
 		}
-		return count;
+		return its;
 	}
 
 	/** Пришёл чанк двора — тот же пакет, что и для обычных. */
@@ -305,6 +306,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		all().forEach(construct -> construct.model.close());
 		ghosts.forEach(Ghost::close);
 		ghosts.clear();
+		Shine.leave();
 		if (world != null) {
 			world.close();
 			world = null;

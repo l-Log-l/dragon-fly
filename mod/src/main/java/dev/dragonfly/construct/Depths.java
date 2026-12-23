@@ -9,6 +9,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.FlowingFluid;
@@ -79,6 +80,34 @@ public final class Depths {
 		}
 	}
 
+	/** Двор, где видна только жидкость самих блоков. Своя вода лежит одинаково, где бы ни был корабль, и вопрос о ней не ведёт к вопросу о море. */
+	private record Still(Level level) implements BlockGetter {
+		@Override
+		public @Nullable BlockEntity getBlockEntity(BlockPos pos) {
+			return level.getBlockEntity(pos);
+		}
+
+		@Override
+		public BlockState getBlockState(BlockPos pos) {
+			return level.getBlockState(pos);
+		}
+
+		@Override
+		public FluidState getFluidState(BlockPos pos) {
+			return own(level, pos);
+		}
+
+		@Override
+		public int getHeight() {
+			return level.getHeight();
+		}
+
+		@Override
+		public int getMinY() {
+			return level.getMinY();
+		}
+	}
+
 	private Depths() {
 	}
 
@@ -89,7 +118,7 @@ public final class Depths {
 
 	/** Жидкость в точке. {@code cell} — клетка мира, где она лежит, {@code world} — что в этой клетке у самого мира. */
 	public static FluidState at(Level level, BlockPos cell, double x, double y, double z, FluidState world) {
-		return find(level, cell, x, y, z, false, world);
+		return find(level, cell, x, y, z, false, world, null);
 	}
 
 	/** Жидкость в одной клетке мира для того, кто занимает эту коробку. */
@@ -109,14 +138,15 @@ public final class Depths {
 		// о клетке судят по низу той части коробки, что в ней: выше поверхность, если она есть, найдётся сама
 		double bottom = Math.max(box.minY, cell.getY()), tall = Math.min(box.maxY, cell.getY() + 1) - bottom;
 		return find(level, cell, middle(box.minX, box.maxX, cell.getX()), bottom + (tall > 0 ? Math.min(tall / 2, SHALLOW) : SHALLOW), middle(box.minZ, box.maxZ, cell.getZ()),
-				whole, world);
+				whole, world, null);
 	}
 
 	private static double middle(double low, double high, int cell) {
 		return (Math.max(low, cell) + Math.min(high, cell + 1)) / 2;
 	}
 
-	private static FluidState find(Level level, BlockPos cell, double x, double y, double z, boolean whole, FluidState world) {
+	/** @param except эту конструкцию не спрашивать */
+	private static FluidState find(Level level, BlockPos cell, double x, double y, double z, boolean whole, FluidState world, @Nullable Construct except) {
 		Constructs<?> constructs = Constructs.of(level);
 		if (constructs.isEmpty()) {
 			return world;
@@ -139,7 +169,7 @@ public final class Depths {
 			AABB box = construct.box();
 			// шлюпка в трюме корабля: в ней решает она, а не он
 			double size = box.getXsize() * box.getYsize() * box.getZsize();
-			FluidState here = size < least && construct.bounds().contains(x, y, z) ? inside(construct, cell.getY(), x, y, z, whole) : null;
+			FluidState here = construct != except && size < least && construct.bounds().contains(x, y, z) ? inside(construct, cell.getY(), x, y, z, whole) : null;
 			if (here != null) {
 				found = here;
 				least = size;
@@ -159,13 +189,13 @@ public final class Depths {
 		Rooms.Fill fill = construct.rooms().fill(place);
 		double surface = fill == null ? Double.NEGATIVE_INFINITY : construct.surface(fill);
 		if (construct.pools()) {
-			Level level = construct.level();
+			Still still = new Still(construct.level());
 			BlockPos pos = construct.zero.offset(cellX, cellY, cellZ);
-			FluidState own = own(level, pos);
-			if (!own.isEmpty() && local.y - cellY < own.getHeight(level, pos)) {
-				double top = rise(construct, own.getType(), x, y, z, bottom + (whole ? 2 : 1));
+			FluidState own = still.getFluidState(pos);
+			if (!own.isEmpty() && local.y - cellY < own.getHeight(still, pos)) {
+				double top = rise(construct, still, own.getType(), x, y, z, bottom + (whole ? 2 : 1));
 				if (top >= surface) {
-					return new Felt(own, construct, top - bottom, top, construct.frame().turnOut(own.getFlow(level, pos)));
+					return new Felt(own, construct, top - bottom, top, construct.frame().turnOut(own.getFlow(still, pos)));
 				}
 			}
 		}
@@ -176,15 +206,14 @@ public final class Depths {
 	}
 
 	/** Докуда вверх от точки тянется жидкость, в которой она лежит. Накренился бассейн — накренилась и вода в нём: она из блоков. */
-	private static double rise(Construct construct, Fluid fluid, double x, double y, double z, double most) {
-		Level level = construct.level();
+	private static double rise(Construct construct, Still still, Fluid fluid, double x, double y, double z, double most) {
 		Vec3 up = construct.frame().turnIn(new Vec3(0, 1, 0)), at = construct.toYard(x, y, z);
 		double risen = 0;
 		while (y + risen < most) {
 			Vec3 here = at.add(up.scale(risen + NUDGE));
 			BlockPos pos = BlockPos.containing(here);
-			FluidState state = own(level, pos);
-			double height = state.getType().isSame(fluid) ? state.getHeight(level, pos) : 0;
+			FluidState state = still.getFluidState(pos);
+			double height = state.getType().isSame(fluid) ? state.getHeight(still, pos) : 0;
 			if (here.y - pos.getY() >= height) {
 				break;
 			}
@@ -240,10 +269,10 @@ public final class Depths {
 			double surface = construct.surface(fill);
 			return surface > y ? new Felt(fill.fluid().defaultFluidState(), construct, Math.min(surface - low, 1), surface, Vec3.ZERO) : null;
 		}
-		// снаружи — то же, что и в мире; а корабль этот сам может стоять в чьём-нибудь трюме
+		// снаружи — то же, что и в мире; а корабль этот сам может стоять в чьём-нибудь трюме. Своя вода не в счёт: она в других его клетках
 		Level level = construct.level();
 		BlockPos cell = BlockPos.containing(at.x, y, at.z);
-		FluidState sea = at(level, cell, at.x, y, at.z, level.getFluidState(cell));
+		FluidState sea = find(level, cell, at.x, y, at.z, false, level.getFluidState(cell), construct);
 		double surface = sea.isEmpty() ? y : cell.getY() + sea.getHeight(level, cell);
 		return surface > y ? new Felt(sea, owner(sea), Math.min(surface - low, 1), surface, construct.frame().turnIn(sea.getFlow(level, cell))) : null;
 	}

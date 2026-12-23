@@ -33,6 +33,7 @@ import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -156,8 +157,8 @@ public class WaterTest {
 			} else if (t >= 60) {
 				double top = surface(ship);
 				check(test, !pig[0].isUnderWater() && Ride.host(pig[0]) == ship, "свинья ушла под воду или за борт, тик %d", t);
-				// у стенки игра подбрасывает пловца, чтобы он выбрался
-				check(test, pig[0].getY() < top + 0.6 && pig[0].getY() > top - 1, "свинья на высоте %.2f, а вода %.2f", pig[0].getY(), top);
+				// у стенки игра подбрасывает пловца, чтобы он выбрался: два тика по 0,3, а дальше как бросок — почти на блок
+				check(test, pig[0].getY() < top + 1.1 && pig[0].getY() > top - 1, "свинья на высоте %.2f, а вода %.2f", pig[0].getY(), top);
 				dry[0] = pig[0].isInWater() ? 0 : dry[0] + 1;
 				check(test, dry[0] <= 14, "свинья не в воде дольше, чем длится такой прыжок, тик %d", t);
 				near(test, "лодка на воде", top - afloat[0].getBbHeight() + 0.101, afloat[0].getY(), 0.2);
@@ -467,6 +468,47 @@ public class WaterTest {
 	private static boolean fluid(Level level, double x, double y, double z) {
 		BlockPos cell = BlockPos.containing(x, y, z);
 		return !Depths.at(level, cell, x, y, z, level.getFluidState(cell)).isEmpty();
+	}
+
+	/** Бассейн накренён и вертится. Вода в нём из блоков и кренится вместе с палубой: где стоит она, там плывут, а рядом с ней сухо. */
+	@GameTest(structure = WIDE, maxTicks = 200)
+	public void a_pool_tilts_with_its_deck(GameTestHelper test) {
+		open(test);
+		ServerLevel level = test.getLevel();
+		fill(test, 8, FLOOR, 8, 14, FLOOR + 2, 14, Blocks.OAK_PLANKS);
+		fill(test, 9, FLOOR + 1, 9, 13, FLOOR + 2, 13, Blocks.AIR);
+		ServerConstruct ship = launch(test, 8, FLOOR, 8);
+		BlockPos low = inYard(test, ship, 9, FLOOR + 1, 9), high = inYard(test, ship, 13, FLOOR + 2, 13);
+		Mob pig = pig(test, 11.5, FLOOR + 1.05, 11.5);
+		RandomSource random = RandomSource.create(5);
+		int[] hits = {0, 0};
+		live(test, ship, t -> {
+			steer(test, ship, new Vec3(0, t < 40 ? 1 : 0, 0), t < 5 ? Vec3.ZERO : new Vec3(0.3, 0.6, 0.1));
+			if (t == 2) {
+				BlockPos.betweenClosed(low, high).forEach(pos -> level.setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState()));
+			}
+			if (t < 5) {
+				return;
+			}
+			AABB bounds = ship.bounds();
+			for (int i = 0; i < 40; i++) {
+				double x = bounds.minX + random.nextDouble() * bounds.getXsize(), y = bounds.minY + random.nextDouble() * bounds.getYsize(), z = bounds.minZ + random.nextDouble() * bounds.getZsize();
+				Vec3 at = ship.toYard(x, y, z);
+				BlockPos yard = BlockPos.containing(at);
+				boolean pool = level.getBlockState(yard).is(Blocks.WATER);
+				boolean wet = pool && (level.getBlockState(yard.above()).is(Blocks.WATER) || at.y - yard.getY() < 8 / 9.0);
+				check(test, fluid(level, x, y, z) == wet, "тик %d: в клетке %s на высоте %.3f вода %s", t, yard.subtract(low), at.y - yard.getY(), !wet);
+				check(test, level.getFluidState(yard).isEmpty() != pool, "тик %d: в клетке двора %s вода %s", t, yard.subtract(low), !pool);
+				hits[wet ? 0 : 1]++;
+			}
+			check(test, pig.isInWater() && Ride.host(pig) == ship, "тик %d: свинья в бассейне: в воде %s, едет %s", t, pig.isInWater(), Ride.host(pig) == ship);
+			if (t == 80) {
+				check(test, ship.frame().turnIn(new Vec3(0, 1, 0)).y < 0.8, "проверка пуста: крена нет");
+				check(test, hits[0] > 200 && hits[1] > 1000, "проверка пуста: в воде %d, в воздухе %d", hits[0], hits[1]);
+				pig.discard();
+				test.succeed();
+			}
+		});
 	}
 
 	/** Под водой взрыв блоков не ломает. В сухом трюме ломает, хотя для мира там море, а в залитом — нет, хотя для мира там воздух. */

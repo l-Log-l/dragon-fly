@@ -165,11 +165,20 @@ public final class Shipyard {
 		});
 	}
 
-	/** Каждый тик с рождения конструкции и до первой неудачи: иначе причину заслонили бы её последствия. */
+	/** Каждый тик с рождения конструкции и до первой неудачи. */
 	static void live(GameTestHelper test, ServerConstruct construct, IntConsumer script) {
+		play(test, () -> born(construct), script);
+	}
+
+	/** Каждый тик до первой неудачи: иначе причину заслонили бы её последствия. */
+	static void play(GameTestHelper test, IntConsumer script) {
+		play(test, () -> true, script);
+	}
+
+	private static void play(GameTestHelper test, BooleanSupplier ready, IntConsumer script) {
 		int[] tick = {0};
 		test.onEachTick(() -> {
-			if (tick[0] >= 0 && born(construct)) {
+			if (tick[0] >= 0 && ready.getAsBoolean()) {
 				int t = ++tick[0];
 				tick[0] = -1;
 				script.accept(t);

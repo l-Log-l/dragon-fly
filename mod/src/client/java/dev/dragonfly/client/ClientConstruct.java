@@ -49,6 +49,7 @@ public final class ClientConstruct extends Construct {
 	private boolean embodied;
 	public final ConstructModel model;
 	public final OwnLight light = new OwnLight(this);
+	public final Tint tint;
 
 	ClientConstruct(ClientConstructs home, long id, int plot, int step, int chunks, Frame frame) {
 		super(home.level(), id, plot, frame);
@@ -57,6 +58,7 @@ public final class ClientConstruct extends Construct {
 		moments.add(new Moment(step, frame, List.of()));
 		from = to = shown = frame;
 		model = new ConstructModel(this);
+		tint = new Tint(this);
 	}
 
 	/** Она только что отвалилась от той и до этого мига летела с ней: игрок видит её там же, где видел эти блоки. */

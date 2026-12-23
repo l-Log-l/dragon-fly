@@ -5,12 +5,14 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.client.Ambience;
+import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Depths;
 import dev.dragonfly.yard.Yard;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
@@ -22,6 +24,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ClientLevel.class)
 abstract class ClientLevelMixin implements Constructs.Holder {
@@ -34,6 +37,15 @@ abstract class ClientLevelMixin implements Constructs.Holder {
 			dragonfly$constructs = new ClientConstructs((ClientLevel) (Object) this);
 		}
 		return dragonfly$constructs;
+	}
+
+	/** Трава на корабле того же цвета, что и под ним, а не там, где его блоки. Спрашивают об этом и фоновые потоки. */
+	@Inject(method = "getBlockTint", at = @At("HEAD"), cancellable = true)
+	private void dragonfly$tint(BlockPos pos, ColorResolver kind, CallbackInfoReturnable<Integer> result) {
+		ClientConstruct construct = Yard.contains(pos) ? dragonfly$constructs().at(pos.getX(), pos.getZ()) : null;
+		if (construct != null) {
+			result.setReturnValue(construct.tint.color(pos, kind));
+		}
 	}
 
 	@Shadow

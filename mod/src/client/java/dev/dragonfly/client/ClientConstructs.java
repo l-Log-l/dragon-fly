@@ -28,6 +28,9 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
 import net.minecraft.world.entity.Entity;
@@ -176,6 +179,15 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		remove(construct);
 	}
 
+	@Override
+	public int brightness(BlockPos pos, int dark, int light) {
+		if (isEmpty()) {
+			return light;
+		}
+		int here = LevelRenderer.getLightColor(level, pos);
+		return Math.max(LightTexture.block(here), LightTexture.sky(here) - dark);
+	}
+
 	// тик
 
 	/** Начало тика, раньше всех существ: они пойдут уже по новым позам. */
@@ -192,6 +204,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			construct.move(world.orders());
 			tell(construct);
 			track(construct);
+			construct.tint.tick();
 		}
 		world.obey();
 		parted.removeIf(one -> {

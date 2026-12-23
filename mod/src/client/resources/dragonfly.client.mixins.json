@@ -3,6 +3,7 @@
 	"package": "dev.dragonfly.client.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
+		"AtmosphericFogEnvironmentMixin",
 		"BlockEntityRenderDispatcherAccessor",
 		"CameraMixin",
 		"ChunkSectionsToRenderMixin",
@@ -29,7 +30,9 @@
 		"SoundEngineMixin",
 		"SubtitleOverlayMixin",
 		"ViewAreaAccessor",
-		"WaterParticlesMixin"
+		"WaterParticlesMixin",
+		"WeatherEffectRendererMixin",
+		"WeatherRenderStateMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

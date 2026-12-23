@@ -1,7 +1,10 @@
 package dev.dragonfly.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.dragonfly.construct.Depths;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.construct.Sky;
 import dev.dragonfly.entity.Aboard;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
@@ -10,6 +13,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -58,6 +62,13 @@ abstract class LevelMixin {
 		if (Yard.contains(pos)) {
 			result.setReturnValue(Depths.within((Level) (Object) this, pos));
 		}
+	}
+
+	/** Под крышей корабля дождя нет, а на палубе он тот же, что над этим местом мира. */
+	@WrapMethod(method = "precipitationAt")
+	private Biome.Precipitation dragonfly$falls(BlockPos pos, Operation<Biome.Precipitation> original) {
+		Level level = (Level) (Object) this;
+		return Sky.plain(level, pos) ? original.call(pos) : Sky.falls(level, pos);
 	}
 
 	@Inject(method = "getBlockEntity", at = @At("HEAD"), cancellable = true)

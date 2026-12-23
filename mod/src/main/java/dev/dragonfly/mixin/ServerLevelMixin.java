@@ -1,16 +1,19 @@
 package dev.dragonfly.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.construct.Sky;
 import dev.dragonfly.entity.Crew;
 import dev.dragonfly.entity.Visit;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
@@ -18,6 +21,8 @@ import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.animal.equine.SkeletonHorse;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -96,7 +101,7 @@ abstract class ServerLevelMixin implements Constructs.Holder {
 
 	@ModifyVariable(method = "globalLevelEvent", at = @At("HEAD"), argsOnly = true)
 	private BlockPos dragonfly$heardAfar(BlockPos pos) {
-		return Yard.contains(pos) ? BlockPos.containing(Constructs.toWorld((ServerLevel) (Object) this, Vec3.atCenterOf(pos))) : pos;
+		return Constructs.place((ServerLevel) (Object) this, pos);
 	}
 
 	/** Кровать в Незере взорвалась на корабле — взрыв там, где корабль. */
@@ -109,5 +114,49 @@ abstract class ServerLevelMixin implements Constructs.Holder {
 	@ModifyArg(method = "mayInteract", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;isUnderSpawnProtection(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/entity/player/Player;)Z"))
 	private BlockPos dragonfly$protectedSpawn(BlockPos pos) {
 		return dragonfly$heardAfar(pos);
+	}
+
+	// погода
+
+	/** Снег ложится и на палубу, вода в бассейне замерзает, котёл наполняется. А под кораблём снега нет, и море внутри корпуса не встаёт льдом. */
+	@Inject(method = "tickPrecipitation", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;getBiome(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;"), cancellable = true)
+	private void dragonfly$settles(BlockPos pos, CallbackInfo info, @Local(ordinal = 1) BlockPos top) {
+		if (!Sky.settles((ServerLevel) (Object) this, top)) {
+			info.cancel();
+		}
+	}
+
+	/** Холодно ли на высоте, где корабль, а не там, где его блоки. */
+	@ModifyArg(method = "tickPrecipitation", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/biome/Biome;getPrecipitationAt(Lnet/minecraft/core/BlockPos;I)Lnet/minecraft/world/level/biome/Biome$Precipitation;"))
+	private BlockPos dragonfly$climate(BlockPos pos) {
+		return dragonfly$heardAfar(pos);
+	}
+
+	@ModifyExpressionValue(method = "findLightningTargetAround", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/server/level/ServerLevel;getHeightmapPos(Lnet/minecraft/world/level/levelgen/Heightmap$Types;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/BlockPos;"))
+	private BlockPos dragonfly$mast(BlockPos ground) {
+		return dragonfly$constructs().storm.over(ground);
+	}
+
+	@ModifyReturnValue(method = "findLightningRod", at = @At("RETURN"))
+	private Optional<BlockPos> dragonfly$rod(Optional<BlockPos> rod, BlockPos center) {
+		return dragonfly$constructs().storm.rod(rod, center);
+	}
+
+	@ModifyArg(method = "tickThunder", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/LightningBolt;snapTo(Lnet/minecraft/world/phys/Vec3;)V"))
+	private Vec3 dragonfly$strike(Vec3 at, @Local BlockPos cell) {
+		return dragonfly$constructs().storm.strike(cell, at);
+	}
+
+	@WrapOperation(method = "tickThunder", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/animal/equine/SkeletonHorse;setPos(DDD)V"))
+	private void dragonfly$trap(SkeletonHorse horse, double x, double y, double z, Operation<Void> original, @Local BlockPos cell) {
+		Vec3 at = dragonfly$constructs().storm.strike(cell, new Vec3(x, y, z));
+		original.call(horse, at.x, at.y, at.z);
+	}
+
+	@ModifyExpressionValue(method = "tickThunder", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/server/level/ServerLevel;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"))
+	private BlockState dragonfly$target(BlockState world, @Local BlockPos cell) {
+		return dragonfly$constructs().storm.target(cell, world);
 	}
 }

@@ -19,6 +19,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -26,7 +27,8 @@ import org.jspecify.annotations.Nullable;
 /** Конструкции одного измерения: по номеру, по месту во дворе и по месту в мире. */
 public abstract class Constructs<C extends Construct> {
 	private final Long2ObjectLinkedOpenHashMap<C> byId = new Long2ObjectLinkedOpenHashMap<>();
-	private final Int2ObjectOpenHashMap<C> byPlot = new Int2ObjectOpenHashMap<>();
+	/** Меняется только целиком: чья это клетка двора, спрашивают и фоновые потоки. */
+	private volatile Int2ObjectOpenHashMap<C> byPlot = new Int2ObjectOpenHashMap<>();
 	/** Кто есть над каждым столбцом чанков мира. Существ рядом с конструкциями немного, остальным хватает одного взгляда сюда. */
 	private final Long2ObjectOpenHashMap<List<C>> byColumn = new Long2ObjectOpenHashMap<>();
 	/** Чьи блоки сменились, а движку об этом ещё не сказали. */
@@ -70,6 +72,11 @@ public abstract class Constructs<C extends Construct> {
 		return Yard.contains(at.x) ? toWorld(level, at.x, at.y, at.z) : at;
 	}
 
+	/** Клетка мира, в которой сейчас эта клетка двора. Остальные и так в мире. */
+	public static BlockPos place(Level level, BlockPos pos) {
+		return Yard.contains(pos) ? BlockPos.containing(toWorld(level, Vec3.atCenterOf(pos))) : pos;
+	}
+
 	/** Квадрат расстояния между местами, одно из которых во дворе, а другое в мире. */
 	public static double across(Level level, double x, double y, double z, double toX, double toY, double toZ) {
 		return toWorld(level, x, y, z).distanceToSqr(toWorld(level, toX, toY, toZ));
@@ -109,6 +116,20 @@ public abstract class Constructs<C extends Construct> {
 		return null;
 	}
 
+	/**
+	 * Свет в клетке с точки зрения самой игры: растут ли растения, появятся ли монстры, темнеют ли края экрана.
+	 *
+	 * @param light сколько его здесь без конструкций
+	 */
+	public int brightness(LightLayer layer, BlockPos pos, int light) {
+		return light;
+	}
+
+	/** То же, что ярче — лампы или небо. {@code dark} — на сколько оно темнее дневного. */
+	public int brightness(BlockPos pos, int dark, int light) {
+		return light;
+	}
+
 	/** Приписан к {@code Level}. */
 	public interface Holder {
 		Constructs<? extends Construct> dragonfly$constructs();
@@ -141,13 +162,17 @@ public abstract class Constructs<C extends Construct> {
 
 	protected void add(C construct) {
 		byId.put(construct.id, construct);
-		byPlot.put(construct.plot, construct);
+		Int2ObjectOpenHashMap<C> plots = byPlot.clone();
+		plots.put(construct.plot, construct);
+		byPlot = plots;
 		track(construct);
 	}
 
 	protected void remove(C construct) {
 		byId.remove(construct.id);
-		byPlot.remove(construct.plot);
+		Int2ObjectOpenHashMap<C> plots = byPlot.clone();
+		plots.remove(construct.plot);
+		byPlot = plots;
 		stale.remove(construct);
 		unlist(construct);
 	}

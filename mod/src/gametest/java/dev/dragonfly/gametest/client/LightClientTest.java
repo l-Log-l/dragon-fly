@@ -28,7 +28,7 @@ public class LightClientTest implements FabricClientGameTest {
 		try (TestSingleplayerContext game = context.worldBuilder().create(); Hush ignored = new Hush(context, game.getServer())) {
 			server = game.getServer();
 			deck = new Deck(context, server);
-			run("gamerule minecraft:advance_time false", "time set 6000", "weather clear", "gamemode spectator @a");
+			run("gamerule minecraft:advance_time false", "gamerule minecraft:random_tick_speed 0", "time set 6000", "weather clear", "gamemode spectator @a");
 			context.runOnClient(client -> client.options.hideGui = true);
 
 			// пещера: комната без неба

@@ -231,6 +231,21 @@
 - Свет мира на движущемся корабле и свет корабля на мире: [Contraption Lights](https://modrinth.com/mod/contraption-lights), [Iris и Flywheel](https://www.curseforge.com/minecraft/mc-mods/iris-flywheel-compat), [быстрые запросы видимости](https://www.cs.purdue.edu/cgvlab/papers/popescu/popescuFRSI_TVCG2018.pdf),
   [воксельный свет](https://diglib.eg.org/bitstreams/16460d30-fb65-401e-8473-375c528bc25b/download), [конусы](https://cgvr.cs.uni-bremen.de/theses/finishedtheses/VoxelConeTracing/S4552-rt-voxel-based-global-illumination-gpus.pdf), [просветы в Space Engineers 2](https://support.keenswh.com/spaceengineers2/pc/topic/55246-bug-subgrid-light-sources-completely-bypass-main-grid-occlusion-light-tightness).
 
+## Вода внутри корпуса
+
+- **Все прячут море внутри лодки маской**, и почти у всех она заранее нарисована под одну лодку: [Crest](https://crest.readthedocs.io/en/stable/user/clipping.html), [Unreal](https://forums.unrealengine.com/t/hiding-water-surface-inside-a-boat/387851.md),
+  [ещё](https://answers.unrealengine.com/questions/461081/view.html), [Godot](https://forum.godotengine.org/t/how-to-hide-the-water-plane-inside-a-boat/27380), [Unigine](https://developer.unigine.com/forum/topic/1687-solved-water-in-ship/), [Roblox](https://devforum.roblox.com/t/how-do-i-mask-the-water-line-inside-of-my-submarine/1988911), [Unity](https://discussions.unity.com/t/hollow-boat-effect/818410).
+  У нас корабль любой формы и меняется на ходу, поэтому маска — по клеткам: сухие клетки уже нашёл движок, шейдер воды читает их из того же объёма, где лежит свет.
+- Сама игра этого не умеет и для лодок прячет воду плоским куском: [MC-229402](https://bugs-legacy.mojang.com/browse/MC-229402). Моды для кораблей ставят в трюм блоки воздуха или осушают его: [VS Waterworks](https://www.curseforge.com/minecraft/mc-mods/vs-waterworks), [Valkyrien Skies](https://www.curseforge.com/minecraft/mc-mods/valkyrien-sails).
+- Затопление отсек за отсеком, поверхность — ровная плоскость в каждом: [Still Wakes the Deep](https://www.unrealengine.com/en-US/blog/making-waves-developing-realistic-water-mechanics-for-still-wakes-the-deep-in-ue5).
+
+## Дождь на палубе и сухая каюта
+
+- **Обычный способ — карта глубины сверху**: что ниже неё, то сухо. [ATI, 2006](https://advances.realtimerendering.com/s2006/Chapter3-Artist-Directable_Real-Time_Rain_Rendering_in_City_Environments.pdf) ([слайды](https://advances.realtimerendering.com/s2006/Tatarchuk-Rain.pdf)), [Final Fantasy XV](https://history.siggraph.org/wp-content/uploads/2022/09/2016-Talks-Elcott_Rendering-Techniques-of-Final-Fantasy-XV.pdf),
+  [Unity](https://assetstore-fallback.unity.com/packages/tools/particles-effects/dynamic-rain-wetness-226176), [ещё](https://moverotateresize.itch.io/dynamic-rainwetness), [Flax](https://forum.flaxengine.com/t/depthoccluded-rain/2550), [обзор](https://www.pcgamer.com/uk/how-developers-make-perfect-rain-in-games/), [кино](https://www.fxguide.com/?p=42356).
+  У Minecraft такая карта уже есть — карта высот. Не хватает в ней только кораблей, и вторая карта ради них не нужна: столбцов дождя у игрока 441, и для каждого вертикаль проходится сквозь блоки корабля. Это точно при любом крене и стоит 0,2 мс.
+- Погода внутри кораблей — известная беда: [Space Engineers](https://support.keenswh.com/spaceengineers/pc/topic/weather-effects-inside-ships-and-buildings), [Empyrion](https://empyriononline.com/threads/outside-weather-can-get-inside-a-structure-when-terrain-inside-is-touched-00450.100651/).
+
 ## Сохранение
 
 Все теряют игрока одинаково: персонаж загружается раньше пола и проваливается. [Unreal](https://forums.unrealengine.com/t/preventing-player-from-falling-through-newly-streamed-levels/72248/22), [ещё](https://forums.unrealengine.com/t/level-streaming-character-falls-when-a-level-is-loaded/464323),

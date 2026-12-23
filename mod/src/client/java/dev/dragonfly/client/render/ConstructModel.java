@@ -84,6 +84,11 @@ public final class ConstructModel implements AutoCloseable {
 		}
 	}
 
+	/** В этой секции двора трава должна стать другого цвета. */
+	public void repaint(long section) {
+		dirty(SectionPos.x(section), SectionPos.y(section), SectionPos.z(section), false);
+	}
+
 	private boolean hasBlocks(int x, int y, int z) {
 		LevelChunk chunk = construct.chunk(x, z);
 		int index = construct.level().getSectionIndexFromSectionY(y);

@@ -6,6 +6,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Depths;
+import dev.dragonfly.construct.Sky;
 import dev.dragonfly.entity.Ride;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
@@ -13,6 +14,7 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -49,6 +51,9 @@ abstract class EntityWaterMixin {
 	@Shadow
 	public abstract double getFluidHeight(TagKey<Fluid> type);
 
+	@Shadow
+	public abstract AABB getBoundingBox();
+
 	@Inject(method = "updateInWaterStateAndDoFluidPushing", at = @At("HEAD"))
 	private void dragonfly$dry(CallbackInfoReturnable<Boolean> result) {
 		Ride.dry((Entity) (Object) this);
@@ -74,6 +79,16 @@ abstract class EntityWaterMixin {
 			target = "Lnet/minecraft/world/level/Level;getFluidState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;"))
 	private FluidState dragonfly$atFeet(FluidState world) {
 		return Depths.at(level, BlockPos.containing(getX(), getY(), getZ()), getX(), getY(), getZ(), world);
+	}
+
+	/** В каюте не мочит и у самого борта: спрашивают о самом существе, а не о клетке мира, в которую оно попало. */
+	@WrapOperation(method = "isInRain", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;isRainingAt(Lnet/minecraft/core/BlockPos;)Z"))
+	private boolean dragonfly$rained(Level level, BlockPos pos, Operation<Boolean> original) {
+		if (Sky.plain(level, pos)) {
+			return original.call(level, pos);
+		}
+		double top = getBoundingBox().maxY;
+		return Sky.falls(level, getX(), pos.getY() > getY() ? top : getY(), getZ()) == Biome.Precipitation.RAIN;
 	}
 
 	/** Море, лава и водоросли мира не действуют на того, кто внутри корабля, хотя их блоки и стоят на том же месте. */

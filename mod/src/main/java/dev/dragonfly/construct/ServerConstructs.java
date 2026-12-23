@@ -47,6 +47,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.portal.TeleportTransition;
@@ -78,6 +79,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private static final long LIGHT_WAIT = 100_000_000;
 
 	private final ServerLevel level;
+	public final Storm storm;
 	private final Handles handles = new Handles();
 	private final Watching watching;
 	private final Walking walking;
@@ -116,6 +118,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		walking = new Walking(level, this);
 		impacts = new Impacts(level, this);
 		parting = new Parting(level, this);
+		storm = new Storm(level);
 	}
 
 	public static ServerConstructs of(ServerLevel level) {
@@ -129,6 +132,16 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Стоит ли этот блок на конструкции, а не в мире. */
 	public static boolean aboard(BlockPos pos) {
 		return Yard.contains(pos);
+	}
+
+	@Override
+	public int brightness(LightLayer layer, BlockPos pos, int light) {
+		return isEmpty() ? light : Sky.light(level, layer, pos, light);
+	}
+
+	@Override
+	public int brightness(BlockPos pos, int dark, int light) {
+		return isEmpty() ? light : Sky.light(level, pos, dark, light);
 	}
 
 	/** Физика измерения, если в нём есть хоть одна конструкция. */

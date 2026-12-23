@@ -48,6 +48,26 @@ final class Frames {
 		return (double) count / all;
 	}
 
+	/** Доля светлых точек. */
+	static double bright(Path shot, double left, double top, double right, double bottom) {
+		BufferedImage image = read(shot);
+		int count = 0, all = 0;
+		for (int x = (int) (left * image.getWidth()); x < right * image.getWidth(); x++) {
+			for (int y = (int) (top * image.getHeight()); y < bottom * image.getHeight(); y++) {
+				count += (image.getRGB(x, y) & 255) > 90 ? 1 : 0;
+				all++;
+			}
+		}
+		return (double) count / all;
+	}
+
+	/** Средний цвет этого места: красный, зелёный, синий. */
+	static int[] mean(Path shot, double left, double top, double right, double bottom) {
+		BufferedImage image = read(shot);
+		int size = (int) Math.min((right - left) * image.getWidth(), (bottom - top) * image.getHeight());
+		return color(image, (int) (left * image.getWidth()), (int) (top * image.getHeight()), size);
+	}
+
 	private static int[] color(BufferedImage image, int left, int top, int size) {
 		int red = 0, green = 0, blue = 0;
 		for (int i = 0; i < size * size; i++) {

@@ -4,12 +4,14 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dev.dragonfly.client.Mote;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Depths;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -92,7 +94,8 @@ abstract class ParticleMixin implements Mote {
 		}
 		List<? extends Construct> near = constructs.near(new AABB(x - 1, y - dragonfly$DEPTH - 1, z - 1, x + 1, y + 1, z + 1));
 		for (int down = 0; down <= dragonfly$DEPTH && !near.isEmpty(); down++) {
-			if (!level.getBlockState(BlockPos.containing(x, y - down, z)).isAir()) {
+			BlockState world = level.getBlockState(BlockPos.containing(x, y - down, z));
+			if (!world.isAir() && !(world.liquid() && Depths.hull(level, x, y - down, z) != null)) {
 				return null;
 			}
 			for (Construct construct : near) {

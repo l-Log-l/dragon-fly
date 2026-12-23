@@ -7,6 +7,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** Сборка: блоки мира становятся конструкцией. Они уезжают во двор, а на их месте в тот же тик появляется тело. */
@@ -33,7 +34,7 @@ public final class Assembly {
 	/**
 	 * Собирает конструкцию из этих блоков.
 	 *
-	 * @throws AssemblyException блоков нет, они уже чья-то часть или занимают слишком много места
+	 * @throws AssemblyException блоков нет, они уже чья-то часть, не загружены или занимают слишком много места
 	 */
 	public static ServerConstruct assemble(ServerLevel level, LongOpenHashSet blocks) throws AssemblyException {
 		if (blocks.isEmpty()) {
@@ -56,6 +57,9 @@ public final class Assembly {
 		if (Yard.contains(highX)) {
 			throw refusal("already");
 		}
+		if (!loaded(level, blocks)) {
+			throw refusal("not_loaded");
+		}
 		ServerConstructs constructs = ServerConstructs.of(level);
 		int plot = constructs.freePlot();
 		if (plot < 0) {
@@ -72,6 +76,13 @@ public final class Assembly {
 		// конструкция — всегда одно целое: что с остальным не связано, тут же станет отдельным
 		constructs.orders().doubt(construct.id);
 		return construct;
+	}
+
+	/** Здесь ли и блоки, и всё, что на них висит: рамки игра загружает позже самого чанка. */
+	private static boolean loaded(ServerLevel level, LongOpenHashSet blocks) {
+		LongOpenHashSet columns = new LongOpenHashSet();
+		blocks.forEach(pos -> columns.add(ChunkPos.asLong(BlockPos.getX(pos) >> 4, BlockPos.getZ(pos) >> 4)));
+		return columns.longStream().allMatch(level::areEntitiesLoaded);
 	}
 
 	private static AssemblyException refusal(String why, Object... parts) {

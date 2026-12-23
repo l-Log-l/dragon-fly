@@ -11,6 +11,7 @@
 	"construct.dragonfly.refusal.nothing": "Собирать нечего: здесь нет блоков, которые можно сдвинуть",
 	"construct.dragonfly.refusal.too_long": "Слишком длинно: конструкция бывает не длиннее %s блоков",
 	"construct.dragonfly.refusal.already": "Это уже конструкция",
+	"construct.dragonfly.refusal.not_loaded": "Это место ещё не загружено",
 	"construct.dragonfly.refusal.no_room": "В этом измерении больше нет места для новых конструкций",
 	"commands.dragonfly.construct.assembled": "Собрана конструкция %s",
 	"commands.dragonfly.construct.none": "Конструкций рядом нет",

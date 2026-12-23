@@ -82,7 +82,7 @@ public final class Crew {
 			Ride.shift(entity, cabin(ship), ship.frame());
 			entity.setPos(entity.getX(), entity.getY() + LIFT, entity.getZ());
 			entity.setOldPosAndRot();
-			ServerConstructs.of(level).walking().join(entity, ship);
+			ServerConstructs.of(level).walking().board(entity, ship);
 		}
 	}
 

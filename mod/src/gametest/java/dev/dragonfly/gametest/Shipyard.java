@@ -14,7 +14,9 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -30,6 +32,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.config.PrepareSpawnTask;
+import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
@@ -47,7 +51,11 @@ final class Shipyard {
 	/** Конструкции каждой идущей проверки. Кончилась — они исчезают: иначе долетели бы до соседней клетки и задели чужих. */
 	private static final Map<GameTestInfo, List<ServerConstruct>> FLEETS = new IdentityHashMap<>();
 
+	/** Что проверить утром тика: конструкции уже встали на места, а существа ещё не ходили. Ответил «да» — больше не спрашивать. */
+	static final List<BooleanSupplier> MORNING = new ArrayList<>();
+
 	static {
+		ServerTickEvents.START_WORLD_TICK.register(level -> MORNING.removeIf(BooleanSupplier::getAsBoolean));
 		ConstructEvents.PARTED.register((whole, piece) -> FLEETS.values().stream().filter(fleet -> fleet.contains(whole)).forEach(fleet -> fleet.add(piece)));
 	}
 
@@ -75,9 +83,11 @@ final class Shipyard {
 		}
 	}
 
-	private static void scrap(ServerConstruct construct) {
-		ServerLevel level = construct.level();
-		if (ServerConstructs.of(level).get(construct.id) != construct) {
+	private static void scrap(ServerConstruct built) {
+		ServerLevel level = built.level();
+		// с диска она возвращается другим объектом
+		ServerConstruct construct = ServerConstructs.of(level).all().stream().filter(one -> one.uuid.equals(built.uuid)).findFirst().orElse(null);
+		if (construct == null) {
 			return;
 		}
 		AABB box = construct.box().move(construct.zero);
@@ -192,6 +202,23 @@ final class Shipyard {
 
 	static void accept(ServerPlayer player) {
 		player.connection.handleAcceptTeleportPacket(new ServerboundAcceptTeleportationPacket(((ServerGamePacketListenerImplAccessor) player.connection).dragonfly$teleports()));
+	}
+
+	/** Игрок возвращается в игру: место ему готовит сам сервер. Спрашивать каждый тик, пока не ответит, что готово, — и впускать. */
+	static PrepareSpawnTask knock(GameTestHelper test, GameProfile profile) {
+		PrepareSpawnTask task = new PrepareSpawnTask(test.getLevel().getServer(), new NameAndId(profile));
+		task.start(packet -> {
+		});
+		return task;
+	}
+
+	static ServerPlayer enter(PrepareSpawnTask task, GameProfile profile) {
+		Connection connection = new Connection(PacketFlow.SERVERBOUND);
+		new EmbeddedChannel(connection);
+		ServerPlayer player = task.spawnPlayer(connection, CommonListenerCookie.createInitial(profile, false));
+		player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+		accept(player);
+		return player;
 	}
 
 	static void leave(ServerPlayer player) {

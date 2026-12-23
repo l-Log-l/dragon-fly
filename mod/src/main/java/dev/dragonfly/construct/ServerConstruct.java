@@ -150,6 +150,11 @@ public final class ServerConstruct extends Construct {
 		return live;
 	}
 
+	@Override
+	public boolean frozen() {
+		return !live;
+	}
+
 	void live(boolean now) {
 		if (live == now) {
 			return;

@@ -50,7 +50,7 @@ public class BoardTest implements FabricClientGameTest {
 			return;
 		}
 		this.context = context;
-		try (TestSingleplayerContext game = context.worldBuilder().create()) {
+		try (TestSingleplayerContext game = context.worldBuilder().create(); Hush ignored = new Hush(context, game.getServer())) {
 			server = game.getServer();
 			deck = new Deck(context, server);
 			server.runCommand("gamerule minecraft:advance_time false");

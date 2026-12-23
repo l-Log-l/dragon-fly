@@ -44,7 +44,7 @@ public class ShowTest implements FabricClientGameTest {
 		if (!Chosen.has("show")) {
 			return;
 		}
-		try (TestSingleplayerContext game = context.worldBuilder().create()) {
+		try (TestSingleplayerContext game = context.worldBuilder().create(); Hush ignored = new Hush(context, game.getServer())) {
 			TestServerContext server = game.getServer();
 			server.runCommand("gamerule minecraft:advance_time false");
 			server.runCommand("time set 6000");

@@ -112,6 +112,11 @@ public abstract class Construct {
 		return frame.out(local.x, local.y, local.z);
 	}
 
+	/** Замерла ли она вместе со всеми, кто на ней: мир вокруг не тикает. */
+	public boolean frozen() {
+		return false;
+	}
+
 	/** Сколько тиков сервера прошло для неё за этот тик: у игрока часы подводятся, и время конструкций идёт чуть неровно. */
 	public double pace() {
 		return 1;

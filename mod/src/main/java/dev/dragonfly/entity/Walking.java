@@ -145,6 +145,9 @@ public class Walking {
 
 	/** Шаг существа. {@code null} — конструкции ни при чём, решит сама игра. */
 	public @Nullable Vec3 walk(Entity entity, Vec3 motion) {
+		if (waits(entity)) {
+			return Vec3.ZERO;
+		}
 		Ride ride = Ride.of(entity);
 		if (Yard.contains(entity.getX())) {
 			// в гостях: вокруг него обычные блоки двора, справится игра
@@ -316,6 +319,11 @@ public class Walking {
 	private void carry(Entity entity, double moved) {
 		Ride ride = Ride.of(entity);
 		Construct host = ride == null ? null : constructs.get(ride.host);
+		if (host != null && host.frozen()) {
+			// для команды замершего корабля время тоже стоит: сдвинуться он может, только если его переставили
+			Ride.shift(entity, host.before(), host.frame());
+			return;
+		}
 		if (!own(entity) || stuck(entity) || waits(entity)) {
 			if (host != null) {
 				ride.slip(Vec3.ZERO);
@@ -740,6 +748,30 @@ public class Walking {
 		}
 	}
 
+	/**
+	 * Существо появилось на корабле уже стоя — с диска. Что под ногами, оно не помнит, а сделать свой первый шаг может не скоро: мир
+	 * вокруг ещё замер или у него нет воли. Стоит ли оно на палубе, видно, если опустить его чуть-чуть.
+	 */
+	void board(Entity entity, Construct construct) {
+		join(entity, construct);
+		EngineWorld engine = constructs.engine();
+		if (engine == null || !rides(entity) || stuck(entity)) {
+			return;
+		}
+		Ride ride = Ride.now(entity);
+		prepare(entity, ride, entity.getBoundingBox().inflate(SKIN));
+		through.clear();
+		engine.questions().walk(walker, 0, -PROBE, 0, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids, through);
+		tread.read(engine.ask());
+		if (tread.footing.on == 2 && tread.footing.body == construct.id) {
+			ride.footing(tread.footing);
+			ride.deck = construct.speedNow(entity.position());
+		} else {
+			// палубы под ногами нет, а оно стоит — значит, на том, кто едет рядом
+			ride.perched = entity.onGround();
+		}
+	}
+
 	/** Больше оно ни с кем не едет. */
 	void leave(Entity entity) {
 		Ride ride = Ride.of(entity);
@@ -831,6 +863,19 @@ public class Walking {
 		Ride ride = Ride.now(entity);
 		Construct was = constructs.get(ride.told), now = constructs.get(id);
 		ride.told = id;
+		if (fresh) {
+			// место у него пока по словам сервера, даже если дальше поведёт его сам игрок: в эту лодку он мог сесть раньше, чем она появилась
+			if (now != null && Attached.onShip(entity)) {
+				// узел знает свой забор и сам встаёт у него
+				BlockPos fence = ((BlockAttachedEntity) entity).getPos();
+				entity.setPos(fence.getX(), fence.getY(), fence.getZ());
+			} else if (now != null) {
+				Ride.shift(entity, now.known(), now.frame());
+				entity.getPassengers().forEach(entity::positionRider);
+			}
+			follow(entity, ride);
+			return;
+		}
 		if (waits(entity)) {
 			// игрок только появляется, и место его уже отсчитано от этой конструкции
 			follow(entity);
@@ -839,21 +884,13 @@ public class Walking {
 		if (entity.isLocalInstanceAuthoritative()) {
 			return;
 		}
-		if (fresh && now != null && Attached.onShip(entity)) {
-			// узел знает свой забор и сам встаёт у него
-			BlockPos fence = ((BlockAttachedEntity) entity).getPos();
-			entity.setPos(fence.getX(), fence.getY(), fence.getZ());
-		} else if (fresh && now != null) {
-			Ride.shift(entity, now.known(), now.frame());
-		} else {
-			if (was != null) {
-				Ride.aim(entity, was.frame(), was.known());
-			}
-			if (now != null) {
-				Ride.aim(entity, now.known(), now.frame());
-			}
+		if (was != null) {
+			Ride.aim(entity, was.frame(), was.known());
 		}
-		if (fresh || !own(entity)) {
+		if (now != null) {
+			Ride.aim(entity, now.known(), now.frame());
+		}
+		if (!own(entity)) {
 			follow(entity, ride);
 		}
 	}

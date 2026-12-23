@@ -154,11 +154,13 @@ public class WreckTest {
 		}
 		ServerConstruct fence = assemble(test, 0, 2, 0, 7, 5, 7);
 		BlockPos low = inYard(test, fence, 0, 2, 0);
+		int[] before = {0};
 		live(test, fence, t -> {
+			int now = pieces(fence).size();
+			check(test, now - before[0] <= 8, "за тик %d отделилось %d", t, now - before[0]);
+			before[0] = now;
 			if (t == 3) {
 				BlockPos.betweenClosed(low, low.offset(7, 0, 7)).forEach(pos -> level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL));
-			} else if (t == 5) {
-				check(test, pieces(fence).size() == 8, "за первый тик отделилось %d", pieces(fence).size());
 			} else if (t == 12) {
 				check(test, pieces(fence).size() == 15, "всего отделилось %d", pieces(fence).size());
 				int stone = count(fence, Blocks.STONE);

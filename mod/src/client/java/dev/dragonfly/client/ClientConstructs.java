@@ -51,7 +51,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		walking = new Walking(level, this) {
 			@Override
 			protected boolean waits(Entity entity) {
-				return entity instanceof LocalPlayer player && !player.connection.hasClientLoaded();
+				LocalPlayer player = Minecraft.getInstance().player;
+				return player != null && !player.connection.hasClientLoaded() && entity == player.getRootVehicle();
 			}
 
 			@Override

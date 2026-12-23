@@ -236,7 +236,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Стирает с диска места исчезнувших конструкций, когда их чанки выгрузятся. */
 	private void sweep() {
-		for (Ledger.Ruin ruin : ledger().ruins.values()) {
+		for (Ledger.Ruin ruin : List.copyOf(ledger().ruins.values())) {
 			if (swept.contains(ruin.plot()) || !Broom.idle(level, ruin.columns())) {
 				continue;
 			}
@@ -304,7 +304,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			impacts.act();
 			parting.act(impacts);
 		}
-		if (hurry || level.getGameTime() % LOOK == 0) {
+		if (hurry || level.getGameTime() % LOOK == 0 || stranded()) {
 			hurry = false;
 			look();
 			if (!level.noSave()) {
@@ -451,6 +451,16 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				rest(construct);
 			}
 		}
+	}
+
+	/** Стоит ли кто-то из игроков на замершем корабле: он только что вошёл, и мир вокруг вот-вот оживёт. */
+	private boolean stranded() {
+		for (ServerPlayer player : level.players()) {
+			if (Ride.host(player) instanceof ServerConstruct ship && ship.frozen()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Тикает ли мир хоть под одним её краем: живёт она только целиком. */

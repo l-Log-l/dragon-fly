@@ -8,6 +8,7 @@ import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Tickets;
 import dev.dragonfly.engine.Engines;
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.BlowPayload;
 import dev.dragonfly.entity.Standing;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
@@ -47,7 +48,9 @@ public final class DragonFly implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(MotionPayload.TYPE, MotionPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RidePayload.TYPE, RidePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(StandPayload.TYPE, StandPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(BlowPayload.TYPE, BlowPayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(StandPayload.TYPE, (payload, context) -> ((Standing.Listener) context.player().connection).dragonfly$stand(payload));
+		ServerPlayNetworking.registerGlobalReceiver(BlowPayload.TYPE, (payload, context) -> ServerConstructs.of(context.player().level()).walking().struck(context.player(), payload));
 
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("materials"), new Materials());
 		CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> {

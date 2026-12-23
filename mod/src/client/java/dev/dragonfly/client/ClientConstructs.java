@@ -8,6 +8,7 @@ import dev.dragonfly.engine.protocol.Settings;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Walking;
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.BlowPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.VanishPayload;
@@ -17,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.FriendlyByteBuf;
@@ -49,6 +52,15 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			@Override
 			protected boolean waits(Entity entity) {
 				return entity instanceof LocalPlayer player && !player.connection.hasClientLoaded();
+			}
+
+			@Override
+			protected void struck(Entity entity, Hit hit) {
+				LocalPlayer player = Minecraft.getInstance().player;
+				if (player != null && entity == player.getRootVehicle() && ClientPlayNetworking.canSend(BlowPayload.TYPE)) {
+					long wall = hit.wall() == null ? 0 : hit.wall().id;
+					ClientPlayNetworking.send(new BlowPayload(wall, hit.normal(), (float) hit.closing(), hit.coming() < hit.closing() / 2));
+				}
 			}
 		};
 	}

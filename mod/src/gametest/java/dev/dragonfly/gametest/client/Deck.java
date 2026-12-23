@@ -14,6 +14,8 @@ import net.minecraft.world.phys.Vec3;
 record Deck(ClientGameTestContext context, TestServerContext server) {
 	/** Столько тяготение отнимает у скорости за тик. */
 	private static final double LIFT = 9.81 * 0.05 * 0.5;
+	/** Плавный ход: на столько за тик меняются скорость, блоков/с, и вращение, радиан/с. Стоящий на палубе этого не замечает. */
+	private static final double EASE = 1, TURN = 0.1;
 
 	static ServerConstruct of(ServerLevel level) {
 		return ServerConstructs.of(level).all().iterator().next();
@@ -33,6 +35,20 @@ record Deck(ClientGameTestContext context, TestServerContext server) {
 		for (int i = 0; i < ticks; i++) {
 			steer(velocity, spin);
 		}
+	}
+
+	/** То же, но к этим скоростям палуба идёт плавно: рывок сбил бы стоящих с ног. */
+	void sail(Vec3 velocity, Vec3 spin) {
+		server.runOnServer(minecraft -> {
+			ServerConstruct construct = of(minecraft.overworld());
+			ServerConstructs.of(minecraft.overworld()).launch(construct, toward(construct.velocity().add(0, LIFT, 0), velocity, EASE).add(0, LIFT, 0), toward(construct.spin(), spin, TURN));
+		});
+		context.waitTick();
+	}
+
+	private static Vec3 toward(Vec3 from, Vec3 to, double most) {
+		Vec3 change = to.subtract(from);
+		return change.length() <= most ? to : from.add(change.scale(most / change.length()));
 	}
 
 	static void check(boolean good, String what, Object... parts) {

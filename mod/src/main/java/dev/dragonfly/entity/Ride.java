@@ -42,6 +42,19 @@ public final class Ride {
 	private Vec3 slip = Vec3.ZERO;
 	/** Конструкция, о которой сервер сказал игрокам: от неё отсчитаны места существа в пакетах. */
 	long told;
+	/** На сколько его сдвинул последний перенос, блоков за тик сервера, и который это был перенос. */
+	private Vec3 shove = Vec3.ZERO;
+	private int shoved;
+	/** Как быстро в последний раз двигалась палуба под ногами, блоков за тик. */
+	Vec3 deck = Vec3.ZERO;
+	/** Палуба сменила скорость, а ноги ещё не погасили разницу: с такой скоростью существо движется относительно неё. */
+	Vec3 lag = Vec3.ZERO;
+	/** Как сильно этот рывок уже вдавил его в палубу. */
+	double brunt;
+	/** В каком переносе игрок в последний раз сообщил об ударе. */
+	int struck;
+	/** Сколько тиков подряд его голова внутри блока конструкции. */
+	int buried;
 
 	// итог последнего хода: по нему игра решает, упёрлось ли существо и стоит ли
 
@@ -99,12 +112,37 @@ public final class Ride {
 		return host;
 	}
 
+	/** Куда его несёт, кроме собственного хода, блоков за тик. */
+	public Vec3 drift() {
+		return drift;
+	}
+
 	/** Больше ни на чём не стоит и ни с кем не едет. */
 	void leave() {
 		host = 0;
 		drift = Vec3.ZERO;
 		footing.on = 0;
 		perched = false;
+		steady();
+	}
+
+	/** Под ногами новая опора: рывки прежней забыты. */
+	private void steady() {
+		lag = Vec3.ZERO;
+		brunt = 0;
+	}
+
+	/** Перенос {@code tick} сдвинул его на {@code by}. Если {@code pace} тиков сервера — ноль, конструкции у игрока замерли, а скорость осталась. */
+	void shoved(int tick, Vec3 by, double pace) {
+		if (pace > 0) {
+			shove = by.scale(1 / pace);
+		}
+		shoved = tick;
+	}
+
+	/** Куда его увёз предыдущий перенос. */
+	Vec3 shove(int tick) {
+		return shoved == tick - 1 ? shove : Vec3.ZERO;
 	}
 
 	// что нужно ходу игры
@@ -146,6 +184,7 @@ public final class Ride {
 	void footing(Footing now) {
 		if (now.on != 2 || now.body != footing.body) {
 			pressed = null;
+			steady();
 		}
 		copy(now, footing);
 	}
@@ -174,12 +213,23 @@ public final class Ride {
 			Vec3 under = with == null ? Vec3.ZERO : with.speed(entity.position());
 			long next = with == null ? 0 : with.id;
 			if (footing.on == 0 || host != next) {
+				lands(entity, under.y);
 				rebase(entity, under);
 			}
 			drift = under;
 			host = next;
+			deck = with == null ? Vec3.ZERO : with.speedNow(entity.position());
 		}
 		footing(now);
+	}
+
+	/**
+	 * Существо садится на то, что само движется вверх на {@code up} за тик. Высота падения в игре — это скорость относительно опоры:
+	 * поднимающаяся палуба бьёт сильнее, а уходящая вниз — слабее неподвижной.
+	 */
+	void lands(Entity entity, double up) {
+		entity.fallDistance = Blow.fallen(entity.fallDistance, up - drift.y);
+		drift = new Vec3(drift.x, up, drift.z);
 	}
 
 	/** Скорость существа теперь отсчитывается от того, что само движется на {@code under} за тик; своя скорость в мире у него прежняя. */

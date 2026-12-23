@@ -183,6 +183,12 @@ fn slides_along_a_turned_wall() {
         let (from, to) = (blocks(last), blocks(who.feet));
         let far = ((to[0] - from[0]).powi(2) + (to[2] - from[2]).powi(2)).sqrt();
         assert!((far - 0.2 * std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3, "поворот {yaw}: шаг вдоль стены {far}");
+        // почти вдоль стены: чуть задевая её, существо не тормозит
+        let way = -yaw.to_radians() + 2f32.to_radians();
+        let walk = go(&w, &mut who, [way.cos() * 0.2, GRAVITY, way.sin() * 0.2]);
+        let after = blocks(walk.feet);
+        let far = ((after[0] - to[0]).powi(2) + (after[2] - to[2]).powi(2)).sqrt();
+        assert!(!walk.bumps.is_empty() && (far - 0.2).abs() < 2e-3, "поворот {yaw}: вскользь прошёл {far}");
     }
 }
 
@@ -352,6 +358,40 @@ fn a_wall_carries_who_it_hit() {
     assert!((blocks(who.feet)[0] - from - 2.0).abs() < 0.01, "улетел на {}", blocks(who.feet)[0] - from);
 }
 
+/// О стене, налетевшей на существо, известно всё, чтобы посчитать удар: как быстро она шла вдоль нормали и насколько поддаётся.
+#[test]
+fn a_wall_tells_how_hard_it_hits() {
+    for (yaw, spin) in [(0.0f32, 0.0f32), (30.0, 0.0), (0.0, 1.5)] {
+        let mut w = empty();
+        // стена 2×2×2 из шерсти: 720 кг
+        let id = body(&mut w, &brick([2, 2, 2], WOOL), [0; 3], Quat::IDENTITY);
+        let mass = w.body(id).unwrap().mass();
+        let from = at(-1.0, -1.0, -1.0);
+        // середина стены едет вдоль её же нормали 0,3 блока за тик и поворачивается вокруг высоты
+        let pose = |n: f64| {
+            let rot = turn(yaw + (spin as f64 * 0.05 * n).to_degrees() as f32, 0.0, 0.0);
+            let (sin, cos) = (yaw as f64).to_radians().sin_cos();
+            let middle = [0.3 * n * cos, 0.0, -0.3 * n * sin];
+            Pose { at: add(at(middle[0], middle[1], middle[2]), rot.matrix().apply(from)), rot }
+        };
+        w.body_mut(id).unwrap().place(pose(0.0));
+        w.body_mut(id).unwrap().kind = Kind::Driven;
+        w.body_mut(id).unwrap().drive(pose(1.0));
+        // существо стоит перед стеной, на четверть блока в стороне от её середины
+        let frame = w.body(id).unwrap().frame();
+        let mut middle = blocks(frame.point(at(2.0 + 0.3, 1.0, 1.25)));
+        middle[1] -= 0.9;
+        let walk = w.carry(&player(at(middle[0], middle[1], middle[2])), [0.0; 3], &Around::default());
+        let bump = walk.bumps.iter().find(|b| b.body == Some(id)).expect("стена не задела");
+        // скорость там, где существо: путь середины и ω × r, где вдоль стены r — четверть блока
+        let speed = 0.3 + spin * 0.05 * 0.25;
+        assert!((bump.speed - speed).abs() < 0.01, "поворот {yaw}, вращение {spin}: {} вместо {speed}", bump.speed);
+        // импульс вдоль нормали с плечом 1/4: 1/m + r²/I, где у куба I = m·a²/6
+        let yields = (1.0 + 0.25 * 0.25 * 6.0 / 4.0) / mass;
+        assert!((bump.yields / yields - 1.0).abs() < 0.1, "поворот {yaw}, вращение {spin}: {} вместо {yields}", bump.yields);
+    }
+}
+
 /// Сдвинули мимо движка чуть-чуть — едет дальше с нового места; переставили далеко — палуба за ним не тянется.
 #[test]
 fn who_was_moved_aside_rides_from_the_new_place() {
@@ -369,13 +409,60 @@ fn who_was_moved_aside_rides_from_the_new_place() {
     }
 }
 
+/// Подпрыгнуть можно и вплотную к нависшей стене: она лишь отводит в сторону. А пологий потолок останавливает.
+#[test]
+fn jumps_along_a_leaning_wall() {
+    for lean in [0.0f32, 2.0, 15.0, 35.0] {
+        let mut w = empty();
+        driven(&mut w, &deck(16), [0; 3], Quat::IDENTITY);
+        let wall: Vec<_> = (-3..8).flat_map(|y| (-4..4).map(move |z| ([-1, y, z], STONE))).collect();
+        // стена кренится на существо вокруг своего низа
+        driven(&mut w, &wall, at(1.0, 1.0, 0.0), turn(0.0, 0.0, -lean));
+        let mut who = player(at(3.0 + 6.0 * (lean / 30.0) as f64, 1.01, 0.0));
+        assert!(!go(&w, &mut who, [-9.0, GRAVITY, 0.0]).bumps.is_empty(), "крен {lean}: до стены не дошёл");
+        let from = blocks(who.feet);
+        let walk = go(&w, &mut who, [0.0, 0.4, 0.0]);
+        let gone = [0, 1].map(|i| blocks(who.feet)[i] - from[i]);
+        // путь вверх, спроецированный на стену
+        let (sin, cos) = (lean as f64).to_radians().sin_cos();
+        assert!((gone[0] - 0.4 * sin * cos).abs() < 2e-3 && (gone[1] - 0.4 * cos * cos).abs() < 2e-3, "крен {lean}: {gone:?}, {:?}", walk.bumps);
+    }
+    let mut w = empty();
+    driven(&mut w, &deck(6), at(0.0, 2.0, 0.0), turn(0.0, 0.0, 30.0));
+    let mut who = player(at(0.0, -1.0, 0.0));
+    go(&w, &mut who, [0.0, 3.0, 0.0]);
+    assert!(blocks(who.feet)[0].abs() < 1e-6 && blocks(who.feet)[1] < 0.2, "потолок не остановил: {:?}", blocks(who.feet));
+}
+
+/// Чужая конструкция, которую игрок видел в другом месте, его шагу не мешает, но толчок плечом получает. Палуба под ним держит.
+#[test]
+fn a_step_made_elsewhere_goes_through() {
+    let mut w = empty();
+    let mut floor = deck(4);
+    floor.push(([3, 1, 0], STONE));
+    let ship = driven(&mut w, &floor, [0; 3], Quat::IDENTITY);
+    let wall = driven(&mut w, &brick([1, 3, 3], STONE), at(1.0, 1.0, -1.5), Quat::IDENTITY);
+    let mut who = player(at(0.0, 1.01, 0.0));
+    go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+    let blocked = w.walk(&who, [2.0, GRAVITY, 0.0], &Around::default());
+    assert!((blocks(blocked.feet)[0] - 0.7).abs() < 0.01, "{:?}", blocks(blocked.feet));
+    let through = w.walk(&who, [2.0, GRAVITY, 0.0], &Around { through: &[wall], ..Around::default() });
+    let feet = blocks(through.feet);
+    assert!((feet[0] - 2.0).abs() < 1e-3 && (feet[1] - 1.0).abs() < 2e-3, "{feet:?}");
+    assert!(through.footing.is_some_and(|f| f.body == Some(ship)));
+    assert!(through.bumps.iter().any(|b| b.body == Some(wall) && b.normal[0] < -0.99), "{:?}", through.bumps);
+    // а своя надстройка по-прежнему останавливает
+    let own = w.walk(&who, [4.0, GRAVITY, 0.0], &Around { through: &[wall], ..Around::default() });
+    assert!((blocks(own.feet)[0] - 2.7).abs() < 0.01, "{:?}", blocks(own.feet));
+}
+
 /// Рельеф из коробок игры сильнее конструкции: ни палуба, ни шаг не вдавят в скалу.
 #[test]
 fn terrain_does_not_give_way() {
     let mut w = empty();
     let id = driven(&mut w, &deck(4), at(0.0, 0.0, 0.0), Quat::IDENTITY);
     let rock = [[[2.0, -2.0, -8.0], [6.0, 8.0, 8.0]]];
-    let around = Around { base: [0; 3], boxes: &rock };
+    let around = Around { base: [0; 3], boxes: &rock, ..Around::default() };
     let mut who = player(at(0.0, 1.01, 0.0));
     for n in 1..80 {
         w.body_mut(id).unwrap().drive(Pose { at: at(n as f64 * 0.1, 0.0, 0.0), rot: Quat::IDENTITY });

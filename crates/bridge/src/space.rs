@@ -431,7 +431,7 @@ impl Space {
             let now = (id, Some(body.pose()), body.asleep());
             if self.told[place] != now {
                 self.told[place] = now;
-                Moved { body: id, pose: body.pose(), velocity: body.velocity, spin: body.spin, asleep: body.asleep() }.write(out);
+                Moved { body: id, pose: body.pose(), velocity: body.velocity, spin: body.spin, mass: body.mass(), center: body.center(), asleep: body.asleep() }.write(out);
                 count += 1;
             }
         }
@@ -507,12 +507,12 @@ impl Space {
             return Err(Broken);
         }
         match asked {
-            Question::Walk { who, motion, base, boxes } => {
-                let walk = self.world.walk(&walker(&who), motion, &walk::Around { base, boxes: &boxes });
+            Question::Walk { who, motion, base, boxes, through } => {
+                let walk = self.world.walk(&walker(&who), motion, &walk::Around { base, boxes: &boxes, through: &through });
                 tell_walk(&walk, out);
             }
             Question::Carry { who, drift, base, boxes } => {
-                let walk = self.world.carry(&walker(&who), drift, &walk::Around { base, boxes: &boxes });
+                let walk = self.world.carry(&walker(&who), drift, &walk::Around { base, boxes: &boxes, through: &[] });
                 tell_walk(&walk, out);
             }
             Question::Near { low, high } => {
@@ -547,6 +547,7 @@ impl Space {
                 }
             }
             Question::Fits { low, high } => self.world.fits(low, high).write(out),
+            Question::Yields { body, at, along } => self.world.yields(body, at, along).write(out),
             Question::Joint { joint } => {
                 let place = self.world.joint_place(joint);
                 let found = place.zip(self.world.joint(joint));
@@ -574,6 +575,6 @@ fn tell_walk(walk: &walk::Walk, out: &mut Vec<u8>) {
     Tread { feet: walk.feet, footing, drift: walk.drift }.write(out);
     (walk.bumps.len() as u32).write(out);
     for bump in &walk.bumps {
-        Bump { body: bump.body.unwrap_or(0), block: bump.block, normal: bump.normal }.write(out);
+        Bump { body: bump.body.unwrap_or(0), block: bump.block, normal: bump.normal, speed: bump.speed, yields: bump.yields }.write(out);
     }
 }

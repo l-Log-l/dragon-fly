@@ -2,24 +2,35 @@ package dev.dragonfly.gametest;
 
 import com.mojang.authlib.GameProfile;
 import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.gametest.mixin.GameTestHelperAccessor;
 import dev.dragonfly.gametest.mixin.ServerGamePacketListenerImplAccessor;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.IntConsumer;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestInfo;
+import net.minecraft.gametest.framework.GameTestListener;
+import net.minecraft.gametest.framework.GameTestRunner;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -29,10 +40,51 @@ import net.minecraft.world.phys.Vec3;
 
 /** Чем проверки строят и двигают конструкции. */
 final class Shipyard {
+	/** Просторная клетка, 24×8×24: в ней конструкция разгоняется, не залетая к соседям. Обычная — 8×8×8. */
+	static final String WIDE = "dragonfly-test:wide";
 	/** Столько тяготение отнимает у скорости за тик. */
 	private static final Vec3 LIFT = new Vec3(0, 9.81 * 0.05 * 0.5, 0);
+	/** Конструкции каждой идущей проверки. Кончилась — они исчезают: иначе долетели бы до соседней клетки и задели чужих. */
+	private static final Map<GameTestInfo, List<ServerConstruct>> FLEETS = new IdentityHashMap<>();
+
+	static {
+		ConstructEvents.PARTED.register((whole, piece) -> FLEETS.values().stream().filter(fleet -> fleet.contains(whole)).forEach(fleet -> fleet.add(piece)));
+	}
 
 	private Shipyard() {
+	}
+
+	/** Убирает за проверкой, чем бы она ни кончилась. */
+	private record Cleaner() implements GameTestListener {
+		@Override
+		public void testStructureLoaded(GameTestInfo test) {
+		}
+
+		@Override
+		public void testPassed(GameTestInfo test, GameTestRunner runner) {
+			FLEETS.remove(test).forEach(Shipyard::scrap);
+		}
+
+		@Override
+		public void testFailed(GameTestInfo test, GameTestRunner runner) {
+			testPassed(test, runner);
+		}
+
+		@Override
+		public void testAddedForRerun(GameTestInfo original, GameTestInfo copy, GameTestRunner runner) {
+		}
+	}
+
+	private static void scrap(ServerConstruct construct) {
+		ServerLevel level = construct.level();
+		if (ServerConstructs.of(level).get(construct.id) != construct) {
+			return;
+		}
+		AABB box = construct.box().move(construct.zero);
+		level.getEntities((Entity) null, box.inflate(1)).forEach(Entity::discard);
+		for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(box.getMinPosition()), BlockPos.containing(box.getMaxPosition()))) {
+			level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+		}
 	}
 
 	static void floor(GameTestHelper test) {
@@ -48,7 +100,12 @@ final class Shipyard {
 	static ServerConstruct assemble(GameTestHelper test, int x1, int y1, int z1, int x2, int y2, int z2) {
 		BlockPos from = test.absolutePos(new BlockPos(x1, y1, z1)), to = test.absolutePos(new BlockPos(x2, y2, z2));
 		try {
-			return Assembly.assemble(test.getLevel(), Assembly.box(test.getLevel(), from, to));
+			ServerConstruct construct = Assembly.assemble(test.getLevel(), Assembly.box(test.getLevel(), from, to));
+			FLEETS.computeIfAbsent(((GameTestHelperAccessor) test).dragonfly$info(), info -> {
+				info.addListener(new Cleaner());
+				return new ArrayList<>();
+			}).add(construct);
+			return construct;
 		} catch (AssemblyException refused) {
 			throw test.assertionException(refused.reason());
 		}
@@ -60,7 +117,7 @@ final class Shipyard {
 	}
 
 	/** Убирает стены клетки: палуба, кружась, билась бы о них углами и ломалась. */
-	private static void open(GameTestHelper test) {
+	static void open(GameTestHelper test) {
 		AABB cell = test.getBounds();
 		for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(cell.minX - 1, cell.minY, cell.minZ - 1), BlockPos.containing(cell.maxX, cell.maxY, cell.maxZ))) {
 			if (test.getLevel().getBlockState(pos).is(Blocks.BARRIER)) {

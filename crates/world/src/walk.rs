@@ -66,6 +66,10 @@ pub struct Bump {
     pub block: [i32; 3],
     /// От блока к существу.
     pub normal: V3,
+    /// На сколько за последний тик сдвинулась к существу эта стена, блоков.
+    pub speed: f32,
+    /// Насколько она поддаётся толчку существа, 1/кг. Рельеф не поддаётся.
+    pub yields: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,6 +87,8 @@ pub struct Around<'a> {
     pub base: Point,
     /// Нижний и верхний углы от `base`, блоков.
     pub boxes: &'a [[V3; 2]],
+    /// Сквозь эти конструкции существо проходит, только толкая их плечом: игрок сделал этот шаг у себя, где они стояли иначе.
+    pub through: &'a [Id],
 }
 
 /// Коробка существа в осях решётки.
@@ -433,14 +439,13 @@ impl Course {
         best
     }
 
-    /// Идёт по `way` до касания и останавливается за просвет до него.
+    /// Идёт по `way` до касания и останавливается за просвет до него. В ответе — какую долю пути прошло на самом деле.
     fn go(&mut self, way: &V3) -> Option<Hit> {
-        let hit = self.hit(way);
-        let part = match &hit {
-            Some(hit) => (hit.at + GAP / dot3(way, &hit.normal).min(-1e-6)).max(0.0),
-            None => 1.0,
-        };
-        self.gone = add3(&self.gone, &scaled(way, part));
+        let mut hit = self.hit(way);
+        if let Some(hit) = &mut hit {
+            hit.at = (hit.at + GAP / dot3(way, &hit.normal).min(-1e-6)).max(0.0);
+        }
+        self.gone = add3(&self.gone, &scaled(way, hit.as_ref().map_or(1.0, |h| h.at)));
         hit
     }
 
@@ -483,19 +488,29 @@ fn along(way: &V3, normal: &V3) -> V3 {
 impl World {
     /// Шаг существа на `motion`, блоков. Конструкции стоят там, где они сейчас.
     pub fn walk(&self, walker: &Walker, motion: V3, around: &Around) -> Walk {
+        let mut walk = self.walk_among(walker, motion, around, |id| !around.through.contains(&id));
+        if !around.through.is_empty() {
+            let pushed = self.walk_among(walker, motion, &Around::default(), |id| around.through.contains(&id));
+            walk.bumps.extend(pushed.bumps);
+        }
+        walk
+    }
+
+    /// Шаг, которому мешают только эти конструкции и рельеф.
+    fn walk_among(&self, walker: &Walker, motion: V3, around: &Around, stops: impl Fn(Id) -> bool) -> Walk {
         let motion = tamed(&motion, LEAP);
         let far = length(&motion);
         let space = walker.space(far);
         let table = self.blocks_of();
-        let mut solids: Vec<Solid> = self.near(&space).map(|(id, body)| walker.solid(id, body, table, &body.frame(), far)).collect();
+        let mut solids: Vec<Solid> = self.near(&space).filter(|(id, _)| stops(*id)).map(|(id, body)| walker.solid(id, body, table, &body.frame(), far)).collect();
         solids.extend(walker.terrain(around));
         let mut course = Course { solids, gone: [0.0; 3] };
         course.free();
         let mut bumps = Vec::new();
         let mut ground: Option<Hit> = None;
-        let bump = |h: &Hit| Bump { body: h.body, block: h.block, normal: h.normal };
+        let bump = |h: &Hit| self.bump(h.body, h.block, h.normal, walker.middle());
 
-        // вертикаль: стоять можно на пологом, с крутого соскальзывает
+        // вертикаль: стоять можно на пологом, с крутого соскальзывает; так же и вверх — потолок держит, а вдоль нависшей стены летит дальше
         let mut way = [0.0, motion[1], 0.0];
         let mut last: Option<V3> = None;
         for _ in 0..4 {
@@ -508,7 +523,7 @@ impl World {
                 break;
             }
             bumps.push(bump(&hit));
-            if motion[1] > 0.0 {
+            if hit.normal[1] <= -STEEP {
                 break;
             }
             let left = scaled(&way, 1.0 - hit.at);
@@ -656,7 +671,7 @@ impl World {
                     if hit.normal[1] >= STEEP {
                         footing = Some(Footing { body: Some(id), block: hit.block, normal: hit.normal, local: [0; 3] });
                     } else {
-                        bumps.push(Bump { body: Some(id), block: hit.block, normal: hit.normal });
+                        bumps.push(self.bump(Some(id), hit.block, hit.normal, frame.point(new)));
                     }
                 }
             }
@@ -668,7 +683,7 @@ impl World {
         let mut course = Course { solids: walker.terrain(around).into_iter().collect(), gone: [0.0; 3] };
         for _ in 0..3 {
             let Some(hit) = course.go(&gone) else { break };
-            bumps.push(Bump { body: None, block: hit.block, normal: hit.normal });
+            bumps.push(self.bump(None, hit.block, hit.normal, walker.middle()));
             drift = shoved(&drift, &hit.normal, &[0.0; 3]);
             gone = along(&scaled(&gone, 1.0 - hit.at), &hit.normal);
         }
@@ -702,10 +717,21 @@ impl World {
         Some(self.body(footing.body?)?.shift(footing.local))
     }
 
+    /// Стена в точке мира `at` — там, где середина существа.
+    fn bump(&self, body: Option<Id>, block: [i32; 3], normal: V3, at: Point) -> Bump {
+        let (speed, yields) = body.and_then(|id| self.body(id)).map_or((0.0, 0.0), |b| (dot3(&b.shift(b.frame().local(at)), &normal), b.yields(at, &normal)));
+        Bump { body, block, normal, speed, yields }
+    }
+
     fn footing(&self, walker: &Walker, body: Option<Id>, block: [i32; 3], normal: V3, feet: Point) -> Footing {
         let under = [feet[0], feet[1] - fine(walker.lift(&normal)), feet[2]];
         let local = body.and_then(|id| self.body(id)).map_or(under, |b| b.frame().local(under));
         Footing { body, block, normal, local }
+    }
+
+    /// Насколько тело поддаётся толчку в точке `at` вдоль `along`, 1/кг.
+    pub fn yields(&self, id: Id, at: Point, along: V3) -> f32 {
+        self.body(id).map_or(0.0, |body| body.yields(at, &tamed(&along, 1.0)))
     }
 
     /// Существо массой `mass` кг наступило, ударилось или толкнуло: оно двигалось со скоростью `velocity` и остановилось о

@@ -7,12 +7,17 @@ import java.nio.ByteBuffer;
 /** Тело, у которого что-то сменилось. */
 public final class Moved {
 	/** Байт в сообщении. */
-	public static final int SIZE = 73;
+	public static final int SIZE = 101;
 
 	public long body;
 	public Pose pose = Pose.ZERO;
+	/** Скорость центра масс, блоков/с, и вращение, рад/с. */
 	public float velocityX, velocityY, velocityZ;
 	public float spinX, spinY, spinZ;
+	/** кг. */
+	public float mass;
+	/** Центр масс в осях тела, от его нуля. */
+	public long centerX, centerY, centerZ;
 	public boolean asleep;
 
 	public void read(ByteBuffer bytes) {
@@ -24,6 +29,10 @@ public final class Moved {
 		spinX = bytes.getFloat();
 		spinY = bytes.getFloat();
 		spinZ = bytes.getFloat();
+		mass = bytes.getFloat();
+		centerX = bytes.getLong();
+		centerY = bytes.getLong();
+		centerZ = bytes.getLong();
 		asleep = bytes.get() != 0;
 	}
 
@@ -36,6 +45,10 @@ public final class Moved {
 		bytes.putFloat(spinX);
 		bytes.putFloat(spinY);
 		bytes.putFloat(spinZ);
+		bytes.putFloat(mass);
+		bytes.putLong(centerX);
+		bytes.putLong(centerY);
+		bytes.putLong(centerZ);
 		bytes.put((byte) (asleep ? 1 : 0));
 	}
 }

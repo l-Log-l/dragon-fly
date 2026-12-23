@@ -3,6 +3,7 @@
 	"package": "dev.dragonfly.gametest.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"mixins": [
+		"GameTestHelperAccessor",
 		"ServerGamePacketListenerImplAccessor"
 	],
 	"client": [

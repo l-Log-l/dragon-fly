@@ -262,7 +262,7 @@ public class BoardTest implements FabricClientGameTest {
 
 	/** Прыжок на палубе, которая уже летит с этой скоростью: высота и на сколько в стороне приземлился. */
 	private double[] jump(Vec3 velocity, Vec3 spin) {
-		for (int t = 0; t < 10; t++) {
+		for (int t = 0; t < 25; t++) {
 			steer(velocity, spin);
 		}
 		Place from = place(1);
@@ -291,7 +291,7 @@ public class BoardTest implements FabricClientGameTest {
 	}
 
 	private void steer(Vec3 velocity, Vec3 spin) {
-		deck.steer(velocity, spin);
+		deck.sail(velocity, spin);
 	}
 
 	private Vec3 feet() {

@@ -14,4 +14,13 @@ public final class Weight {
 		float width = entity.getBbWidth();
 		return width * width * entity.getBbHeight() * DENSITY;
 	}
+
+	/** Вместе со всеми, кто на нём. */
+	public static float laden(Entity entity) {
+		float weight = of(entity);
+		for (Entity passenger : entity.getIndirectPassengers()) {
+			weight += of(passenger);
+		}
+		return weight;
+	}
 }

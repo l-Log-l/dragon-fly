@@ -300,13 +300,18 @@ fn questions_are_answered() {
     let view = BodyView::read(&mut from).unwrap();
     assert!(from.is_empty() && view.mass == 32000.0 && view.center == at(2.0, 0.5, 2.0) && view.free);
     assert_eq!(game.ask(Question::Body { body: 7 }), [0]);
+    // толчок в середину двигает плиту целиком, толчок в край её ещё и крутит
+    let yields = |body, x| f32::from_le_bytes(game.ask(Question::Yields { body, at: at(x, 0.5, 2.0), along: [0.0, 1.0, 0.0] }).try_into().unwrap());
+    let spin = 32000.0 * (4.0f32 * 4.0 + 1.0) / 12.0;
+    assert!((yields(id, 2.0) * 32000.0 - 1.0).abs() < 1e-4 && (yields(id, 4.0) / (1.0 / 32000.0 + 4.0 / spin) - 1.0).abs() < 1e-3);
+    assert_eq!(yields(7, 0.0), 0.0);
 
     let near = game.ask(Question::Near { low: at(3.0, 0.0, 3.0), high: at(5.0, 1.0, 5.0) });
     assert_eq!(near, [&1u32.to_le_bytes()[..], &id.to_le_bytes()].concat());
 
     let nothing = Footing { on: 0, body: 0, block: [0; 3], normal: [0.0; 3], local: [0; 3] };
     let who = Walker { feet: at(2.0, 1.5, 2.0), width: 0.6, height: 1.8, step: 0.6, footing: nothing };
-    let answer = game.ask(Question::Walk { who, motion: [0.0, -1.0, 0.0], base: [0; 3], boxes: vec![] });
+    let answer = game.ask(Question::Walk { who, motion: [0.0, -1.0, 0.0], base: [0; 3], boxes: vec![], through: vec![other] });
     let mut from = Reader::new(&answer);
     let tread = Tread::read(&mut from).unwrap();
     assert!((tread.footing.on, tread.footing.body, tread.footing.block[1]) == (2, id, 0), "{tread:?}");

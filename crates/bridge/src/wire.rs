@@ -356,6 +356,20 @@ impl Wire for Vec<[V3; 2]> {
     }
 }
 
+/// Номера тел.
+impl Wire for Vec<u64> {
+    const NAME: &'static str = "ids";
+
+    fn read(from: &mut Reader) -> Result<Self, Broken> {
+        from.list(8, u64::read)
+    }
+
+    fn write(&self, to: &mut Vec<u8>) {
+        (self.len() as u32).write(to);
+        self.iter().for_each(|id| id.write(to));
+    }
+}
+
 pub fn write_text(text: &str, to: &mut Vec<u8>) {
     (text.len() as u32).write(to);
     to.extend_from_slice(text.as_bytes());

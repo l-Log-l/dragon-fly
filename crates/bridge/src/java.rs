@@ -45,6 +45,7 @@ fn object(kind: &str) -> (&str, Option<usize>) {
         "masses" => ("CellMasses", None),
         "mask" => ("Mask", None),
         "solids" => ("Solids", None),
+        "ids" => ("Ids", None),
         record => {
             let note = RECORDS.iter().find(|n| n.name == record);
             (record, Some(note.map_or(0, |n| size(n).0)))

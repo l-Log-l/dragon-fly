@@ -3,6 +3,7 @@ package dev.dragonfly.construct;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.engine.protocol.Pose;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.HashMap;
@@ -19,6 +20,9 @@ import org.jspecify.annotations.Nullable;
 
 /** Конструкция на сервере: её чанки во дворе держит билет, тело живёт в движке. */
 public final class ServerConstruct extends Construct {
+	/** За столько тиков до сервера доходит то, что игрок видел у себя. */
+	private static final int MEMORY = 40;
+
 	/** Имя, которое переживает перезапуск; {@link #id} новый при каждой загрузке. */
 	public final UUID uuid;
 	private final ServerLevel level;
@@ -30,7 +34,12 @@ public final class ServerConstruct extends Construct {
 
 	private Vec3 velocity = Vec3.ZERO;
 	private Vec3 spin = Vec3.ZERO;
+	private float mass;
+	private Vec3 center = Vec3.ZERO;
 	private boolean asleep;
+	/** Самая большая скорость её края за последние {@link #MEMORY} тиков, блоков за тик, и когда это было. */
+	private double rush;
+	private long rushed;
 	/** Живёт ли она вместе с миром вокруг. Иначе её только видно: стоит, где стояла, и ничего в ней не тикает, как и в чанках рядом. */
 	private boolean live;
 	/** Сколько осмотров подряд она никому не нужна. */
@@ -74,6 +83,26 @@ public final class ServerConstruct extends Construct {
 	/** Угловая скорость, радиан в секунду, в осях мира. */
 	public Vec3 spin() {
 		return spin;
+	}
+
+	/** Масса блоков, кг; 0 — движок её ещё не взвесил. */
+	public float mass() {
+		return mass;
+	}
+
+	/** Центр масс в осях конструкции, от её нуля. */
+	public Vec3 center() {
+		return center;
+	}
+
+	@Override
+	public Vec3 speedNow(Vec3 at) {
+		return velocity.add(spin.cross(at.subtract(frame().out(center.x, center.y, center.z)))).scale(1 / 20.0);
+	}
+
+	/** Как быстро недавно двигалось самое быстрое её место, блоков за тик. */
+	public double rush() {
+		return level.getGameTime() - rushed > MEMORY ? 0 : rush;
 	}
 
 	@Override
@@ -243,8 +272,15 @@ public final class ServerConstruct extends Construct {
 	void moved(Moved now) {
 		velocity = new Vec3(now.velocityX, now.velocityY, now.velocityZ);
 		spin = new Vec3(now.spinX, now.spinY, now.spinZ);
+		mass = now.mass;
+		center = new Vec3(Pose.blocks(now.centerX), Pose.blocks(now.centerY), Pose.blocks(now.centerZ));
 		asleep = now.asleep;
 		moved = true;
 		advance(Frame.of(now.pose));
+		double fastest = (velocity.length() + spin.length() * Math.hypot(Math.hypot(box().getXsize(), box().getYsize()), box().getZsize())) / 20;
+		if (fastest >= rush()) {
+			rush = fastest;
+			rushed = level.getGameTime();
+		}
 	}
 }

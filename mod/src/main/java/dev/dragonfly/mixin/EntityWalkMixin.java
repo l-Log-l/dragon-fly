@@ -1,6 +1,7 @@
 package dev.dragonfly.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.dragonfly.construct.Constructs;
@@ -36,6 +37,8 @@ abstract class EntityWalkMixin implements Ride.Holder {
 	private boolean onGroundNoBlocks;
 	@Shadow
 	public boolean verticalCollisionBelow;
+	@Shadow
+	public boolean noPhysics;
 	@Unique
 	private @Nullable Ride dragonfly$ride;
 
@@ -85,6 +88,11 @@ abstract class EntityWalkMixin implements Ride.Holder {
 		if (dragonfly$walked()) {
 			stands &= dragonfly$ride.grounded();
 			verticalCollisionBelow = stands;
+		} else if (stands && dragonfly$ride != null) {
+			Walking walking = Constructs.of(level).walking();
+			if (walking != null) {
+				walking.landed(self);
+			}
 		}
 		original.call(self, stands, blocked, movement);
 	}
@@ -114,6 +122,12 @@ abstract class EntityWalkMixin implements Ride.Holder {
 		if (mainSupportingBlockPos.isPresent() && Yard.contains(mainSupportingBlockPos.get())) {
 			result.setReturnValue(Support.below((Entity) (Object) this, mainSupportingBlockPos.get(), depth));
 		}
+	}
+
+	@ModifyReturnValue(method = "isInWall", at = @At("RETURN"))
+	private boolean dragonfly$smothered(boolean inWall) {
+		Walking walking = inWall || noPhysics ? null : Constructs.of(level).walking();
+		return walking == null ? inWall : walking.smothered((Entity) (Object) this);
 	}
 
 	/** Место в пакете отсчитано от конструкции на сервере, а у игрока она чуть позади. */

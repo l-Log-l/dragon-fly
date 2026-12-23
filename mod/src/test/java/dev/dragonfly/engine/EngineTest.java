@@ -11,6 +11,7 @@ import dev.dragonfly.engine.protocol.Boxes;
 import dev.dragonfly.engine.protocol.CellMasses;
 import dev.dragonfly.engine.protocol.CellShapes;
 import dev.dragonfly.engine.protocol.Head;
+import dev.dragonfly.engine.protocol.Ids;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
@@ -169,7 +170,7 @@ class EngineTest {
 		walker.width = 0.6f;
 		walker.height = 1.8f;
 		walker.step = 0.6f;
-		world.questions().walk(walker, 0.2f, -0.08f, 0, 0, 0, 0, new Solids());
+		world.questions().walk(walker, 0.2f, -0.08f, 0, 0, 0, 0, new Solids(), Ids.NONE);
 		ByteBuffer answer = world.ask();
 		Tread tread = new Tread();
 		tread.read(answer);

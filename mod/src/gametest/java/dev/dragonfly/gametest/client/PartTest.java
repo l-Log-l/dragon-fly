@@ -63,7 +63,9 @@ public class PartTest implements FabricClientGameTest {
 		server.runCommand("construct assemble 0 80 0 16 83 6");
 		context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty());
 		Deck deck = new Deck(context, server);
-		deck.steer(VELOCITY, SPIN, 20);
+		for (int t = 0; t < 20; t++) {
+			deck.sail(VELOCITY, SPIN);
+		}
 		long before = shot(0).host;
 		if (photos) {
 			context.takeScreenshot(name + "-0");
@@ -82,7 +84,7 @@ public class PartTest implements FabricClientGameTest {
 				});
 			}
 			if (t < 6) {
-				deck.steer(VELOCITY, SPIN);
+				deck.sail(VELOCITY, SPIN);
 			} else {
 				context.waitTick();
 			}

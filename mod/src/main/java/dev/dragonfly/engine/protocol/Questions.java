@@ -11,9 +11,10 @@ public final class Questions extends Messages {
 	 * Шаг существа. Ответ: {@code Tread}, число задетых блоков и по {@code Bump} на каждый.
 	 *
 	 * @param baseX От какой точки отсчитаны коробки рельефа.
+	 * @param through Сквозь какие тела он проходит, только толкая их плечом: игрок сделал этот шаг у себя, где они стояли иначе.
 	 */
-	public void walk(Walker who, float motionX, float motionY, float motionZ, long baseX, long baseY, long baseZ, Solids boxes) {
-		ByteBuffer bytes = begin(1, 129 + boxes.size());
+	public void walk(Walker who, float motionX, float motionY, float motionZ, long baseX, long baseY, long baseZ, Solids boxes, Ids through) {
+		ByteBuffer bytes = begin(1, 129 + boxes.size() + through.size());
 		who.write(bytes);
 		bytes.putFloat(motionX);
 		bytes.putFloat(motionY);
@@ -22,6 +23,7 @@ public final class Questions extends Messages {
 		bytes.putLong(baseY);
 		bytes.putLong(baseZ);
 		boxes.write(bytes);
+		through.write(bytes);
 	}
 
 	/**
@@ -79,5 +81,17 @@ public final class Questions extends Messages {
 		bytes.putLong(highX);
 		bytes.putLong(highY);
 		bytes.putLong(highZ);
+	}
+
+	/** Насколько тело поддаётся толчку в этой точке мира вдоль этого направления. Ответ: 1/кг, 0 — тела нет. */
+	public void yields(long body, long atX, long atY, long atZ, float alongX, float alongY, float alongZ) {
+		ByteBuffer bytes = begin(8, 44);
+		bytes.putLong(body);
+		bytes.putLong(atX);
+		bytes.putLong(atY);
+		bytes.putLong(atZ);
+		bytes.putFloat(alongX);
+		bytes.putFloat(alongY);
+		bytes.putFloat(alongZ);
 	}
 }

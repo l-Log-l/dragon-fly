@@ -96,6 +96,10 @@ fn fill(r: &mut Random, kind: &str, out: &mut Vec<u8>) {
             let count = below(r, 5);
             list(r, out, count, &mut |r, out| (0..6).for_each(|_| fill(r, "float", out)));
         }
+        "ids" => {
+            let count = below(r, 5);
+            list(r, out, count, &mut |r, out| fill(r, "long", out));
+        }
         record => {
             let note = RECORDS.iter().find(|n| n.name == record).unwrap_or_else(|| panic!("вид {record} никто не описал"));
             note.fields.iter().for_each(|(_, kind, _)| fill(r, kind, out));

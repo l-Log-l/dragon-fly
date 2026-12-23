@@ -99,7 +99,10 @@ public final class Standing {
 			return false;
 		}
 		ride = Ride.now(who);
-		double most = 1 + LATE * (speed(constructs.get(ride.host), who.position()) + speed(host, at));
+		Vec3 was = speed(constructs.get(ride.host), who.position()), next = speed(host, at);
+		double most = 1 + LATE * (was.length() + next.length());
+		ride.drift = was;
+		ride.lands(who, next.y);
 		ride.host = now;
 		walking.remember(who, ride);
 		Vec3 by = at.subtract(who.position());
@@ -111,7 +114,7 @@ public final class Standing {
 	}
 
 	/** Блоков за тик. */
-	private static double speed(@Nullable Construct construct, Vec3 at) {
-		return construct == null ? 0 : construct.ridden(at).distanceTo(at);
+	private static Vec3 speed(@Nullable Construct construct, Vec3 at) {
+		return construct == null ? Vec3.ZERO : construct.speed(at);
 	}
 }

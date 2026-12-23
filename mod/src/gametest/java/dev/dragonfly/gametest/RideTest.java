@@ -81,7 +81,7 @@ public class RideTest {
 	}
 
 	/** Подпрыгнул на летящей палубе — приземлился туда же. */
-	@GameTest(maxTicks = 120)
+	@GameTest(maxTicks = 120, structure = Shipyard.WIDE)
 	public void a_jump_lands_on_the_same_place(GameTestHelper test) {
 		fill(test, 0, 3, 1, 4, 3, 5, Blocks.STONE);
 		ServerConstruct deck = assemble(test, 0, 3, 1, 4, 3, 5);

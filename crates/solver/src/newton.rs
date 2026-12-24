@@ -11,48 +11,52 @@
 //! **Проходы** ([`Solver::sweep`]) — на случай, если догадки пошли по кругу. Связи по очереди подбирают свой импульс, ошибка
 //! от этого только падает. До точного ответа так далеко, зато режимы скоро становятся верными, и догадка попадает.
 //!
-//! **Жёсткость.** Сначала каждая связь жёстче своего самого лёгкого тела в сто раз: режимы находятся легко, а сила в споре
-//! связей (тело зажато, петля шарниров не сходится) остаётся умеренной. Потом нагрузку добирают раунды ([`Solver::load`]):
-//! найденный импульс становится точкой отсчёта, и связь держит уже точно. Если под связью лёгкая деталь, а на ней корабль,
-//! остаток убывает медленно, и связи становятся жёстче. Спорящие связи возвращаются к прежней мягкости.
-//! Со следующего шага импульсы уже известны, и раунды не нужны.
+//! **Нагрузка.** Каждая связь жёстче своего самого лёгкого тела в сто раз. Режимы при этом находятся легко, `f32` хватает, а
+//! сила в споре связей (тело зажато, петля шарниров не сходится) остаётся умеренной. Зато под большой нагрузкой такая связь
+//! уступает. Жёстче её не делают: лёгкому телу это портит точность, а соседям сбивает режимы. Вместо этого раунд за раундом
+//! ищется импульс, с которым она уступать перестанет ([`Solver::bear`]): пока режимы те же, это линейная задача, разложенная
+//! матрица — почти её обращение, и хватает нескольких сопряжённых шагов. Между раундами решение ищут грубо, точно — один раз,
+//! в конце.
 
+use crate::burden::Tree;
 use crate::plan::Plan;
-use crate::problem::{permitted, Allowed, Problem, Row, MOST_ROWS};
+use crate::problem::{permitted, Allowed, Problem, MOST_ROWS};
 use crate::small::{dot6, push6, push_outer, M6, V6};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
     /// Допустимая ошибка, блоков в секунду: и у скорости тела, и у скорости, которую держит связь.
     pub speed_error: f32,
-    /// Столько догадок подряд, прежде чем перейти к проходам.
-    pub most_guesses: u32,
+    /// Столько догадок подряд, не ставших вдвое ближе к ответу, — и пора к проходам.
+    pub patience: u32,
     /// Проходов по связям, если догадки не сошлись; в следующий раз — вдвое больше.
     pub sweeps: u32,
     /// Больше проходов за одно решение не делать.
     pub most_sweeps: u32,
-    /// Раунды прекращаются, когда остаток сдвинет скорости меньше чем на столько, блоков в секунду.
+    /// Нагрузку добирают, пока связи уступают больше, блоков в секунду.
     pub give: f32,
     pub most_rounds: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { speed_error: 2e-4, most_guesses: 6, sweeps: 8, most_sweeps: 248, give: GIVE, most_rounds: 8 }
+        Settings { speed_error: 2e-4, patience: 6, sweeps: 8, most_sweeps: 248, give: GIVE, most_rounds: 16 }
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Report {
-    /// Догадок, проходов по связям, разложений матрицы и раундов.
+    /// Догадок, проходов по связям, разложений матрицы.
     pub guesses: u32,
-    pub steps: u32,
+    pub sweeps: u32,
     pub factorings: u32,
+    /// Раундов, в которых добиралась нагрузка, и сопряжённых шагов в них.
     pub rounds: u32,
+    pub steps: u32,
     /// Ошибка худшего тела или связи, блоков в секунду.
     pub error: f32,
     pub solved: bool,
-    /// Связей, которым не договориться: они держат мягко.
+    /// Строк, которым не договориться: они уступают с прежней силой.
     pub strained: u32,
 }
 
@@ -60,10 +64,23 @@ pub struct Report {
 pub const GIVE: f32 = 5e-3;
 /// Во столько раз связь жёстче, чем нужно её самому лёгкому телу.
 pub const FIRMNESS: f32 = 100.0;
-/// Предел жёсткости в тех же долях: дальше `f32` перестаёт замечать само тело.
-const HARDEST: f32 = 1e5;
-/// Во столько раз опора жёстче шарнира, который с ней спорит.
+/// Во столько раз мягче становится шарнир, который спорит с опорой.
 const PRIORITY: f32 = 100.0;
+/// Пока нагрузка не добрана, решение ищут не точнее, чем уступают связи: ошибка может быть во столько раз больше.
+const ROUGH: f32 = 2.0;
+/// Сопряжённые шаги прекращаются, когда мера уступки убыла до такой доли, а самих шагов — не больше стольких. Режимы от новых
+/// импульсов всё равно сменятся, а остаток доберёт следующий раунд.
+const CLOSE: f32 = 0.1;
+const STEPS: u32 = 64;
+/// Один раунд делает столько же, сколько сделали бы простые «принять нынешнюю силу за точку отсчёта», — числом в столько раз
+/// больше тяжести нагрузки. Без предела метод накачивал бы напряжение там, где связи спорят.
+const TRUST: f32 = 3.0;
+/// Столько раз ищут, кто ещё спорит.
+const QUARRELS: u32 = 3;
+/// Столько раундов подряд без толку — спор.
+const LULL: u32 = 3;
+/// Меньшая доля уступки, которую убавит простой раунд, — уже округление: остался спор, и сила тут не поможет.
+const VAIN: f32 = 3e-6;
 /// Относительная ошибка одного действия с `f32`, с запасом на длину сумм.
 const GRAIN: f32 = 2.5e-7;
 
@@ -94,17 +111,8 @@ struct Fit {
     clear: f32,
     /// Вместе с округлением.
     whole: f32,
-}
-
-/// Найденное решение вместе с условиями, для которых оно найдено.
-#[derive(Clone)]
-struct Kept {
-    pair: Vec<V6>,
-    push: Vec<f32>,
-    /// Точка отсчёта и жёсткость каждой строки.
-    rows: Vec<(f32, f32)>,
-    error: f32,
-    solved: bool,
+    /// Сколько уступает худшая из держащих связей.
+    gave: f32,
 }
 
 /// Память решателя: между шагами не освобождается.
@@ -114,11 +122,13 @@ pub struct Solver {
     line: Vec<f32>,
     /// Масса, которую чувствует строка: переводит недостачу импульса в скорость.
     felt: Vec<f32>,
+    /// Длины плеч.
+    reach: Vec<f32>,
     /// То же для прохода по связям: у касательных — общая.
     eases: Vec<f32>,
     push: Vec<f32>,
-    /// Импульсы, с которых начинались догадки.
-    start: Vec<f32>,
+    /// Импульсы лучшей из догадок: с них начинают проходы.
+    best: Vec<f32>,
     change: Vec<f32>,
     /// Насколько импульс строки должен измениться сам по себе, при тех же скоростях.
     lack: Vec<f32>,
@@ -130,12 +140,24 @@ pub struct Solver {
     sizes: Vec<f32>,
     step: Vec<V6>,
     pair: Vec<V6>,
-    /// Сколько уступила каждая строка в прошлом раунде, блоков в секунду.
-    gave: Vec<f32>,
+    /// Какими были точки отсчёта, пока нагрузку не добирали.
+    start: Vec<f32>,
+    /// Строки, которые спорят с другими.
+    loose: Vec<u32>,
+    /// Сопряжённые шаги: чего просят связи и что это даст; куда идём и что это даёт — связям и телам.
+    asks: Vec<f32>,
+    gains: Vec<f32>,
+    way: Vec<f32>,
+    way_gains: Vec<f32>,
+    way_step: Vec<V6>,
+    /// Весь путь: импульсы связей и скорости тел.
+    sum: Vec<f32>,
+    sum_step: Vec<V6>,
     matrix: Vec<M6>,
     /// Отклик связей, по которому построена матрица.
     built: Vec<Bend>,
     cells: Vec<(u32, bool)>,
+    tree: Tree,
     /// Матрица разложена для нынешних плеч и `built`.
     ready: bool,
 }
@@ -147,6 +169,8 @@ impl Solver {
         self.cells.clear();
         self.felt.clear();
         self.eases.clear();
+        self.reach.clear();
+        self.reach.extend(problem.arms.iter().map(|arm| dot6(arm, arm).sqrt()));
         for group in &problem.groups {
             let count = group.count as usize;
             for p in 1..count {
@@ -193,30 +217,11 @@ impl Solver {
         self.pair.clear();
         self.pair.extend_from_slice(&problem.free);
         self.carry(problem);
-        self.start.clear();
-        self.start.extend_from_slice(&self.push);
-        let mut sweeps = settings.sweeps;
-        let mut guesses = settings.most_guesses;
-        while !self.settle(problem, plan, masses, settings, report.guesses + guesses, &mut report) {
-            // догадки ходят по кругу: подойти к решению ближе и гадать оттуда
-            self.push.clone_from(&self.start);
-            self.sweep(problem, sweeps);
-            report.steps += sweeps;
-            self.start.clone_from(&self.push);
-            if report.steps >= settings.most_sweeps {
-                // не нашли точного — остаётся приближённое: импульсы в нём разрешены, а тела движутся ровно так, как они велят
-                let fit = self.judge(problem, masses);
-                report.error = fit.whole;
-                report.solved = fit.clear <= settings.speed_error;
-                self.push.clone_from(&self.start);
-                break;
-            }
-            sweeps *= 2;
-            // если массы очень разные, проходы помогают мало, а догадкам просто нужен разбег подлиннее
-            guesses = 3 * settings.most_guesses;
-        }
-        if report.solved {
+        if self.find(problem, plan, masses, settings, ROUGH, &mut report) {
             self.load(problem, plan, masses, settings, &mut report);
+            if !report.solved {
+                self.find(problem, plan, masses, settings, 0.0, &mut report);
+            }
         }
         y.clear();
         y.extend_from_slice(&self.pair);
@@ -226,129 +231,252 @@ impl Solver {
         report
     }
 
-    /// Добирает нагрузку раундами, пока связи не перестанут уступать.
+    /// Ищет решение догадками, а если они пошли по кругу — подходит ближе проходами и гадает оттуда.
+    ///
+    /// `rough` — ошибка, которую можно оставить, в долях худшей уступки: пока нагрузка не добрана, точнее незачем.
+    fn find(&mut self, problem: &Problem, plan: &Plan, masses: &[f32], settings: &Settings, rough: f32, report: &mut Report) -> bool {
+        let mut sweeps = settings.sweeps;
+        while !self.settle(problem, plan, masses, settings, rough, report) {
+            self.push.clone_from(&self.best);
+            self.sweep(problem, sweeps);
+            report.sweeps += sweeps;
+            if report.sweeps >= settings.most_sweeps {
+                // не нашли точного — остаётся приближённое: импульсы в нём разрешены, а тела движутся ровно так, как они велят
+                self.best.clone_from(&self.push);
+                let fit = self.judge(problem, masses);
+                report.error = fit.whole;
+                report.solved = fit.clear <= settings.speed_error;
+                self.push.clone_from(&self.best);
+                return false;
+            }
+            sweeps *= 2;
+        }
+        true
+    }
+
+    /// Добирает нагрузку. Связи, которым не договориться, в этом не участвуют: они уступают с прежней силой. Если точки отсчёта
+    /// сменились, решение надо найти заново — об этом скажет `report.solved`.
     fn load(&mut self, problem: &mut Problem, plan: &Plan, masses: &[f32], settings: &Settings, report: &mut Report) {
-        self.gave.clear();
-        self.gave.resize(problem.rows.len(), 0.0);
-        let mut moved = f32::INFINITY;
-        let mut start = None;
-        // раунд начинается у самого решения, по кругу здесь не ходят
-        let last_guess = report.guesses + 2 * settings.most_guesses;
-        while report.rounds < settings.most_rounds {
-            let Some((part, most)) = self.gives(problem, settings.speed_error) else { break };
-            let left = part / (1.0 - part);
-            // тяжёлый груз на лёгкой цепи за раунд почти не сдвигается, хотя звенья ещё далеко не держат: смотрим и на них
-            if moved * left <= settings.give && most <= settings.give {
+        self.start.clear();
+        self.start.extend(problem.rows.iter().map(|r| r.impulse));
+        self.loose.clear();
+        for _ in 0..QUARRELS {
+            if self.raise(problem, plan, masses, settings, report) || !self.relent(problem, settings, report) {
                 break;
             }
-            let safe = self.keep(problem, report);
-            // первый раунд почти даром: матрица та же. Не помог — нагрузка тяжелее, чем связь рассчитана
-            let jumps = report.rounds > 0;
-            if report.rounds == 1 && self.harden(problem, masses) {
-                self.lean(problem, 0.0);
-            } else {
-                self.lean(problem, left);
-            }
-            start.get_or_insert_with(|| safe.clone());
-            report.rounds += 1;
-            if !self.settle(problem, plan, masses, settings, last_guess, report) {
-                self.restore(problem, &safe, report);
+            if !self.find(problem, plan, masses, settings, ROUGH, report) {
                 break;
             }
-            // после прыжка доля убывания уже другая: её надо увидеть заново
-            moved = if jumps && part > 0.0 {
-                self.gave.fill(0.0);
-                f32::INFINITY
-            } else {
-                let mut most = 0.0f32;
-                for i in 0..self.pair.len() {
-                    let mut by = self.pair[i];
-                    push6(&mut by, &safe.pair[i], -1.0);
-                    most = most.max(dot6(&by, &by).sqrt() * masses[i]);
-                }
-                most
+        }
+        report.strained = self.loose.len() as u32;
+        for &i in &self.loose {
+            problem.rows[i as usize].firm = true;
+        }
+    }
+
+    /// Прибавляет держащим связям импульс раунд за раундом, пока они не перестанут уступать. `false` — кто-то с кем-то спорит.
+    fn raise(&mut self, problem: &mut Problem, plan: &Plan, masses: &[f32], settings: &Settings, report: &mut Report) -> bool {
+        let all: f32 = masses.iter().map(|m| 1.0 / (m * m)).sum();
+        let (mut least, mut idle, mut guesses) = (f32::INFINITY, 0, 0);
+        for _ in 0..settings.most_rounds {
+            let (whole, most) = self.ask(problem);
+            if most <= settings.speed_error * 0.05 {
+                return true;
+            }
+            // Раунд, от которого мера не убыла и вдвое, ничего не дал. Если режимы при этом стояли, остался один спор; если
+            // менялись, стоит попробовать ещё.
+            idle = match whole > least * 0.5 {
+                true if report.guesses == guesses => LULL,
+                true => idle + 1,
+                false => 0,
             };
+            if idle >= LULL {
+                return false;
+            }
+            least = least.min(whole);
+            guesses = report.guesses;
+            if !self.ready {
+                self.build(problem, plan, report);
+            }
+            // Чем тяжелее груз, тем незаметнее, что он падает: в цепи из ста звеньев каждое уступает чуть-чуть, а груз на конце
+            // разгоняется свободно. Поэтому, сколько ещё можно уступать, решает не сама уступка, а тяжесть.
+            let modes = &self.modes;
+            let burden = 1.0 + self.tree.burden(problem, masses, |g, group| {
+                let rows = &problem.rows[group.first_row as usize..][..group.rows as usize];
+                rows.iter().zip(&modes[g]).fold(0.0, |most, (row, mode)| if row.firm && *mode == Mode::Holds { most.max(row.stiffness) } else { most })
+            });
+            if most <= settings.give && whole * burden <= settings.give * settings.give * all {
+                return true;
+            }
+            if !self.bear(problem, plan, whole, 1.0 / (TRUST * burden), report) {
+                return false;
+            }
+            report.rounds += 1;
+            if !self.find(problem, plan, masses, settings, ROUGH, report) {
+                return false;
+            }
         }
-        if let Some(start) = start {
-            self.relent(problem, plan, masses, settings, report, &start);
-        }
+        false
     }
 
-    /// Связи, которые и после всех раундов уступают, спорят с другими: ни с какой силой они не удержат. Им возвращается
-    /// прежняя мягкость и прежний импульс, иначе сила росла бы от шага к шагу без конца. Если с опорой спорит шарнир,
-    /// уступает он один: пройти тело сквозь тело не должно.
-    fn relent(&mut self, problem: &mut Problem, plan: &Plan, masses: &[f32], settings: &Settings, report: &mut Report, start: &Kept) {
-        let last = self.keep(problem, report);
-        let yields = |push: f32, row: &Row| row.firm && ((push - row.impulse) / row.stiffness).abs() > settings.give;
-        let joints_yield = problem.groups.iter().any(|g| {
-            let own = g.first_row as usize..g.first_row as usize + g.rows as usize;
-            matches!(g.allowed, Allowed::Ranges) && own.into_iter().any(|i| yields(self.push[i], &problem.rows[i]))
-        });
-        for group in &problem.groups {
-            let first = group.first_row as usize;
-            let mut strained = [false; MOST_ROWS];
+    /// Записывает, сколько импульса не хватает держащим связям, чтобы не уступать. Отвечает мерой — `Σ D·уступка²` — и худшей
+    /// уступкой, блоков в секунду.
+    fn ask(&mut self, problem: &Problem) -> (f32, f32) {
+        self.asks.clear();
+        let (mut whole, mut most) = (0.0f32, 0.0f32);
+        for (g, (group, modes)) in problem.groups.iter().zip(&self.modes).enumerate() {
             for i in 0..group.rows as usize {
-                strained[i] = yields(self.push[first + i], &problem.rows[first + i]);
+                let row = &problem.rows[self.asks.len()];
+                // режим только что сменился, а матрица ещё прежняя: такой связи — в следующий раз
+                let known = !self.ready || match group.allowed {
+                    Allowed::Contact { .. } if i > 0 => self.built[g][1] != 0.0 && self.built[g][2] == 0.0,
+                    _ => self.built[g][i] != 0.0,
+                };
+                // в решении импульс вырос ровно на жёсткость, умноженную на уступку
+                let ask = if row.firm && modes[i] == Mode::Holds && known { self.push[self.asks.len()] - row.impulse } else { 0.0 };
+                self.asks.push(ask);
+                whole += ask * ask / row.stiffness;
+                most = most.max(ask.abs() / row.stiffness);
             }
-            if let Allowed::Contact { .. } = group.allowed {
-                if joints_yield {
-                    for i in first..first + group.rows as usize {
-                        let (impulse, stiffness) = start.rows[i];
-                        problem.rows[i].impulse = impulse;
-                        problem.rows[i].stiffness = (stiffness * PRIORITY).min(self.felt[i] * HARDEST);
+        }
+        (whole, most)
+    }
+
+    /// Прибавляет держащим связям импульс, с которым они почти перестали бы уступать, если режимы не сменятся.
+    ///
+    /// Прибавка `δ` к точке отсчёта убавит уступку на `J·A⁻¹·Jᵀ·δ`, где `A` — уже разложенная матрица. Это метод сопряжённых
+    /// невязок для системы `(J·A⁻¹·Jᵀ + soft·D⁻¹)·δ = уступка`; `D` — предобуславливатель. Добавка `soft` не даёт связям, которые
+    /// спорят, накачать друг друга: импульс вырастет не больше чем в `1/soft` раз против простого раунда. `first` — нынешняя мера.
+    ///
+    /// `false` — остался один спор, и прибавлять нечего.
+    fn bear(&mut self, problem: &mut Problem, plan: &Plan, first: f32, soft: f32, report: &mut Report) -> bool {
+        self.sum.clear();
+        self.sum.resize(problem.rows.len(), 0.0);
+        self.sum_step.clear();
+        self.sum_step.resize(problem.free.len(), [0.0; 6]);
+        let mut last = 0.0f32;
+        for step in 0..STEPS {
+            self.gain(problem, plan);
+            let (mut now, mut pure) = (0.0f32, 0.0f32);
+            for ((row, ask), gain) in problem.rows.iter().zip(&self.asks).zip(&mut self.gains) {
+                pure += ask * *gain;
+                *gain += soft * ask / row.stiffness;
+                now += ask * *gain;
+            }
+            if step == 0 {
+                if !(pure > first * VAIN) {
+                    return false;
+                }
+                self.way.clone_from(&self.asks);
+                self.way_gains.clone_from(&self.gains);
+                self.way_step.clone_from(&self.step);
+            } else {
+                let more = now / last;
+                blend(&mut self.way, &self.asks, more);
+                blend(&mut self.way_gains, &self.gains, more);
+                for (way, step) in self.way_step.iter_mut().zip(&self.step) {
+                    for k in 0..6 {
+                        way[k] = step[k] + more * way[k];
                     }
-                    continue;
                 }
-                strained[1] |= strained[2];
-                strained[2] = strained[1];
             }
+            last = now;
+            let size: f32 = problem.rows.iter().zip(&self.way_gains).map(|(r, g)| r.stiffness * g * g).sum();
+            let by = now / size;
+            let mut whole = 0.0;
+            for (i, row) in problem.rows.iter().enumerate() {
+                self.sum[i] += by * self.way[i];
+                if self.asks[i] != 0.0 {
+                    self.asks[i] -= by * row.stiffness * self.way_gains[i];
+                    whole += self.asks[i] * self.asks[i] / row.stiffness;
+                }
+            }
+            for (sum, step) in self.sum_step.iter_mut().zip(&self.way_step) {
+                push6(sum, step, by);
+            }
+            report.steps += 1;
+            if whole <= first * CLOSE {
+                break;
+            }
+        }
+        for (pair, step) in self.pair.iter_mut().zip(&self.sum_step) {
+            push6(pair, step, 1.0);
+        }
+        problem.speeds(&self.sum_step, &mut self.line);
+        for (group, bend) in problem.groups.iter().zip(&self.built) {
+            let (first, count) = (group.first_row as usize, group.rows as usize);
+            let bent = bent(group.allowed, bend, &self.line[first..][..count]);
+            let rows = &mut problem.rows[first..][..count];
+            let mut wish = [0.0; MOST_ROWS];
+            for i in 0..count {
+                let sum = self.sum[first + i];
+                self.push[first + i] += sum - bent[i];
+                wish[i] = if sum != 0.0 { rows[i].impulse + sum } else { self.push[first + i] };
+            }
+            // Решение всегда среди разрешённых импульсов, и точке отсчёта место там же. Иначе опора ждала бы, пока тела войдут
+            // друг в друга, и только тогда начинала толкать.
+            let wish = permitted(group.allowed, rows, &wish);
+            for (row, wish) in rows.iter_mut().zip(wish) {
+                if row.firm {
+                    row.impulse = wish;
+                }
+            }
+        }
+        true
+    }
+
+    /// Насколько убудет уступка строк, если дать связям `asks`; скорости тел от этого — в `step`.
+    fn gain(&mut self, problem: &Problem, plan: &Plan) {
+        self.step.clear();
+        self.step.resize(problem.free.len(), [0.0; 6]);
+        for group in &problem.groups {
+            let count = group.count as usize;
             for i in 0..group.rows as usize {
-                if strained[i] {
-                    problem.rows[first + i].impulse = start.rows[first + i].0;
-                    problem.rows[first + i].stiffness = start.rows[first + i].1;
-                    report.strained += 1;
+                let ask = self.asks[group.first_row as usize + i];
+                if ask != 0.0 {
+                    for k in 0..count {
+                        push6(&mut self.step[group.bodies[k] as usize], &problem.arms[group.first_arm as usize + i * count + k], ask);
+                    }
                 }
             }
         }
-        let last_guess = report.guesses + settings.most_guesses;
-        if report.strained > 0 && !self.settle(problem, plan, masses, settings, last_guess, report) {
-            self.restore(problem, if last.solved { &last } else { start }, report);
-        }
-    }
-
-    fn keep(&self, problem: &Problem, report: &Report) -> Kept {
-        Kept {
-            pair: self.pair.clone(),
-            push: self.push.clone(),
-            rows: problem.rows.iter().map(|r| (r.impulse, r.stiffness)).collect(),
-            error: report.error,
-            solved: report.solved,
-        }
-    }
-
-    fn restore(&mut self, problem: &mut Problem, kept: &Kept, report: &mut Report) {
-        self.pair.clone_from(&kept.pair);
-        self.push.clone_from(&kept.push);
-        for (row, (impulse, stiffness)) in problem.rows.iter_mut().zip(&kept.rows) {
-            row.impulse = *impulse;
-            row.stiffness = *stiffness;
-        }
-        report.error = kept.error;
-        report.solved = kept.solved;
-    }
-
-    /// Делает жёсткие строки жёстче: теперь по массе всей группы — больше ни одной связи не понадобится. `false` — уже.
-    fn harden(&self, problem: &mut Problem, masses: &[f32]) -> bool {
-        let whole: f32 = masses.iter().map(|m| 1.0 / (m * m)).sum();
-        let mut any = false;
-        for (row, felt) in problem.rows.iter_mut().zip(&self.felt) {
-            let enough = (whole * FIRMNESS).min(felt * HARDEST);
-            if row.firm && row.stiffness < enough {
-                row.stiffness = enough;
-                any = true;
+        plan.solve(&self.matrix, &mut self.step);
+        problem.speeds(&self.step, &mut self.gains);
+        for (gain, ask) in self.gains.iter_mut().zip(&self.asks) {
+            if *ask == 0.0 {
+                *gain = 0.0;
             }
         }
-        any
+    }
+
+    /// Находит связи, которые спорят с другими: ни с какой силой они не удержат, а сила росла бы без конца — и у них, и у тех,
+    /// кто им противостоит. Поэтому точка отсчёта возвращается всем, а спорящие больше не считаются жёсткими. Если с опорой
+    /// спорит шарнир, уступает он один: пройти тело сквозь тело не должно.
+    ///
+    /// `false` — спорить некому.
+    fn relent(&mut self, problem: &mut Problem, settings: &Settings, report: &mut Report) -> bool {
+        let before = self.loose.len();
+        for group in &problem.groups {
+            for i in group.first_row as usize..group.first_row as usize + group.rows as usize {
+                let row = &mut problem.rows[i];
+                if row.strains(self.push[i], settings.give) {
+                    row.firm = false;
+                    self.loose.push(i as u32);
+                    if let Allowed::Ranges = group.allowed {
+                        row.stiffness /= PRIORITY;
+                        self.ready = false;
+                    }
+                }
+            }
+        }
+        if self.loose.len() == before {
+            return false;
+        }
+        for (row, start) in problem.rows.iter_mut().zip(&self.start) {
+            row.impulse = *start;
+        }
+        report.solved = false;
+        true
     }
 
     /// Прошлые импульсы уже действуют: с них догадка и начинается.
@@ -415,14 +543,24 @@ impl Solver {
         }
     }
 
-    /// Ищет решение парой «скорости `pair` и импульсы `push`». `false` — не нашлось, а догадок уже `last_guess`.
-    fn settle(&mut self, problem: &Problem, plan: &Plan, masses: &[f32], settings: &Settings, last_guess: u32, report: &mut Report) -> bool {
+    /// Ищет решение парой «скорости `pair` и импульсы `push`». `false` — догадки перестали к нему приближаться.
+    fn settle(&mut self, problem: &Problem, plan: &Plan, masses: &[f32], settings: &Settings, rough: f32, report: &mut Report) -> bool {
+        let (mut least, mut idle) = (f32::INFINITY, 0);
         loop {
             let fit = self.judge(problem, masses);
             report.error = fit.whole;
             report.solved = fit.clear <= settings.speed_error;
-            if report.solved || report.guesses >= last_guess {
-                break;
+            if report.solved || fit.clear <= rough * fit.gave {
+                return true;
+            }
+            if fit.clear < least * 0.5 {
+                (least, idle) = (fit.clear, 0);
+                self.best.clone_from(&self.push);
+            } else {
+                idle += 1;
+                if idle > settings.patience {
+                    return false;
+                }
             }
             report.guesses += 1;
             self.aim(problem, plan, report);
@@ -433,7 +571,6 @@ impl Solver {
                 *push += change;
             }
         }
-        report.solved
     }
 
     /// Решает по скоростям `pair` и импульсам `push`, что делает каждая связь, и меряет, насколько пара далека от решения.
@@ -444,7 +581,7 @@ impl Solver {
         self.modes.clear();
         self.bends.clear();
         self.lack.clear();
-        let mut worst = 0.0f32;
+        let (mut worst, mut gave) = (0.0f32, 0.0f32);
         for group in &problem.groups {
             let first = group.first_row as usize;
             let rows = &problem.rows[first..][..group.rows as usize];
@@ -457,6 +594,11 @@ impl Solver {
             let miss = |i: usize, push: f32| rows[i].target - speeds[i] - (push - rows[i].impulse) / rows[i].stiffness;
             // сам импульс записан с округлением: под кораблём это больше, чем нужно всей лёгкой детали
             let grain = |i: usize, push: f32| (rows[i].impulse.abs() + push.abs()) * f32::EPSILON / rows[i].stiffness;
+            let mut yields = |i: usize, push: f32| {
+                if rows[i].firm {
+                    gave = gave.max((push - rows[i].impulse).abs() / rows[i].stiffness);
+                }
+            };
             let mut plain = |i: usize, low: f32, high: f32| {
                 let short = miss(i, push[i]);
                 let wish = push[i] + felt[i] * short;
@@ -467,6 +609,7 @@ impl Solver {
                     let kept = push[i].max(low).min(high);
                     worst = worst.max(short.abs() - grain(i, push[i])).max((push[i] - kept).abs() / felt[i]);
                     self.lack.push(rows[i].stiffness * miss(i, kept));
+                    yields(i, kept);
                     push[i] = kept;
                 } else {
                     let limit = if wish <= low { low } else { high };
@@ -493,7 +636,7 @@ impl Solver {
                         self.lack.push(0.0);
                     } else if size <= grip {
                         // трение в своём пределе может остановить это движение — значит, держит
-                        modes[1] = Mode::Holds;
+                        (modes[1], modes[2]) = (Mode::Holds, Mode::Holds);
                         bend[1] = d;
                         bend[3] = d;
                         worst = worst.max((a * a + b * b).sqrt() - grain(1, push[1]).max(grain(2, push[2])));
@@ -505,8 +648,10 @@ impl Solver {
                         }
                         self.lack.push(d * miss(1, push[1]));
                         self.lack.push(d * miss(2, push[2]));
+                        yields(1, push[1]);
+                        yields(2, push[2]);
                     } else {
-                        modes[1] = Mode::Slides;
+                        (modes[1], modes[2]) = (Mode::Slides, Mode::Slides);
                         let (x, y) = (x / size, y / size);
                         // скользящий контакт держит ровно свой предел; шаг шёл по касательной к окружности и сошёл с неё
                         let was = (push[1] * push[1] + push[2] * push[2]).sqrt();
@@ -541,10 +686,11 @@ impl Solver {
             self.modes.push(modes);
             self.bends.push(bend);
         }
-        weigh(problem, &self.pair, &self.push, &mut self.slope, &mut self.sizes);
+        weigh(problem, &self.reach, &self.pair, &self.push, &mut self.slope, &mut self.sizes);
         let mut fit = self.balance(masses);
         fit.clear = fit.clear.max(worst);
         fit.whole = fit.whole.max(worst);
+        fit.gave = gave;
         fit
     }
 
@@ -559,15 +705,20 @@ impl Solver {
         fit
     }
 
+    /// Собирает и раскладывает матрицу для нынешних режимов.
+    fn build(&mut self, problem: &Problem, plan: &Plan, report: &mut Report) {
+        self.built.clear();
+        self.built.extend_from_slice(&self.bends);
+        self.assemble(problem, plan);
+        plan.factor(&mut self.matrix);
+        self.ready = true;
+        report.factorings += 1;
+    }
+
     /// Находит шаг скоростей и импульсов, который убирает невязку `slope` и недостачу `lack`.
     fn aim(&mut self, problem: &Problem, plan: &Plan, report: &mut Report) {
         if !self.ready || self.built != self.bends {
-            self.built.clear();
-            self.built.extend_from_slice(&self.bends);
-            self.assemble(problem, plan);
-            plan.factor(&mut self.matrix);
-            self.ready = true;
-            report.factorings += 1;
+            self.build(problem, plan, report);
         }
         self.step.clear();
         for slope in &self.slope {
@@ -591,18 +742,8 @@ impl Solver {
             let first = group.first_row as usize;
             let line = &self.line[first..][..group.rows as usize];
             let lack = &self.lack[first..][..line.len()];
-            match group.allowed {
-                Allowed::Contact { .. } => {
-                    self.change.push(lack[0] - bend[0] * line[0]);
-                    self.change.push(lack[1] - bend[1] * line[1] - bend[2] * line[2]);
-                    self.change.push(lack[2] - bend[2] * line[1] - bend[3] * line[2]);
-                }
-                Allowed::Ranges => {
-                    for i in 0..line.len() {
-                        self.change.push(lack[i] - bend[i] * line[i]);
-                    }
-                }
-            }
+            let bent = bent(group.allowed, bend, line);
+            self.change.extend((0..line.len()).map(|i| lack[i] - bent[i]));
         }
     }
 
@@ -653,47 +794,36 @@ impl Solver {
             }
         }
     }
+}
 
-    /// Какая доля уступки остаётся от раунда к раунду и сколько уступает самая слабая строка. `None` — все держат и так.
-    fn gives(&mut self, problem: &Problem, least: f32) -> Option<(f32, f32)> {
-        let mut most = 0.0f32;
-        let (mut both, mut last) = (0.0f64, 0.0f64);
-        for (i, row) in problem.rows.iter().enumerate() {
-            // столько строка уступила: в решении импульс вырос ровно на жёсткость, умноженную на это
-            let gave = if row.firm { (self.push[i] - row.impulse) / row.stiffness } else { 0.0 };
-            most = most.max(gave.abs());
-            let before = self.gave[i];
-            both += gave as f64 * before as f64 * row.stiffness as f64;
-            last += before as f64 * before as f64 * row.stiffness as f64;
-            self.gave[i] = gave;
-        }
-        (most > least * 0.05).then_some((if last > 0.0 { (both / last).clamp(0.0, 0.99) as f32 } else { 0.0 }, most))
-    }
-
-    /// Найденные импульсы жёстких строк становятся точкой отсчёта, сразу с остатком, который к ним ещё добавился бы:
-    /// `left` — во сколько раз он больше последнего раунда.
-    ///
-    /// Ошибиться здесь не страшно: от точки отсчёта зависит только то, сколько связь уступит, и следующий раунд это покажет.
-    fn lean(&self, problem: &mut Problem, left: f32) {
-        for group in &problem.groups {
-            let first = group.first_row as usize;
-            let rows = &mut problem.rows[first..][..group.rows as usize];
-            let mut wish = [0.0; MOST_ROWS];
-            for i in 0..rows.len() {
-                wish[i] = self.push[first + i] + left * rows[i].stiffness * self.gave[first + i];
-            }
-            let from = permitted(group.allowed, rows, &wish);
-            for i in 0..rows.len() {
-                if rows[i].firm {
-                    rows[i].impulse = from[i];
-                }
-            }
-        }
+/// `to = add + to·by`.
+fn blend(to: &mut [f32], add: &[f32], by: f32) {
+    for (to, add) in to.iter_mut().zip(add) {
+        *to = add + *to * by;
     }
 }
 
+/// Как импульсы связи отзываются на такое изменение скорости её строк.
+#[inline]
+fn bent(allowed: Allowed, bend: &Bend, by: &[f32]) -> [f32; MOST_ROWS] {
+    let mut out = [0.0; MOST_ROWS];
+    match allowed {
+        Allowed::Contact { .. } => {
+            out[0] = bend[0] * by[0];
+            out[1] = bend[1] * by[1] + bend[2] * by[2];
+            out[2] = bend[2] * by[1] + bend[3] * by[2];
+        }
+        Allowed::Ranges => {
+            for i in 0..by.len() {
+                out[i] = bend[i] * by[i];
+            }
+        }
+    }
+    out
+}
+
 /// Невязка тел: `y − y свободное − Jᵀγ`, и сумма величин, из которых она сложена.
-fn weigh(problem: &Problem, y: &[V6], push: &[f32], slope: &mut Vec<V6>, sizes: &mut Vec<f32>) {
+fn weigh(problem: &Problem, reach: &[f32], y: &[V6], push: &[f32], slope: &mut Vec<V6>, sizes: &mut Vec<f32>) {
     slope.clear();
     sizes.clear();
     for (now, free) in y.iter().zip(&problem.free) {
@@ -709,9 +839,9 @@ fn weigh(problem: &Problem, y: &[V6], push: &[f32], slope: &mut Vec<V6>, sizes: 
             if push != 0.0 {
                 for k in 0..count {
                     let body = group.bodies[k] as usize;
-                    let arm = &problem.arms[group.first_arm as usize + i * count + k];
-                    push6(&mut slope[body], arm, -push);
-                    sizes[body] += push.abs() * dot6(arm, arm).sqrt();
+                    let arm = group.first_arm as usize + i * count + k;
+                    push6(&mut slope[body], &problem.arms[arm], -push);
+                    sizes[body] += push.abs() * reach[arm];
                 }
             }
         }

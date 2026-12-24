@@ -99,6 +99,9 @@ const NEAR: f32 = 1.0 / 1024.0;
 pub(crate) const HARD: f32 = 1.0;
 /// Ускорение, при котором плавающее тело ещё не в покое, блоков/с²: в крайней точке качки скорость тоже ноль.
 const SWAY: f32 = 0.01;
+/// Точность связей при сдвиге, блоков в секунду. За подшаг это меньше 1/1000 блока, и следующий подшаг это исправит: место
+/// тела меряется заново, а нагрузку связь уже помнит.
+const SLACK: f32 = 0.05;
 /// Столько раз уточняется, какой силой прижато трение.
 const PRESSES: u32 = 2;
 /// Доля импульса, которую связь помнит дальше, когда группе пора ослабить связи: раз в [`crate::world::FADES`] тиков.
@@ -297,7 +300,6 @@ pub(crate) struct Desk {
     problem: Problem,
     plan: Plan,
     solver: Solver,
-    settings: Settings,
 }
 
 impl Group {
@@ -626,7 +628,7 @@ impl Group {
             let member = &self.members[i];
             desk.root[i] != island || !member.moves() || member.body.quiet + self.time >= REST
         });
-        desk.settings = if rests && desk.first { Settings { give: GIVE * 0.02, most_rounds: 32, ..Settings::default() } } else { Settings::default() };
+        let settings = if rests && desk.first { Settings { give: GIVE * 0.02, most_rounds: 32, ..Settings::default() } } else { Settings::default() };
         let fade = match desk.first {
             true if rests => 0.0,
             true if self.fades => FADE,
@@ -638,7 +640,7 @@ impl Group {
             desk.before.push(row.impulse);
         }
 
-        self.answer(ground, desk);
+        self.answer(ground, desk, &Settings { give: SLACK, ..Settings::default() });
         self.take(desk, true);
 
         // после сдвига видно, кто коснулся: им держать, остальным не мешать
@@ -681,7 +683,7 @@ impl Group {
                 let c = &desk.contacts[i];
                 desk.problem.groups[k].allowed = Allowed::contact(if c.touches { c.grip(time) } else { 0.0 });
             }
-            self.answer(ground, desk);
+            self.answer(ground, desk, &settings);
             // предел трения взят по силе прижатия; если она вышла другой — ещё раз
             let mut off = 0.0f32;
             for (k, &i) in mine.iter().enumerate() {
@@ -712,8 +714,8 @@ impl Group {
     }
 
     /// Решает задачу и проверяет ответ.
-    fn answer(&mut self, ground: &Ground, desk: &mut Desk) {
-        let report: Report = desk.solver.solve(&mut desk.problem, &desk.plan, &desk.masses, &mut desk.y, &desk.settings);
+    fn answer(&mut self, ground: &Ground, desk: &mut Desk, settings: &Settings) {
+        let report: Report = desk.solver.solve(&mut desk.problem, &desk.plan, &desk.masses, &mut desk.y, settings);
         self.tally.solves += 1;
         self.tally.factorings += report.factorings;
         self.tally.guesses += report.guesses;

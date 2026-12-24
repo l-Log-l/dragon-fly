@@ -33,12 +33,21 @@ fn windy(threads: usize) -> World {
 
 /// Одна куча: 200 ящиков, все касаются друг друга.
 fn heap(threads: usize) -> World {
+    pile(threads, &[STONE])
+}
+
+/// Такая же, но камень, лёд, шерсть и плиты вперемешку: тяжёлое лежит на лёгком, а скользкое — на липком.
+fn jumble(threads: usize) -> World {
+    pile(threads, &[STONE, ICE, WOOL, SLAB])
+}
+
+fn pile(threads: usize, states: &[u32]) -> World {
     let mut w = world(threads);
     floor(&mut w, [0, 0], 2, STONE);
     for i in 0..200 {
         let (x, z, y) = (i % 5, i / 5 % 5, i / 25);
         let turn = turned([0.3, 1.0, 0.2], (i * 37 % 50) as f32);
-        body(&mut w, &brick([2, 2, 2], STONE), at(x as f64 * 2.9 - 7.0, y as f64 * 3.2 + 1.0, z as f64 * 2.9 - 7.0), turn);
+        body(&mut w, &brick([2, 2, 2], states[i as usize * 7 % states.len()]), at(x as f64 * 2.9 - 7.0, y as f64 * 3.2 + 1.0, z as f64 * 2.9 - 7.0), turn);
     }
     w
 }
@@ -130,7 +139,7 @@ fn strolls() {
 
 fn main() {
     let most = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let scenes: [(&str, fn(usize) -> World); 7] = [("64 корабля", ships), ("те же в воздухе", windy), ("куча из 200", heap), ("20 машин", cars), ("64 лодки", boats), ("лайнер", liner), ("река", river)];
+    let scenes: [(&str, fn(usize) -> World); 8] = [("64 корабля", ships), ("те же в воздухе", windy), ("куча из 200", heap), ("куча из разных", jumble), ("20 машин", cars), ("64 лодки", boats), ("лайнер", liner), ("река", river)];
     let only: Vec<String> = std::env::args().skip(1).collect();
     if only.is_empty() || only.iter().any(|o| o == "существо") {
         strolls();

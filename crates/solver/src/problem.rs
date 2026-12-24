@@ -62,8 +62,15 @@ pub struct Row {
     pub push: f32,
     pub low: f32,
     pub high: f32,
-    /// Обязана держать точно: если под нагрузкой поддаётся, решатель делает её жёстче. У пружин — нет.
+    /// Обязана держать точно: если под нагрузкой поддаётся, решатель добирает ей импульс. У пружин — нет.
     pub firm: bool,
+}
+
+impl Row {
+    /// Строка с импульсом `push` держит всё сильнее и всё равно уступает больше `give` блоков в секунду: спорит с другими.
+    pub fn strains(&self, push: f32, give: f32) -> bool {
+        self.firm && push.abs() > self.impulse.abs() && (push - self.impulse).abs() > give * self.stiffness
+    }
 }
 
 /// Масса и повороты тела для решателя.
@@ -159,7 +166,7 @@ impl Inertia {
 }
 
 /// Группа связанных тел и все её связи.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Problem {
     /// Скорости, какими они стали бы без связей: прошлые плюс внешние силы.
     pub free: Vec<V6>,
@@ -204,8 +211,7 @@ impl Problem {
     /// каждым решением, пока не съела бы всю точность.
     pub fn accept(&mut self, give: f32) {
         for row in self.rows.iter_mut().filter(|r| r.firm) {
-            let strained = row.push.abs() > row.impulse.abs() && (row.push - row.impulse).abs() > give * row.stiffness;
-            if !strained {
+            if !row.strains(row.push, give) {
                 row.impulse = row.push;
             }
         }

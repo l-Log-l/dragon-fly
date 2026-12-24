@@ -163,7 +163,7 @@ impl Scene {
 #[test]
 fn random_heaps_obey_the_laws() {
     let mut r = Random(1);
-    let (mut guesses, mut steps, mut factorings, mut rounds, mut strained, mut most) = (0, 0, 0, 0, 0, 0);
+    let (mut guesses, mut sweeps, mut factorings, mut rounds, mut strained, mut most) = (0, 0, 0, 0, 0, 0);
     for round in 0..400 {
         let mut s = Scene::new();
         let count = 1 + r.below(12);
@@ -195,7 +195,7 @@ fn random_heaps_obey_the_laws() {
         assert!(report.solved, "раунд {round}: {report:?}");
         s.check(&y, 5e-4);
         guesses += report.guesses;
-        steps += report.steps;
+        sweeps += report.sweeps;
         rounds += report.rounds;
         strained += report.strained;
         factorings += report.factorings;
@@ -205,7 +205,7 @@ fn random_heaps_obey_the_laws() {
     println!(
         "в среднем догадок {:.1}, проходов {:.1}, разложений {:.1} (больше всего {most}), раундов {:.1}, спорящих связей {:.1}",
         mean(guesses),
-        mean(steps),
+        mean(sweeps),
         mean(factorings),
         mean(rounds),
         mean(strained)

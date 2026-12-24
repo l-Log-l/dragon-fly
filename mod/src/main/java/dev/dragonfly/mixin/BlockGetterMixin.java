@@ -2,6 +2,7 @@ package dev.dragonfly.mixin;
 
 import dev.dragonfly.construct.Sight;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipBlockStateContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
@@ -17,6 +18,17 @@ interface BlockGetterMixin {
 	private void dragonfly$constructs(ClipContext ray, CallbackInfoReturnable<BlockHitResult> result) {
 		if (this instanceof Level level && !(ray instanceof Sight.Plain)) {
 			BlockHitResult hit = Sight.clip(level, ray);
+			if (hit != null) {
+				result.setReturnValue(hit);
+			}
+		}
+	}
+
+	/** Нет ли на прямой такого блока: шерсть глушит звук, на чьём бы борту она ни лежала. */
+	@Inject(method = "isBlockInLine", at = @At("HEAD"), cancellable = true)
+	private void dragonfly$among(ClipBlockStateContext line, CallbackInfoReturnable<BlockHitResult> result) {
+		if (this instanceof Level level && !(line instanceof Sight.Line)) {
+			BlockHitResult hit = Sight.among(level, line);
 			if (hit != null) {
 				result.setReturnValue(hit);
 			}

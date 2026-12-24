@@ -2,11 +2,13 @@ package dev.dragonfly.construct;
 
 import dev.dragonfly.yard.Yard;
 import java.util.List;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipBlockStateContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -53,7 +55,34 @@ public final class Sight {
 		}
 	}
 
+	/** Прямая только среди блоков, стоящих на своих настоящих местах. */
+	public static final class Line extends ClipBlockStateContext {
+		private Line(Vec3 from, Vec3 to, Predicate<BlockState> wanted) {
+			super(from, to, wanted);
+		}
+	}
+
 	private Sight() {
+	}
+
+	/** Есть ли на прямой такой блок — в мире или на любом корабле. {@code null} — конструкций рядом нет, ответит сама игра. */
+	public static @Nullable BlockHitResult among(Level level, ClipBlockStateContext line) {
+		if (Constructs.of(level).isEmpty()) {
+			return null;
+		}
+		Vec3 from = Constructs.toWorld(level, line.getFrom()), to = Constructs.toWorld(level, line.getTo());
+		List<? extends Construct> near = Constructs.of(level).near(new AABB(from, to));
+		if (near.isEmpty() && !Yard.apart(line.getFrom().x, line.getFrom().z, line.getTo().x, line.getTo().z)) {
+			return null;
+		}
+		boolean found = !Yard.contains(from.x) && !Yard.contains(to.x) && level.isBlockInLine(new Line(from, to, line.isTargetBlock())).getType() != HitResult.Type.MISS;
+		for (Construct construct : near) {
+			found = found || level.isBlockInLine(new Line(construct.toYard(from), construct.toYard(to), line.isTargetBlock())).getType() != HitResult.Type.MISS;
+		}
+		Vec3 way = line.getFrom().subtract(line.getTo());
+		Direction side = Direction.getApproximateNearest(way.x, way.y, way.z);
+		BlockPos end = BlockPos.containing(line.getTo());
+		return found ? new BlockHitResult(line.getTo(), side, end, false) : BlockHitResult.miss(line.getTo(), side, end);
 	}
 
 	/** {@code null} — конструкций на пути нет, ответит сама игра. */

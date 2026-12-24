@@ -15,6 +15,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.ToIntBiFunction;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
@@ -81,6 +82,32 @@ public abstract class Constructs<C extends Construct> {
 
 	public static Vec3 toWorld(Level level, Vec3 at) {
 		return Yard.contains(at.x) ? toWorld(level, at.x, at.y, at.z) : at;
+	}
+
+	/** То же место той же мерой, что и {@code to}: в мире или во дворе его конструкции. */
+	public static Vec3 beside(Level level, Vec3 at, Vec3 to) {
+		if (!Yard.apart(at.x, at.z, to.x, to.z)) {
+			return at;
+		}
+		Construct construct = at(level, to.x, to.z);
+		Vec3 world = toWorld(level, at);
+		return construct == null ? world : construct.toYard(world);
+	}
+
+	/** Одно место всеми мерами: сначала как его назвали, потом в мире и во дворе каждой конструкции не дальше {@code reach} блоков от него. */
+	public static void everywhere(Level level, Vec3 at, double reach, Consumer<Vec3> then) {
+		then.accept(at);
+		Construct home = at(level, at.x, at.z);
+		Vec3 world = at;
+		if (home != null) {
+			world = home.toWorld(at);
+			then.accept(world);
+		}
+		for (Construct construct : of(level).near(AABB.ofSize(world, reach * 2, reach * 2, reach * 2))) {
+			if (construct != home) {
+				then.accept(construct.toYard(world));
+			}
+		}
 	}
 
 	/** Клетка мира, в которой сейчас эта клетка двора. Остальные и так в мире. */

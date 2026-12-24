@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Condition;
 import net.fabricmc.fabric.impl.client.gametest.threading.NetworkSynchronizer;
+import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -28,6 +29,12 @@ abstract class NetworkSynchronizerMixin {
 	@WrapOperation(method = "waitForPacketHandlers", at = @At(value = "INVOKE", target = "Ljava/util/concurrent/locks/Condition;await(JLjava/util/concurrent/TimeUnit;)Z"))
 	private boolean dragonfly$askAgain(Condition more, long time, TimeUnit unit, Operation<Boolean> original) {
 		for (long until = System.nanoTime() + unit.toNanos(time); System.nanoTime() < until; ) {
+			Minecraft game = Minecraft.getInstance();
+			if ((Object) this == NetworkSynchronizer.CLIENTBOUND && game.getSingleplayerServer() == null && game.getConnection() == null) {
+				// последнее, что послал уже остановленный сервер, не придёт никогда
+				inFlightPackets.set(0);
+				return true;
+			}
 			if (original.call(more, 5L, TimeUnit.MILLISECONDS) || inFlightPackets.get() == 0 || !mainThreadPacketHandlers.isEmpty()) {
 				return true;
 			}

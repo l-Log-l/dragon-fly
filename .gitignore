@@ -3,3 +3,4 @@
 *.log
 mod/logs/
 /mod/natives/
+__pycache__/

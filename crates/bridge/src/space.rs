@@ -32,6 +32,7 @@ const TROUBLES: usize = 32;
 struct Told {
     body: Id,
     pose: Option<Pose>,
+    mass: f32,
     asleep: bool,
     hull: u32,
     /// Отпечаток количества воды в отсеках.
@@ -355,6 +356,7 @@ impl Space {
             Order::Twist { body, torque } => self.body(body)?.twist(torque),
             Order::Weight { body, gravity } => self.body(body)?.gravity = gravity,
             Order::Hold { body, held } => self.body(body)?.held = held,
+            Order::Gentle { body, on } => self.body(body)?.gentle = on,
             Order::Inherit { body, from } => {
                 if !self.world.inherit(body, from) {
                     return Err("такого тела нет");
@@ -467,7 +469,7 @@ impl Space {
             }
             let hull = body.hull_version();
             let water = if hull == 0 { 0 } else { body.water_mark() };
-            let now = Told { body: id, pose: Some(body.pose()), asleep: body.asleep(), hull, water };
+            let now = Told { body: id, pose: Some(body.pose()), mass: body.mass(), asleep: body.asleep(), hull, water };
             if self.told[place] != now {
                 self.told[place] = now;
                 Moved { body: id, pose: body.pose(), velocity: body.velocity, spin: body.spin, mass: body.mass(), center: body.center(), asleep: body.asleep(), hull }.write(out);

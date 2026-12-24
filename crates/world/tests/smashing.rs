@@ -391,6 +391,32 @@ fn a_huge_crash_is_shown_in_slow_motion() {
     panic!("холм так и не лёг: {:?}, {:?}", w.stats(), w.body(hill).unwrap().velocity);
 }
 
+/// То, что несут в руках, ничего не ломает и само цело. Но толкнуть им другое — уже обычный удар.
+#[test]
+fn what_is_carried_with_care_breaks_nothing() {
+    let cells: Vec<_> = brick([4, 3, 3], STONE).into_iter().chain((0..9).map(|i| ([4, i / 3, i % 3], GLASS))).collect();
+    for speed in [6.0f32, 40.0, 300.0] {
+        for care in [true, false] {
+            let mut w = range(plate(20, 3, GLASS, 0, GLASS));
+            let b = shot(&mut w, &cells, 10.0, speed);
+            w.body_mut(b).unwrap().gentle = care;
+            let data = w.save();
+            assert_eq!(World::load(&data, 1).unwrap().body(b).unwrap().gentle, care, "снимок помнит");
+            let broken = fly(&mut w, 60);
+            assert_eq!(broken.is_empty(), care, "{speed} блоков/с: сломано {}", broken.len());
+            assert!(!care || center(&w, b)[0] < 17.501, "прошёл насквозь");
+        }
+    }
+    // бережный толкает обычного, а тот — уже в стекло
+    let mut w = range(plate(30, 3, GLASS, 0, GLASS));
+    let first = shot(&mut w, &brick([4, 3, 3], STONE), 5.0, 30.0);
+    let second = shot(&mut w, &brick([4, 3, 3], BRICK), 15.0, 0.0);
+    w.body_mut(first).unwrap().gentle = true;
+    let broken = fly(&mut w, 60);
+    assert!(!broken.is_empty() && broken.iter().all(|(whose, _)| *whose != Some(first)), "{broken:?}");
+    assert!(center(&w, second)[0] > 20.0);
+}
+
 #[test]
 fn switched_off_nothing_breaks() {
     let mut w = range([([20, 64, 0], GLASS)]);

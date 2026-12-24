@@ -291,6 +291,8 @@ pub(crate) struct Contact {
     pub slip: f32,
     /// Сколько работы выдержит слабый из двух блоков, пока цел, Дж.
     bears: f32,
+    /// Одно из двух тел [бережёт](crate::body::Body::gentle) и себя, и другое.
+    gentle: bool,
     /// Скользит, а сила такая, что блоку под этой точкой её одному не вынести.
     pub grinds: bool,
     /// Импульс прошлого подшага.
@@ -625,6 +627,7 @@ impl Group {
 
         let axes_b = columns(&frame_b.axes);
         let anchor = place.anchor.map(from_block);
+        let gentle = body_a.gentle || b.is_some_and(|b| self.members[b].body.gentle);
         desk.ways.clear();
         let first = desk.contacts.len();
         let mut meets = false;
@@ -667,6 +670,7 @@ impl Group {
                 approach: 0.0,
                 slip: 0.0,
                 bears: ma.strength.min(mb.strength) * 1000.0,
+                gentle,
                 grinds: false,
                 start,
                 push: start,
@@ -1141,7 +1145,7 @@ pub(crate) fn closing(members: &[Member], speed: impl Fn(usize) -> (V3, V3), c: 
 impl Contact {
     /// Может ли оно что-нибудь сломать: ударом или скольжением под непосильным грузом.
     pub fn wounds(&self) -> bool {
-        self.touches && self.load > 0.0 && (self.approach > HARD || self.grinds)
+        !self.gentle && self.touches && self.load > 0.0 && (self.approach > HARD || self.grinds)
     }
 
     /// Скорость вдоль нормали, медленнее которой строка держит: до касания можно подойти, из углубления надо выйти.

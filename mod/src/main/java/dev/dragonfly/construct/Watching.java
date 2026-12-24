@@ -2,6 +2,7 @@ package dev.dragonfly.construct;
 
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.MotionPayload;
@@ -119,6 +120,14 @@ final class Watching {
 				construct.from = 0;
 			}
 		}
+		// после знакомств: если рука перешла на отломившийся кусок, сперва игрок узнаёт о нём, а потом — что целое отпустили
+		for (ServerConstruct construct : constructs.all()) {
+			if (construct.regripped) {
+				construct.regripped = false;
+				GripPayload message = Grips.message(construct, false);
+				construct.watchers.keySet().forEach(player -> ServerPlayNetworking.send(player, message));
+			}
+		}
 	}
 
 	/** Первым делом говорит, что она села: новые блоки мира игроки к этому мигу уже получили. */
@@ -175,6 +184,9 @@ final class Watching {
 		if (construct.wave != null && construct.from == 0) {
 			// отколовшийся кусок донашивает волну целого, и игрок это знает сам
 			ServerPlayNetworking.send(player, message(construct));
+		}
+		if (construct.grip != null || construct.pinned) {
+			ServerPlayNetworking.send(player, Grips.message(construct, false));
 		}
 		if (Ride.host(player) == construct) {
 			constructs.tellRide(player, player, false);

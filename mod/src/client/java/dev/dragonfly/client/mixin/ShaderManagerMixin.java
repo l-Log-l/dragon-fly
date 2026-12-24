@@ -3,6 +3,7 @@ package dev.dragonfly.client.mixin;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mojang.blaze3d.shaders.ShaderType;
 import dev.dragonfly.client.light.ShipShader;
+import dev.dragonfly.client.render.Beam;
 import dev.dragonfly.client.render.GlueFilm;
 import net.minecraft.client.renderer.ShaderManager;
 import net.minecraft.resources.Identifier;
@@ -29,5 +30,6 @@ abstract class ShaderManagerMixin {
 		ShipShader.works();
 		ShipShader.waves();
 		GlueFilm.prepare();
+		Beam.prepare();
 	}
 }

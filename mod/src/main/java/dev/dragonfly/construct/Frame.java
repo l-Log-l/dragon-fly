@@ -137,6 +137,14 @@ public final class Frame {
 		return 2 * Math.atan2(q.y() * bw + q.z() * bx - q.x() * bz, q.w() * bw - q.x() * bx - q.z() * bz);
 	}
 
+	/** Вокруг чего и на сколько радиан повернуться, чтобы стоять так же, — в осях мира. */
+	public Vec3 turnTo(Quaterniondc next) {
+		Quaterniond by = next.mul(turn.conjugate(new Quaterniond()), new Quaterniond());
+		Vec3 axis = new Vec3(by.x, by.y, by.z);
+		double half = axis.length();
+		return half < 1e-9 ? Vec3.ZERO : axis.scale(2 * Math.atan2(half, Math.abs(by.w)) / half * (by.w < 0 ? -1 : 1));
+	}
+
 	/** Где она окажется через {@code time} секунд, если скорости не сменятся. {@code center} — центр масс, вокруг него она и вертится. */
 	public Frame onward(Vec3 velocity, Vec3 spin, Vec3 center, double time) {
 		double rate = spin.length();

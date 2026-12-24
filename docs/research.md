@@ -265,6 +265,23 @@
 - **Тонкая линия любой дали** — ширина от `fwidth` и предел снизу: [Golus](https://bgolus.medium.com/the-best-darn-grid-shader-yet-727f9278b9d8) ([код](https://gist.github.com/bgolus/3a561077c86b5bfead0d6cc521097bae)), [Wallace](https://madebyevan.com/shaders/grid), [поле](https://codepen.io/prisoner849/pen/NWrJmrG).
 - **Мёд** гуще там, где взгляд идёт вскользь: [TurboSquid](https://resources.turbosquid.com/library-tutorials/honey/), [просвечивающие тела](https://en.wikibooks.org/wiki/GLSL_Programming/Unity/Translucent_Bodies), [Godot](https://godotshaders.com/shader/stylized-skin/). Картинка — из атласа самой игры, поэтому ресурс-паки меняют и её.
 
+## Грави-пушка
+
+- **За точку, а не за середину.** Так держат и [мышиный шарнир Box2D](https://defold.com/examples/physics/box2d_mouse_joint) ([описание](https://docs.ros.org/en/lunar/api/mvsim/html/classb2MouseJoint.html)), и физпушка [Garry's Mod](https://wiki.facepunch.com/gmod/PhysObj:ComputeShadowControl): скорость велят, а
+  сила ограничена. Рука, дотянувшаяся издалека, удобнее, чем поход к предмету: [HOMER и Go-Go, Bowman 1997](https://www.cs.princeton.edu/courses/archive/spr01/cs598b/papers/bowman97.pdf), [точность на расстоянии](https://hal.archives-ouvertes.fr/hal-01530558v1).
+- **Вес видно по отставанию.** Предмет, который идёт за рукой медленнее, кажется тяжелее: [CHI 2019](https://research.facebook.com/file/208988017925238/Pseudo-Haptic-Weight-Changing-the-Perceived-Weight-of-Virtual-Objects-By-Manipulating-Control-Display-Ratio.pdf), [Moosavi 2023](https://frontiersin.org/articles/10.3389/frvir.2023.973083/full).
+- **Торможение без проскока** — корень из оставшегося пути, а у самой цели прямая: так водят дроны ([ArduPilot](https://discuss.ardupilot.org/t/sqrt-controller-logic-in-arducopter-position-control/65039), [разбор](https://nrotella.github.io/journal/arducopter-flight-controllers.html), [поворот](https://www.ardupilot.org/dev/docs/apmcopter-programming-attitude-control-2.html)).
+  У них тик в сотые доли секунды, а у нас двадцатая, поэтому в формуле есть и путь за тик, пока моторы сбрасывают скорость: без него ноша проскакивала на 0,39 блока.
+- **Поворот мышью.** Две оси экрана понятнее «шара» и точнее его: [Bade, Ritter, Preim 2005](https://typeset.io/pdf/usability-comparison-of-mouse-based-interaction-techniques-93urfv7o3m.pdf), [Rybicki, DeRenzi, Gain 2016](https://people.cs.uct.ac.za/~Jgain/wp-content/papercite-data/pdf/rybicki2016.pdf). «Клавиша и мышь»
+  привычны и по соседям: [Gravity Hands](https://www.9minecraft.net/gravity-hands-mod/), [Create: Gravity Gun](https://www.curseforge.com/minecraft/mc-mods/create-gravity-gun).
+- **Подсветить ближайшую к лучу цель и дать её взять.** [RayCursor](https://core.ac.uk/download/195862941.pdf): промахов на 82,6 % меньше, а по мелким — на 90,8 %. О том же —
+  [Bateman, Mandryk, Gutwin](https://www.cs.usask.ca/documents/technical-reports/2009/TR-2009-03.pdf).
+- **Луч.** Кривая от дула через прицел к ноше — [env_quadraticbeam](https://developer.valvesoftware.com/wiki/Env_quadraticbeam), [render.DrawBeam](https://wiki.facepunch.com/gmod/render.DrawBeam); сердцевина, оболочка и бегущие толчки — [разбор](https://d34kmbgkaszffl.cloudfront.net/blog/breaking-down-a-stylized-energy-beam-vfx),
+  [Energy Beams](https://godotshaders.com/shader/energy-beams/), [концы](https://godotshaders.com/shader/updated-futuristic-jet-thruster-advanced-end-edge-fading/). Ленту, повёрнутую к глазу, перекручивает, а трубку нет:
+  [Russig 2026](https://mt.inf.tu-dresden.de/cnt/uploads/Russig-2026-tubes-or-ribbons.pdf), [realtimevfx](https://realtimevfx.com/t/alignment-of-ribbons/6271), [Unreal](https://forums.unrealengine.com/t/ribbon-used-as-tire-skid-marks-ribbon-is-inconsistent/2718698.md).
+- **Предумноженная прозрачность** — и свет, и плёнка за один проход: [PreMulAlpha](https://github.com/dtrebilco/PreMulAlpha), [jvm-gaming](https://jvm-gaming.org/t/pre-multiplied-alpha-for-drawing-particles-in-one-pass/39549?page=2).
+- **Тонкое вдали не рябит**, если не бывает тоньше точки экрана: [Chan](https://people.csail.mit.edu/ericchan/articles/prefilter), [Beyond3D](https://beyond3d.com/content/articles/122/3).
+
 ## Удары по существам
 
 **Сила удара.** Врачи и криминалисты меряют тяжесть удара сменой скорости, а не силой:

@@ -124,6 +124,11 @@ public abstract class Construct {
 		return frame.out(local.x, local.y, local.z);
 	}
 
+	/** Несут ли её грави-пушкой: такая ничего не ломает и никого не ранит. */
+	public boolean carried() {
+		return false;
+	}
+
 	/** Замерла ли она вместе со всеми, кто на ней: мир вокруг не тикает. */
 	public boolean frozen() {
 		return false;

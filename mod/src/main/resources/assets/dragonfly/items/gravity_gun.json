@@ -1,0 +1,6 @@
+{
+	"model": {
+		"type": "minecraft:model",
+		"model": "dragonfly:item/gravity_gun"
+	}
+}

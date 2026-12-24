@@ -89,6 +89,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private final Walking walking;
 	private final Impacts impacts;
 	private final Parting parting;
+	private final Grips grips;
 	/** Поднимаются с диска: их чанки ещё загружаются. */
 	private final Set<ServerConstruct> arriving = new LinkedHashSet<>();
 	/** Сколько конструкций держит каждый чанк мира. */
@@ -126,6 +127,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		walking = new Walking(level, this);
 		impacts = new Impacts(level, this);
 		parting = new Parting(level, this);
+		grips = new Grips(level, this);
 		storm = new Storm(level);
 	}
 
@@ -163,6 +165,21 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	Parting parting() {
 		return parting;
+	}
+
+	/** Кто что держит грави-пушкой. */
+	public Grips grips() {
+		return grips;
+	}
+
+	/** Моторы, чтобы её вести. */
+	Tow tow(ServerConstruct construct) {
+		return new Tow(this, construct, handles.next());
+	}
+
+	/** Эти моторы больше не нужны. */
+	void untied(long joint) {
+		handles.release(joint);
 	}
 
 	/** Сменилось правило: ломают ли удары блоки. */
@@ -326,6 +343,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	private void drop(ServerConstruct construct) {
 		letGo(construct);
+		grips.release(construct);
 		watching.vanish(construct);
 		if (construct.embodied()) {
 			physicsNow().orders().remove(construct.id);
@@ -374,7 +392,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	 */
 	public void land(ServerConstruct construct, @Nullable ServerPlayer who, @Nullable BlockPos heart, boolean glued) throws AssemblyException {
 		if (construct.landing == null) {
-			construct.landing = Landing.begin(this, construct, handles.next(), who, heart, glued);
+			construct.landing = Landing.begin(this, construct, who, heart, glued);
+			grips.release(construct);
+			pin(construct, false);
 		}
 	}
 
@@ -387,7 +407,6 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void letGo(ServerConstruct construct) {
 		if (construct.landing != null) {
 			construct.landing.release();
-			handles.release(construct.landing.joint());
 			construct.landing = null;
 			if (construct.wave != null && construct.wave.landing()) {
 				calm(construct);
@@ -417,6 +436,28 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			construct.stays = false;
 			hold(construct);
 		}
+	}
+
+	/**
+	 * Закрепляет конструкцию там, где она сейчас, хоть в воздухе, — или отпускает. Закреплённая висит и после перезапуска, пока её не
+	 * возьмут, не посадят или не толкнут.
+	 */
+	public void pin(ServerConstruct construct, boolean pinned) {
+		if (construct.pinned == pinned) {
+			return;
+		}
+		construct.pinned = pinned;
+		construct.regripped = true;
+		if (pinned) {
+			letGo(construct);
+			grips.release(construct);
+			construct.motion(Vec3.ZERO, Vec3.ZERO);
+			construct.moved = true;
+			motion(construct, Vec3.ZERO, Vec3.ZERO);
+		}
+		hold(construct);
+		ledger().setDirty();
+		record = true;
 	}
 
 	private void hold(ServerConstruct construct) {
@@ -494,6 +535,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 					letGo(construct);
 				}
 			}
+			grips.tick();
 			landed.values().removeIf(one -> one.until < level.getGameTime());
 			List.copyOf(all()).forEach(construct -> construct.tide.tick());
 		}
@@ -751,6 +793,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		ledger().resting.remove(entry.uuid());
 		ServerConstruct construct = new ServerConstruct(level, entry.uuid(), handles.next(), entry.plot(), Frame.of(entry.pose()));
 		construct.saved = entry;
+		construct.pinned = entry.pinned();
 		construct.motion(entry.velocity(), entry.spin());
 		construct.live(lives(entry.shadow()));
 		entry.columns().forEach(construct::take);
@@ -1005,8 +1048,13 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return change;
 	}
 
-	/** Задаёт скорости: блоков и радиан в секунду. */
+	/** Задаёт скорости: блоков и радиан в секунду. Закреплённая от этого срывается с места. */
 	public void launch(ServerConstruct construct, Vec3 velocity, Vec3 spin) {
+		pin(construct, false);
+		motion(construct, velocity, spin);
+	}
+
+	private void motion(ServerConstruct construct, Vec3 velocity, Vec3 spin) {
 		construct.order(physicsNow().orders(), orders -> orders.motion(construct.id, (float) velocity.x, (float) velocity.y, (float) velocity.z, (float) spin.x, (float) spin.y, (float) spin.z));
 	}
 

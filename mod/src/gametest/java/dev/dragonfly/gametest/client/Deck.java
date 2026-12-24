@@ -61,11 +61,12 @@ record Deck(ClientGameTestContext context, TestServerContext server) {
 
 	/** То же, но к этим скоростям палуба идёт плавно: рывок сбил бы стоящих с ног. */
 	void sail(Vec3 velocity, Vec3 spin) {
-		server.runOnServer(minecraft -> {
-			ServerConstruct construct = of(minecraft.overworld());
-			ServerConstructs.of(minecraft.overworld()).launch(construct, toward(construct.velocity().add(0, LIFT, 0), velocity, EASE).add(0, LIFT, 0), toward(construct.spin(), spin, TURN));
-		});
+		server.runOnServer(minecraft -> sail(of(minecraft.overworld()), velocity, spin));
 		context.waitTick();
+	}
+
+	static void sail(ServerConstruct construct, Vec3 velocity, Vec3 spin) {
+		ServerConstructs.of(construct.level()).launch(construct, toward(construct.velocity().add(0, LIFT, 0), velocity, EASE).add(0, LIFT, 0), toward(construct.spin(), spin, TURN));
 	}
 
 	private static Vec3 toward(Vec3 from, Vec3 to, double most) {

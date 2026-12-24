@@ -8,6 +8,7 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
+import org.joml.Quaterniondc;
 
 /** Переезд клеток: {@code from} встаёт на место {@code to}, остальные — вокруг неё, повернувшись на четверти оборота. */
 public record Placement(Vec3i from, Rotation turn, Vec3i to) {
@@ -72,6 +73,18 @@ public record Placement(Vec3i from, Rotation turn, Vec3i to) {
 		for (Rotation turn : Rotation.values()) {
 			if (Math.abs(frame.turn().dot(quarter(turn).turn())) > Math.abs(frame.turn().dot(quarter(best).turn()))) {
 				best = turn;
+			}
+		}
+		return best;
+	}
+
+	/** Ближайший поворот, при котором её блоки стоят вровень с блоками мира, хоть бы и на боку: таких двадцать четыре. */
+	public static Quaterniond square(Quaterniondc turn) {
+		Quaterniond best = new Quaterniond();
+		for (int i = 0; i < 64; i++) {
+			Quaterniond next = new Quaterniond().rotationXYZ(Math.PI / 2 * (i & 3), Math.PI / 2 * (i >> 2 & 3), Math.PI / 2 * (i >> 4));
+			if (Math.abs(next.dot(turn)) > Math.abs(best.dot(turn)) + 1e-9) {
+				best = next;
 			}
 		}
 		return best;

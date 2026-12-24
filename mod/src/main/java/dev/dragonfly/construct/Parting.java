@@ -141,6 +141,7 @@ final class Parting {
 		for (Piece piece : pieces) {
 			constructs.tell(piece.whole);
 			constructs.walking().part(piece.whole, piece.construct);
+			constructs.grips().part(piece.whole, piece.construct);
 			ConstructEvents.PARTED.invoker().parted(piece.whole, piece.construct);
 		}
 	}

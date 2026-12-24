@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.event.EventFactory;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
 
@@ -39,6 +40,19 @@ public final class ConstructEvents {
 		}
 	});
 
+	/**
+	 * Игрок хочет взять конструкцию грави-пушкой, толкнуть её или закрепить. Кто ответил {@code false}, тот запретил: чужое, приват.
+	 * Спрашивают в миг щелчка; что игрок уже несёт, то он несёт.
+	 */
+	public static final Event<Grab> GRAB = EventFactory.createArrayBacked(Grab.class, listeners -> (player, construct) -> {
+		for (Grab listener : listeners) {
+			if (!listener.grab(player, construct)) {
+				return false;
+			}
+		}
+		return true;
+	});
+
 	private ConstructEvents() {
 	}
 
@@ -65,5 +79,10 @@ public final class ConstructEvents {
 	@FunctionalInterface
 	public interface Parted {
 		void parted(ServerConstruct whole, ServerConstruct piece);
+	}
+
+	@FunctionalInterface
+	public interface Grab {
+		boolean grab(ServerPlayer player, ServerConstruct construct);
 	}
 }

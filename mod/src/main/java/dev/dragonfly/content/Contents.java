@@ -26,6 +26,7 @@ public final class Contents {
 
 	public static final MalletItem MALLET = item("mallet", MalletItem::new, new Item.Properties().stacksTo(1));
 	public static final GlueItem GLUE = item("glue", GlueItem::new, new Item.Properties().stacksTo(1));
+	public static final GravityGunItem GRAVITY_GUN = item("gravity_gun", GravityGunItem::new, new Item.Properties().stacksTo(1));
 	public static final KeelBlock KEEL = block("keel", KeelBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_BROWN).strength(2.5f, 6)
 			.sound(SoundType.WOOD).noOcclusion().lightLevel(state -> state.getValue(LaunchBlock.AFLOAT) ? 9 : 0));
 	public static final CradleBlock CRADLE = block("cradle", CradleBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_ORANGE).strength(2.5f, 6)
@@ -48,7 +49,7 @@ public final class Contents {
 
 	/** Вызов регистрирует всё, пока реестры ещё открыты. */
 	public static void register() {
-		show(CreativeModeTabs.TOOLS_AND_UTILITIES, MALLET, GLUE);
+		show(CreativeModeTabs.TOOLS_AND_UTILITIES, MALLET, GLUE, GRAVITY_GUN);
 		show(CreativeModeTabs.FUNCTIONAL_BLOCKS, KEEL, CRADLE);
 		show(CreativeModeTabs.REDSTONE_BLOCKS, KEEL, CRADLE);
 	}

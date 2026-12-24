@@ -15,6 +15,8 @@ import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
 import dev.dragonfly.net.GluePayload;
+import dev.dragonfly.net.GripPayload;
+import dev.dragonfly.net.GunPayload;
 import dev.dragonfly.entity.Standing;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
@@ -62,6 +64,7 @@ public final class DragonFly implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(AppearPayload.TYPE, AppearPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(BeaconPayload.TYPE, BeaconPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(GluePayload.TYPE, GluePayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(GripPayload.TYPE, GripPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(VanishPayload.TYPE, VanishPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LandPayload.TYPE, LandPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LiftPayload.TYPE, LiftPayload.CODEC);
@@ -73,9 +76,11 @@ public final class DragonFly implements ModInitializer {
 		PayloadTypeRegistry.playC2S().register(StandPayload.TYPE, StandPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(BlowPayload.TYPE, BlowPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(UngluePayload.TYPE, UngluePayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(GunPayload.TYPE, GunPayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(StandPayload.TYPE, (payload, context) -> ((Standing.Listener) context.player().connection).dragonfly$stand(payload));
 		ServerPlayNetworking.registerGlobalReceiver(BlowPayload.TYPE, (payload, context) -> ServerConstructs.of(context.player().level()).walking().struck(context.player(), payload));
 		ServerPlayNetworking.registerGlobalReceiver(UngluePayload.TYPE, (payload, context) -> GlueItem.tear(context.player(), payload.patch()));
+		ServerPlayNetworking.registerGlobalReceiver(GunPayload.TYPE, (payload, context) -> ServerConstructs.of(context.player().level()).grips().act(context.player(), payload));
 		UseBlockCallback.EVENT.register(GlueItem::press);
 
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("materials"), new Materials());

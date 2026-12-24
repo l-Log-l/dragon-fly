@@ -305,6 +305,13 @@ public final class Orders extends Messages {
 		cells.write(bytes);
 	}
 
+	/** Беречь: пока так, удары не ломают ни это тело, ни то, во что оно упёрлось. */
+	public void gentle(long body, boolean on) {
+		ByteBuffer bytes = begin(37, 9);
+		bytes.putLong(body);
+		bytes.put((byte) (on ? 1 : 0));
+	}
+
 	/**
 	 * Новый шарнир. Номер выдаёт Java, как у тел.
 	 *

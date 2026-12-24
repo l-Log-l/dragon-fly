@@ -55,9 +55,14 @@ public final class Fluids {
 		return net.minecraft.world.level.material.Fluids.EMPTY;
 	}
 
+	/** Плотность, кг в блоке. */
+	public static float density(Fluid fluid) {
+		return fluid.is(FluidTags.LAVA) ? LAVA : WATER;
+	}
+
 	/** Сколько весит жидкость в клетке, кг: столько добавляет конструкции её собственная вода. */
 	static float mass(FluidState state) {
-		return (state.is(FluidTags.LAVA) ? LAVA : WATER) * state.getAmount() / FluidState.AMOUNT_FULL;
+		return density(state.getType()) * state.getAmount() / FluidState.AMOUNT_FULL;
 	}
 
 	/** Рассказывает движку обо всех. */

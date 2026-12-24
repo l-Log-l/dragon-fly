@@ -11,9 +11,9 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.dragonfly.DragonFly;
-import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.construct.Patch;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -27,7 +27,6 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
-import org.jspecify.annotations.Nullable;
 
 /**
  * Медовая плёнка вокруг склеенных областей. Рисуется дважды: спереди — вся, а сквозь то, что её загораживает, — одни бледные кромки,
@@ -37,12 +36,12 @@ public final class GlueFilm {
 	/**
 	 * Плёнка на одной области.
 	 *
-	 * @param ship     чья область; {@code null} — она в мире
+	 * @param place    где она сейчас видна: переводит точку мира или двора в точку мира
 	 * @param strength насколько она яркая; обычная — 1, больше {@link #STRONGEST} не бывает
 	 * @param golden   цвета мёда она или серая
 	 * @param runs     бегут ли по кромке штрихи
 	 */
-	public record Coat(Patch patch, @Nullable ClientConstruct ship, int color, float strength, boolean golden, boolean runs) {
+	public record Coat(Patch patch, UnaryOperator<Vec3> place, int color, float strength, boolean golden, boolean runs) {
 	}
 
 	/** Во столько раз сила больше прозрачности вершины: у той предел — единица. */
@@ -58,7 +57,7 @@ public final class GlueFilm {
 			RenderType.create("dragonfly_glue_behind", RenderSetup.builder(BEHIND).createRenderSetup()),
 			// картинка — настоящий мёд из атласа блоков, каким его нарисовал ресурс-пак; где он там лежит, говорит матрица картинки
 			RenderType.create("dragonfly_glue", RenderSetup.builder(SEEN).withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS, () -> RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true))
-					.setTextureTransform(new TextureTransform("dragonfly_honey", GlueFilm::honey)).createRenderSetup()));
+					.setTextureTransform(new TextureTransform("dragonfly_honey", () -> sprite(HONEY))).createRenderSetup()));
 
 	private GlueFilm() {
 	}
@@ -73,9 +72,10 @@ public final class GlueFilm {
 		return pipeline;
 	}
 
-	private static Matrix4f honey() {
-		TextureAtlasSprite honey = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS).getSprite(HONEY);
-		return new Matrix4f().translation(honey.getU0(), honey.getV0(), 0).scale(honey.getU1() - honey.getU0(), honey.getV1() - honey.getV0(), 1);
+	/** Где в атласе блоков лежит картинка: сдвиг и размер. */
+	static Matrix4f sprite(Identifier name) {
+		TextureAtlasSprite sprite = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS).getSprite(name);
+		return new Matrix4f().translation(sprite.getU0(), sprite.getV0(), 0).scale(sprite.getU1() - sprite.getU0(), sprite.getV1() - sprite.getV0(), 1);
 	}
 
 	/** Собирает шейдер заранее: иначе игра запнулась бы, когда игрок возьмёт клей в руку. */
@@ -110,7 +110,7 @@ public final class GlueFilm {
 				boolean right = corner == 1 || corner == 2, high = corner > 1;
 				Vec3 at = new Vec3(box.minX, box.minY, box.minZ).with(axis, side.getAxisDirection() == Direction.AxisDirection.POSITIVE ? box.max(axis) : box.min(axis))
 						.with(across, right ? box.max(across) : box.min(across)).with(up, high ? box.max(up) : box.min(up));
-				Vec3 place = (coat.ship == null ? at : coat.ship.toWorld(at)).subtract(camera);
+				Vec3 place = coat.place.apply(at).subtract(camera);
 				to.addVertex((float) place.x, (float) place.y, (float) place.z).setColor(color).setUv(right ? width : 0, high ? height : 0).setUv2(width, height)
 						.setNormal(coat.golden ? 1 : 0, coat.runs ? 1 : 0, 0);
 			}

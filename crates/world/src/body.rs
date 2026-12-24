@@ -72,6 +72,8 @@ pub struct Body {
     pub gravity: f32,
     /// Стоит, где стоит, а скорость помнит: мир вокруг него сейчас никто не считает.
     pub held: bool,
+    /// Удары не ломают ни его, ни то, во что оно упёрлось: его несут в руках.
+    pub gentle: bool,
 
     /// Вода и воздух вокруг.
     pub(crate) around: Around,
@@ -116,6 +118,7 @@ impl Body {
             torque: [0.0; 3],
             gravity: 1.0,
             held: false,
+            gentle: false,
             around: Around::default(),
             quiet: 0.0,
             bed: 0,
@@ -360,6 +363,7 @@ impl Body {
         }
         tape.pass(&mut self.bed);
         tape.pass(&mut self.held);
+        tape.pass(&mut self.gentle);
         tape.pass(&mut self.holes);
         if tape.reads() {
             if self.weights_sound() {

@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -228,7 +229,7 @@ public final class GlueView {
 	private void coat(List<GlueFilm.Coat> coats, Patch patch, int color, double strength, boolean golden, boolean runs) {
 		ClientConstruct ship = ship(level, patch);
 		if (ship != null || !Yard.contains(patch.low())) {
-			coats.add(new GlueFilm.Coat(patch, ship, color, (float) strength, golden, runs));
+			coats.add(new GlueFilm.Coat(patch, ship == null ? UnaryOperator.identity() : ship::toWorld, color, (float) strength, golden, runs));
 		}
 	}
 

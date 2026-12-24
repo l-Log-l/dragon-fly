@@ -89,6 +89,10 @@ public final class ServerConstruct extends Construct {
 	long from;
 	/** Садится ли она сейчас. */
 	@Nullable Landing landing;
+	/** Кто её держит грави-пушкой. */
+	@Nullable Grip grip;
+	/** Закреплена ли она там, где висит, и сменилось ли что-нибудь из этого с тех пор, как рассказали игрокам. */
+	boolean pinned, regripped;
 	/** Волна, которая сейчас по ней идёт, с какого она тика и стоит ли на это время сама конструкция. */
 	@Nullable Wave wave;
 	long waved;
@@ -126,6 +130,30 @@ public final class ServerConstruct extends Construct {
 	/** Масса блоков, кг; 0 — движок её ещё не взвесил. */
 	public float mass() {
 		return mass;
+	}
+
+	/** Масса вместе с тем, что натекло внутрь, кг. */
+	double weight() {
+		double all = mass;
+		for (Rooms.Fill fill : rooms().fills()) {
+			all += fill.water() * Fluids.density(fill.fluid());
+		}
+		return all;
+	}
+
+	/** Наибольшая длина, по диагонали, блоков. */
+	double size() {
+		return Math.max(box().getMinPosition().distanceTo(box().getMaxPosition()), 1);
+	}
+
+	/** Закреплена ли она там, где висит. */
+	public boolean pinned() {
+		return pinned;
+	}
+
+	@Override
+	public boolean carried() {
+		return grip != null;
 	}
 
 	/** Центр масс в осях конструкции, от её нуля. */
@@ -347,11 +375,14 @@ public final class ServerConstruct extends Construct {
 		if (held()) {
 			orders.hold(id, true);
 		}
+		if (grip != null) {
+			orders.gentle(id, true);
+		}
 	}
 
-	/** Держать ли её тело на месте: мир вокруг замер, или по ней ещё идёт волна. */
+	/** Держать ли её тело на месте: мир вокруг замер, по ней ещё идёт волна, или она закреплена. */
 	boolean held() {
-		return !live || stays;
+		return !live || stays || pinned;
 	}
 
 	/** Приказ её телу. Толкнуть могут и в тот же тик, что собрали, когда движок о ней ещё не знает: тогда — как только узнает. */
@@ -365,7 +396,7 @@ public final class ServerConstruct extends Construct {
 
 	/** Что о ней записать на диск; {@code null} — она ещё не родилась. */
 	Ledger.@Nullable Entry entry() {
-		return embodied ? new Ledger.Entry(uuid, plot, frame().pose(), velocity, spin, box(), List.copyOf(columns), holds()) : saved;
+		return embodied ? new Ledger.Entry(uuid, plot, frame().pose(), velocity, spin, box(), List.copyOf(columns), holds(), pinned) : saved;
 	}
 
 	private List<Ledger.Hold> holds() {
@@ -391,6 +422,9 @@ public final class ServerConstruct extends Construct {
 		fitted = 0;
 		if (landing != null) {
 			landing.lost();
+		}
+		if (grip != null) {
+			grip.lost();
 		}
 		forgetBlocks();
 		changedAll();

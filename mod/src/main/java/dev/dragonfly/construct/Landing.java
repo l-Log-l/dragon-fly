@@ -1,8 +1,6 @@
 package dev.dragonfly.construct;
 
 import dev.dragonfly.api.AssemblyException;
-import dev.dragonfly.engine.protocol.Orders;
-import dev.dragonfly.engine.protocol.Pose;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -17,7 +15,6 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Quaterniond;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -34,7 +31,7 @@ final class Landing {
 	/** Во скольких местах оставшегося поворота смотреть, как низко уйдёт её край. */
 	private static final int LOOKS = 8;
 	/** Сильнее моторы её не тянут, блоков/с²: тяготение, и ещё столько же сверху. */
-	private static final float PULL = 20;
+	private static final double PULL = 20;
 	/** Ближе этого она уже на месте; если упёрлась, хватит и второго, блоков. */
 	private static final double THERE = 1 / 64.0, ALMOST = 0.25;
 	/** Столько тиков она ещё пробует, если к месту больше не приближается. */
@@ -45,7 +42,7 @@ final class Landing {
 
 	private final ServerConstructs constructs;
 	private final ServerConstruct construct;
-	private final long joint;
+	private final Tow tow;
 	/** Кто попросил: ему и ответ. */
 	private final @Nullable UUID who;
 	/** Клетка двора, в которой напоследок сойдётся волна; {@code null} — обойтись без неё. */
@@ -57,17 +54,15 @@ final class Landing {
 	/** Сколько ей оставалось пути, когда было меньше всего, и сколько тиков с тех пор прошло. */
 	private double closest = Double.MAX_VALUE;
 	private int ticks;
-	/** Есть ли уже моторы в движке. */
-	private boolean guided;
 
-	private Landing(ServerConstructs constructs, ServerConstruct construct, long joint, @Nullable ServerPlayer who, @Nullable BlockPos heart, boolean glued) throws AssemblyException {
+	private Landing(ServerConstructs constructs, ServerConstruct construct, @Nullable ServerPlayer who, @Nullable BlockPos heart, boolean glued) throws AssemblyException {
 		this.constructs = constructs;
 		this.construct = construct;
-		this.joint = joint;
 		this.who = who == null ? null : who.getUUID();
 		this.heart = heart;
 		this.glued = glued;
 		goal = place(construct, who);
+		tow = constructs.tow(construct);
 	}
 
 	private static List<Vec3i> shifts() {
@@ -80,12 +75,11 @@ final class Landing {
 	}
 
 	/** @throws AssemblyException она несётся или рядом нет места */
-	static Landing begin(ServerConstructs constructs, ServerConstruct construct, long joint, @Nullable ServerPlayer who, @Nullable BlockPos heart, boolean glued)
-			throws AssemblyException {
+	static Landing begin(ServerConstructs constructs, ServerConstruct construct, @Nullable ServerPlayer who, @Nullable BlockPos heart, boolean glued) throws AssemblyException {
 		if (construct.velocity().length() > FAST || construct.spin().length() > SPINNING) {
 			throw Assembly.refusal("too_fast");
 		}
-		return new Landing(constructs, construct, joint, who, heart, glued);
+		return new Landing(constructs, construct, who, heart, glued);
 	}
 
 	// место
@@ -150,18 +144,11 @@ final class Landing {
 	 * сперва поднимается: поворачиваясь, она встанет на ребро, и под ним должно хватить места.
 	 */
 	private void guide() {
-		Orders orders = constructs.orders();
 		Frame now = construct.frame(), there = goal.frame();
 		Vec3 center = construct.center();
-		double lift = lift(now, there, center);
+		double lift = lift(now, there, center), size = construct.size();
 		Vec3 to = there.out(center.x, center.y, center.z).add(0, lift, 0);
-		if (!guided) {
-			guided = true;
-			orders.joint(joint, 0, Pose.fixed(to.x), Pose.fixed(to.y), Pose.fixed(to.z), 0, 0, 0, 1 << 30,
-					construct.id, Pose.fixed(center.x), Pose.fixed(center.y), Pose.fixed(center.z), 0, 0, 0, 1 << 30, 0b111111, true);
-		}
-		double size = Math.max(construct.box().getMaxPosition().distanceTo(construct.box().getMinPosition()), 1);
-		Vec3 way = to.subtract(now.out(center.x, center.y, center.z)), turn = turn(now, there);
+		Vec3 way = to.subtract(now.out(center.x, center.y, center.z)), turn = now.turnTo(there.turn());
 		double rest = way.length() + turn.length() * size / 2;
 		if (rest < closest - ALMOST) {
 			closest = rest;
@@ -170,15 +157,7 @@ final class Landing {
 		// большой корабль так просто не остановить: быстрее он движется и вертится, только пока есть где затормозить
 		Vec3 go = most(way.scale(PACE), Math.min(Math.max(SWIFT, lift / 3), Math.sqrt(PULL * way.length())));
 		turn = most(turn.scale(PACE), way.y > ALMOST ? CREEP : Math.min(TURNING, Math.sqrt(2 * PULL / size * turn.length())));
-		float force = construct.mass() * PULL;
-		// момент, который разгонит её край так же, как сила — середину
-		float torque = force * (float) size / 6;
-		orders.motor(joint, 0, (float) go.x, force);
-		orders.motor(joint, 1, (float) go.y, force);
-		orders.motor(joint, 2, (float) go.z, force);
-		orders.motor(joint, 3, (float) turn.x, torque);
-		orders.motor(joint, 4, (float) turn.y, torque);
-		orders.motor(joint, 5, (float) turn.z, torque);
+		tow.pull(go, turn, PULL);
 	}
 
 	/** На сколько выше места держать её середину, чтобы на оставшемся повороте ни один край не ушёл ниже дна этого места. */
@@ -200,29 +179,14 @@ final class Landing {
 		return length > most ? speed.scale(most / length) : speed;
 	}
 
-	/** Вокруг чего и на сколько радиан повернуть одну позу до другой, в осях мира. */
-	private static Vec3 turn(Frame from, Frame to) {
-		Quaterniond by = to.turn().mul(from.turn().conjugate(new Quaterniond()), new Quaterniond());
-		Vec3 axis = new Vec3(by.x, by.y, by.z);
-		double half = axis.length();
-		return half < 1e-9 ? Vec3.ZERO : axis.scale(2 * Math.atan2(half, Math.abs(by.w)) / half * (by.w < 0 ? -1 : 1));
-	}
-
-	long joint() {
-		return joint;
-	}
-
 	/** Движок сменился и моторов не помнит. */
 	void lost() {
-		guided = false;
+		tow.lost();
 	}
 
 	/** Отпускает конструкцию: дальше она сама по себе. */
 	void release() {
-		if (guided) {
-			guided = false;
-			constructs.orders().detach(joint);
-		}
+		tow.release();
 	}
 
 	// конец
@@ -235,7 +199,6 @@ final class Landing {
 				goal = place(construct, player);
 				closest = Double.MAX_VALUE;
 				waved = false;
-				release();
 				return false;
 			}
 		} catch (AssemblyException refused) {

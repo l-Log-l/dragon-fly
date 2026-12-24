@@ -4,6 +4,7 @@ import dev.dragonfly.DragonFly;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.GluePayload;
+import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.LimitPayload;
@@ -14,11 +15,13 @@ import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.net.WavePayload;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
@@ -48,5 +51,13 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientPreAttackCallback.EVENT.register(glue::hit);
 		UseBlockCallback.EVENT.addPhaseOrdering(FIRST, Event.DEFAULT_PHASE);
 		UseBlockCallback.EVENT.register(FIRST, (player, level, hand, hit) -> glue.press(player, level, hand));
+
+		GunView gun = GunView.get();
+		KeyBindingHelper.registerKeyBinding(GunView.TURN);
+		ClientPlayNetworking.registerGlobalReceiver(GripPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).grip(payload));
+		ClientTickEvents.END_CLIENT_TICK.register(gun::tick);
+		WorldRenderEvents.END_MAIN.register(context -> gun.draw(Minecraft.getInstance(), context.worldState().cameraRenderState));
+		ClientPreAttackCallback.EVENT.register(gun::hit);
+		UseItemCallback.EVENT.register((player, level, hand) -> gun.wonder(player, hand));
 	}
 }

@@ -81,8 +81,9 @@ final class Ledger extends SavedData {
 	 *
 	 * @param box     коробка её блоков, от нуля
 	 * @param columns чанки двора с её блоками
+	 * @param pinned  закреплена ли она там, где висит
 	 */
-	record Entry(UUID uuid, int plot, Pose pose, Vec3 velocity, Vec3 spin, AABB box, List<Long> columns, List<Hold> holds) {
+	record Entry(UUID uuid, int plot, Pose pose, Vec3 velocity, Vec3 spin, AABB box, List<Long> columns, List<Hold> holds, boolean pinned) {
 		static final Codec<Entry> CODEC = RecordCodecBuilder.create(i -> i.group(
 				UUIDUtil.CODEC.fieldOf("uuid").forGetter(Entry::uuid),
 				Codec.INT.fieldOf("plot").forGetter(Entry::plot),
@@ -91,7 +92,8 @@ final class Ledger extends SavedData {
 				Vec3.CODEC.optionalFieldOf("spin", Vec3.ZERO).forGetter(Entry::spin),
 				BOX.fieldOf("box").forGetter(Entry::box),
 				Codec.LONG.listOf().fieldOf("columns").forGetter(Entry::columns),
-				Hold.CODEC.listOf().optionalFieldOf("holds", List.of()).forGetter(Entry::holds)
+				Hold.CODEC.listOf().optionalFieldOf("holds", List.of()).forGetter(Entry::holds),
+				Codec.BOOL.optionalFieldOf("pinned", false).forGetter(Entry::pinned)
 		).apply(i, Entry::new));
 
 		/** Задевает ли её эта коробка мира. */

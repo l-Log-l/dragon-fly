@@ -14,6 +14,7 @@ import dev.dragonfly.entity.Walking;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
+import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.MotionPayload;
@@ -160,7 +161,16 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		}
 	}
 
-	/** Часы, по которым идут волны, в тиках. */
+	/** Её взяли грави-пушкой, отпустили или закрепили. */
+	void grip(GripPayload payload) {
+		ClientConstruct construct = get(payload.body());
+		if (construct != null) {
+			construct.grip(payload);
+			GunView.get().heard(construct, payload);
+		}
+	}
+
+	/** Часы, по которым идут волны и лучи, в тиках. */
 	public double now() {
 		return ticks + part;
 	}

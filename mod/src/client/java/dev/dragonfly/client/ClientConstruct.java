@@ -7,6 +7,7 @@ import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.Rooms;
 import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RoomsPayload;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -56,6 +57,8 @@ public final class ClientConstruct extends Construct {
 	private boolean embodied, whole;
 	/** Волна, которая сейчас по ней идёт. */
 	private @Nullable Ripple ripple;
+	/** Кто держит её грави-пушкой и не закреплена ли она. {@code null} — сервер об этом ещё ничего не говорил. */
+	private @Nullable GripPayload grip;
 	public final ConstructModel model;
 	public final OwnLight light = new OwnLight(this);
 	public final Tint tint;
@@ -303,6 +306,24 @@ public final class ClientConstruct extends Construct {
 	void wave(@Nullable Ripple next) {
 		model.tighten();
 		ripple = next;
+	}
+
+	@Override
+	public boolean carried() {
+		return grip != null && grip.holder() != GripPayload.NOBODY;
+	}
+
+	public @Nullable GripPayload grip() {
+		return grip;
+	}
+
+	void grip(GripPayload now) {
+		grip = now;
+	}
+
+	/** Закреплена ли она в воздухе. */
+	public boolean pinned() {
+		return grip != null && grip.pinned();
 	}
 
 	/** Часы волны идут вместе с тиками: на паузе она замирает. */

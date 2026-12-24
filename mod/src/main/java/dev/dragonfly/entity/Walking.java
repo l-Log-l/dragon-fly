@@ -82,6 +82,8 @@ public class Walking {
 	private static final float TICKS = 20;
 	/** Стена быстрее этого не толкает, а сбивает с ног, и подбрасывает не выше: как отбрасывает удар в игре. Блоков за тик. */
 	private static final double TOSS = 0.15, HOP = 0.4;
+	/** Быстрее этого никто не полетит от конструкции, которую несут грави-пушкой: на такой скорости ещё не разбиваются. Блоков за тик. */
+	private static final double GENTLE = 0.6;
 	/** Сколько рывка палубы ноги гасят за тик и с каким непогашенным ещё устоят; крадущийся держится вдвое крепче. Блоков за тик. */
 	private static final double GRIP = 0.15, HOLD = 0.3;
 	/** Столько тиков прижатый не задыхается: пакеты игрока опаздывают меньше. */
@@ -611,7 +613,7 @@ public class Walking {
 			if (hit.wall != null) {
 				recoil(entity, hit.wall, hit.normal, hit.coming - hit.closing);
 			}
-			Blow.hurt(server, entity, hit.coming < hit.closing / 2, hit.push);
+			Blow.hurt(server, entity, hit.wall, hit.coming < hit.closing / 2, hit.push);
 		}
 	}
 
@@ -642,7 +644,7 @@ public class Walking {
 			yields = engine.ask().getFloat();
 			recoil(entity, wall, normal, wall.speed(entity.position()).dot(normal) - closing);
 		}
-		Blow.hurt((ServerLevel) level, entity, blow.flew(), closing / (1 + Weight.laden(entity) * yields));
+		Blow.hurt((ServerLevel) level, entity, wall, blow.flew(), closing / (1 + Weight.laden(entity) * yields));
 	}
 
 	/** @param along скорость существа вдоль нормали до удара, блоков за тик */
@@ -660,7 +662,8 @@ public class Walking {
 		if (hit.wall == null || held(entity)) {
 			return;
 		}
-		double speed = hit.after() * (ground && entity instanceof LivingEntity living ? 1 - living.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) : 1);
+		double most = hit.wall.carried() ? GENTLE : Double.POSITIVE_INFINITY;
+		double speed = Math.min(hit.after() * (ground && entity instanceof LivingEntity living ? 1 - living.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) : 1), most);
 		if (!ground || speed > TOSS) {
 			// скорость вдоль нормали у него теперь одна, и вся она в том, куда его несёт
 			Vec3 own = entity.getDeltaMovement();
@@ -668,7 +671,7 @@ public class Walking {
 		}
 		if (!ground) {
 			// перенос отдал ему всю скорость стены, а лёгкая отлетела и сама
-			ride.drift = ride.drift.subtract(hit.normal.scale(hit.closing - hit.push));
+			ride.drift = ride.drift.subtract(hit.normal.scale(Math.max(hit.closing - hit.push, ride.drift.dot(hit.normal) - most)));
 		} else if (speed > TOSS) {
 			toss(entity, ride, ride.drift.add(hit.normal.scale(Math.max(speed - ride.drift.dot(hit.normal), 0))), speed);
 		} else {

@@ -2,10 +2,14 @@ package dev.dragonfly.entity;
 
 import dev.dragonfly.DragonFly;
 import dev.dragonfly.Rules;
+import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.ServerConstruct;
+import dev.dragonfly.construct.ServerConstructs;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
@@ -14,6 +18,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Во что существу обходится удар. Правило одно: стена, налетевшая со скоростью v, ранит так же, как падение на неё с той же
@@ -22,6 +27,8 @@ import net.minecraft.world.level.block.state.BlockState;
 final class Blow {
 	/** Сбит конструкцией. */
 	static final ResourceKey<DamageType> IMPACT = ResourceKey.create(Registries.DAMAGE_TYPE, DragonFly.id("impact"));
+	/** Сбит конструкцией, которую бросил игрок. */
+	static final ResourceKey<DamageType> HURLED = ResourceKey.create(Registries.DAMAGE_TYPE, DragonFly.id("hurled"));
 	/** Налетел на преграду сам: его несло. */
 	static final ResourceKey<DamageType> CRASH = ResourceKey.create(Registries.DAMAGE_TYPE, DragonFly.id("crash"));
 
@@ -57,19 +64,23 @@ final class Blow {
 	/**
 	 * Удар сменил скорость существа на {@code push} блоков за тик. Достаётся и ему, и всем, кто на нём.
 	 *
+	 * @param wall чья это стена; {@code null} — рельеф
 	 * @param flew несло само существо, а не стену
 	 */
-	static void hurt(ServerLevel level, Entity struck, boolean flew, double push) {
+	static void hurt(ServerLevel level, Entity struck, @Nullable Construct wall, boolean flew, double push) {
 		int damage = Mth.floor(height(push) + 1e-6 - SAFE);
-		if (damage <= 0 || !level.getGameRules().get(Rules.HURT)) {
+		if (damage <= 0 || !level.getGameRules().get(Rules.HURT) || !flew && wall != null && wall.carried()) {
 			return;
 		}
-		DamageSource source = new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(flew ? CRASH : IMPACT));
-		hurt(level, struck, source, damage);
-		struck.getIndirectPassengers().forEach(passenger -> hurt(level, passenger, source, damage));
+		ServerPlayer thrower = !flew && wall instanceof ServerConstruct ship ? ServerConstructs.of(level).grips().thrower(ship) : null;
+		hurt(level, struck, flew ? CRASH : IMPACT, thrower, damage);
+		struck.getIndirectPassengers().forEach(passenger -> hurt(level, passenger, flew ? CRASH : IMPACT, thrower, damage));
 	}
 
-	private static void hurt(ServerLevel level, Entity struck, DamageSource source, int damage) {
+	private static void hurt(ServerLevel level, Entity struck, ResourceKey<DamageType> how, @Nullable ServerPlayer thrower, int damage) {
+		// уронил на себя — винить некого
+		boolean blamed = thrower != null && thrower != struck;
+		DamageSource source = new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(blamed ? HURLED : how), null, blamed ? thrower : null);
 		if (struck instanceof LivingEntity living) {
 			LivingEntity.Fallsounds sounds = living.getFallSounds();
 			if (living.hurtServer(level, source, damage)) {
@@ -85,7 +96,8 @@ final class Blow {
 		double height = height(speed);
 		BlockPos under = height < FAINT ? null : Support.of(entity, ride);
 		// лодка, как и в игре, гасит любое падение
-		if (under != null && entity.level() instanceof ServerLevel level && !(entity instanceof AbstractBoat) && level.getGameRules().get(Rules.HURT)) {
+		if (under != null && entity.level() instanceof ServerLevel level && !(entity instanceof AbstractBoat) && level.getGameRules().get(Rules.HURT)
+				&& !(ServerConstructs.of(level).get(ride.host) instanceof ServerConstruct deck && deck.carried())) {
 			BlockState state = level.getBlockState(under);
 			state.getBlock().fallOn(level, state, under, entity, height);
 		}

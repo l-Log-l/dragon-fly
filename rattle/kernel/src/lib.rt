@@ -7,5 +7,6 @@ pub mod fixed;
 mod guess;
 pub mod masks;
 pub mod packed;
+pub mod rot;
 pub mod sums;
 pub mod tally;

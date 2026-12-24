@@ -116,7 +116,7 @@ ruleset ring = (*ℤ-+ℤ, +ℤ-*ℤ, *ℤ-neg_ℤ, neg_ℤ-*ℤ, *ℤ-one, *ℤ
 moment_joined : (n m b sb db : ℤ) → moment_everywhere (n +ℤ pos 1) m b (sb +ℤ db) ≡ moment_everywhere n m b sb +ℤ moment_moved m b db
 moment_joined n m b sb db = simp ring (omega integers)
 
-sum_of_four : (a a' b b' c c' d d' : ℤ) → (a +ℤ a') +ℤ (b +ℤ b') +ℤ (c +ℤ c') +ℤ (d +ℤ d') ≡ (a +ℤ b +ℤ c +ℤ d) +ℤ (a' +ℤ b' +ℤ c' +ℤ d')
+pub sum_of_four : (a a' b b' c c' d d' : ℤ) → (a +ℤ a') +ℤ (b +ℤ b') +ℤ (c +ℤ c') +ℤ (d +ℤ d') ≡ (a +ℤ b +ℤ c +ℤ d) +ℤ (a' +ℤ b' +ℤ c' +ℤ d')
 sum_of_four a a' b b' c c' d d' =
     let two : (x y z w : ℤ) → (x +ℤ y) +ℤ (z +ℤ w) ≡ (x +ℤ z) +ℤ (y +ℤ w) = λ x y z w. omega integers in
     ap (λ it. it +ℤ (c +ℤ c') +ℤ (d +ℤ d')) (two a a' b b')
@@ -135,13 +135,13 @@ product_joined n m b c bc sb sc sbc db dc =
       (sum_of_four (n *ℤ bc) bc (sb *ℤ c) (db *ℤ c) (sc *ℤ b) (dc *ℤ b) (m *ℤ sbc) (m *ℤ db *ℤ dc))
 
 -- Список из трёх чисел и список из шести.
-abbrev IsThree : List ℤ → Type 0
+abbrev pub IsThree : List ℤ → Type 0
 IsThree l = (x y z : ℤ) × (l ≡ [ x, y, z ])
 
 abbrev IsSix : List ℤ → Type 0
 IsSix l = (a b c d e f : ℤ) × (l ≡ [ a, b, c, d, e, f ])
 
-threes : (l : List ℤ) → length l ≡ 3 → IsThree l
+pub threes : (l : List ℤ) → length l ≡ 3 → IsThree l
 threes (x ∷ y ∷ z ∷ []) long = (x, y, z, refl)
 threes [] long = absurd omega
 threes (x ∷ []) long = absurd omega

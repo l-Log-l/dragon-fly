@@ -49,7 +49,7 @@ pub fn section(p: i64) -> i32
 
 /// Координата начала блока.
 #[inline]
-pub fn from_block(b: i32) -> i64
+pub const fn from_block(b: i32) -> i64
 //@     ensures { result ≡ b *ℤ pos (2 ^ 32) }
 {
     (b as i64) << FRAC
@@ -85,7 +85,8 @@ pub fn round_shift(v: i64, bits: u32) -> i64
 #[inline]
 pub fn round_shift_wide(v: i128, bits: u32) -> i64
 //@     requires bits { 1 ≤ bits × bits ≤ 126 }
-//@     requires fits { pos 0 -ℤ pos (2 ^ (62 + bits)) ≤ℤ v × v <ℤ pos (2 ^ (62 + bits)) × bits ≤ 64 }
+//@     requires fits { pos 0 -ℤ pos (2 ^ (62 + bits)) ≤ℤ v × v <ℤ pos (2 ^ (62 + bits)) }
+//@     requires room { v +ℤ pos (2 ^ (bits - 1)) <ℤ pos (2 ^ 127) }
 //@     ensures { result ≡ specs.floor (v +ℤ pos (2 ^ (bits - 1))) (2 ^ bits) }
 {
     ((v + (1 << (bits - 1))) >> bits) as i64

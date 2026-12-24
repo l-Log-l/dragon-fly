@@ -184,7 +184,10 @@ pub fn far(p: Point, by: [i32; 3]) -> Point {
 }
 
 pub fn turned(axis: [f32; 3], degrees: f32) -> Quat {
-    turn_by(&axis.map(|c| c * degrees.to_radians()))
+    // за раз движок поворачивает не больше чем на два радиана
+    let quarter = turn_by(&axis.map(|c| c * degrees.to_radians() / 4.0));
+    let half = quarter.after(quarter);
+    half.after(half)
 }
 
 pub fn height(w: &World, id: Id) -> f64 {

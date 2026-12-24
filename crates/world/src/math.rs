@@ -58,9 +58,9 @@ pub fn tamed(v: &V3, most: f32) -> V3 {
     }
 }
 
-/// Поворот на вектор `angle` (ось, умноженная на угол). Длина не больше 2.
+/// Поворот на вектор `angle` (ось, умноженная на угол). Больше двух радиан за раз не поворачивает: ряд дальше неточен.
 pub fn turn_by(angle: &V3) -> Quat {
-    let half = angle.map(|c| (c * 0.5 * (1u32 << ROT) as f32) as i32);
+    let half = tamed(angle, 2.0).map(|c| (c * 0.5 * (1u32 << ROT) as f32) as i32);
     Quat::turn(half)
 }
 

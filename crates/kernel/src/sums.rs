@@ -30,7 +30,43 @@ pub struct Body {
     pub inertia: [i128; 6],
 }
 
+#[inline]
+fn among(value: i128, most: i128) -> bool
+//@     requires { pos 0 ≤ℤ most × most ≤ℤ pos (2 ^ 124) }
+//@     ensures { result ≡ true ↔ specs.Among (specs.size most) value }
+{
+    -most <= value && value <= most
+}
+
+fn among3(v: [i128; 3], most: i128) -> bool
+//@     requires { pos 0 ≤ℤ most × most ≤ℤ pos (2 ^ 124) }
+//@     ensures { result ≡ true → specs.AllAmong (specs.size most) v }
+{
+    if !among(v[0], most) || !among(v[1], most) || !among(v[2], most) {
+        return false;
+    }
+    true
+}
+
 impl Sums {
+    /// Могли ли такие суммы получиться из масс не дальше `reach` от начала. Спрашивать у того, что пришло снаружи:
+    /// остальной счёт верит суммам на слово.
+    pub fn in_reach(&self, reach: i64) -> bool
+//@     requires { pos 0 ≤ℤ reach × reach ≤ℤ pos (2 ^ 31) }
+//@     ensures { result ≡ true → specs.InReach (specs.size reach) self.now.mass self.now.first self.now.second }
+    {
+        if self.mass < 0 || self.mass >= 1 << 62 {
+            return false;
+        }
+        let near = self.mass as i128 * reach as i128;
+        let far = near * reach as i128;
+        let [xx, yy, zz, yz, zx, xy] = self.second;
+        if !among3(self.first, near) || !among3([xx, yy, zz], far) || !among3([yz, zx, xy], far) {
+            return false;
+        }
+        true
+    }
+
     /// Те же массы, но расстояния считаются от точки, лежащей на `by` раньше.
     pub fn moved(&self, by: [i64; 3]) -> Sums
 //@     requires { specs.InReach (2 ^ 31) self.now.mass self.now.first self.now.second × specs.AllAmong (2 ^ 31) by }

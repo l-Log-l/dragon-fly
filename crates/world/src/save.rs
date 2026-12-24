@@ -550,6 +550,32 @@ mod tests {
         tape.finish().map(|_| out)
     }
 
+    /// Числа прочитались, но так не бывает: повёрнутое не на единичный кватернион, поза за краем мира, растянутая система
+    /// координат, масса дальше собственной секции. Ядро верит входу на слово, поэтому такой снимок отвергается целиком.
+    #[test]
+    fn an_impossible_world_is_refused() {
+        use kernel::fixed::{from_block, FAR};
+        type Spoil = fn(&mut Body);
+        let spoils: [(&str, Spoil); 9] = [
+            ("ничего", |_| {}),
+            ("поворот", |b| b.rot.w /= 2),
+            ("поворот чуть длиннее", |b| b.rot.w += 1 << 8),
+            ("место", |b| b.at[0] = from_block(FAR)),
+            ("прошлое место", |b| b.tick_center[2] = i64::MIN),
+            ("прошлая поза", |b| b.before.at[1] = i64::MAX),
+            ("растянутые оси", |b| b.tick.axes.m[0][0] += 1 << 20),
+            ("скорость", |b| b.velocity[1] = f32::INFINITY),
+            ("масса", |b| b.weigh([5000, 0, 0], Some(Sums { mass: 1, first: [0; 3], second: [1; 6] }))),
+        ];
+        for (name, spoil) in spoils {
+            let mut w = World::new(Settings::default());
+            let id = w.add_body(crate::body::Kind::Free, Pose { at: [from_block(3), 0, 0], rot: Quat::IDENTITY });
+            spoil(w.body_mut(id).unwrap());
+            let data = w.save();
+            assert_eq!(World::load(&data, 1).err(), (name != "ничего").then_some(Torn::Impossible), "{name}");
+        }
+    }
+
     /// Что записано, то и прочитано, а любой обрезок и любая чужая метка — отказ, а не мусор и не паника.
     #[test]
     fn a_torn_tape_is_refused() {

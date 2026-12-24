@@ -1,0 +1,32 @@
+-- Законы, которым следуют сами определения. Доказано, что код считает по ним, но верны ли они? Здесь — то, что о них
+-- обязана знать физика.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Laws ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌<◌, ◌^◌, ℕ
+from RattleGenerated.Prelude use pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≡◌, ◌≤ℤ◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use +ℤ_assoc, +ℤ_comm
+from Rattle.kernel.crate.proofs.Turns use plus_left_comm, ring, under_floor
+from Rattle.kernel.specs use floor, moment_moved, product_moved, rest, spread
+from RattleIntegers.Proofs.Integer use integers
+
+-- Номер блока и доля собирают координату обратно, и доля не выходит из блока.
+pub coordinate_returns : (p : ℤ) → floor p (2 ^ 32) *ℤ pos (2 ^ 32) +ℤ rest p (2 ^ 32) ≡ p
+coordinate_returns p = omega integers
+
+pub fraction_stays : (p : ℤ) → (pos 0 ≤ℤ rest p (2 ^ 32)) × (rest p (2 ^ 32) <ℤ pos (2 ^ 32))
+fraction_stays p = let (low, high) = under_floor p (2 ^ 32) omega in (omega (integers, low), omega (integers, high))
+
+-- Сдвинуть массы на `a`, а потом на `b` — то же, что сразу на их сумму.
+pub moment_moves_twice : (m f a b : ℤ) → moment_moved m (moment_moved m f a) b ≡ moment_moved m f (a +ℤ b)
+moment_moves_twice m f a b = simp ring (omega integers)
+
+pub product_moves_twice : (m b c bc p q r s : ℤ)
+    → product_moved m (moment_moved m b p) (moment_moved m c q) (product_moved m b c bc p q) r s ≡ product_moved m b c bc (p +ℤ r) (q +ℤ s)
+product_moves_twice m b c bc p q r s = simp (ring, +ℤ_assoc, +ℤ_comm, plus_left_comm)
+
+-- Инерция вокруг центра масс не зависит от того, откуда считали.
+pub spread_stays : (m b c bc p q : ℤ)
+    → spread m (moment_moved m b p) (moment_moved m c q) (product_moved m b c bc p q) ≡ spread m b c bc
+spread_stays m b c bc p q = simp ring (omega integers)

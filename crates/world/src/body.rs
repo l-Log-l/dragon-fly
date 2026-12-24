@@ -5,7 +5,7 @@ use crate::math::{blocks, blocks3, columns, fine, principal, tamed, turn_by, tur
 use crate::medium::{Around, Wake};
 use crate::save::{pass_volume, Tape};
 use crate::skin::Skin;
-use kernel::fixed::{add, from_units, sub, Point, UNITS};
+use kernel::fixed::{add, from_block, from_units, inside_world, sub, Point, FAR, UNITS};
 use kernel::hull::Hull;
 use kernel::mass::{section_offset, Sums, PER_KILOGRAM};
 use kernel::pieces::Holes;
@@ -20,6 +20,9 @@ pub const FASTEST: f32 = 800.0;
 
 /// Секций от нуля тела, не дальше.
 pub const FARTHEST: u32 = 1 << 12;
+/// Дальше центр масс не уходит: дальше кончаются сами координаты. Запас — на самое большое тело: и ноль его, и любой блок
+/// остаются внутри мира ядра. До границы Minecraft отсюда ещё три миллиона блоков.
+pub const EDGE: i64 = from_block(FAR - (1 << 19));
 
 /// Кто двигает тело.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -170,6 +173,11 @@ impl Body {
         (self.tick, self.tick_center) = (self.frame(), self.at);
         // скорости могли задать снаружи
         (self.velocity, self.spin) = self.tame(&self.velocity, &self.spin);
+        for i in 0..3 {
+            if self.at[i].abs() >= EDGE && (self.at[i] > 0) == (self.velocity[i] > 0.0) {
+                self.velocity[i] = 0.0;
+            }
+        }
         let wake = &self.around.wake;
         let (velocity, spin) = self.tame(&wake.velocity, &wake.spin);
         (self.around.wake.velocity, self.around.wake.spin) = (velocity, spin);
@@ -353,7 +361,9 @@ impl Body {
         tape.pass(&mut self.held);
         tape.pass(&mut self.holes);
         if tape.reads() {
-            self.center = self.balance();
+            if self.weights_sound() {
+                self.center = self.balance();
+            }
             self.outline();
         }
 
@@ -399,9 +409,19 @@ impl Body {
         let numbers = [&self.velocity, &self.spin, &self.force, &self.torque, &self.around.wake.push, &self.around.wake.twist];
         let cabins = self.around.skin.as_ref().map_or(0, |s| s.cabins.len());
         numbers.iter().all(|v| v.iter().all(|c| c.is_finite()))
+            && self.rot.is_turn()
+            && [self.before, self.tick].iter().all(|f| inside_world(f.at) && f.axes.is_frame())
+            && [self.at, self.tick_center].into_iter().all(inside_world)
+            && self.weights_sound()
             && self.around.cargo.holds.iter().all(|h| h.water.is_finite())
             && self.around.memory.iter().all(|(at, _)| at.iter().all(|c| c.unsigned_abs() <= FARTHEST))
             && (self.around.cargo.holds.len() == cabins || self.around.skin.is_none())
+    }
+
+    /// Могли ли такие массы секций получиться из блоков.
+    fn weights_sound(&self) -> bool {
+        // секция — 2¹² единиц формы, и форма крайнего блока выходит за неё не больше чем на столько же
+        self.weights.iter().all(|(at, sums)| at.iter().all(|c| c.unsigned_abs() <= FARTHEST) && sums.in_reach(1 << 13))
     }
 
     /// Коробка тела в мире. `None` — касаться нечем.
@@ -502,7 +522,7 @@ impl Body {
     /// Сдвигает тело за `time` со скоростями `velocity` и `spin`.
     pub(crate) fn travel(&mut self, velocity: &V3, spin: &V3, time: f32) {
         for i in 0..3 {
-            self.at[i] += fine(velocity[i] * time);
+            self.at[i] = (self.at[i] + fine(velocity[i] * time)).clamp(-EDGE, EDGE);
         }
         if *spin != [0.0; 3] {
             self.rot = turn_by(&scaled(spin, time)).after(self.rot);

@@ -1,0 +1,72 @@
+-- Повороты. Единица — 2³⁰, её квадрат — 2⁶⁰.
+
+from RattleGenerated.Prelude use List, [], ⊤, ℕ, ℤ, pos, ◌*ℤ◌, ◌*◌, ◌+ℤ◌, ◌+◌, ◌-◌, ◌≤ℤ◌, ◌∷◌, ◌^◌
+from Rattle.kernel.specs.Numbers use floor
+from Rattle.kernel.specs.Mass use AllAmong, Among
+from Rattle.kernel.types use rot-Quat
+
+-- Ближайшая доля 2⁻³⁰ к произведению двух таких долей.
+abbrev pub rounded : ℤ → ℤ
+rounded value = floor (value +ℤ pos (2 ^ 29)) (2 ^ 30)
+
+-- Скалярное произведение трёх- и четырёхмерных векторов.
+abbrev pub scalar : List ℤ → List ℤ → ℤ
+scalar (a ∷ b ∷ c ∷ []) (x ∷ y ∷ z ∷ []) = a *ℤ x +ℤ b *ℤ y +ℤ c *ℤ z
+scalar (a ∷ b ∷ c ∷ d ∷ []) (x ∷ y ∷ z ∷ w ∷ []) = a *ℤ x +ℤ b *ℤ y +ℤ c *ℤ z +ℤ d *ℤ w
+scalar _ _ = pos 0
+
+-- Квадрат длины вектора лежит в этих пределах.
+abbrev pub IsLong : (least most : ℕ) → List ℤ → Type 0
+IsLong least most v = (pos least ≤ℤ scalar v v) × (scalar v v ≤ℤ pos most)
+
+-- Кватернион единичной длины: до восьми последних знаков.
+abbrev pub IsTurn : rot-Quat → Type 0
+IsTurn q = IsLong (2 ^ 60 - 2 ^ 34) (2 ^ 60 + 2 ^ 34) [ q.x, q.y, q.z, q.w ]
+
+abbrev pub AllBetween : (least most : ℕ) → List ℤ → Type 0
+AllBetween _ _ [] = ⊤
+AllBetween least most (x ∷ others) = (pos least ≤ℤ x) × (x ≤ℤ pos most) × AllBetween least most others
+
+-- `value`, умноженное на поправку длины `scale` и на два, в долях 2⁻³⁰.
+abbrev pub corrected : (value scale : ℤ) → ℤ
+corrected value scale = floor (value *ℤ scale +ℤ pos (2 ^ 88)) (2 ^ 89)
+
+-- Строка матрицы не длиннее единицы (с точностью до округления).
+abbrev pub IsUnit : (a b c : ℤ) → Type 0
+IsUnit a b c = Among (2 ^ 30) a × Among (2 ^ 30) b × Among (2 ^ 30) c × (a *ℤ a +ℤ b *ℤ b +ℤ c *ℤ c ≤ℤ pos (2 ^ 60 + 2 ^ 32))
+
+abbrev pub IsUnitRow : List ℤ → Type 0
+IsUnitRow (a ∷ b ∷ c ∷ []) = IsUnit a b c
+IsUnitRow _ = ⊥
+
+abbrev pub AreUnits : List (List ℤ) → Type 0
+AreUnits (x ∷ y ∷ z ∷ []) = IsUnitRow x × IsUnitRow y × IsUnitRow z
+AreUnits _ = ⊥
+
+-- Строки становятся столбцами.
+abbrev pub flipped : List (List ℤ) → List (List ℤ)
+flipped ((a ∷ b ∷ c ∷ []) ∷ (d ∷ e ∷ f ∷ []) ∷ (g ∷ h ∷ i ∷ []) ∷ []) = [ [ a, d, g ], [ b, e, h ], [ c, f, i ] ]
+flipped _ = []
+
+-- Произведение матриц: строка первой на каждый столбец второй.
+abbrev pub crossed : (row : List ℤ) → (columns : List (List ℤ)) → List ℤ
+crossed row (x ∷ y ∷ z ∷ []) = [ rounded (scalar row x), rounded (scalar row y), rounded (scalar row z) ]
+crossed _ _ = []
+
+abbrev pub composed : (first second : List (List ℤ)) → List (List ℤ)
+composed (x ∷ y ∷ z ∷ []) second = [ crossed x (flipped second), crossed y (flipped second), crossed z (flipped second) ]
+composed _ _ = []
+
+-- Вектор, повёрнутый матрицей.
+abbrev pub turned : (axes : List (List ℤ)) → List ℤ → List ℤ
+turned (x ∷ y ∷ z ∷ []) v = [ rounded (scalar x v), rounded (scalar y v), rounded (scalar z v) ]
+turned _ _ = []
+
+-- То же для вектора в единицах формы: их в блоке 2⁸, а долей — 2³².
+abbrev pub placed : (axes : List (List ℤ)) → List ℤ → List ℤ
+placed (x ∷ y ∷ z ∷ []) v = [ floor (scalar x v +ℤ pos (2 ^ 5)) (2 ^ 6), floor (scalar y v +ℤ pos (2 ^ 5)) (2 ^ 6), floor (scalar z v +ℤ pos (2 ^ 5)) (2 ^ 6) ]
+placed _ _ = []
+
+-- Матрица, которая ничего не растягивает: ни строка, ни столбец не длиннее единицы.
+abbrev pub IsFrame : List (List ℤ) → Type 0
+IsFrame axes = AreUnits axes × AreUnits (flipped axes)

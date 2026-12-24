@@ -12,7 +12,7 @@ use kernel::section::{Block, Blocks, Packed, Section};
 use kernel::shape::{Box6, Shape, ShapeError, CUBE, REACH};
 use std::collections::HashMap;
 use std::time::Instant;
-use world::body::{Body, Kind, FARTHEST};
+use world::body::{Body, Kind, EDGE, FARTHEST};
 use world::group::Material;
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::{Air, Liquid};
@@ -142,6 +142,11 @@ pub struct Space {
 
 fn kilograms(mass: f32) -> i64 {
     ((mass.max(0.0) as f64 * PER_KILOGRAM as f64).round() as i64).min(MAX_BLOCK)
+}
+
+/// У самого края координат должно остаться место и для блоков тела.
+fn placed(pose: Pose) -> Result<Pose, &'static str> {
+    if pose.at.iter().all(|c| (-EDGE..=EDGE).contains(c)) { Ok(pose) } else { Err("поза за краем мира") }
 }
 
 impl Space {
@@ -308,6 +313,7 @@ impl Space {
             Order::Forget { at } => self.world.remove_terrain(at),
 
             Order::Body { body, free, pose } => {
+                let pose = placed(pose)?;
                 if !self.world.add_body_as(body, if free { Kind::Free } else { Kind::Driven }, pose) {
                     return Err("номер занят или уже прошёл");
                 }
@@ -327,8 +333,8 @@ impl Space {
                     return Err("такого тела нет");
                 }
             }
-            Order::Place { body, pose } => self.body(body)?.place(pose),
-            Order::Move { body, pose } => self.body(body)?.drive(pose),
+            Order::Place { body, pose } => self.body(body)?.place(placed(pose)?),
+            Order::Move { body, pose } => self.body(body)?.drive(placed(pose)?),
             Order::Motion { body, velocity, spin } => {
                 let body = self.body(body)?;
                 (body.velocity, body.spin) = (velocity, spin);

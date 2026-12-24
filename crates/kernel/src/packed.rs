@@ -9,6 +9,7 @@
 pub const CELLS: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+//@ #[derive(Drop)]
 pub struct Packed {
     /// Бит на запись; 0 — вся секция из одного состояния.
     bits: u32,

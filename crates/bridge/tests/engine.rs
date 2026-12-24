@@ -440,6 +440,18 @@ fn bad_orders_are_named_and_skipped() {
     }
     assert!(game.tick().troubles.is_empty());
 
+    // у края координат тело не поставить, а за ним и точек не бывает
+    let far = pose(3.32e7, 0.0, 0.0);
+    game.order(Order::Body { body: body_id(1), free: true, pose: far });
+    game.order(Order::Place { body: body_id(0), pose: far });
+    game.order(Order::Move { body: body_id(0), pose: pose(0.0, -3.32e7, 0.0) });
+    let still = Quat::IDENTITY;
+    game.order(Order::Joint { joint: body_id(0), a: body_id(0), a_point: [0; 3], a_turn: still, b: 0, b_point: at(0.0, -3.4e7, 0.0), b_turn: still, loose: 0, collide: false });
+    let report = game.tick();
+    assert_eq!((report.moved.len(), report.troubles.len()), (1, 4), "{:?}", report.troubles);
+    assert!(report.troubles[..3].iter().all(|t| t.ends_with("поза за краем мира")), "{:?}", report.troubles);
+    assert!(report.troubles[3].starts_with("Joint: не читается"), "{:?}", report.troubles);
+
     // приказ с враньём в длине: дальше читать нечего
     game.orders.extend([20, 255, 255, 255, 1, 2, 3]);
     assert!(game.tick().troubles[0].contains("обрывается"));

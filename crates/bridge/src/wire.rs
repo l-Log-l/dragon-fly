@@ -2,7 +2,7 @@
 //!
 //! Читающий не верит ничему. Любые байты дают либо верное значение, либо отказ: ни паники, ни памяти сверх присланного.
 
-use kernel::fixed::Point;
+use kernel::fixed::{inside_world, Point};
 use kernel::rot::{Pose, Quat, ROT};
 use kernel::section::{Packed, Rows, ROWS};
 use kernel::shape::Box6;
@@ -143,19 +143,13 @@ macro_rules! triples {
 
 triples!([i32; 3] = "cell", V3 = "vector");
 
-/// Дальше этого от нуля мира ничего не бывает: запас до края чисел, чтобы сложения не переполнялись.
-const EDGE: u64 = 1 << (32 + 28);
-
 impl Wire for Point {
     const NAME: &'static str = "point";
 
     fn read(from: &mut Reader) -> Result<Self, Broken> {
-        let point: [i64; 3] = [Wire::read(from)?, Wire::read(from)?, Wire::read(from)?];
-        if point.iter().any(|c| c.unsigned_abs() > EDGE) {
-            Err(Broken)
-        } else {
-            Ok(point)
-        }
+        let point = [Wire::read(from)?, Wire::read(from)?, Wire::read(from)?];
+        // за краем мира ядро ничего не обещает
+        if inside_world(point) { Ok(point) } else { Err(Broken) }
     }
 
     fn write(&self, to: &mut Vec<u8>) {
@@ -168,12 +162,14 @@ impl Wire for Quat {
 
     fn read(from: &mut Reader) -> Result<Self, Broken> {
         let (x, y, z, w): (i32, i32, i32, i32) = (Wire::read(from)?, Wire::read(from)?, Wire::read(from)?, Wire::read(from)?);
+        let turn = Quat { x, y, z, w };
+        if turn.is_turn() {
+            // поворот, который движок сам и отдал, вернётся тем же
+            return Ok(turn);
+        }
         const ONE: i128 = 1 << (2 * ROT);
         let square: i128 = [x, y, z, w].iter().map(|&c| c as i128 * c as i128).sum();
-        if (square - ONE).abs() <= 8 << ROT {
-            // длина единичная с точностью до округления: поворот, который движок сам и отдал, вернётся тем же
-            Ok(Quat { x, y, z, w })
-        } else if square < ONE / 4 || square > ONE * 3 {
+        if square < ONE / 4 || square > ONE * 3 {
             Err(Broken)
         } else {
             Ok(Quat::normalized([x as i64, y as i64, z as i64, w as i64]))

@@ -3,8 +3,9 @@
 mod common;
 use common::*;
 use kernel::check::{in_parallel, Random};
+use kernel::fixed::inside_world;
 use kernel::rot::{Quat, ROT};
-use world::body::{Kind, FASTEST};
+use world::body::{Kind, EDGE, FASTEST};
 use world::joint::{Axis, Drive, End, Joint};
 use world::math::tamed;
 use world::medium::{Air, Liquid};
@@ -166,6 +167,40 @@ fn a_driven_body_may_be_absurdly_fast() {
         (press.velocity, press.spin) = (wild3(&mut r), wild3(&mut r));
         w.step(TICK);
         sane(&w, &format!("тик {tick}"));
+    }
+}
+
+/// Координаты не бесконечны: у их края тело упирается, а не выходит туда, где счёт уже ничего не значит. Назад оно уходит
+/// свободно, и снимок такого мира читается.
+#[test]
+fn a_body_stops_at_the_edge_of_coordinates() {
+    let edge = EDGE as f64 / 4294967296.0;
+    for axis in 0..3 {
+        for side in [-1.0, 1.0] {
+            let mut w = new_world();
+            w.set_gravity(0.0);
+            // выше рельефа: здесь тело никто не ждёт
+            let mut from = [100.0, 1000.0, 100.0];
+            from[axis] = side * (edge - 60.0);
+            let mut speed = [0.0f32; 3];
+            speed[axis] = side as f32 * FASTEST;
+            let id = body(&mut w, &brick([9, 2, 5], STONE), at(from[0], from[1], from[2]), turned([0.3, 0.5, 0.1], 40.0));
+            let body = w.body_mut(id).unwrap();
+            (body.velocity, body.spin) = (speed, [0.0, 2.0, 0.0]);
+            for tick in 0..12 {
+                w.step(TICK);
+                let body = w.body(id).unwrap();
+                assert!(inside_world(body.pose().at) && body.center_in_world()[axis].abs() <= EDGE, "ось {axis}, тик {tick}: {:?}", body.pose());
+            }
+            let body = w.body(id).unwrap();
+            assert_eq!((body.center_in_world()[axis].abs(), body.velocity[axis]), (EDGE, 0.0), "ось {axis}, сторона {side}");
+            let data = w.save();
+            let mut copy = World::load(&data, 1).unwrap();
+            copy.body_mut(id).unwrap().velocity[axis] = -side as f32 * 100.0;
+            copy.step(TICK);
+            let back = EDGE - copy.body(id).unwrap().center_in_world()[axis].abs();
+            assert!((back as f64 / 4294967296.0 - 5.0).abs() < 0.1, "ось {axis}, сторона {side}: отошло на {back}");
+        }
     }
 }
 

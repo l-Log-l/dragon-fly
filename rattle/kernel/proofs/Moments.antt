@@ -25,7 +25,7 @@ magnitude-negative : (n : ℕ) → magnitude (negative n) ≡ n
 magnitude-negative zero = refl
 magnitude-negative (suc n) = refl
 
-magnitude-*ℤ : (a b : ℤ) → magnitude (a *ℤ b) ≡ magnitude a * magnitude b
+pub magnitude-*ℤ : (a b : ℤ) → magnitude (a *ℤ b) ≡ magnitude a * magnitude b
 magnitude-*ℤ (pos a) (pos b) = refl
 magnitude-*ℤ (pos a) (negsuc b) = magnitude-negative (a * suc b)
 magnitude-*ℤ (negsuc a) (pos b) = magnitude-negative (suc a * b)
@@ -47,7 +47,7 @@ among_at most [] i x within found = grind
 among_at most (first ∷ others) zero x within found = grind
 among_at most (first ∷ others) (suc i) x within found = among_at most others i x within.1 found
 
-among_by : (x : ℤ) (most : ℕ) → pos 0 -ℤ pos most ≤ℤ x → x ≤ℤ pos most → Among most x
+pub among_by : (x : ℤ) (most : ℕ) → pos 0 -ℤ pos most ≤ℤ x → x ≤ℤ pos most → Among most x
 among_by (pos n) most low high = omega integers
 among_by (negsuc n) most low high = omega integers
 
@@ -55,7 +55,7 @@ pub in_long : (x : ℤ) → Among (2 ^ 62) x → (negsuc (2 ^ 63 - 1) ≤ℤ x) 
 in_long (pos n) within = (omega integers, omega integers)
 in_long (negsuc n) within = (omega integers, omega integers)
 
-among-neg_ℤ : (x : ℤ) (most : ℕ) → Among most x → Among most (neg_ℤ x)
+pub among-neg_ℤ : (x : ℤ) (most : ℕ) → Among most x → Among most (neg_ℤ x)
 among-neg_ℤ (pos n) most within = subst (λ it. it ≤ most) (sym (magnitude-negative n)) within
 among-neg_ℤ (negsuc n) most within = within
 
@@ -129,7 +129,7 @@ left_small m f near some less nearest =
     let turn = *ℤ_comm m near in
     among_by (f -ℤ m *ℤ near) (2 ^ 61) (omega (integers, turn, nearest.0, nearest.1, less)) (omega (integers, turn, nearest.0, nearest.1, less))
 
-left_within : (m f near : ℤ) → pos 0 <ℤ m → IsNearest f m near → Among (size m) (f -ℤ m *ℤ near)
+pub left_within : (m f near : ℤ) → pos 0 <ℤ m → IsNearest f m near → Among (size m) (f -ℤ m *ℤ near)
 left_within (pos m) f near some nearest =
     let turn = *ℤ_comm (pos m) near in
     among_by (f -ℤ pos m *ℤ near) m (omega (integers, turn, nearest.0, nearest.1)) (omega (integers, turn, nearest.0, nearest.1))
@@ -249,7 +249,7 @@ close_flipped m a u some one =
     let apart = neg_ℤ-*ℤ u m in
     (omega (integers, apart, some, one.0, one.1), omega (integers, apart, some, one.0, one.1))
 
-three : (l : List ℤ) {x y z : ℤ} → length l ≡ 3 → get_elem? l 0 ≡ Some x → get_elem? l 1 ≡ Some y → get_elem? l 2 ≡ Some z
+pub three : (l : List ℤ) {x y z : ℤ} → length l ≡ 3 → get_elem? l 0 ≡ Some x → get_elem? l 1 ≡ Some y → get_elem? l 2 ≡ Some z
     → l ≡ x ∷ y ∷ z ∷ []
 three l long at_x at_y at_z = grind
 

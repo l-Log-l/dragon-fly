@@ -1,0 +1,1119 @@
+-- Повороты: переполнения нет, а поворот после любых действий остаётся поворотом.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Turns ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use
+    *ℤ-+ℤ, *ℤ-neg_ℤ, *ℤ_assoc, *ℤ_comm, +ℤ-*ℤ, neg_ℤ-*ℤ, +ℤ-zero, +ℤ_assoc, +ℤ_comm
+from Rattle.kernel.crate.needs use
+    rot-impl-Frame-point-add-requires-goal,
+    rot-impl-Frame-point_units-add-requires-goal,
+    rot-impl-Frame-local-sub-requires-goal,
+    rot-impl-Frame-local-apply-requires-goal,
+    rot-impl-Frame-seen_from-sub-requires-goal,
+    rot-impl-Frame-seen_from-apply-requires-goal,
+    rot-joined-round_shift-requires-clause-fits-goal,
+    rot-joined-cast-result-goal,
+    rot-impl-Mat3-apply-across-requires-goal,
+    rot-impl-Mat3-apply_units-reached-requires-goal,
+    rot-joined-round_shift-2-requires-clause-fits-goal,
+    rot-joined-cast-result-2-goal,
+    rot-impl-Mat3-apply-across-2-requires-goal,
+    rot-impl-Mat3-apply_units-reached-2-requires-goal,
+    rot-joined-round_shift-3-requires-clause-fits-goal,
+    rot-joined-cast-result-3-goal,
+    rot-impl-Mat3-apply-across-3-requires-goal,
+    rot-impl-Mat3-apply_units-reached-3-requires-goal,
+    rot-impl-Quat-matrix-returns-goal,
+    rot-impl-Quat-turn-normalized-requires-goal,
+    rot-impl-Quat-after-normalized-requires-goal,
+    rot-impl-Quat-normalized-share-requires-goal,
+    rot-impl-Quat-normalized-share-2-requires-goal,
+    rot-impl-Quat-normalized-share-3-requires-goal,
+    rot-impl-Quat-normalized-share-4-requires-goal,
+    rot-impl-Quat-normalized-returns-goal,
+    rot-series-loop-i-preserved-goal,
+    rot-twice-overflow_add-result-goal,
+    rot-twice-overflow_mul-result-goal,
+    rot-twice-round_shift_wide-requires-clause-fits-goal,
+    rot-twice-round_shift_wide-requires-clause-room-goal,
+    rot-twice-cast-result-3-goal,
+    rot-twice-returns-goal,
+    rot-rest-overflow_mul-result-goal,
+    rot-rest-round_shift_wide-requires-clause-fits-goal,
+    rot-rest-cast-result-4-goal,
+    rot-rest-returns-goal,
+    rot-across-returns-goal, rot-reached-round_shift-requires-clause-fits-goal, rot-reached-returns-goal,
+    rot-across-overflow_add-result-goal, rot-across-overflow_add-result-2-goal, rot-across-round_shift_wide-requires-clause-room-goal,
+    rot-across-round_shift_wide-requires-clause-fits-goal,
+    rot-dot-overflow_add-result-2-goal,
+    rot-blend-overflow_add-result-2-goal, rot-blend-overflow_add-result-3-goal, rot-blend-round_shift-requires-clause-fits-goal,
+    rot-impl-Quat-after-blend-requires-goal, rot-impl-Quat-after-blend-2-requires-goal, rot-impl-Quat-after-blend-3-requires-goal,
+    rot-impl-Quat-after-blend-4-requires-goal
+from Rattle.kernel.crate.proofs.Moments use magnitude-*ℤ, among_at, among_by, among-*ℤ, among-+ℤ, among-neg_ℤ, in_long, in_wide, left_comm, three
+from Rattle.kernel.crate.proofs.Tally use IsThree, sum_of_four, threes
+from Rattle.kernel.specs use AllAmong, AllBetween, Among, AreUnits, IsLong, IsNearest, IsUnitRow, Within, corrected, floor, minus, rounded, scalar, size
+from RattleIntegers.Integer use floor_div, magnitude, neg_ℤ, negsuc, positive_part
+from RattleIntegers.Proofs.Integer use integers
+from native.List use get_elem?
+from native.Nat use div-add-mod', mod-lt, mul-le-mul, mul-le-mul_right
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub ruleset ring = (*ℤ-+ℤ, +ℤ-*ℤ, *ℤ-neg_ℤ, neg_ℤ-*ℤ, *ℤ_assoc, *ℤ_comm, left_comm)
+
+-- ---- Квадраты
+
+square : (x : ℤ) → x *ℤ x ≡ pos (magnitude x * magnitude x)
+square (pos n) = refl
+square (negsuc n) = refl
+
+square_pos : (x : ℤ) → pos 0 ≤ℤ x *ℤ x
+square_pos x = rw (square x) (omega integers)
+
+-- Сумма квадратов двух сумм — произведение сумм квадратов.
+two_squares : (p q y z : ℤ)
+    → (p *ℤ y +ℤ q *ℤ z) *ℤ (p *ℤ y +ℤ q *ℤ z) +ℤ (p *ℤ z -ℤ q *ℤ y) *ℤ (p *ℤ z -ℤ q *ℤ y)
+      ≡ (p *ℤ p +ℤ q *ℤ q) *ℤ (y *ℤ y +ℤ z *ℤ z)
+two_squares p q y z = simp ring (omega integers)
+
+cross_one : (w x y z a b c d : ℤ)
+    → (w *ℤ a +ℤ x *ℤ d) *ℤ (y *ℤ c -ℤ z *ℤ b) +ℤ (w *ℤ b -ℤ x *ℤ c) *ℤ (y *ℤ d +ℤ z *ℤ a)
+      ≡ w *ℤ y *ℤ (a *ℤ c) +ℤ w *ℤ y *ℤ (b *ℤ d) -ℤ x *ℤ z *ℤ (d *ℤ b) -ℤ x *ℤ z *ℤ (c *ℤ a)
+cross_one w x y z a b c d = simp ring (omega integers)
+
+cross_two : (w x y z a b c d : ℤ)
+    → (w *ℤ d -ℤ x *ℤ a) *ℤ (y *ℤ b +ℤ z *ℤ c) -ℤ (w *ℤ c +ℤ x *ℤ b) *ℤ (z *ℤ d -ℤ y *ℤ a)
+      ≡ w *ℤ y *ℤ (a *ℤ c) +ℤ w *ℤ y *ℤ (b *ℤ d) -ℤ x *ℤ z *ℤ (d *ℤ b) -ℤ x *ℤ z *ℤ (c *ℤ a)
+cross_two w x y z a b c d = simp ring (omega integers)
+
+square_sum : (p q : ℤ) → (p +ℤ q) *ℤ (p +ℤ q) ≡ p *ℤ p +ℤ (p *ℤ q +ℤ p *ℤ q) +ℤ q *ℤ q
+square_sum p q = simp ring (omega integers)
+
+square_difference : (p q : ℤ) → (p -ℤ q) *ℤ (p -ℤ q) ≡ p *ℤ p -ℤ (p *ℤ q +ℤ p *ℤ q) +ℤ q *ℤ q
+square_difference p q = simp ring (omega integers)
+
+pub plus_left_comm : (a b c : ℤ) → a +ℤ (b +ℤ c) ≡ b +ℤ (a +ℤ c)
+plus_left_comm a b c = omega integers
+
+-- Удвоенные произведения гасят друг друга.
+even_out : (a1 a2 a3 a4 b1 b2 b3 b4 c1 c2 c3 c4 t : ℤ) → c1 +ℤ c3 ≡ t → c2 -ℤ c4 ≡ t
+    → (a1 +ℤ (c1 +ℤ c1) +ℤ b1) +ℤ (a3 +ℤ (c3 +ℤ c3) +ℤ b3) +ℤ (a4 +ℤ (c4 +ℤ c4) +ℤ b4) +ℤ (a2 -ℤ (c2 +ℤ c2) +ℤ b2)
+      ≡ (a1 +ℤ a2) +ℤ (a4 +ℤ a3) +ℤ (b2 +ℤ b1) +ℤ (b3 +ℤ b4)
+even_out a1 a2 a3 a4 b1 b2 b3 b4 c1 c2 c3 c4 t one two =
+    let gone : (c1 +ℤ c1) +ℤ (c3 +ℤ c3) +ℤ (c4 +ℤ c4) +ℤ neg_ℤ (c2 +ℤ c2) ≡ pos 0 = omega (integers, one, two) in
+    let swap : (a c b : ℤ) → a +ℤ c +ℤ b ≡ (a +ℤ b) +ℤ c = λ a c b. omega integers in
+    rw (swap a1 (c1 +ℤ c1) b1, swap a3 (c3 +ℤ c3) b3, swap a4 (c4 +ℤ c4) b4, swap a2 (neg_ℤ (c2 +ℤ c2)) b2)
+      (sum_of_four (a1 +ℤ b1) (c1 +ℤ c1) (a3 +ℤ b3) (c3 +ℤ c3) (a4 +ℤ b4) (c4 +ℤ c4) (a2 +ℤ b2) (neg_ℤ (c2 +ℤ c2))
+        ∙ ap (λ it. (a1 +ℤ b1) +ℤ (a3 +ℤ b3) +ℤ (a4 +ℤ b4) +ℤ (a2 +ℤ b2) +ℤ it) gone
+        ∙ +ℤ-zero ((a1 +ℤ b1) +ℤ (a3 +ℤ b3) +ℤ (a4 +ℤ b4) +ℤ (a2 +ℤ b2))
+        ∙ simp (+ℤ_assoc, +ℤ_comm, plus_left_comm))
+
+four_sums : (p1 p2 p3 p4 q1 q2 q3 q4 t : ℤ) → p1 *ℤ q1 +ℤ p3 *ℤ q3 ≡ t → p2 *ℤ q2 -ℤ p4 *ℤ q4 ≡ t
+    → (p1 +ℤ q1) *ℤ (p1 +ℤ q1) +ℤ (p3 +ℤ q3) *ℤ (p3 +ℤ q3) +ℤ (p4 +ℤ q4) *ℤ (p4 +ℤ q4) +ℤ (p2 -ℤ q2) *ℤ (p2 -ℤ q2)
+      ≡ (p1 *ℤ p1 +ℤ p2 *ℤ p2) +ℤ (p4 *ℤ p4 +ℤ p3 *ℤ p3) +ℤ (q2 *ℤ q2 +ℤ q1 *ℤ q1) +ℤ (q3 *ℤ q3 +ℤ q4 *ℤ q4)
+four_sums p1 p2 p3 p4 q1 q2 q3 q4 t one two =
+    rw (square_sum p1 q1, square_sum p3 q3, square_sum p4 q4, square_difference p2 q2)
+      (even_out (p1 *ℤ p1) (p2 *ℤ p2) (p3 *ℤ p3) (p4 *ℤ p4) (q1 *ℤ q1) (q2 *ℤ q2) (q3 *ℤ q3) (q4 *ℤ q4)
+        (p1 *ℤ q1) (p2 *ℤ q2) (p3 *ℤ q3) (p4 *ℤ q4) t one two)
+
+abbrev norm : (x y z w : ℤ) → ℤ
+norm x y z w = x *ℤ x +ℤ y *ℤ y +ℤ z *ℤ z +ℤ w *ℤ w
+
+turned_norm : (w x y z : ℤ) → w *ℤ w +ℤ x *ℤ x +ℤ (y *ℤ y +ℤ z *ℤ z) ≡ norm x y z w
+turned_norm w x y z = simp (+ℤ_assoc, +ℤ_comm, plus_left_comm)
+
+paired_norm : (a b c d : ℤ) → a *ℤ a +ℤ d *ℤ d +ℤ (c *ℤ c +ℤ b *ℤ b) ≡ norm a b c d
+paired_norm a b c d = simp (+ℤ_assoc, +ℤ_comm, plus_left_comm)
+
+norms_multiply : (p q r s one two three four : ℤ) → one ≡ p *ℤ r → two ≡ p *ℤ s → three ≡ q *ℤ s → four ≡ q *ℤ r
+    → one +ℤ two +ℤ three +ℤ four ≡ (p +ℤ q) *ℤ (r +ℤ s)
+norms_multiply p q r s one two three four pr ps qs qr =
+    rw (pr, ps, qs, qr) (simp ring (simp (+ℤ_assoc, +ℤ_comm, plus_left_comm)))
+
+-- Длина произведения кватернионов — произведение длин.
+euler : (w x y z a b c d : ℤ)
+    → norm (w *ℤ a +ℤ x *ℤ d +ℤ (y *ℤ c -ℤ z *ℤ b)) (w *ℤ b -ℤ x *ℤ c +ℤ (z *ℤ a +ℤ y *ℤ d)) (w *ℤ c +ℤ x *ℤ b +ℤ (z *ℤ d -ℤ y *ℤ a))
+        (w *ℤ d -ℤ x *ℤ a -ℤ (y *ℤ b +ℤ z *ℤ c))
+      ≡ norm x y z w *ℤ norm a b c d
+euler w x y z a b c d =
+    let one = cross_one w x y z a b c d in
+    let two = cross_two w x y z a b c d in
+    let swap : z *ℤ a +ℤ y *ℤ d ≡ y *ℤ d +ℤ z *ℤ a = omega integers in
+    let sums = four_sums (w *ℤ a +ℤ x *ℤ d) (w *ℤ d -ℤ x *ℤ a) (w *ℤ b -ℤ x *ℤ c) (w *ℤ c +ℤ x *ℤ b)
+          (y *ℤ c -ℤ z *ℤ b) (y *ℤ b +ℤ z *ℤ c) (z *ℤ a +ℤ y *ℤ d) (z *ℤ d -ℤ y *ℤ a)
+          (w *ℤ y *ℤ (a *ℤ c) +ℤ w *ℤ y *ℤ (b *ℤ d) -ℤ x *ℤ z *ℤ (d *ℤ b) -ℤ x *ℤ z *ℤ (c *ℤ a))
+          (rw (swap) one) two in
+    sums ∙ norms_multiply (w *ℤ w +ℤ x *ℤ x) (y *ℤ y +ℤ z *ℤ z) (a *ℤ a +ℤ d *ℤ d) (c *ℤ c +ℤ b *ℤ b) _ _ _ _
+      (two_squares w x a d) (two_squares w x c b)
+      (two_squares y z b c ∙ ap (λ it. (y *ℤ y +ℤ z *ℤ z) *ℤ it) (+ℤ_comm (b *ℤ b) (c *ℤ c)))
+      (two_squares z y a d ∙ ap (λ it. it *ℤ (a *ℤ a +ℤ d *ℤ d)) (+ℤ_comm (z *ℤ z) (y *ℤ y)))
+      ∙ ap (λ it. it *ℤ (a *ℤ a +ℤ d *ℤ d +ℤ (c *ℤ c +ℤ b *ℤ b))) (turned_norm w x y z)
+      ∙ ap (λ it. norm x y z w *ℤ it) (paired_norm a b c d)
+
+-- ---- Границы
+
+product_between : (m n : ℤ) (low high : ℕ) → pos low ≤ℤ m → m ≤ℤ pos high → pos low ≤ℤ n → n ≤ℤ pos high
+    → (pos (low * low) ≤ℤ m *ℤ n) × (m *ℤ n ≤ℤ pos (high * high))
+product_between (pos m) (pos n) low high above below over under =
+    let least : low * low ≤ m * n = mul-le-mul (omega integers) (omega integers) in
+    let most : m * n ≤ high * high = mul-le-mul (omega integers) (omega integers) in
+    (omega integers, omega integers)
+product_between (negsuc m) n low high above below over under = absurd (omega integers)
+product_between (pos m) (negsuc n) low high above below over under = absurd (omega integers)
+
+under_root : (n most rest : ℕ) → n * n + rest < suc most * suc most → n ≤ most
+under_root n most rest under =
+    let split : (n ≤ most) ⊎ (suc most ≤ n) = omega in
+    elim split [
+      | inl good ↦ good
+      | inr far ↦ (let more = mul-le-mul far far in absurd omega)
+    ]
+
+-- Составляющие вектора не длиннее его самого.
+parts : (x y z w : ℤ) (most : ℕ) → norm x y z w <ℤ pos (suc most * suc most)
+    → Among most x × Among most y × Among most z × Among most w
+parts x y z w most under =
+    let all : magnitude x * magnitude x + magnitude y * magnitude y + magnitude z * magnitude z + magnitude w * magnitude w < suc most * suc most =
+      omega (integers, square x, square y, square z, square w, under) in
+    ( under_root (magnitude x) most (magnitude y * magnitude y + magnitude z * magnitude z + magnitude w * magnitude w) (omega all)
+    , under_root (magnitude y) most (magnitude x * magnitude x + magnitude z * magnitude z + magnitude w * magnitude w) (omega all)
+    , under_root (magnitude z) most (magnitude x * magnitude x + magnitude y * magnitude y + magnitude w * magnitude w) (omega all)
+    , under_root (magnitude w) most (magnitude x * magnitude x + magnitude y * magnitude y + magnitude z * magnitude z) (omega all) )
+
+negated : {most : ℕ} → (x : ℤ) → Among most x → Among most (neg_ℤ x)
+negated {most = most} x within = among-neg_ℤ x most within
+
+turn_parts : (x y z w : ℤ) → norm x y z w ≤ℤ pos (2 ^ 60 + 2 ^ 34)
+    → Among (2 ^ 30 + 2 ^ 4) x × Among (2 ^ 30 + 2 ^ 4) y × Among (2 ^ 30 + 2 ^ 4) z × Among (2 ^ 30 + 2 ^ 4) w
+turn_parts x y z w under = parts x y z w (2 ^ 30 + 2 ^ 4) (omega (integers, under))
+
+pub rot-impl-Quat-after-blend-requires {𝓁} : rot-impl-Quat-after-blend-requires-goal {𝓁}
+rot-impl-Quat-after-blend-requires known =
+    let (a, b) = known.requires in
+    let (ax, ay, az, aw) = turn_parts known.args.self.x known.args.self.y known.args.self.z known.args.self.w a.1 in
+    let (bx, by, bz, bw) = turn_parts known.args.other.x known.args.other.y known.args.other.z known.args.other.w b.1 in
+    ((aw, (ax, (ay, (negated known.args.self.z az, tt)))), (bx, (bw, (bz, (by, tt)))))
+
+pub rot-impl-Quat-after-blend-2-requires {𝓁} : rot-impl-Quat-after-blend-2-requires-goal {𝓁}
+rot-impl-Quat-after-blend-2-requires known =
+    let (a, b) = known.requires in
+    let (ax, ay, az, aw) = turn_parts known.args.self.x known.args.self.y known.args.self.z known.args.self.w a.1 in
+    let (bx, by, bz, bw) = turn_parts known.args.other.x known.args.other.y known.args.other.z known.args.other.w b.1 in
+    ((aw, (negated known.args.self.x ax, (ay, (az, tt)))), (by, (bz, (bw, (bx, tt)))))
+
+pub rot-impl-Quat-after-blend-3-requires {𝓁} : rot-impl-Quat-after-blend-3-requires-goal {𝓁}
+rot-impl-Quat-after-blend-3-requires known =
+    let (a, b) = known.requires in
+    let (ax, ay, az, aw) = turn_parts known.args.self.x known.args.self.y known.args.self.z known.args.self.w a.1 in
+    let (bx, by, bz, bw) = turn_parts known.args.other.x known.args.other.y known.args.other.z known.args.other.w b.1 in
+    ((aw, (ax, (negated known.args.self.y ay, (az, tt)))), (bz, (by, (bx, (bw, tt)))))
+
+pub rot-impl-Quat-after-blend-4-requires {𝓁} : rot-impl-Quat-after-blend-4-requires-goal {𝓁}
+rot-impl-Quat-after-blend-4-requires known =
+    let (a, b) = known.requires in
+    let (ax, ay, az, aw) = turn_parts known.args.self.x known.args.self.y known.args.self.z known.args.self.w a.1 in
+    let (bx, by, bz, bw) = turn_parts known.args.other.x known.args.other.y known.args.other.z known.args.other.w b.1 in
+    ((aw, (negated known.args.self.x ax, (negated known.args.self.y ay, (negated known.args.self.z az, tt)))), (bw, (bx, (by, (bz, tt)))))
+
+-- ---- Суммы произведений
+
+-- Произведение одноимённых чисел двух ограниченных списков.
+term : (most limit : ℕ) (a b : List ℤ) (i : ℕ) (x y r : ℤ) → AllAmong most a → AllAmong limit b
+    → get_elem? a i ≡ Some x → get_elem? b i ≡ Some y → r ≡ x *ℤ y → Among (most * limit) r
+term most limit a b i x y r in_a in_b at_x at_y is =
+    subst (Among (most * limit)) (sym is) (among-*ℤ most limit x y (among_at most a i x in_a at_x) (among_at limit b i y in_b at_y))
+
+three_terms : (most : ℕ) (a b c : ℤ) → Among most a → Among most b → Among most c → Among (3 * most) (a +ℤ b +ℤ c)
+three_terms most a b c in_a in_b in_c = omega (among-+ℤ (most + most) most (a +ℤ b) c (among-+ℤ most most a b in_a in_b) in_c)
+
+four_terms : (most : ℕ) (a b c d : ℤ) → Among most a → Among most b → Among most c → Among most d → Among (4 * most) (a +ℤ b +ℤ c +ℤ d)
+four_terms most a b c d in_a in_b in_c in_d = omega (among-+ℤ (3 * most) most (a +ℤ b +ℤ c) d (three_terms most a b c in_a in_b in_c) in_d)
+
+fits_long : (x : ℤ) → Among (3 * 2 ^ 61) x → (negsuc (2 ^ 63 - 1) ≤ℤ x) × (x ≤ℤ pos (2 ^ 63 - 1))
+fits_long (pos n) within = (omega integers, omega integers)
+fits_long (negsuc n) within = (omega integers, omega integers)
+
+below : (x : ℤ) (most room limit : ℕ) → Among most x → most + room < limit → x +ℤ pos room <ℤ pos limit
+below (pos n) most room limit within fits = omega integers
+below (negsuc n) most room limit within fits = omega integers
+
+abbrev MOST : ℕ
+MOST = 2 ^ 30 + 2 ^ 4
+
+pub rot-blend-overflow_add-result-2 {𝓁} : rot-blend-overflow_add-result-2-goal {𝓁}
+rot-blend-overflow_add-result-2 known =
+    fits_long _ (omega (three_terms (MOST * MOST) known.mul.result known.mul-2.result known.mul-3.result
+      (term MOST MOST known.args.a known.args.b 0 known.element-a.value known.element-b.value known.mul.result known.requires.0 known.requires.1 known.element-a.is known.element-b.is known.mul.ensures.value)
+      (term MOST MOST known.args.a known.args.b 1 known.element-a-2.value known.element-b-2.value known.mul-2.result known.requires.0 known.requires.1 known.element-a-2.is known.element-b-2.is known.mul-2.ensures.value)
+      (term MOST MOST known.args.a known.args.b 2 known.element-a-3.value known.element-b-3.value known.mul-3.result known.requires.0 known.requires.1 known.element-a-3.is known.element-b-3.is known.mul-3.ensures.value)))
+
+pub rot-blend-overflow_add-result-3 {𝓁} : rot-blend-overflow_add-result-3-goal {𝓁}
+rot-blend-overflow_add-result-3 known =
+    fits_long _ (omega (four_terms (MOST * MOST) known.mul.result known.mul-2.result known.mul-3.result known.mul-4.result
+      (term MOST MOST known.args.a known.args.b 0 known.element-a.value known.element-b.value known.mul.result known.requires.0 known.requires.1 known.element-a.is known.element-b.is known.mul.ensures.value)
+      (term MOST MOST known.args.a known.args.b 1 known.element-a-2.value known.element-b-2.value known.mul-2.result known.requires.0 known.requires.1 known.element-a-2.is known.element-b-2.is known.mul-2.ensures.value)
+      (term MOST MOST known.args.a known.args.b 2 known.element-a-3.value known.element-b-3.value known.mul-3.result known.requires.0 known.requires.1 known.element-a-3.is known.element-b-3.is known.mul-3.ensures.value)
+      (term MOST MOST known.args.a known.args.b 3 known.element-a-4.value known.element-b-4.value known.mul-4.result known.requires.0 known.requires.1 known.element-a-4.is known.element-b-4.is known.mul-4.ensures.value)))
+
+pub rot-blend-round_shift-requires-clause-fits {𝓁} : rot-blend-round_shift-requires-clause-fits-goal {𝓁}
+rot-blend-round_shift-requires-clause-fits known =
+    below (known.mul.result +ℤ known.mul-2.result +ℤ known.mul-3.result +ℤ known.mul-4.result) (4 * (MOST * MOST)) (2 ^ 29) (2 ^ 63) (four_terms (MOST * MOST) known.mul.result known.mul-2.result known.mul-3.result known.mul-4.result
+      (term MOST MOST known.args.a known.args.b 0 known.element-a.value known.element-b.value known.mul.result known.requires.0 known.requires.1 known.element-a.is known.element-b.is known.mul.ensures.value)
+      (term MOST MOST known.args.a known.args.b 1 known.element-a-2.value known.element-b-2.value known.mul-2.result known.requires.0 known.requires.1 known.element-a-2.is known.element-b-2.is known.mul-2.ensures.value)
+      (term MOST MOST known.args.a known.args.b 2 known.element-a-3.value known.element-b-3.value known.mul-3.result known.requires.0 known.requires.1 known.element-a-3.is known.element-b-3.is known.mul-3.ensures.value)
+      (term MOST MOST known.args.a known.args.b 3 known.element-a-4.value known.element-b-4.value known.mul-4.result known.requires.0 known.requires.1 known.element-a-4.is known.element-b-4.is known.mul-4.ensures.value)) omega
+
+pub rot-dot-overflow_add-result-2 {𝓁} : rot-dot-overflow_add-result-2-goal {𝓁}
+rot-dot-overflow_add-result-2 known =
+    fits_long _ (omega (three_terms (2 ^ 31 * 2 ^ 30) known.mul.result known.mul-2.result known.mul-3.result
+      (term (2 ^ 31) (2 ^ 30) known.args.a known.args.b 0 known.element-a.value known.element-b.value known.mul.result known.requires.0 known.requires.1 known.element-a.is known.element-b.is known.mul.ensures.value)
+      (term (2 ^ 31) (2 ^ 30) known.args.a known.args.b 1 known.element-a-2.value known.element-b-2.value known.mul-2.result known.requires.0 known.requires.1 known.element-a-2.is known.element-b-2.is known.mul-2.ensures.value)
+      (term (2 ^ 31) (2 ^ 30) known.args.a known.args.b 2 known.element-a-3.value known.element-b-3.value known.mul-3.result known.requires.0 known.requires.1 known.element-a-3.is known.element-b-3.is known.mul-3.ensures.value)))
+
+between : (x : ℤ) (most : ℕ) → magnitude x < most → (pos 0 -ℤ pos most ≤ℤ x) × (x <ℤ pos most)
+between (pos n) most within = (omega integers, omega integers)
+between (negsuc n) most within = (omega integers, omega integers)
+
+-- Округление вниз: `floor_div v n` долей `n` ещё не больше `v`, а на одну больше — уже больше.
+pub under_floor : (v : ℤ) (n : ℕ) → 0 < n → (floor_div v n *ℤ pos n ≤ℤ v) × (v <ℤ floor_div v n *ℤ pos n +ℤ pos n)
+under_floor (pos m) n some = let whole = div-add-mod' m n in let less = mod-lt m some in (omega (integers, whole, less), omega (integers, whole, less))
+under_floor (negsuc m) n some = let whole = div-add-mod' m n in let less = mod-lt m some in (omega (integers, whole, less), omega (integers, whole, less))
+
+whole_among : (w : ℤ) (n most : ℕ) → 0 < n → w *ℤ pos n <ℤ pos (suc most * n) → pos 0 -ℤ pos (suc most * n) <ℤ w *ℤ pos n → Among most w
+whole_among (pos w) n most some high low =
+    let split : (w ≤ most) ⊎ (suc most ≤ w) = omega in
+    elim split [
+      | inl good ↦ good
+      | inr far ↦ (let more : suc most * n ≤ w * n = mul-le-mul_right n far in absurd (omega integers))
+    ]
+whole_among (negsuc w) n most some high low =
+    let split : (suc w ≤ most) ⊎ (suc most ≤ suc w) = omega in
+    elim split [
+      | inl good ↦ good
+      | inr far ↦ (let more : suc most * n ≤ suc w * n = mul-le-mul_right n far in absurd (omega (integers, low, more)))
+    ]
+
+floor_pos : (v : ℤ) (n : ℕ) → pos 0 ≤ℤ v → pos 0 ≤ℤ floor_div v n
+floor_pos (pos m) n above = omega integers
+floor_pos (negsuc m) n above = absurd (omega integers)
+
+-- Ограниченное число после округления: `most` делится на `n` нацело.
+rounded_among : (v : ℤ) (n half most : ℕ) → 0 < n → half < n → Among (most * n) v → Among most (floor_div (v +ℤ pos half) n)
+rounded_among v n half most some less within =
+    let (low, high) = under_floor (v +ℤ pos half) n some in
+    whole_among (floor_div (v +ℤ pos half) n) n most some (omega (integers, low, within)) (omega (integers, high, within))
+
+pub rot-across-overflow_add-result {𝓁} : rot-across-overflow_add-result-goal {𝓁}
+rot-across-overflow_add-result known =
+    in_wide _ (omega (among-+ℤ (2 ^ 31 * 2 ^ 58) (2 ^ 31 * 2 ^ 58) (known.element-row.value *ℤ known.element-v.value) (known.element-row-2.value *ℤ known.element-v-2.value)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 0 known.element-row.value known.element-v.value (known.element-row.value *ℤ known.element-v.value) known.requires.0 known.requires.1 known.element-row.is known.element-v.is refl)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 1 known.element-row-2.value known.element-v-2.value (known.element-row-2.value *ℤ known.element-v-2.value) known.requires.0 known.requires.1 known.element-row-2.is known.element-v-2.is refl)))
+
+pub rot-across-overflow_add-result-2 {𝓁} : rot-across-overflow_add-result-2-goal {𝓁}
+rot-across-overflow_add-result-2 known =
+    in_wide _ (omega (three_terms (2 ^ 31 * 2 ^ 58) (known.element-row.value *ℤ known.element-v.value) (known.element-row-2.value *ℤ known.element-v-2.value) (known.element-row-3.value *ℤ known.element-v-3.value)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 0 known.element-row.value known.element-v.value (known.element-row.value *ℤ known.element-v.value) known.requires.0 known.requires.1 known.element-row.is known.element-v.is refl)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 1 known.element-row-2.value known.element-v-2.value (known.element-row-2.value *ℤ known.element-v-2.value) known.requires.0 known.requires.1 known.element-row-2.is known.element-v-2.is refl)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 2 known.element-row-3.value known.element-v-3.value (known.element-row-3.value *ℤ known.element-v-3.value) known.requires.0 known.requires.1 known.element-row-3.is known.element-v-3.is refl)))
+
+pub rot-across-round_shift_wide-requires-clause-room {𝓁} : rot-across-round_shift_wide-requires-clause-room-goal {𝓁}
+rot-across-round_shift_wide-requires-clause-room known =
+    below (known.element-row.value *ℤ known.element-v.value +ℤ known.element-row-2.value *ℤ known.element-v-2.value +ℤ known.element-row-3.value *ℤ known.element-v-3.value) (3 * (2 ^ 31 * 2 ^ 58)) (2 ^ 29) (2 ^ 127) (three_terms (2 ^ 31 * 2 ^ 58) (known.element-row.value *ℤ known.element-v.value) (known.element-row-2.value *ℤ known.element-v-2.value) (known.element-row-3.value *ℤ known.element-v-3.value)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 0 known.element-row.value known.element-v.value (known.element-row.value *ℤ known.element-v.value) known.requires.0 known.requires.1 known.element-row.is known.element-v.is refl)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 1 known.element-row-2.value known.element-v-2.value (known.element-row-2.value *ℤ known.element-v-2.value) known.requires.0 known.requires.1 known.element-row-2.is known.element-v-2.is refl)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 2 known.element-row-3.value known.element-v-3.value (known.element-row-3.value *ℤ known.element-v-3.value) known.requires.0 known.requires.1 known.element-row-3.is known.element-v-3.is refl)) omega
+
+pub rot-across-round_shift_wide-requires-clause-fits {𝓁} : rot-across-round_shift_wide-requires-clause-fits-goal {𝓁}
+rot-across-round_shift_wide-requires-clause-fits known =
+    between (known.element-row.value *ℤ known.element-v.value +ℤ known.element-row-2.value *ℤ known.element-v-2.value +ℤ known.element-row-3.value *ℤ known.element-v-3.value) (2 ^ 92) (omega (three_terms (2 ^ 31 * 2 ^ 58) (known.element-row.value *ℤ known.element-v.value) (known.element-row-2.value *ℤ known.element-v-2.value) (known.element-row-3.value *ℤ known.element-v-3.value)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 0 known.element-row.value known.element-v.value (known.element-row.value *ℤ known.element-v.value) known.requires.0 known.requires.1 known.element-row.is known.element-v.is refl)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 1 known.element-row-2.value known.element-v-2.value (known.element-row-2.value *ℤ known.element-v-2.value) known.requires.0 known.requires.1 known.element-row-2.is known.element-v-2.is refl)
+      (term (2 ^ 31) (2 ^ 58) known.args.row known.args.v 2 known.element-row-3.value known.element-v-3.value (known.element-row-3.value *ℤ known.element-v-3.value) known.requires.0 known.requires.1 known.element-row-3.is known.element-v-3.is refl)))
+
+scalar_among : (most limit : ℕ) (a b : List ℤ) → IsThree a → IsThree b → AllAmong most a → AllAmong limit b
+    → Among (3 * (most * limit)) (scalar a b)
+scalar_among most limit a b (x, y, z, is_a) (u, v, w, is_b) in_a in_b =
+    let (in_x, (in_y, (in_z, _))) = subst (AllAmong most) is_a in_a in
+    let (in_u, (in_v, (in_w, _))) = subst (AllAmong limit) is_b in_b in
+    rw (is_a, is_b)
+      (three_terms (most * limit) (x *ℤ u) (y *ℤ v) (z *ℤ w) (among-*ℤ most limit x u in_x in_u) (among-*ℤ most limit y v in_y in_v)
+        (among-*ℤ most limit z w in_z in_w))
+
+pub rot-across-returns {𝓁} : rot-across-returns-goal {𝓁}
+rot-across-returns known =
+    let row = three known.args.row known.ranges.row-length known.element-row.is known.element-row-2.is known.element-row-3.is in
+    let v = three known.args.v known.ranges.v-length known.element-v.is known.element-v-2.is known.element-v-3.is in
+    let same : scalar known.args.row known.args.v
+            ≡ known.element-row.value *ℤ known.element-v.value +ℤ known.element-row-2.value *ℤ known.element-v-2.value
+              +ℤ known.element-row-3.value *ℤ known.element-v-3.value = rw (row, v) refl in
+    let is : known.round_shift_wide.result ≡ rounded (scalar known.args.row known.args.v) =
+      known.round_shift_wide.ensures.value ∙ ap rounded (sym same) in
+    let within = scalar_among (2 ^ 31) (2 ^ 58) known.args.row known.args.v (_, _, _, row) (_, _, _, v) known.requires.0 known.requires.1 in
+    (is, subst (Among (2 ^ 61)) (sym is) (rounded_among (scalar known.args.row known.args.v) (2 ^ 30) (2 ^ 29) (2 ^ 61) omega omega (omega within)))
+
+pub rot-reached-round_shift-requires-clause-fits {𝓁} : rot-reached-round_shift-requires-clause-fits-goal {𝓁}
+rot-reached-round_shift-requires-clause-fits known =
+    let within = scalar_among (2 ^ 31) (2 ^ 25) known.args.row known.args.v (threes known.args.row known.ranges.row-length)
+          (threes known.args.v known.ranges.v-length) known.requires.0 known.requires.1 in
+    below known.dot.result (3 * (2 ^ 31 * 2 ^ 25)) (2 ^ 5) (2 ^ 63) (subst (Among (3 * (2 ^ 31 * 2 ^ 25))) (sym known.dot.ensures.value) within) omega
+
+pub rot-reached-returns {𝓁} : rot-reached-returns-goal {𝓁}
+rot-reached-returns known =
+    let within = scalar_among (2 ^ 31) (2 ^ 25) known.args.row known.args.v (threes known.args.row known.ranges.row-length)
+          (threes known.args.v known.ranges.v-length) known.requires.0 known.requires.1 in
+    let is : known.round_shift.result ≡ floor (scalar known.args.row known.args.v +ℤ pos (2 ^ 5)) (2 ^ 6) =
+      known.round_shift.ensures.value ∙ ap (λ it. floor (it +ℤ pos (2 ^ 5)) (2 ^ 6)) known.dot.ensures.value in
+    (is, subst (Among (2 ^ 53)) (sym is) (rounded_among (scalar known.args.row known.args.v) (2 ^ 6) (2 ^ 5) (2 ^ 53) omega omega (omega within)))
+
+-- ---- Элементы матрицы
+
+product_pos : (a b : ℤ) → pos 0 ≤ℤ a → pos 0 ≤ℤ b → pos 0 ≤ℤ a *ℤ b
+product_pos (pos a) (pos b) some more = omega integers
+product_pos (negsuc a) b some more = absurd (omega integers)
+product_pos (pos a) (negsuc b) some more = absurd (omega integers)
+
+against : (s t : ℤ) → (pos 0 -ℤ s) *ℤ t ≡ pos 0 -ℤ s *ℤ t
+against s t =
+    let turn : (x : ℤ) → pos 0 -ℤ x ≡ neg_ℤ x = λ x. omega integers in
+    rw (turn s, turn (s *ℤ t)) (neg_ℤ-*ℤ s t)
+
+times : (x y t : ℤ) → x ≤ℤ y → pos 0 ≤ℤ t → x *ℤ t ≤ℤ y *ℤ t
+times x y t less some =
+    let more = product_pos (y -ℤ x) t (omega (integers, less)) some in
+    let apart : (y -ℤ x) *ℤ t ≡ y *ℤ t -ℤ x *ℤ t = simp ring (omega integers) in
+    omega (integers, more, apart)
+
+-- Произведение двух чисел с суммой не больше двух наибольшее, когда они равны.
+half_turn : (s t : ℤ) → pos 0 ≤ℤ s → pos 0 ≤ℤ t → s +ℤ t ≤ℤ pos (2 ^ 61) → s *ℤ t ≤ℤ pos (2 ^ 120)
+half_turn s t some more under =
+    let whole = (product_between (s +ℤ t) (s +ℤ t) 0 (2 ^ 61) (omega (integers, some, more)) under (omega (integers, some, more)) under).1 in
+    let apart = square_pos (s -ℤ t) in
+    let sum = square_sum s t in
+    let difference = square_difference s t in
+    omega (integers, whole, apart, sum, difference)
+
+-- Удвоенное произведение не больше суммы квадратов.
+twice_under : (a b : ℤ) → (a *ℤ b +ℤ a *ℤ b ≤ℤ a *ℤ a +ℤ b *ℤ b) × (pos 0 -ℤ (a *ℤ a +ℤ b *ℤ b) ≤ℤ a *ℤ b +ℤ a *ℤ b)
+twice_under a b =
+    let one = square_pos (a -ℤ b) in
+    let two = square_pos (a +ℤ b) in
+    (omega (integers, one, square_difference a b), omega (integers, two, square_sum a b))
+
+leaning : (v s t : ℤ) → v +ℤ v ≤ℤ s → pos 0 -ℤ s ≤ℤ v +ℤ v → pos 0 ≤ℤ t → s +ℤ t ≤ℤ pos (2 ^ 61) → Among (2 ^ 119) (v *ℤ t)
+leaning v s t high low some under =
+    let most = half_turn s t (omega (integers, high, low)) some under in
+    let above = times (v +ℤ v) s t high some in
+    let beneath = times (pos 0 -ℤ s) (v +ℤ v) t low some in
+    let two : (v +ℤ v) *ℤ t ≡ v *ℤ t +ℤ v *ℤ t = +ℤ-*ℤ v v t in
+    let minus : (pos 0 -ℤ s) *ℤ t ≡ pos 0 -ℤ s *ℤ t = against s t in
+    among_by (v *ℤ t) (2 ^ 119) (omega (integers, most, beneath, two, minus)) (omega (integers, most, above, two))
+
+twice_leans : (a b c d scale : ℤ) → pos 0 ≤ℤ scale → scalar [ a, b, c, d ] [ a, b, c, d ] +ℤ scale ≤ℤ pos (2 ^ 61)
+    → Among (2 ^ 119) ((a *ℤ b +ℤ c *ℤ d) *ℤ scale)
+twice_leans a b c d scale some under =
+    let one = twice_under a b in
+    let two = twice_under c d in
+    leaning (a *ℤ b +ℤ c *ℤ d) (a *ℤ a +ℤ b *ℤ b +ℤ c *ℤ c +ℤ d *ℤ d) scale (omega (integers, one.0, two.0)) (omega (integers, one.1, two.1)) some under
+
+small : (x : ℤ) → Among (2 ^ 30) x → (negsuc (2 ^ 31 - 1) ≤ℤ x) × (x ≤ℤ pos (2 ^ 31 - 1))
+small (pos n) within = (omega integers, omega integers)
+small (negsuc n) within = (omega integers, omega integers)
+
+left_after : (x : ℤ) → pos 0 ≤ℤ x → Among (2 ^ 31) x → Among (2 ^ 30) (pos (2 ^ 30) -ℤ x)
+left_after (pos n) above within = among_by (pos (2 ^ 30) -ℤ pos n) (2 ^ 30) (omega integers) (omega integers)
+left_after (negsuc n) above within = absurd (omega integers)
+
+-- То же для суммы, посчитанной по частям.
+twice_known : (a b c d scale ab cd : ℤ) → ab ≡ a *ℤ b → cd ≡ c *ℤ d
+    → (pos 0 ≤ℤ scale) × (scalar [ a, b, c, d ] [ a, b, c, d ] +ℤ scale ≤ℤ pos (2 ^ 61)) → Among (2 ^ 119) ((ab +ℤ cd) *ℤ scale)
+twice_known a b c d scale ab cd is_ab is_cd (some, under) = rw (is_ab, is_cd) (twice_leans a b c d scale some under)
+
+rest_known : (a b scale aa bb : ℤ) → aa ≡ a *ℤ a → bb ≡ b *ℤ b → (pos 0 ≤ℤ scale) × (a *ℤ a +ℤ b *ℤ b +ℤ scale ≤ℤ pos (2 ^ 61))
+    → (pos 0 ≤ℤ (aa +ℤ bb) *ℤ scale) × ((aa +ℤ bb) *ℤ scale ≤ℤ pos (2 ^ 120))
+rest_known a b scale aa bb is_aa is_bb (some, under) =
+    let one = square_pos a in
+    let two = square_pos b in
+    let sum : pos 0 ≤ℤ a *ℤ a +ℤ b *ℤ b = omega (integers, one, two) in
+    rw (is_aa, is_bb) (product_pos (a *ℤ a +ℤ b *ℤ b) scale sum some, half_turn (a *ℤ a +ℤ b *ℤ b) scale sum some under)
+
+-- Округлённая доля неотрицательного числа неотрицательна.
+rounded_pos : (v : ℤ) (n half : ℕ) → 0 < half → half < n → pos 0 ≤ℤ v → pos 0 ≤ℤ floor_div (v +ℤ pos half) n
+rounded_pos v n half some less above = floor_pos (v +ℤ pos half) n (omega (integers, above))
+
+sum_among : (a b c d scale ab cd : ℤ) → ab ≡ a *ℤ b → cd ≡ c *ℤ d
+    → (pos 0 ≤ℤ scale) × (scalar [ a, b, c, d ] [ a, b, c, d ] +ℤ scale ≤ℤ pos (2 ^ 61)) → Among (3 * 2 ^ 61) (ab +ℤ cd)
+sum_among a b c d scale ab cd is_ab is_cd (some, under) =
+    let one = twice_under a b in
+    let two = twice_under c d in
+    rw (is_ab, is_cd)
+      (among_by (a *ℤ b +ℤ c *ℤ d) (3 * 2 ^ 61) (omega (integers, one.1, two.1, some, under)) (omega (integers, one.0, two.0, some, under)))
+
+pub rot-twice-overflow_mul-result {𝓁} : rot-twice-overflow_mul-result-goal {𝓁}
+rot-twice-overflow_mul-result known =
+    in_wide ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (omega (twice_known known.args.a known.args.b known.args.c known.args.d known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires))
+
+pub rot-twice-round_shift_wide-requires-clause-fits {𝓁} : rot-twice-round_shift_wide-requires-clause-fits-goal {𝓁}
+rot-twice-round_shift_wide-requires-clause-fits known =
+    between ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 151) (omega (twice_known known.args.a known.args.b known.args.c known.args.d known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires))
+
+pub rot-twice-round_shift_wide-requires-clause-room {𝓁} : rot-twice-round_shift_wide-requires-clause-room-goal {𝓁}
+rot-twice-round_shift_wide-requires-clause-room known =
+    below ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 119) (2 ^ 88) (2 ^ 127) (twice_known known.args.a known.args.b known.args.c known.args.d known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires) omega
+
+pub rot-twice-cast-result-3 {𝓁} : rot-twice-cast-result-3-goal {𝓁}
+rot-twice-cast-result-3 known =
+    let within = subst (Among (2 ^ 30)) (sym known.round_shift_wide.ensures.value)
+          (rounded_among ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 89) (2 ^ 88) (2 ^ 30) omega omega (omega (twice_known known.args.a known.args.b known.args.c known.args.d known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires))) in
+    small known.round_shift_wide.result within
+
+pub rot-twice-returns {𝓁} : rot-twice-returns-goal {𝓁}
+rot-twice-returns known =
+    let within = subst (Among (2 ^ 30)) (sym known.round_shift_wide.ensures.value)
+          (rounded_among ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 89) (2 ^ 88) (2 ^ 30) omega omega (omega (twice_known known.args.a known.args.b known.args.c known.args.d known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires))) in
+    let sum : (known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale
+            ≡ (known.args.a *ℤ known.args.b +ℤ known.args.c *ℤ known.args.d) *ℤ known.args.scale =
+      rw (known.mul.ensures.value, known.mul-2.ensures.value) refl in
+    (known.round_shift_wide.ensures.value ∙ ap (λ it. floor (it +ℤ pos (2 ^ 88)) (2 ^ 89)) sum, within)
+
+pub rot-rest-overflow_mul-result {𝓁} : rot-rest-overflow_mul-result-goal {𝓁}
+rot-rest-overflow_mul-result known =
+    let (above, under) = (rest_known known.args.a known.args.b known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires) in
+    in_wide ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (among_by ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (4 * 2 ^ 124) (omega (integers, above)) (omega (integers, under)))
+
+pub rot-rest-round_shift_wide-requires-clause-fits {𝓁} : rot-rest-round_shift_wide-requires-clause-fits-goal {𝓁}
+rot-rest-round_shift_wide-requires-clause-fits known =
+    let (above, under) = (rest_known known.args.a known.args.b known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires) in
+    (omega (integers, above), omega (integers, under))
+
+pub rot-rest-cast-result-4 {𝓁} : rot-rest-cast-result-4-goal {𝓁}
+rot-rest-cast-result-4 known =
+    let (above, under) = (rest_known known.args.a known.args.b known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires) in
+    let some = rounded_pos ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 89) (2 ^ 88) omega omega above in
+    let most = rounded_among ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 89) (2 ^ 88) (2 ^ 31) omega omega
+          (among_by ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 31 * 2 ^ 89) (omega (integers, above)) (omega (integers, under))) in
+    let within = left_after known.round_shift_wide.result (subst (λ it. pos 0 ≤ℤ it) (sym known.round_shift_wide.ensures.value) some)
+          (subst (Among (2 ^ 31)) (sym known.round_shift_wide.ensures.value) most) in
+    small (pos (2 ^ 30) -ℤ known.round_shift_wide.result) within
+
+pub rot-rest-returns {𝓁} : rot-rest-returns-goal {𝓁}
+rot-rest-returns known =
+    let (above, under) = (rest_known known.args.a known.args.b known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires) in
+    let some = rounded_pos ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 89) (2 ^ 88) omega omega above in
+    let most = rounded_among ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 89) (2 ^ 88) (2 ^ 31) omega omega
+          (among_by ((known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale) (2 ^ 31 * 2 ^ 89) (omega (integers, above)) (omega (integers, under))) in
+    let within = left_after known.round_shift_wide.result (subst (λ it. pos 0 ≤ℤ it) (sym known.round_shift_wide.ensures.value) some)
+          (subst (Among (2 ^ 31)) (sym known.round_shift_wide.ensures.value) most) in
+    let sum : (known.mul.result +ℤ known.mul-2.result) *ℤ known.args.scale
+            ≡ (known.args.a *ℤ known.args.a +ℤ known.args.b *ℤ known.args.b) *ℤ known.args.scale =
+      rw (known.mul.ensures.value, known.mul-2.ensures.value) refl in
+    (ap (λ it. pos (2 ^ 30) -ℤ it) (known.round_shift_wide.ensures.value ∙ ap (λ it. floor (it +ℤ pos (2 ^ 88)) (2 ^ 89)) sum), within)
+
+pub rot-twice-overflow_add-result {𝓁} : rot-twice-overflow_add-result-goal {𝓁}
+rot-twice-overflow_add-result known =
+    fits_long _ (sum_among known.args.a known.args.b known.args.c known.args.d known.args.scale known.mul.result known.mul-2.result known.mul.ensures.value known.mul-2.ensures.value known.requires)
+
+-- ---- Ряды синуса и косинуса
+
+-- Следующий член: `t` не больше 5/4, сумма до него — от четверти до единицы, делитель — от двух.
+term_among : (t sum k : ℤ) → pos 0 ≤ℤ t → t ≤ℤ pos (5 * 2 ^ 28) → pos (2 ^ 28) ≤ℤ sum → sum ≤ℤ pos (2 ^ 30)
+    → k ≡ floor (t *ℤ sum +ℤ pos (2 ^ 29)) (2 ^ 30) → (pos 0 ≤ℤ t *ℤ sum) × (t *ℤ sum ≤ℤ pos (5 * 2 ^ 58)) × (pos 0 ≤ℤ k) × (k ≤ℤ pos (5 * 2 ^ 28))
+term_among t sum k some short low high is =
+    let above = product_pos t sum some (omega (integers, low)) in
+    let most : t *ℤ sum ≤ℤ pos (5 * 2 ^ 58) =
+      omega (integers, times t (pos (5 * 2 ^ 28)) sum short (omega (integers, low)), high) in
+    let (low, _) = under_floor (t *ℤ sum +ℤ pos (2 ^ 29)) (2 ^ 30) omega in
+    (above, most, rw (is) (rounded_pos (t *ℤ sum) (2 ^ 30) (2 ^ 29) omega omega above), rw (is) (omega (integers, low, most)))
+
+between_at : (least most : ℕ) (all : List ℤ) (i : ℕ) (x : ℤ) → AllBetween least most all → get_elem? all i ≡ Some x
+    → (pos least ≤ℤ x) × (x ≤ℤ pos most)
+between_at least most [] i x within found = grind
+between_at least most (first ∷ others) zero x within found = grind
+between_at least most (first ∷ others) (suc i) x within found = between_at least most others i x within.2 found
+
+-- Доля от деления на два и больше — не больше половины.
+halved : (k n d : ℤ) → pos 0 ≤ℤ k → k ≤ℤ pos (5 * 2 ^ 28) → pos 2 ≤ℤ d → IsNearest k d n → (pos 0 ≤ℤ n) × (n ≤ℤ pos (5 * 2 ^ 27))
+halved (pos k) (pos n) (pos d) some short two (low, high) =
+    let split : (n ≤ 5 * 2 ^ 27) ⊎ (5 * 2 ^ 27 + 1 ≤ n) = omega in
+    elim split [
+      | inl good ↦ (omega integers, omega integers)
+      | inr far ↦ (let more : (5 * 2 ^ 27 + 1) * d ≤ n * d = mul-le-mul_right d far in absurd (omega (integers, low, more, short, two)))
+    ]
+halved (pos k) (negsuc n) (pos d) some short two (low, high) =
+    let more : 1 * d ≤ suc n * d = mul-le-mul_right d omega in absurd (omega (integers, high, more, two))
+halved (pos k) n (negsuc d) some short two near = absurd (omega integers)
+halved (negsuc k) n d some short two near = absurd (omega integers)
+
+pub rot-series-loop-i-preserved {𝓁} : rot-series-loop-i-preserved-goal {𝓁}
+rot-series-loop-i-preserved known =
+    let (_, _, some, short) = term_among known.args.square known.loop-i.sum known.round_shift.result known.requires.0 known.requires.1
+          known.loop-i.invariant.0 known.loop-i.invariant.1 known.round_shift.ensures.value in
+    let two = between_at 2 255 known.args.divisors known.loop-i.i known.element-divisors.value known.requires.2 known.element-divisors.is in
+    let half = halved known.round_shift.result known.round_div.result known.element-divisors.value some short two.0 known.round_div.ensures.value in
+    (omega (integers, known.sum-2.is, half.0, half.1), omega (integers, known.sum-2.is, half.0, half.1))
+
+-- ---- Деление на длину
+
+four : (l : List ℤ) {x y z w : ℤ} → length l ≡ 4 → get_elem? l 0 ≡ Some x → get_elem? l 1 ≡ Some y → get_elem? l 2 ≡ Some z → get_elem? l 3 ≡ Some w
+    → l ≡ [ x, y, z, w ]
+four l long at_x at_y at_z at_w = grind
+
+root_between : (s root : ℕ) → 2 ^ 56 ≤ s → s ≤ 2 ^ 62 → root * root ≤ s → s < suc root * suc root → (2 ^ 28 ≤ root) × (root ≤ 2 ^ 31)
+root_between s root least most low high =
+    let from_below : (2 ^ 28 ≤ root) ⊎ (suc root ≤ 2 ^ 28) = omega in
+    let from_above : (root ≤ 2 ^ 31) ⊎ (2 ^ 31 + 1 ≤ root) = omega in
+    ( elim from_below [
+        | inl good ↦ good
+        | inr far ↦ (let more = mul-le-mul far far in absurd omega)
+      ]
+    , elim from_above [
+        | inl good ↦ good
+        | inr far ↦ (let more = mul-le-mul far far in absurd omega)
+      ] )
+
+scaled_square : (v : ℤ) → (v *ℤ pos (2 ^ 30)) *ℤ (v *ℤ pos (2 ^ 30)) ≡ pos (2 ^ 60) *ℤ (v *ℤ v)
+scaled_square v = rw (square (v *ℤ pos (2 ^ 30)), square v, magnitude-*ℤ v (pos (2 ^ 30))) (omega integers)
+
+cancel_above : (x : ℤ) (k most : ℕ) → 0 < k → x *ℤ pos k ≤ℤ pos (most * k) → x ≤ℤ pos most
+cancel_above (pos n) k most some under =
+    let split : (n ≤ most) ⊎ (suc most ≤ n) = omega in
+    elim split [
+      | inl good ↦ omega integers
+      | inr far ↦ (let more : suc most * k ≤ n * k = mul-le-mul_right k far in absurd (omega integers))
+    ]
+cancel_above (negsuc n) k most some under = omega integers
+
+cancel_below : (x : ℤ) (k least : ℕ) → 0 < k → pos (least * k) ≤ℤ x *ℤ pos k → pos 0 ≤ℤ x → pos least ≤ℤ x
+cancel_below (pos n) k least some over above =
+    let split : (least ≤ n) ⊎ (suc n ≤ least) = omega in
+    elim split [
+      | inl good ↦ omega integers
+      | inr far ↦ (let more : suc n * k ≤ least * k = mul-le-mul_right k far in absurd (omega integers))
+    ]
+cancel_below (negsuc n) k least some over above = absurd (omega integers)
+
+pos_among : (x : ℤ) (most : ℕ) → pos 0 ≤ℤ x → x ≤ℤ pos most → Among most x
+pos_among x most above under = among_by x most (omega (integers, above)) under
+
+four_squares : (e : ℤ) (root : ℕ) → Among root (e +ℤ e) → pos 4 *ℤ (e *ℤ e) ≤ℤ pos (root * root)
+four_squares (pos n) root within = let more : (n + n) * (n + n) ≤ root * root = mul-le-mul within within in omega (integers, more)
+four_squares (negsuc n) root within =
+    let two : suc n + suc n ≤ root = omega (within) in
+    let more : (suc n + suc n) * (suc n + suc n) ≤ root * root = mul-le-mul two two in omega (integers, more)
+
+shifted_square : (x g e : ℤ) → x ≡ g +ℤ e → x *ℤ x -ℤ g *ℤ g ≡ g *ℤ (e +ℤ e) +ℤ e *ℤ e
+shifted_square x g e is = rw (is) (omega (integers, square_sum g e, *ℤ-+ℤ g e e))
+
+-- Насколько квадрат округлённой доли отличается от точного.
+share_square : (v c : ℤ) (root : ℕ) → Among root v → IsNearest (v *ℤ pos (2 ^ 30)) (pos root) c
+    → Among ((2 ^ 30 + 1) * (root * root)) ((c *ℤ pos root) *ℤ (c *ℤ pos root) -ℤ pos (2 ^ 60) *ℤ (v *ℤ v))
+share_square v c root within (low, high) =
+    let g = v *ℤ pos (2 ^ 30) in
+    let e = c *ℤ pos root -ℤ g in
+    let twofold : Among root (e +ℤ e) = among_by (e +ℤ e) root (omega (integers, low, high)) (omega (integers, low, high)) in
+    let middle : Among (2 ^ 30 * (root * root)) (g *ℤ (e +ℤ e)) = omega (among-*ℤ (root * 2 ^ 30) root g (e +ℤ e) (among-*ℤ root (2 ^ 30) v (pos (2 ^ 30)) within omega) twofold) in
+    let quarter : pos 4 *ℤ (e *ℤ e) ≤ℤ pos (root * root) = four_squares e root twofold in
+    let whole : c *ℤ pos root ≡ g +ℤ e = omega integers in
+    let all : (c *ℤ pos root) *ℤ (c *ℤ pos root) -ℤ pos (2 ^ 60) *ℤ (v *ℤ v) ≡ g *ℤ (e +ℤ e) +ℤ e *ℤ e =
+      ap (λ it. (c *ℤ pos root) *ℤ (c *ℤ pos root) -ℤ it) (sym (scaled_square v)) ∙ shifted_square (c *ℤ pos root) g e whole in
+    rw (all) (omega (among-+ℤ (2 ^ 30 * (root * root)) (root * root) (g *ℤ (e +ℤ e)) (e *ℤ e) middle (pos_among (e *ℤ e) (root * root) (square_pos e) (omega (integers, quarter, square_pos e)))))
+
+norm_pos : (x y z w : ℤ) → pos 0 ≤ℤ norm x y z w
+norm_pos x y z w = omega (integers, square_pos x, square_pos y, square_pos z, square_pos w)
+
+squared_apart : (c : ℤ) (root : ℕ) → (c *ℤ pos root) *ℤ (c *ℤ pos root) ≡ c *ℤ c *ℤ pos (root * root)
+squared_apart c root = rw (square (c *ℤ pos root), square c, magnitude-*ℤ c (pos root)) (omega integers)
+
+among_bounds : (x : ℤ) (most : ℕ) → Among most x → (pos 0 -ℤ pos most ≤ℤ x) × (x ≤ℤ pos most)
+among_bounds (pos n) most within = (omega integers, omega integers)
+among_bounds (negsuc n) most within = (omega integers, omega integers)
+
+sums_near : (a b c d p q r s : ℤ) (most all : ℕ) → all ≡ most + most + most + most
+    → (pos 0 -ℤ pos most ≤ℤ a -ℤ p) × (a -ℤ p ≤ℤ pos most) → (pos 0 -ℤ pos most ≤ℤ b -ℤ q) × (b -ℤ q ≤ℤ pos most)
+    → (pos 0 -ℤ pos most ≤ℤ c -ℤ r) × (c -ℤ r ≤ℤ pos most) → (pos 0 -ℤ pos most ≤ℤ d -ℤ s) × (d -ℤ s ≤ℤ pos most)
+    → (p +ℤ q +ℤ r +ℤ s -ℤ pos all ≤ℤ a +ℤ b +ℤ c +ℤ d) × (a +ℤ b +ℤ c +ℤ d ≤ℤ p +ℤ q +ℤ r +ℤ s +ℤ pos all)
+sums_near a b c d p q r s most all is (a_low, a_high) (b_low, b_high) (c_low, c_high) (d_low, d_high) =
+    (omega (integers, is, a_low, b_low, c_low, d_low), omega (integers, is, a_high, b_high, c_high, d_high))
+
+off_together : (whole made v1 v2 v3 v4 c1 c2 c3 c4 : ℤ) (k : ℕ) → whole ≡ norm v1 v2 v3 v4 → made ≡ norm c1 c2 c3 c4
+    → Among ((2 ^ 30 + 1) * k) (c1 *ℤ c1 *ℤ pos k -ℤ pos (2 ^ 60) *ℤ (v1 *ℤ v1))
+    → Among ((2 ^ 30 + 1) * k) (c2 *ℤ c2 *ℤ pos k -ℤ pos (2 ^ 60) *ℤ (v2 *ℤ v2))
+    → Among ((2 ^ 30 + 1) * k) (c3 *ℤ c3 *ℤ pos k -ℤ pos (2 ^ 60) *ℤ (v3 *ℤ v3))
+    → Among ((2 ^ 30 + 1) * k) (c4 *ℤ c4 *ℤ pos k -ℤ pos (2 ^ 60) *ℤ (v4 *ℤ v4))
+    → (pos (2 ^ 60) *ℤ whole -ℤ pos (4 * (2 ^ 30 + 1) * k) ≤ℤ made *ℤ pos k) × (made *ℤ pos k ≤ℤ pos (2 ^ 60) *ℤ whole +ℤ pos (4 * (2 ^ 30 + 1) * k))
+off_together whole made v1 v2 v3 v4 c1 c2 c3 c4 k is_whole is_made one two three four =
+    let many : made *ℤ pos k ≡ c1 *ℤ c1 *ℤ pos k +ℤ c2 *ℤ c2 *ℤ pos k +ℤ c3 *ℤ c3 *ℤ pos k +ℤ c4 *ℤ c4 *ℤ pos k = rw (is_made) (simp ring (simp (+ℤ_assoc))) in
+    let much : pos (2 ^ 60) *ℤ whole ≡ pos (2 ^ 60) *ℤ (v1 *ℤ v1) +ℤ pos (2 ^ 60) *ℤ (v2 *ℤ v2) +ℤ pos (2 ^ 60) *ℤ (v3 *ℤ v3) +ℤ pos (2 ^ 60) *ℤ (v4 *ℤ v4) =
+      rw (is_whole) (simp (*ℤ-+ℤ) (simp (+ℤ_assoc))) in
+    rw (many, much) (sums_near (c1 *ℤ c1 *ℤ pos k) (c2 *ℤ c2 *ℤ pos k) (c3 *ℤ c3 *ℤ pos k) (c4 *ℤ c4 *ℤ pos k)
+      (pos (2 ^ 60) *ℤ (v1 *ℤ v1)) (pos (2 ^ 60) *ℤ (v2 *ℤ v2)) (pos (2 ^ 60) *ℤ (v3 *ℤ v3)) (pos (2 ^ 60) *ℤ (v4 *ℤ v4)) ((2 ^ 30 + 1) * k) (4 * (2 ^ 30 + 1) * k) omega
+      (among_bounds _ _ one) (among_bounds _ _ two) (among_bounds _ _ three) (among_bounds _ _ four))
+
+-- Четыре доли вместе: квадрат длины — единица с точностью до двух последних знаков её корня.
+unit_after : (v1 v2 v3 v4 c1 c2 c3 c4 : ℤ) (root : ℕ) → 2 ^ 28 ≤ root
+    → pos (root * root) ≤ℤ norm v1 v2 v3 v4 → norm v1 v2 v3 v4 <ℤ pos (suc root * suc root)
+    → Among root v1 × Among root v2 × Among root v3 × Among root v4
+    → IsNearest (v1 *ℤ pos (2 ^ 30)) (pos root) c1 → IsNearest (v2 *ℤ pos (2 ^ 30)) (pos root) c2
+    → IsNearest (v3 *ℤ pos (2 ^ 30)) (pos root) c3 → IsNearest (v4 *ℤ pos (2 ^ 30)) (pos root) c4
+    → (pos (2 ^ 60 - 2 ^ 34) ≤ℤ norm c1 c2 c3 c4) × (norm c1 c2 c3 c4 ≤ℤ pos (2 ^ 60 + 2 ^ 34))
+unit_after v1 v2 v3 v4 c1 c2 c3 c4 root long low high (in_1, in_2, in_3, in_4) near_1 near_2 near_3 near_4 =
+    let k = root * root in
+    let off : (v c : ℤ) → Among root v → IsNearest (v *ℤ pos (2 ^ 30)) (pos root) c → Among ((2 ^ 30 + 1) * k) (c *ℤ c *ℤ pos k -ℤ pos (2 ^ 60) *ℤ (v *ℤ v)) =
+      λ v c within near. subst (λ it. Among ((2 ^ 30 + 1) * k) (it -ℤ pos (2 ^ 60) *ℤ (v *ℤ v))) (squared_apart c root) (share_square v c root within near) in
+    let far : 2 ^ 28 * root ≤ k = mul-le-mul_right root long in
+    let some : 0 < k = omega in
+    let all = off_together (norm v1 v2 v3 v4) (norm c1 c2 c3 c4) v1 v2 v3 v4 c1 c2 c3 c4 k refl refl (off v1 c1 in_1 near_1) (off v2 c2 in_2 near_2) (off v3 c3 in_3 near_3) (off v4 c4 in_4 near_4) in
+    ( cancel_below (norm c1 c2 c3 c4) k (2 ^ 60 - 2 ^ 34) some (omega (integers, all.0, low)) (norm_pos c1 c2 c3 c4)
+    , cancel_above (norm c1 c2 c3 c4) k (2 ^ 60 + 2 ^ 34) some (omega (integers, all.1, high, far)) )
+
+-- Корень из квадрата длины не меньше ни одной составляющей.
+shares_fit : (v : List ℤ) (x y z w : ℤ) (root : ℕ) → v ≡ [ x, y, z, w ] → IsLong (2 ^ 56) (2 ^ 62) v
+    → (root * root ≤ positive_part (norm x y z w)) × (positive_part (norm x y z w) < (root + 1) * (root + 1))
+    → ((2 ^ 28 ≤ root) × (root ≤ 2 ^ 31)) × (Among root x × Among root y × Among root z × Among root w)
+      × (pos (root * root) ≤ℤ norm x y z w) × (norm x y z w <ℤ pos (suc root * suc root))
+shares_fit v x y z w root is long (low, high) =
+    let (least, most) = subst (IsLong (2 ^ 56) (2 ^ 62)) is long in
+    let above = norm_pos x y z w in
+    let next : (root + 1) * (root + 1) ≡ suc root * suc root = omega in
+    let under : norm x y z w <ℤ pos (suc root * suc root) = omega (integers, high, next, above) in
+    ( root_between (positive_part (norm x y z w)) root (omega (integers, least)) (omega (integers, most)) low (omega (high, next))
+    , parts x y z w root under
+    , omega (integers, low, above)
+    , under )
+
+share_fits : (length part : ℤ) (root : ℕ) → length ≡ pos root → 2 ^ 28 ≤ root → root ≤ 2 ^ 31 → Among root part
+    → (pos (2 ^ 28) ≤ℤ length) × (length ≤ℤ pos (2 ^ 31)) × Among (size length) part
+share_fits length part root is long short within = rw (is) (omega integers, omega integers, within)
+
+pub rot-impl-Quat-normalized-share-requires {𝓁} : rot-impl-Quat-normalized-share-requires-goal {𝓁}
+rot-impl-Quat-normalized-share-requires known =
+    let is = four known.args.v known.ranges.v-length known.element-v.is known.element-v-2.is known.element-v-3.is known.element-v-4.is in
+    let ((long, short), all, low, high) = shares_fit known.args.v known.element-v.value known.element-v-2.value known.element-v-3.value known.element-v-4.value known.isqrt.result is known.requires known.isqrt.ensures.value in
+    share_fits known.length.result known.element-v.value known.isqrt.result known.length.is long short all.0
+
+pub rot-impl-Quat-normalized-share-2-requires {𝓁} : rot-impl-Quat-normalized-share-2-requires-goal {𝓁}
+rot-impl-Quat-normalized-share-2-requires known =
+    let is = four known.args.v known.ranges.v-length known.element-v.is known.element-v-2.is known.element-v-3.is known.element-v-4.is in
+    let ((long, short), all, low, high) = shares_fit known.args.v known.element-v.value known.element-v-2.value known.element-v-3.value known.element-v-4.value known.isqrt.result is known.requires known.isqrt.ensures.value in
+    share_fits known.length.result known.element-v-2.value known.isqrt.result known.length.is long short all.1
+
+pub rot-impl-Quat-normalized-share-3-requires {𝓁} : rot-impl-Quat-normalized-share-3-requires-goal {𝓁}
+rot-impl-Quat-normalized-share-3-requires known =
+    let is = four known.args.v known.ranges.v-length known.element-v.is known.element-v-2.is known.element-v-3.is known.element-v-4.is in
+    let ((long, short), all, low, high) = shares_fit known.args.v known.element-v.value known.element-v-2.value known.element-v-3.value known.element-v-4.value known.isqrt.result is known.requires known.isqrt.ensures.value in
+    share_fits known.length.result known.element-v-3.value known.isqrt.result known.length.is long short all.2
+
+pub rot-impl-Quat-normalized-share-4-requires {𝓁} : rot-impl-Quat-normalized-share-4-requires-goal {𝓁}
+rot-impl-Quat-normalized-share-4-requires known =
+    let is = four known.args.v known.ranges.v-length known.element-v.is known.element-v-2.is known.element-v-3.is known.element-v-4.is in
+    let ((long, short), all, low, high) = shares_fit known.args.v known.element-v.value known.element-v-2.value known.element-v-3.value known.element-v-4.value known.isqrt.result is known.requires known.isqrt.ensures.value in
+    share_fits known.length.result known.element-v-4.value known.isqrt.result known.length.is long short all.3
+
+pub rot-impl-Quat-normalized-returns {𝓁} : rot-impl-Quat-normalized-returns-goal {𝓁}
+rot-impl-Quat-normalized-returns known =
+    let is = four known.args.v known.ranges.v-length known.element-v.is known.element-v-2.is known.element-v-3.is known.element-v-4.is in
+    let ((long, short), all, low, high) = shares_fit known.args.v known.element-v.value known.element-v-2.value known.element-v-3.value known.element-v-4.value known.isqrt.result is known.requires known.isqrt.ensures.value in
+    unit_after known.element-v.value known.element-v-2.value known.element-v-3.value known.element-v-4.value known.share.result known.share-2.result known.share-3.result known.share-4.result
+      known.isqrt.result long low high all
+      (subst (λ it. IsNearest (known.element-v.value *ℤ pos (2 ^ 30)) it known.share.result) known.length.is known.share.ensures.value.0)
+      (subst (λ it. IsNearest (known.element-v-2.value *ℤ pos (2 ^ 30)) it known.share-2.result) known.length.is known.share-2.ensures.value.0)
+      (subst (λ it. IsNearest (known.element-v-3.value *ℤ pos (2 ^ 30)) it known.share-3.result) known.length.is known.share-3.ensures.value.0)
+      (subst (λ it. IsNearest (known.element-v-4.value *ℤ pos (2 ^ 30)) it known.share-4.result) known.length.is known.share-4.ensures.value.0)
+
+-- ---- Произведение поворотов
+
+same_norm : {x y z w a b c d : ℤ} → x ≡ a → y ≡ b → z ≡ c → w ≡ d → norm x y z w ≡ norm a b c d
+same_norm one two three four = rw (one, two, three, four) refl
+
+twofold_product : (v r : ℤ) → v *ℤ (r +ℤ r) +ℤ r *ℤ r ≡ v *ℤ r +ℤ v *ℤ r +ℤ r *ℤ r
+twofold_product v r = simp ring (omega integers)
+
+square_four : (r : ℤ) → (pos 4 *ℤ r) *ℤ (pos 4 *ℤ r) ≡ pos 16 *ℤ (r *ℤ r)
+square_four r = rw (square (pos 4 *ℤ r), square r, magnitude-*ℤ (pos 4) r) (omega integers)
+
+fourfold_sum : (v r : ℤ) → (v +ℤ pos 4 *ℤ r) *ℤ (v +ℤ pos 4 *ℤ r) ≡ v *ℤ v +ℤ pos 8 *ℤ (v *ℤ r) +ℤ pos 16 *ℤ (r *ℤ r)
+fourfold_sum v r = omega (integers, square_sum v (pos 4 *ℤ r), left_comm v (pos 4) r, square_four r)
+
+fourfold_difference : (v r : ℤ) → (v -ℤ pos 4 *ℤ r) *ℤ (v -ℤ pos 4 *ℤ r) ≡ v *ℤ v -ℤ pos 8 *ℤ (v *ℤ r) +ℤ pos 16 *ℤ (r *ℤ r)
+fourfold_difference v r = omega (integers, square_difference v (pos 4 *ℤ r), left_comm v (pos 4) r, square_four r)
+
+quartered : (vv vr rr qq whole : ℤ) → whole ≡ pos (2 ^ 60) *ℤ qq → whole -ℤ vv ≡ vr +ℤ vr +ℤ rr → rr ≤ℤ pos (2 ^ 58)
+    → {plus minus : ℤ} → pos 0 ≤ℤ plus → pos 0 ≤ℤ minus → plus ≡ vv +ℤ pos 8 *ℤ vr +ℤ pos 16 *ℤ rr → minus ≡ vv -ℤ pos 8 *ℤ vr +ℤ pos 16 *ℤ rr
+    → (pos 3 *ℤ vv -ℤ pos (12 * 2 ^ 58) ≤ℤ pos (2 ^ 62) *ℤ qq) × (pos (2 ^ 62) *ℤ qq ≤ℤ pos 5 *ℤ vv +ℤ pos (20 * 2 ^ 58))
+quartered vv vr rr qq whole is off less above beneath sum difference =
+    ( omega (integers, is, off, less, above, sum)
+    , omega (integers, is, off, less, beneath, difference) )
+
+-- Те же четыре суммы, как их складывает ядро.
+code_norm : (w x y z a b c d : ℤ)
+    → norm (scalar [ w, x, y, neg_ℤ z ] [ a, d, c, b ]) (scalar [ w, neg_ℤ x, y, z ] [ b, c, d, a ])
+        (scalar [ w, x, neg_ℤ y, z ] [ c, b, a, d ]) (scalar [ w, neg_ℤ x, neg_ℤ y, neg_ℤ z ] [ d, a, b, c ])
+      ≡ norm x y z w *ℤ norm a b c d
+code_norm w x y z a b c d =
+    let one : scalar [ w, x, y, neg_ℤ z ] [ a, d, c, b ] ≡ w *ℤ a +ℤ x *ℤ d +ℤ (y *ℤ c -ℤ z *ℤ b) = simp ring (omega integers) in
+    let two : scalar [ w, neg_ℤ x, y, z ] [ b, c, d, a ] ≡ w *ℤ b -ℤ x *ℤ c +ℤ (z *ℤ a +ℤ y *ℤ d) = simp ring (omega integers) in
+    let three : scalar [ w, x, neg_ℤ y, z ] [ c, b, a, d ] ≡ w *ℤ c +ℤ x *ℤ b +ℤ (z *ℤ d -ℤ y *ℤ a) = simp ring (omega integers) in
+    let four : scalar [ w, neg_ℤ x, neg_ℤ y, neg_ℤ z ] [ d, a, b, c ] ≡ w *ℤ d -ℤ x *ℤ a -ℤ (y *ℤ b +ℤ z *ℤ c) = simp ring (omega integers) in
+    same_norm one two three four ∙ euler w x y z a b c d
+
+-- Округление меняет квадрат числа не больше чем на четверть.
+rounded_near : (v q : ℤ) → q ≡ rounded v
+    → (pos 3 *ℤ (v *ℤ v) -ℤ pos (12 * 2 ^ 58) ≤ℤ pos (2 ^ 62) *ℤ (q *ℤ q)) × (pos (2 ^ 62) *ℤ (q *ℤ q) ≤ℤ pos 5 *ℤ (v *ℤ v) +ℤ pos (20 * 2 ^ 58))
+rounded_near v q is =
+    let (low, high) = under_floor (v +ℤ pos (2 ^ 29)) (2 ^ 30) omega in
+    let r = q *ℤ pos (2 ^ 30) -ℤ v in
+    let within : Among (2 ^ 29) r = among_by r (2 ^ 29) (omega (integers, is, low, high)) (omega (integers, is, low, high)) in
+    let less : r *ℤ r ≤ℤ pos (2 ^ 58) = (among_bounds (r *ℤ r) (2 ^ 58) (omega (among-*ℤ (2 ^ 29) (2 ^ 29) r r within within))).1 in
+    let exact = shifted_square (q *ℤ pos (2 ^ 30)) v r (omega integers) in
+    quartered (v *ℤ v) (v *ℤ r) (r *ℤ r) (q *ℤ q) ((q *ℤ pos (2 ^ 30)) *ℤ (q *ℤ pos (2 ^ 30))) (scaled_square q) (exact ∙ twofold_product v r) less
+      (square_pos (v +ℤ pos 4 *ℤ r)) (square_pos (v -ℤ pos 4 *ℤ r)) (fourfold_sum v r) (fourfold_difference v r)
+
+add_four : {a b c d p q r s : ℤ} → a ≤ℤ p → b ≤ℤ q → c ≤ℤ r → d ≤ℤ s → a +ℤ b +ℤ c +ℤ d ≤ℤ p +ℤ q +ℤ r +ℤ s
+add_four one two three four = omega (integers, one, two, three, four)
+
+spread_out : (k a b c d : ℤ) → k *ℤ (a +ℤ b +ℤ c +ℤ d) ≡ k *ℤ a +ℤ k *ℤ b +ℤ k *ℤ c +ℤ k *ℤ d
+spread_out k a b c d = rw (*ℤ-+ℤ k (a +ℤ b +ℤ c) d, *ℤ-+ℤ k (a +ℤ b) c, *ℤ-+ℤ k a b) refl
+
+share_out : (a b c d part : ℤ) → a +ℤ b +ℤ c +ℤ d +ℤ (part +ℤ part +ℤ part +ℤ part) ≡ (a +ℤ part) +ℤ (b +ℤ part) +ℤ (c +ℤ part) +ℤ (d +ℤ part)
+share_out a b c d part = sym (sum_of_four a part b part c part d part)
+
+-- Каждый из четырёх квадратов `p…s` после округления — от 3/4 до 5/4 точного `a…d`, и сумма тоже.
+nearly : (a b c d p q r s : ℤ)
+    → (pos 3 *ℤ a -ℤ pos (12 * 2 ^ 58) ≤ℤ pos (2 ^ 62) *ℤ p) × (pos (2 ^ 62) *ℤ p ≤ℤ pos 5 *ℤ a +ℤ pos (20 * 2 ^ 58))
+    → (pos 3 *ℤ b -ℤ pos (12 * 2 ^ 58) ≤ℤ pos (2 ^ 62) *ℤ q) × (pos (2 ^ 62) *ℤ q ≤ℤ pos 5 *ℤ b +ℤ pos (20 * 2 ^ 58))
+    → (pos 3 *ℤ c -ℤ pos (12 * 2 ^ 58) ≤ℤ pos (2 ^ 62) *ℤ r) × (pos (2 ^ 62) *ℤ r ≤ℤ pos 5 *ℤ c +ℤ pos (20 * 2 ^ 58))
+    → (pos 3 *ℤ d -ℤ pos (12 * 2 ^ 58) ≤ℤ pos (2 ^ 62) *ℤ s) × (pos (2 ^ 62) *ℤ s ≤ℤ pos 5 *ℤ d +ℤ pos (20 * 2 ^ 58))
+    → (pos 3 *ℤ (a +ℤ b +ℤ c +ℤ d) -ℤ pos (48 * 2 ^ 58) ≤ℤ pos (2 ^ 62) *ℤ (p +ℤ q +ℤ r +ℤ s))
+      × (pos (2 ^ 62) *ℤ (p +ℤ q +ℤ r +ℤ s) ≤ℤ pos 5 *ℤ (a +ℤ b +ℤ c +ℤ d) +ℤ pos (80 * 2 ^ 58))
+nearly a b c d p q r s (a_low, a_high) (b_low, b_high) (c_low, c_high) (d_low, d_high) =
+    let made = spread_out (pos (2 ^ 62)) p q r s in
+    let least : pos 3 *ℤ (a +ℤ b +ℤ c +ℤ d) -ℤ pos (48 * 2 ^ 58)
+            ≡ (pos 3 *ℤ a -ℤ pos (12 * 2 ^ 58)) +ℤ (pos 3 *ℤ b -ℤ pos (12 * 2 ^ 58)) +ℤ (pos 3 *ℤ c -ℤ pos (12 * 2 ^ 58)) +ℤ (pos 3 *ℤ d -ℤ pos (12 * 2 ^ 58)) =
+      rw (spread_out (pos 3) a b c d) (share_out (pos 3 *ℤ a) (pos 3 *ℤ b) (pos 3 *ℤ c) (pos 3 *ℤ d) (negsuc (12 * 2 ^ 58 - 1))) in
+    let most : pos 5 *ℤ (a +ℤ b +ℤ c +ℤ d) +ℤ pos (80 * 2 ^ 58)
+            ≡ (pos 5 *ℤ a +ℤ pos (20 * 2 ^ 58)) +ℤ (pos 5 *ℤ b +ℤ pos (20 * 2 ^ 58)) +ℤ (pos 5 *ℤ c +ℤ pos (20 * 2 ^ 58)) +ℤ (pos 5 *ℤ d +ℤ pos (20 * 2 ^ 58)) =
+      rw (spread_out (pos 5) a b c d) (share_out (pos 5 *ℤ a) (pos 5 *ℤ b) (pos 5 *ℤ c) (pos 5 *ℤ d) (pos (20 * 2 ^ 58))) in
+    (rw (made, least) (add_four a_low b_low c_low d_low), rw (made, most) (add_four a_high b_high c_high d_high))
+
+long_enough : (exact whole made : ℤ) → exact ≡ whole
+    → (pos ((2 ^ 60 - 2 ^ 34) * (2 ^ 60 - 2 ^ 34)) ≤ℤ whole) × (whole ≤ℤ pos ((2 ^ 60 + 2 ^ 34) * (2 ^ 60 + 2 ^ 34)))
+    → (pos 3 *ℤ exact -ℤ pos (48 * 2 ^ 58) ≤ℤ pos (2 ^ 62) *ℤ made) × (pos (2 ^ 62) *ℤ made ≤ℤ pos 5 *ℤ exact +ℤ pos (80 * 2 ^ 58))
+    → (pos (2 ^ 56) ≤ℤ made) × (made ≤ℤ pos (2 ^ 62))
+long_enough exact whole made is (low, high) (least, most) = (omega (integers, is, low, least), omega (integers, is, high, most))
+
+after_long : (w x y z a b c d one two three four : ℤ)
+    → (pos (2 ^ 60 - 2 ^ 34) ≤ℤ norm x y z w) × (norm x y z w ≤ℤ pos (2 ^ 60 + 2 ^ 34))
+    → (pos (2 ^ 60 - 2 ^ 34) ≤ℤ norm a b c d) × (norm a b c d ≤ℤ pos (2 ^ 60 + 2 ^ 34))
+    → one ≡ rounded (scalar [ w, x, y, neg_ℤ z ] [ a, d, c, b ]) → two ≡ rounded (scalar [ w, neg_ℤ x, y, z ] [ b, c, d, a ])
+    → three ≡ rounded (scalar [ w, x, neg_ℤ y, z ] [ c, b, a, d ]) → four ≡ rounded (scalar [ w, neg_ℤ x, neg_ℤ y, neg_ℤ z ] [ d, a, b, c ])
+    → (pos (2 ^ 56) ≤ℤ norm one two three four) × (norm one two three four ≤ℤ pos (2 ^ 62))
+after_long w x y z a b c d one two three four (low, high) (least, most) is_one is_two is_three is_four =
+    let x' = scalar [ w, x, y, neg_ℤ z ] [ a, d, c, b ] in
+    let y' = scalar [ w, neg_ℤ x, y, z ] [ b, c, d, a ] in
+    let z' = scalar [ w, x, neg_ℤ y, z ] [ c, b, a, d ] in
+    let w' = scalar [ w, neg_ℤ x, neg_ℤ y, neg_ℤ z ] [ d, a, b, c ] in
+    let made = nearly (x' *ℤ x') (y' *ℤ y') (z' *ℤ z') (w' *ℤ w') (one *ℤ one) (two *ℤ two) (three *ℤ three) (four *ℤ four)
+          (rounded_near x' one is_one) (rounded_near y' two is_two) (rounded_near z' three is_three) (rounded_near w' four is_four) in
+    let whole = product_between (norm x y z w) (norm a b c d) (2 ^ 60 - 2 ^ 34) (2 ^ 60 + 2 ^ 34) low high least most in
+    long_enough (norm x' y' z' w') (norm x y z w *ℤ norm a b c d) (norm one two three four) (code_norm w x y z a b c d) whole made
+
+pub rot-impl-Quat-after-normalized-requires {𝓁} : rot-impl-Quat-after-normalized-requires-goal {𝓁}
+rot-impl-Quat-after-normalized-requires known =
+    after_long known.args.self.w known.args.self.x known.args.self.y known.args.self.z known.args.other.x known.args.other.y known.args.other.z known.args.other.w known.blend.result known.blend-2.result known.blend-3.result known.blend-4.result
+      known.requires.0 known.requires.1 known.blend.ensures.value known.blend-2.ensures.value known.blend-3.ensures.value known.blend-4.ensures.value
+
+-- ---- Поворот на угол
+
+-- Число, умноженное на долю единицы и округлённое, по величине не больше себя.
+shrunk : (h ratio q : ℤ) → (pos (2 ^ 28) ≤ℤ ratio) × (ratio ≤ℤ pos (2 ^ 30)) → q ≡ rounded (h *ℤ ratio) → q *ℤ q ≤ℤ h *ℤ h
+shrunk h ratio q (some, most) is =
+    let part : Among (2 ^ 30) ratio = among_by ratio (2 ^ 30) (omega (integers, some)) most in
+    let within : Among (magnitude h) q =
+      rw (is) (rounded_among (h *ℤ ratio) (2 ^ 30) (2 ^ 29) (magnitude h) omega omega (among-*ℤ (magnitude h) (2 ^ 30) h ratio omega part)) in
+    let more = mul-le-mul within within in
+    rw (square q, square h) (omega (integers, more))
+
+turn_long : (half : List ℤ) (a b c ratio cosine x y z : ℤ) → half ≡ [ a, b, c ] → IsLong 0 (5 * 2 ^ 58) half
+    → (pos (2 ^ 28) ≤ℤ ratio) × (ratio ≤ℤ pos (2 ^ 30)) → (pos (2 ^ 28) ≤ℤ cosine) × (cosine ≤ℤ pos (2 ^ 30))
+    → x ≡ rounded (a *ℤ ratio) → y ≡ rounded (b *ℤ ratio) → z ≡ rounded (c *ℤ ratio)
+    → (pos (2 ^ 56) ≤ℤ norm x y z cosine) × (norm x y z cosine ≤ℤ pos (2 ^ 62))
+turn_long half a b c ratio cosine x y z is long part (least, most) is_x is_y is_z =
+    let (_, short) = subst (IsLong 0 (5 * 2 ^ 58)) is long in
+    let (low, high) = product_between cosine cosine (2 ^ 28) (2 ^ 30) least most least most in
+    ( omega (integers, low, square_pos x, square_pos y, square_pos z)
+    , omega (integers, high, short, shrunk a ratio x part is_x, shrunk b ratio y part is_y, shrunk c ratio z part is_z) )
+
+pub rot-impl-Quat-turn-normalized-requires {𝓁} : rot-impl-Quat-turn-normalized-requires-goal {𝓁}
+rot-impl-Quat-turn-normalized-requires known =
+    let is = three known.args.half known.ranges.half-length known.element-half.is known.element-half-2.is known.element-half-3.is in
+    turn_long known.args.half known.element-half.value known.element-half-2.value known.element-half-3.value known.series-ratio.result known.series-cosine.result
+      known.round_shift.result known.round_shift-2.result known.round_shift-3.result is known.requires
+      known.series-ratio.ensures.value known.series-cosine.ensures.value
+      known.round_shift.ensures.value known.round_shift-2.ensures.value known.round_shift-3.ensures.value
+
+-- ---- Матрица поворота ничего не растягивает
+
+broad_square : (x : ℤ) → (x *ℤ pos (2 ^ 89)) *ℤ (x *ℤ pos (2 ^ 89)) ≡ pos (2 ^ 178) *ℤ (x *ℤ x)
+broad_square x = rw (square (x *ℤ pos (2 ^ 89)), square x, magnitude-*ℤ x (pos (2 ^ 89))) (omega integers)
+
+near_square : (exact x : ℤ) → Among (2 ^ 119) exact → Among (2 ^ 88) (x *ℤ pos (2 ^ 89) -ℤ exact)
+    → pos (2 ^ 178) *ℤ (x *ℤ x) ≤ℤ exact *ℤ exact +ℤ pos (2 ^ 208 + 2 ^ 176)
+near_square exact x within near =
+    let e = x *ℤ pos (2 ^ 89) -ℤ exact in
+    let two : Among (2 ^ 89) (e +ℤ e) = omega (among-+ℤ (2 ^ 88) (2 ^ 88) e e near near) in
+    let middle = (among_bounds (exact *ℤ (e +ℤ e)) (2 ^ 208) (omega (among-*ℤ (2 ^ 119) (2 ^ 89) exact (e +ℤ e) within two))).1 in
+    let least = (among_bounds (e *ℤ e) (2 ^ 176) (omega (among-*ℤ (2 ^ 88) (2 ^ 88) e e near near))).1 in
+    let whole = shifted_square (x *ℤ pos (2 ^ 89)) exact e (omega integers) in
+    omega (integers, middle, least, whole, broad_square x)
+
+sides_joined : (b c scale : ℤ)
+    → (b *ℤ scale) *ℤ (b *ℤ scale) +ℤ (c *ℤ scale) *ℤ (c *ℤ scale) ≡ (b *ℤ b +ℤ c *ℤ c) *ℤ (scale *ℤ scale)
+sides_joined b c scale = simp ring (omega integers)
+
+paired : (v p scale : ℤ) → v *ℤ p *ℤ (scale *ℤ scale) ≡ v *ℤ scale *ℤ (p *ℤ scale)
+paired v p scale = simp ring (omega integers)
+
+-- Точная строка матрицы: 2¹¹⁹ - vσ, bσ, cσ. Её квадрат не больше 2²³⁸.
+exact_under : (v p b c scale : ℤ) → pos 0 ≤ℤ v → pos 0 ≤ℤ p → pos 0 ≤ℤ scale → v +ℤ p +ℤ scale ≤ℤ pos (2 ^ 61)
+    → b *ℤ b +ℤ c *ℤ c ≡ v *ℤ p
+    → (pos (2 ^ 119) -ℤ v *ℤ scale) *ℤ (pos (2 ^ 119) -ℤ v *ℤ scale) +ℤ (b *ℤ scale) *ℤ (b *ℤ scale) +ℤ (c *ℤ scale) *ℤ (c *ℤ scale)
+      ≤ℤ pos (2 ^ 238)
+exact_under v p b c scale some more long under crossed =
+    let t = v *ℤ scale in
+    let sides : (b *ℤ scale) *ℤ (b *ℤ scale) +ℤ (c *ℤ scale) *ℤ (c *ℤ scale) ≡ t *ℤ (p *ℤ scale) =
+      sides_joined b c scale ∙ ap (λ it. it *ℤ (scale *ℤ scale)) crossed ∙ paired v p scale in
+    let whole : (v +ℤ p) *ℤ scale ≤ℤ pos (2 ^ 120) = half_turn (v +ℤ p) scale (omega (integers, some, more)) long under in
+    let apart : (v +ℤ p) *ℤ scale ≡ t +ℤ p *ℤ scale = +ℤ-*ℤ v p scale in
+    let above : pos 0 ≤ℤ t = product_pos v scale some long in
+    let turned : (t +ℤ p *ℤ scale) *ℤ t ≤ℤ pos (2 ^ 120) *ℤ t = times (t +ℤ p *ℤ scale) (pos (2 ^ 120)) t (omega (integers, whole, apart)) above in
+    let split : (t +ℤ p *ℤ scale) *ℤ t ≡ t *ℤ t +ℤ t *ℤ (p *ℤ scale) =
+      +ℤ-*ℤ t (p *ℤ scale) t ∙ ap (λ it. t *ℤ t +ℤ it) (*ℤ_comm (p *ℤ scale) t) in
+    let first = square_difference (pos (2 ^ 119)) t in
+    omega (integers, sides, turned, split, first)
+
+corrected_near : (v scale : ℤ) → Among (2 ^ 88) (corrected v scale *ℤ pos (2 ^ 89) -ℤ v *ℤ scale)
+corrected_near v scale =
+    let (low, high) = under_floor (v *ℤ scale +ℤ pos (2 ^ 88)) (2 ^ 89) omega in
+    among_by (corrected v scale *ℤ pos (2 ^ 89) -ℤ v *ℤ scale) (2 ^ 88) (omega (integers, low, high)) (omega (integers, low, high))
+
+rest_near : (v scale : ℤ) → Among (2 ^ 88) ((pos (2 ^ 30) -ℤ corrected v scale) *ℤ pos (2 ^ 89) -ℤ (pos (2 ^ 119) -ℤ v *ℤ scale))
+rest_near v scale =
+    let (low, high) = among_bounds (corrected v scale *ℤ pos (2 ^ 89) -ℤ v *ℤ scale) (2 ^ 88) (corrected_near v scale) in
+    let apart : (pos (2 ^ 30) -ℤ corrected v scale) *ℤ pos (2 ^ 89) ≡ pos (2 ^ 119) -ℤ corrected v scale *ℤ pos (2 ^ 89) = omega integers in
+    among_by ((pos (2 ^ 30) -ℤ corrected v scale) *ℤ pos (2 ^ 89) -ℤ (pos (2 ^ 119) -ℤ v *ℤ scale)) (2 ^ 88) (omega (integers, low, high, apart))
+      (omega (integers, low, high, apart))
+
+second_place : (k l m : ℤ) → k +ℤ l +ℤ m ≤ℤ pos (2 ^ 60 + 2 ^ 32) → l +ℤ k +ℤ m ≤ℤ pos (2 ^ 60 + 2 ^ 32)
+second_place k l m under = omega (integers, under)
+
+third_place : (k l m : ℤ) → k +ℤ l +ℤ m ≤ℤ pos (2 ^ 60 + 2 ^ 32) → l +ℤ m +ℤ k ≤ℤ pos (2 ^ 60 + 2 ^ 32)
+third_place k l m under = omega (integers, under)
+
+row_one : (x y z w : ℤ)
+    → (x *ℤ y +ℤ neg_ℤ w *ℤ z) *ℤ (x *ℤ y +ℤ neg_ℤ w *ℤ z) +ℤ (x *ℤ z +ℤ w *ℤ y) *ℤ (x *ℤ z +ℤ w *ℤ y) ≡ (y *ℤ y +ℤ z *ℤ z) *ℤ (x *ℤ x +ℤ w *ℤ w)
+row_one x y z w = simp ring (omega integers)
+
+row_two : (x y z w : ℤ)
+    → (x *ℤ y +ℤ w *ℤ z) *ℤ (x *ℤ y +ℤ w *ℤ z) +ℤ (y *ℤ z +ℤ neg_ℤ w *ℤ x) *ℤ (y *ℤ z +ℤ neg_ℤ w *ℤ x) ≡ (x *ℤ x +ℤ z *ℤ z) *ℤ (y *ℤ y +ℤ w *ℤ w)
+row_two x y z w = simp ring (omega integers)
+
+row_three : (x y z w : ℤ)
+    → (x *ℤ z +ℤ neg_ℤ w *ℤ y) *ℤ (x *ℤ z +ℤ neg_ℤ w *ℤ y) +ℤ (y *ℤ z +ℤ w *ℤ x) *ℤ (y *ℤ z +ℤ w *ℤ x) ≡ (x *ℤ x +ℤ y *ℤ y) *ℤ (z *ℤ z +ℤ w *ℤ w)
+row_three x y z w = simp ring (omega integers)
+
+column_one : (x y z w : ℤ)
+    → (x *ℤ y +ℤ w *ℤ z) *ℤ (x *ℤ y +ℤ w *ℤ z) +ℤ (x *ℤ z +ℤ neg_ℤ w *ℤ y) *ℤ (x *ℤ z +ℤ neg_ℤ w *ℤ y) ≡ (y *ℤ y +ℤ z *ℤ z) *ℤ (x *ℤ x +ℤ w *ℤ w)
+column_one x y z w = simp ring (omega integers)
+
+column_two : (x y z w : ℤ)
+    → (x *ℤ y +ℤ neg_ℤ w *ℤ z) *ℤ (x *ℤ y +ℤ neg_ℤ w *ℤ z) +ℤ (y *ℤ z +ℤ w *ℤ x) *ℤ (y *ℤ z +ℤ w *ℤ x) ≡ (x *ℤ x +ℤ z *ℤ z) *ℤ (y *ℤ y +ℤ w *ℤ w)
+column_two x y z w = simp ring (omega integers)
+
+column_three : (x y z w : ℤ)
+    → (x *ℤ z +ℤ w *ℤ y) *ℤ (x *ℤ z +ℤ w *ℤ y) +ℤ (y *ℤ z +ℤ neg_ℤ w *ℤ x) *ℤ (y *ℤ z +ℤ neg_ℤ w *ℤ x) ≡ (x *ℤ x +ℤ y *ℤ y) *ℤ (z *ℤ z +ℤ w *ℤ w)
+column_three x y z w = simp ring (omega integers)
+
+two_pos : (a b : ℤ) → pos 0 ≤ℤ a *ℤ a +ℤ b *ℤ b
+two_pos a b = omega (integers, square_pos a, square_pos b)
+
+-- Три числа матрицы: одно на диагонали и два вне её.
+straight : (v p b c scale k l m : ℤ) → pos 0 ≤ℤ v → pos 0 ≤ℤ p → pos 0 ≤ℤ scale → v +ℤ p +ℤ scale ≤ℤ pos (2 ^ 61)
+    → b *ℤ b +ℤ c *ℤ c ≡ v *ℤ p
+    → k ≡ pos (2 ^ 30) -ℤ corrected v scale → l ≡ corrected b scale → m ≡ corrected c scale
+    → k *ℤ k +ℤ l *ℤ l +ℤ m *ℤ m ≤ℤ pos (2 ^ 60 + 2 ^ 32)
+straight v p b c scale k l m some more long under crossed is_k is_l is_m =
+    let e1 = pos (2 ^ 119) -ℤ v *ℤ scale in
+    let e2 = b *ℤ scale in
+    let e3 = c *ℤ scale in
+    let all = exact_under v p b c scale some more long under crossed in
+    let (in_1, in_2, in_3, _) = parts e1 e2 e3 (pos 0) (2 ^ 119) (omega (integers, all)) in
+    let one = near_square e1 k in_1 (rw (is_k) (rest_near v scale)) in
+    let two = near_square e2 l in_2 (rw (is_l) (corrected_near b scale)) in
+    let three = near_square e3 m in_3 (rw (is_m) (corrected_near c scale)) in
+    omega (integers, all, one, two, three)
+
+pub rot-impl-Quat-matrix-returns {𝓁} : rot-impl-Quat-matrix-returns-goal {𝓁}
+rot-impl-Quat-matrix-returns known =
+    let (least, most) = known.requires in
+    let long : pos 0 ≤ℤ known.scale.result = omega (integers, known.scale.is, known.mul.ensures.value, known.mul-2.ensures.value, known.mul-3.ensures.value, known.mul-4.ensures.value, most) in
+    let all : known.args.self.x *ℤ known.args.self.x +ℤ known.args.self.y *ℤ known.args.self.y +ℤ known.args.self.z *ℤ known.args.self.z +ℤ known.args.self.w *ℤ known.args.self.w +ℤ known.scale.result ≤ℤ pos (2 ^ 61) =
+      omega (integers, known.scale.is, known.mul.ensures.value, known.mul-2.ensures.value, known.mul-3.ensures.value, known.mul-4.ensures.value) in
+    let unit1 = straight (known.args.self.y *ℤ known.args.self.y +ℤ known.args.self.z *ℤ known.args.self.z) (known.args.self.x *ℤ known.args.self.x +ℤ known.args.self.w *ℤ known.args.self.w) (known.args.self.x *ℤ known.args.self.y +ℤ neg_ℤ known.args.self.w *ℤ known.args.self.z) (known.args.self.x *ℤ known.args.self.z +ℤ known.args.self.w *ℤ known.args.self.y) known.scale.result known.rest.result known.twice.result known.twice-2.result (two_pos known.args.self.y known.args.self.z) (two_pos known.args.self.x known.args.self.w) long
+          (omega (integers, all)) (row_one known.args.self.x known.args.self.y known.args.self.z known.args.self.w) known.rest.ensures.value.0 known.twice.ensures.value.0 known.twice-2.ensures.value.0 in
+    let unit2 = straight (known.args.self.x *ℤ known.args.self.x +ℤ known.args.self.z *ℤ known.args.self.z) (known.args.self.y *ℤ known.args.self.y +ℤ known.args.self.w *ℤ known.args.self.w) (known.args.self.x *ℤ known.args.self.y +ℤ known.args.self.w *ℤ known.args.self.z) (known.args.self.y *ℤ known.args.self.z +ℤ neg_ℤ known.args.self.w *ℤ known.args.self.x) known.scale.result known.rest-2.result known.twice-3.result known.twice-4.result (two_pos known.args.self.x known.args.self.z) (two_pos known.args.self.y known.args.self.w) long
+          (omega (integers, all)) (row_two known.args.self.x known.args.self.y known.args.self.z known.args.self.w) known.rest-2.ensures.value.0 known.twice-3.ensures.value.0 known.twice-4.ensures.value.0 in
+    let unit3 = straight (known.args.self.x *ℤ known.args.self.x +ℤ known.args.self.y *ℤ known.args.self.y) (known.args.self.z *ℤ known.args.self.z +ℤ known.args.self.w *ℤ known.args.self.w) (known.args.self.x *ℤ known.args.self.z +ℤ neg_ℤ known.args.self.w *ℤ known.args.self.y) (known.args.self.y *ℤ known.args.self.z +ℤ known.args.self.w *ℤ known.args.self.x) known.scale.result known.rest-3.result known.twice-5.result known.twice-6.result (two_pos known.args.self.x known.args.self.y) (two_pos known.args.self.z known.args.self.w) long
+          (omega (integers, all)) (row_three known.args.self.x known.args.self.y known.args.self.z known.args.self.w) known.rest-3.ensures.value.0 known.twice-5.ensures.value.0 known.twice-6.ensures.value.0 in
+    let unit4 = straight (known.args.self.y *ℤ known.args.self.y +ℤ known.args.self.z *ℤ known.args.self.z) (known.args.self.x *ℤ known.args.self.x +ℤ known.args.self.w *ℤ known.args.self.w) (known.args.self.x *ℤ known.args.self.y +ℤ known.args.self.w *ℤ known.args.self.z) (known.args.self.x *ℤ known.args.self.z +ℤ neg_ℤ known.args.self.w *ℤ known.args.self.y) known.scale.result known.rest.result known.twice-3.result known.twice-5.result (two_pos known.args.self.y known.args.self.z) (two_pos known.args.self.x known.args.self.w) long
+          (omega (integers, all)) (column_one known.args.self.x known.args.self.y known.args.self.z known.args.self.w) known.rest.ensures.value.0 known.twice-3.ensures.value.0 known.twice-5.ensures.value.0 in
+    let unit5 = straight (known.args.self.x *ℤ known.args.self.x +ℤ known.args.self.z *ℤ known.args.self.z) (known.args.self.y *ℤ known.args.self.y +ℤ known.args.self.w *ℤ known.args.self.w) (known.args.self.x *ℤ known.args.self.y +ℤ neg_ℤ known.args.self.w *ℤ known.args.self.z) (known.args.self.y *ℤ known.args.self.z +ℤ known.args.self.w *ℤ known.args.self.x) known.scale.result known.rest-2.result known.twice.result known.twice-6.result (two_pos known.args.self.x known.args.self.z) (two_pos known.args.self.y known.args.self.w) long
+          (omega (integers, all)) (column_two known.args.self.x known.args.self.y known.args.self.z known.args.self.w) known.rest-2.ensures.value.0 known.twice.ensures.value.0 known.twice-6.ensures.value.0 in
+    let unit6 = straight (known.args.self.x *ℤ known.args.self.x +ℤ known.args.self.y *ℤ known.args.self.y) (known.args.self.z *ℤ known.args.self.z +ℤ known.args.self.w *ℤ known.args.self.w) (known.args.self.x *ℤ known.args.self.z +ℤ known.args.self.w *ℤ known.args.self.y) (known.args.self.y *ℤ known.args.self.z +ℤ neg_ℤ known.args.self.w *ℤ known.args.self.x) known.scale.result known.rest-3.result known.twice-2.result known.twice-4.result (two_pos known.args.self.x known.args.self.y) (two_pos known.args.self.z known.args.self.w) long
+          (omega (integers, all)) (column_three known.args.self.x known.args.self.y known.args.self.z known.args.self.w) known.rest-3.ensures.value.0 known.twice-2.ensures.value.0 known.twice-4.ensures.value.0 in
+    ( ( (known.rest.ensures.value.1, known.twice.ensures.value.1, known.twice-2.ensures.value.1, unit1)
+      , (known.twice-3.ensures.value.1, known.rest-2.ensures.value.1, known.twice-4.ensures.value.1, (second_place (known.rest-2.result *ℤ known.rest-2.result) (known.twice-3.result *ℤ known.twice-3.result) (known.twice-4.result *ℤ known.twice-4.result) unit2))
+      , (known.twice-5.ensures.value.1, known.twice-6.ensures.value.1, known.rest-3.ensures.value.1, (third_place (known.rest-3.result *ℤ known.rest-3.result) (known.twice-5.result *ℤ known.twice-5.result) (known.twice-6.result *ℤ known.twice-6.result) unit3)) )
+    , ( (known.rest.ensures.value.1, known.twice-3.ensures.value.1, known.twice-5.ensures.value.1, unit4)
+      , (known.twice.ensures.value.1, known.rest-2.ensures.value.1, known.twice-6.ensures.value.1, (second_place (known.rest-2.result *ℤ known.rest-2.result) (known.twice.result *ℤ known.twice.result) (known.twice-6.result *ℤ known.twice-6.result) unit5))
+      , (known.twice-2.ensures.value.1, known.twice-4.ensures.value.1, known.rest-3.ensures.value.1, (third_place (known.rest-3.result *ℤ known.rest-3.result) (known.twice-2.result *ℤ known.twice-2.result) (known.twice-4.result *ℤ known.twice-4.result) unit6)) ) )
+
+-- ---- Произведение матриц и перевод точек
+
+unit_scalar : (a b : List ℤ) → IsUnitRow a → IsUnitRow b → Among (2 ^ 60 + 2 ^ 32) (scalar a b)
+unit_scalar [] b none _ = elim none [ ]
+unit_scalar (a ∷ []) b none _ = elim none [ ]
+unit_scalar (a ∷ b ∷ []) _ none _ = elim none [ ]
+unit_scalar (a ∷ b ∷ c ∷ _ ∷ _) _ none _ = elim none [ ]
+unit_scalar (a ∷ b ∷ c ∷ []) [] _ none = elim none [ ]
+unit_scalar (a ∷ b ∷ c ∷ []) (x ∷ []) _ none = elim none [ ]
+unit_scalar (a ∷ b ∷ c ∷ []) (x ∷ y ∷ []) _ none = elim none [ ]
+unit_scalar (a ∷ b ∷ c ∷ []) (x ∷ y ∷ z ∷ _ ∷ _) _ none = elim none [ ]
+unit_scalar (a ∷ b ∷ c ∷ []) (x ∷ y ∷ z ∷ []) (_, _, _, one) (_, _, _, two) =
+    let ax = twice_under a x in
+    let by = twice_under b y in
+    let cz = twice_under c z in
+    among_by (a *ℤ x +ℤ b *ℤ y +ℤ c *ℤ z) (2 ^ 60 + 2 ^ 32) (omega (integers, one, two, ax.1, by.1, cz.1)) (omega (integers, one, two, ax.0, by.0, cz.0))
+
+unit_at : (all : List (List ℤ)) (i : ℕ) (row : List ℤ) → AreUnits all → get_elem? all i ≡ Some row → IsUnitRow row
+unit_at [] i row none found = elim none [ ]
+unit_at (x ∷ []) i row none found = elim none [ ]
+unit_at (x ∷ y ∷ []) i row none found = elim none [ ]
+unit_at (x ∷ y ∷ z ∷ _ ∷ _) i row none found = elim none [ ]
+unit_at (x ∷ y ∷ z ∷ []) zero row (one, _, _) found = grind
+unit_at (x ∷ y ∷ z ∷ []) (suc zero) row (_, two, _) found = grind
+unit_at (x ∷ y ∷ z ∷ []) (suc (suc zero)) row (_, _, three) found = grind
+unit_at (x ∷ y ∷ z ∷ []) (suc (suc (suc i))) row units found = grind
+
+-- Любое `i32` не больше 2³¹ по величине.
+all_small : (l : List ℤ) → ((i : ℕ) (x : ℤ) → get_elem? l i ≡ Some x → (negsuc (2 ^ 31 - 1) ≤ℤ x) × (x ≤ℤ pos (2 ^ 31 - 1))) → AllAmong (2 ^ 31) l
+all_small [] each = tt
+all_small (x ∷ l) each = let one = each 0 x refl in (among_by x (2 ^ 31) (omega (integers, one.0)) (omega (integers, one.1)), all_small l (λ i y found. each (suc i) y found))
+
+-- Элемент произведения помещается: строка на столбец — не больше единицы.
+joint_fits : (exact r : ℤ) → Among (2 ^ 60 + 2 ^ 32) exact → r ≡ floor (exact +ℤ pos (2 ^ 29)) (2 ^ 30) → Among (2 ^ 30 + 2 ^ 2) r
+joint_fits exact r within is = rw (is) (rounded_among exact (2 ^ 30) (2 ^ 29) (2 ^ 30 + 2 ^ 2) omega omega (omega within))
+
+short : (x : ℤ) → Among (2 ^ 30 + 2 ^ 2) x → (negsuc (2 ^ 31 - 1) ≤ℤ x) × (x ≤ℤ pos (2 ^ 31 - 1))
+short (pos n) within = (omega integers, omega integers)
+short (negsuc n) within = (omega integers, omega integers)
+
+pub rot-joined-round_shift-requires-clause-fits {𝓁} : rot-joined-round_shift-requires-clause-fits-goal {𝓁}
+rot-joined-round_shift-requires-clause-fits known =
+    let within = subst (Among (2 ^ 60 + 2 ^ 32)) (sym known.dot.ensures.value) (unit_scalar known.args.row known.element-by.value known.requires.0
+          (unit_at known.args.by.now 0 known.element-by.value known.requires.1 known.element-by.is)) in
+    below known.dot.result (2 ^ 60 + 2 ^ 32) (2 ^ 29) (2 ^ 63) within omega
+
+pub rot-joined-cast-result {𝓁} : rot-joined-cast-result-goal {𝓁}
+rot-joined-cast-result known =
+    let within = subst (Among (2 ^ 60 + 2 ^ 32)) (sym known.dot.ensures.value) (unit_scalar known.args.row known.element-by.value known.requires.0
+          (unit_at known.args.by.now 0 known.element-by.value known.requires.1 known.element-by.is)) in
+    short _ (joint_fits known.dot.result known.round_shift.result within known.round_shift.ensures.value)
+
+pub rot-impl-Mat3-apply-across-requires {𝓁} : rot-impl-Mat3-apply-across-requires-goal {𝓁}
+rot-impl-Mat3-apply-across-requires known =
+    (all_small known.element-self-m.value known.ranges-self-m.value-items, known.requires)
+
+pub rot-impl-Mat3-apply_units-reached-requires {𝓁} : rot-impl-Mat3-apply_units-reached-requires-goal {𝓁}
+rot-impl-Mat3-apply_units-reached-requires known =
+    (all_small known.element-self-m.value known.ranges-self-m.value-items, known.requires)
+
+pub rot-joined-round_shift-2-requires-clause-fits {𝓁} : rot-joined-round_shift-2-requires-clause-fits-goal {𝓁}
+rot-joined-round_shift-2-requires-clause-fits known =
+    let within = subst (Among (2 ^ 60 + 2 ^ 32)) (sym known.dot-2.ensures.value) (unit_scalar known.args.row known.element-by-2.value known.requires.0
+          (unit_at known.args.by.now 1 known.element-by-2.value known.requires.1 known.element-by-2.is)) in
+    below known.dot-2.result (2 ^ 60 + 2 ^ 32) (2 ^ 29) (2 ^ 63) within omega
+
+pub rot-joined-cast-result-2 {𝓁} : rot-joined-cast-result-2-goal {𝓁}
+rot-joined-cast-result-2 known =
+    let within = subst (Among (2 ^ 60 + 2 ^ 32)) (sym known.dot-2.ensures.value) (unit_scalar known.args.row known.element-by-2.value known.requires.0
+          (unit_at known.args.by.now 1 known.element-by-2.value known.requires.1 known.element-by-2.is)) in
+    short _ (joint_fits known.dot-2.result known.round_shift-2.result within known.round_shift-2.ensures.value)
+
+pub rot-impl-Mat3-apply-across-2-requires {𝓁} : rot-impl-Mat3-apply-across-2-requires-goal {𝓁}
+rot-impl-Mat3-apply-across-2-requires known =
+    (all_small known.element-self-m-2.value known.ranges-self-m-2.value-items, known.requires)
+
+pub rot-impl-Mat3-apply_units-reached-2-requires {𝓁} : rot-impl-Mat3-apply_units-reached-2-requires-goal {𝓁}
+rot-impl-Mat3-apply_units-reached-2-requires known =
+    (all_small known.element-self-m-2.value known.ranges-self-m-2.value-items, known.requires)
+
+pub rot-joined-round_shift-3-requires-clause-fits {𝓁} : rot-joined-round_shift-3-requires-clause-fits-goal {𝓁}
+rot-joined-round_shift-3-requires-clause-fits known =
+    let within = subst (Among (2 ^ 60 + 2 ^ 32)) (sym known.dot-3.ensures.value) (unit_scalar known.args.row known.element-by-3.value known.requires.0
+          (unit_at known.args.by.now 2 known.element-by-3.value known.requires.1 known.element-by-3.is)) in
+    below known.dot-3.result (2 ^ 60 + 2 ^ 32) (2 ^ 29) (2 ^ 63) within omega
+
+pub rot-joined-cast-result-3 {𝓁} : rot-joined-cast-result-3-goal {𝓁}
+rot-joined-cast-result-3 known =
+    let within = subst (Among (2 ^ 60 + 2 ^ 32)) (sym known.dot-3.ensures.value) (unit_scalar known.args.row known.element-by-3.value known.requires.0
+          (unit_at known.args.by.now 2 known.element-by-3.value known.requires.1 known.element-by-3.is)) in
+    short _ (joint_fits known.dot-3.result known.round_shift-3.result within known.round_shift-3.ensures.value)
+
+pub rot-impl-Mat3-apply-across-3-requires {𝓁} : rot-impl-Mat3-apply-across-3-requires-goal {𝓁}
+rot-impl-Mat3-apply-across-3-requires known =
+    (all_small known.element-self-m-3.value known.ranges-self-m-3.value-items, known.requires)
+
+pub rot-impl-Mat3-apply_units-reached-3-requires {𝓁} : rot-impl-Mat3-apply_units-reached-3-requires-goal {𝓁}
+rot-impl-Mat3-apply_units-reached-3-requires known =
+    (all_small known.element-self-m-3.value known.ranges-self-m-3.value-items, known.requires)
+
+within_more : (few many : ℕ) (l : List ℤ) → few ≤ many → Within few l → Within many l
+within_more few many [] more within = tt
+within_more few many (x ∷ l) more (low, high, others) = (omega (integers, low, more), omega (integers, high, more), within_more few many l more others)
+
+among_within : (few many : ℕ) (l : List ℤ) → few < many → AllAmong few l → Within many l
+among_within few many [] more within = tt
+among_within few many (x ∷ l) more (one, others) =
+    let (low, high) = among_bounds x few one in (omega (integers, low, more), omega (integers, high, more), among_within few many l more others)
+
+minus_among : (reach : ℕ) (a b : List ℤ) → Within reach a → Within reach b → AllAmong (reach + reach) (minus a b)
+minus_among reach [] b in_a in_b = tt
+minus_among reach (x ∷ a) [] in_a in_b = tt
+minus_among reach (x ∷ a) (y ∷ b) (low, high, others) (least, most, rest) =
+    (among_by (x -ℤ y) (reach + reach) (omega (integers, low, most)) (omega (integers, high, least)), minus_among reach a b others rest)
+
+pub rot-impl-Frame-point-add-requires {𝓁} : rot-impl-Frame-point-add-requires-goal {𝓁}
+rot-impl-Frame-point-add-requires known =
+    (known.requires.0, among_within (2 ^ 61) (2 ^ 62) known.apply.result omega known.apply.ensures.value.1)
+
+pub rot-impl-Frame-point_units-add-requires {𝓁} : rot-impl-Frame-point_units-add-requires-goal {𝓁}
+rot-impl-Frame-point_units-add-requires known =
+    (known.requires.0, among_within (2 ^ 53) (2 ^ 62) known.apply_units.result omega known.apply_units.ensures.value.1)
+
+pub rot-impl-Frame-local-sub-requires {𝓁} : rot-impl-Frame-local-sub-requires-goal {𝓁}
+rot-impl-Frame-local-sub-requires known =
+    (within_more (2 ^ 57) (2 ^ 62) known.args.world omega known.requires.1, within_more (2 ^ 57) (2 ^ 62) known.args.self.now.at omega known.requires.0)
+
+pub rot-impl-Frame-local-apply-requires {𝓁} : rot-impl-Frame-local-apply-requires-goal {𝓁}
+rot-impl-Frame-local-apply-requires known =
+    subst (AllAmong (2 ^ 58)) (sym known.sub.ensures.value) (minus_among (2 ^ 57) known.args.world known.args.self.now.at known.requires.1 known.requires.0)
+
+pub rot-impl-Frame-seen_from-sub-requires {𝓁} : rot-impl-Frame-seen_from-sub-requires-goal {𝓁}
+rot-impl-Frame-seen_from-sub-requires known =
+    (within_more (2 ^ 57) (2 ^ 62) known.args.self.now.at omega known.requires.near.0, within_more (2 ^ 57) (2 ^ 62) known.args.base.now.at omega known.requires.near.1)
+
+pub rot-impl-Frame-seen_from-apply-requires {𝓁} : rot-impl-Frame-seen_from-apply-requires-goal {𝓁}
+rot-impl-Frame-seen_from-apply-requires known =
+    subst (AllAmong (2 ^ 58)) (sym known.sub.ensures.value) (minus_among (2 ^ 57) known.args.self.now.at known.args.base.now.at known.requires.near.0 known.requires.near.1)
+

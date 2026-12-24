@@ -12,8 +12,8 @@ use crate::route::Route;
 use crate::save::{Tape, Whole};
 use crate::slots::{Id, Slots};
 use crate::smash::{Cracked, Smashed, Wear, HEAL};
-use kernel::fixed::{Point, BLOCK, FRAC};
-use kernel::mass::{Sums, Weights};
+use kernel::fixed::{inside_world, Point, BLOCK, FRAC};
+use kernel::mass::{Sums, Weights, MAX_BLOCK};
 use kernel::pieces::{loose_pieces, Piece};
 use kernel::rot::{Frame, Pose, Quat};
 use kernel::section::{cell, Blocks, Rows, Section};
@@ -862,7 +862,9 @@ impl World {
         let known = |id: Id| self.bodies.get(id).is_some();
         self.joints.iter().all(|(_, j)| [j.a.body, j.b.body].into_iter().flatten().all(known) && j.a.body != j.b.body)
             && self.memory.iter().all(|(&(a, b), m)| known(a) && (b == 0 || known(b)) && m.known.len() == m.pushes.len())
+            && self.joints.iter().all(|(_, j)| [&j.a, &j.b].into_iter().all(|end| end.turn.is_turn() && inside_world(end.point)))
             && self.bodies.iter().all(|(_, b)| b.sound())
+            && self.weights.all().iter().all(|sums| sums.mass <= MAX_BLOCK && sums.in_reach(1 << 10))
             && !self.ground.materials.is_empty()
             && self.settings.heights[0] <= self.settings.heights[1]
     }

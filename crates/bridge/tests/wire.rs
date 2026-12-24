@@ -54,9 +54,11 @@ fn fill(r: &mut Random, kind: &str, out: &mut Vec<u8>) {
         "float" => out.extend((r.signed() as f32 * 1000.0).to_le_bytes()),
         "cell" => (0..3).for_each(|_| fill(r, "int", out)),
         "vector" => (0..3).for_each(|_| fill(r, "float", out)),
-        "point" => (0..3).for_each(|_| out.extend((r.next() as i64 >> 4).to_le_bytes())),
+        // внутри мира: дальше точек не бывает
+        "point" => (0..3).for_each(|_| out.extend((r.next() as i64 >> 7).to_le_bytes())),
         "turn" => {
-            let q = Quat::normalized([0; 4].map(|_| r.next() as i32 as i64));
+            let mut part = || r.next() as i32 as i64 >> 3;
+            let q = Quat::normalized([part(), part(), part(), 1 << 29]);
             [q.x, q.y, q.z, q.w].iter().for_each(|c| out.extend(c.to_le_bytes()));
         }
         "pose" => {

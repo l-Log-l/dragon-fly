@@ -81,7 +81,6 @@ pub struct World {
     settings: Settings,
     /// Всегда на месте, кроме самого расчёта: на это время его берёт [`Pool`].
     ground: Ground,
-    weights: Weights,
     bodies: Slots<Body>,
     joints: Slots<Joint>,
     memory: BTreeMap<(Id, Id), Memory>,
@@ -107,6 +106,7 @@ impl World {
                 terrain: Volume::new(),
                 fences: [Fence::NONE; 2],
                 blocks: Blocks::new(),
+                weights: Weights::new(),
                 materials: vec![Material::default()],
                 media: Media::default(),
                 gravity: settings.gravity,
@@ -117,7 +117,6 @@ impl World {
                 wear: BTreeMap::new(),
                 spared: BTreeMap::new(),
             },
-            weights: Weights::new(),
             bodies: Slots::default(),
             joints: Slots::default(),
             memory: BTreeMap::new(),
@@ -148,7 +147,7 @@ impl World {
     }
 
     pub fn weights_mut(&mut self) -> &mut Weights {
-        &mut self.weights
+        &mut self.ground.weights
     }
 
     /// Поверхность номер `number`; номер — тот, что в `Block::material`.
@@ -176,7 +175,7 @@ impl World {
 
     /// Таблица блоков сменилась посреди игры (`/reload`): формы, вес и жидкости всех секций считаются заново.
     pub fn refresh(&mut self, own: impl Fn(Id, [i32; 3]) -> Vec<(u16, i64)>) {
-        let (blocks, weights) = (&self.ground.blocks, &self.weights);
+        let (blocks, weights) = (&self.ground.blocks, &self.ground.weights);
         let again = |volume: &mut Volume| {
             let parts: Vec<_> = volume.entries().iter().map(|e| (e.at, e.used, e.section.states().clone(), e.section.placed().to_vec())).collect();
             *volume = Volume::new();
@@ -370,7 +369,7 @@ impl World {
     fn edit(&mut self, id: Id, change: impl FnOnce(&mut Body, &Weights, &Blocks)) -> bool {
         self.wake(id);
         let Some(body) = self.bodies.get_mut(id) else { return false };
-        change(body, &self.weights, &self.ground.blocks);
+        change(body, &self.ground.weights, &self.ground.blocks);
         body.settle();
         true
     }
@@ -872,7 +871,6 @@ impl World {
         Whole {
             settings: &mut self.settings,
             ground: &mut self.ground,
-            weights: &mut self.weights,
             bodies: &mut self.bodies,
             joints: &mut self.joints,
             memory: &mut self.memory,
@@ -889,7 +887,7 @@ impl World {
             && self.memory.iter().all(|(&(a, b), m)| known(a) && (b == 0 || known(b)) && m.known.len() == m.pushes.len())
             && self.joints.iter().all(|(_, j)| [&j.a, &j.b].into_iter().all(|end| end.turn.is_turn() && inside_world(end.point)))
             && self.bodies.iter().all(|(_, b)| b.sound())
-            && self.weights.all().iter().all(|sums| sums.mass <= MAX_BLOCK && sums.in_reach(1 << 10))
+            && self.ground.weights.all().iter().all(|sums| sums.mass <= MAX_BLOCK && sums.in_reach(1 << 10))
             && !self.ground.materials.is_empty()
             && self.settings.heights[0] <= self.settings.heights[1]
     }

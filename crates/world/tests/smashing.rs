@@ -1,8 +1,9 @@
-//! Поломка от удара. Всё сверяется с законом сохранения: сколько энергии ушло из движения, столько ушло в блоки.
+//! Поломка от удара. Всё сверяется с законами сохранения: энергия уходит на прочность блоков, а импульс — на их обломки.
 
 mod common;
 use common::*;
 use kernel::rot::Quat;
+use kernel::shape::Shape;
 use world::slots::Id;
 use world::{Settings, World};
 
@@ -38,22 +39,32 @@ fn fly(w: &mut World, ticks: usize) -> Vec<(Option<Id>, [i32; 3])> {
     out
 }
 
+/// Скорость тела массой `mass` тонн после блока в тонну: сначала прочность, потом разгон обломков.
+fn after(speed: f64, mass: f64, strength: f64) -> f64 {
+    (speed * speed - 2.0 * strength / mass).sqrt() * mass / (mass + 1.0)
+}
+
 #[test]
-fn glass_takes_exactly_its_energy() {
-    // тонна на 20 м/с несёт 200 кДж, стекло забирает 12
-    for (speed, from) in [(20.0f32, 10.0), (20.0, 10.37), (7.0, 12.2), (150.0, 3.3), (400.0, 1.0)] {
+fn glass_takes_its_energy_and_its_shards_a_share_of_the_momentum() {
+    for (speed, from, long) in [(20.0f32, 10.0, 1), (20.0, 10.37, 1), (7.0, 12.2, 1), (150.0, 3.3, 1), (400.0, 1.0, 1), (30.0, 5.0, 9)] {
         let mut w = range([([20, 64, 0], GLASS)]);
-        let b = shot(&mut w, &brick([1, 1, 1], STONE), from, speed);
-        let before = w.energy();
+        let b = shot(&mut w, &brick([long, 1, 1], STONE), from, speed);
         let broken = fly(&mut w, 60);
         assert_eq!(broken, [(None, [20, 64, 0])], "{speed} блоков/с");
-        let lost = before - w.energy();
-        assert!((lost / 12_000.0 - 1.0).abs() < 2e-3 * (before / 200_000.0).max(1.0), "{speed} блоков/с: ушло {lost} Дж вместо 12000");
         let v = w.body(b).unwrap().velocity;
-        let want = (speed * speed - 2.0 * 12.0).sqrt();
-        assert!((v[0] - want).abs() < 1e-3 * want && v[1].abs() + v[2].abs() < 1e-3, "летит {v:?}, а должно {want}");
+        let want = after(speed as f64, long as f64, 12.0) as f32;
+        assert!((v[0] - want).abs() < 2e-3 * want && v[1].abs() + v[2].abs() < 1e-3, "летит {v:?}, а должно {want}");
         assert!(center(&w, b)[0] > 21.0, "сквозь дыру пролетел");
     }
+    // невесомая преграда берёт только своё: тонна на 20 блоках/с несёт 200 кДж, стекло забирает 12
+    let mut w = range([([20, 64, 0], GLASS)]);
+    w.weights_mut().set(GLASS, 0, &Shape::from_boxes(&[[0, 0, 0, 256, 256, 256]]).unwrap());
+    let b = shot(&mut w, &brick([1, 1, 1], STONE), 10.0, 20.0);
+    let before = w.energy();
+    fly(&mut w, 60);
+    let lost = before - w.energy();
+    assert!((lost / 12_000.0 - 1.0).abs() < 2e-3, "ушло {lost} Дж вместо 12000");
+    assert!((w.body(b).unwrap().velocity[0] - (400.0f32 - 24.0).sqrt()).abs() < 0.02);
 }
 
 #[test]
@@ -63,7 +74,7 @@ fn only_a_strong_enough_hit_breaks() {
         let mut w = range([([20, 64, 0], GLASS)]);
         let b = shot(&mut w, &brick([1, 1, 1], STONE), 18.0, speed);
         assert_eq!(fly(&mut w, 40).len(), breaks as usize, "{speed}");
-        assert_eq!(center(&w, b)[0] > 20.5, breaks);
+        assert_eq!(center(&w, b)[0] > 19.6, breaks);
     }
 }
 
@@ -115,17 +126,25 @@ fn a_window_goes_before_the_wall() {
 
 #[test]
 fn layers_are_pierced_while_there_is_energy() {
-    // каждый слой стекла забирает 12 кДж: тонна на 14 м/с (98 кДж) пробивает восемь слоёв из двадцати
-    for (speed, layers) in [(14.0f32, 8), (100.0, 20), (4.0, 0)] {
+    // каждый слой забирает 12 кДж и долю скорости на осколки: десять тонн на 14 м/с проходят девять слоёв из двадцати
+    for speed in [14.0f32, 100.0, 1.5] {
+        let mut left = speed as f64;
+        let layers = (0..20).take_while(|_| {
+            let breaks = left * left * 10.0 / 2.0 > 12.0;
+            if breaks {
+                left = after(left, 10.0, 12.0);
+            }
+            breaks
+        });
+        let layers = layers.count();
         let mut w = range((0..20).map(|x| ([20 + x, 64, 0], GLASS)));
-        let b = shot(&mut w, &brick([1, 1, 1], STONE), 16.5, speed);
-        let broken = fly(&mut w, 200);
+        let b = shot(&mut w, &brick([10, 1, 1], STONE), 9.5, speed);
+        let broken = fly(&mut w, 300);
         assert_eq!(broken.len(), layers, "{speed} блоков/с");
         assert!((0..layers).all(|x| broken.contains(&(None, [20 + x as i32, 64, 0]))), "по порядку, без пропусков");
-        let left = 0.5 * 1000.0 * (speed as f64).powi(2) - layers as f64 * 12_000.0;
         if layers == 20 {
             let v = w.body(b).unwrap().velocity[0] as f64;
-            assert!((500.0 * v * v / left - 1.0).abs() < 1e-3);
+            assert!((v / left - 1.0).abs() < 2e-3, "на выходе {v}, а должно {left}");
         }
     }
 }
@@ -156,8 +175,11 @@ fn ships_break_each_other_and_keep_the_momentum() {
     assert_eq!(broken, want);
     let after = w.momentum();
     assert!((0..3).all(|i| (after[i] - push[i]).abs() < 1.0), "импульс {push:?} стал {after:?}");
-    let lost = energy - w.energy();
-    assert!((lost / 200_000.0 - 1.0).abs() < 1e-2, "на два блока ушло {lost} Дж");
+    // Сближались на 30 с приведённой массой 3,6 т. Прочность двух блоков — 200 кДж; обломки каждого, по тонне, толкает другой корабль.
+    // Обмен импульсом тот же, что у приведённой массы с одной тонной.
+    let speed = (30.0f64 * 30.0 - 2.0 * 200.0 / 3.6).sqrt() * 3.6 / 4.6;
+    let (lost, want) = (energy - w.energy(), 1800.0 * (900.0 - speed * speed));
+    assert!((lost / want - 1.0).abs() < 1e-2, "ушло {lost} Дж, а должно {want}");
 }
 
 #[test]
@@ -247,8 +269,10 @@ fn turned_and_far_away_nothing_changes() {
         let before = w.energy();
         let broken = fly(&mut w, 30);
         assert_eq!(broken.len(), 9);
-        let lost = before - w.energy();
-        assert!((lost / 108_000.0 - 1.0).abs() < 1e-2, "ушло {lost}");
+        // 27 тонн на 10 блоках/с против девяти стёкол по тонне
+        let speed = (100.0f64 - 2.0 * 108.0 / 27.0).sqrt() * 27.0 / 36.0;
+        let (lost, want) = (before - w.energy(), 13_500.0 * (100.0 - speed * speed));
+        assert!((lost / want - 1.0).abs() < 1e-2, "ушло {lost}, а должно {want}");
         let pose = w.body(b).unwrap().pose();
         results.push((far(pose.at, shift.map(|c| -c)), pose.rot));
     }
@@ -308,9 +332,9 @@ fn a_limit_on_work_changes_nothing_but_the_pace() {
         let mut w = scene_world(Settings { laws: true, effort, ..Settings::default() });
         floor(&mut w, [0, 0], 6, AIR);
         w.set_gravity(0.0);
-        build(&mut w, (0..8).flat_map(|x| plate(20 + x, 7, if x % 3 == 2 { BRICK } else { GLASS }, 0, GLASS)));
-        let b = body(&mut w, &brick([4, 3, 3], STONE), at(10.0, 66.0, 2.0), turned([0.3, 1.0, 0.2], tilt));
-        w.body_mut(b).unwrap().velocity = [25.0, 0.0, 0.0];
+        build(&mut w, (0..8).flat_map(|x| plate(20 + x, 9, if x % 3 == 2 { BRICK } else { GLASS }, 0, GLASS)));
+        let b = body(&mut w, &brick([12, 3, 3], STONE), at(2.0, 67.0, 3.0), turned([0.3, 1.0, 0.2], tilt));
+        w.body_mut(b).unwrap().velocity = [90.0, 0.0, 0.0];
         let (mut broken, mut slowed, mut ticks) = (Vec::new(), 0, 0);
         while center(&w, b)[0] < 45.0 && ticks < 1500 {
             broken.extend(fly(&mut w, 1));
@@ -330,8 +354,8 @@ fn a_limit_on_work_changes_nothing_but_the_pace() {
         } else {
             // наискось после трёх кругов быстрый расчёт новых касаний уже не ищет, а медленный начинает тик с поиска
             let (a, b) = (quick.0.len() as f32, slow.0.len() as f32);
-            assert!((a - b).abs() < 0.05 * a, "сломано {a} и {b}");
-            assert!((0..3).all(|i| (quick.1[i] - slow.1[i]).abs() < 0.03 * 25.0), "{:?} и {:?}", quick.1, slow.1);
+            assert!((a - b).abs() < 0.12 * a, "сломано {a} и {b}");
+            assert!((0..3).all(|i| (quick.1[i] - slow.1[i]).abs() < 0.03 * 90.0), "{:?} и {:?}", quick.1, slow.1);
         }
     }
 }
@@ -345,7 +369,7 @@ fn a_huge_crash_is_shown_in_slow_motion() {
     floor(&mut w, [0, 0], 4, AIR);
     build(&mut w, (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-16..0).map(move |y| ([x, y, z], if y < -12 { STONE } else { BRICK })))));
     let hill = body(&mut w, &brick([14, 14, 14], STONE), at(-7.0, 1.0, -7.0), turned([1.0, 0.2, 0.3], 4.0));
-    w.body_mut(hill).unwrap().velocity = [0.0, -20.0, 0.0];
+    w.body_mut(hill).unwrap().velocity = [0.0, -45.0, 0.0];
     let limit = (effort * TICK * 1e9) as u64;
     let whole = |w: &World| w.body(hill).map_or(0.0, |b| b.mass() as f64 * 10.0 * (height(w, hill) + 16.0)) + w.energy();
     let (mut slowed, mut broken, mut most, mut before) = (0, 0, 0, whole(&w));

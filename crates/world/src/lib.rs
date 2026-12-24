@@ -22,6 +22,7 @@ pub mod save;
 pub mod slots;
 pub mod smash;
 pub mod walk;
+mod crush;
 mod girth;
 mod pool;
 mod route;

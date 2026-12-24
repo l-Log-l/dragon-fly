@@ -180,7 +180,35 @@
 | Урон от удара в играх | [Source](https://developer.valvesoftware.com/wiki/Impact_Damage_Table), [Unreal](https://forums.unrealengine.com/t/vehicle-ragdoll-collision/295090.md), [Construct](https://www.construct.net/en/tutorials/using-physics-objects-momentum-to-assign-damage-298), [Unity](https://discussions.unity.com/t/damage-two-objects-based-on-their-relativ-speed-to-each-other/213582), [ещё](https://discussions.unity.com/t/damaging-a-car-depending-on-force-of-impact/37124), [Roblox](https://devforum.roblox.com/t/how-to-make-crash-physics/1875967), [ещё](https://discussions.unity.com/t/determining-speed-at-a-collision/419955) | Общая ошибка — мерить скорость после удара или суммировать повторные касания. У нас работу считает решатель |
 | Предел обломков | [Fab](https://www.fab.com/listings/d34c2766-56b0-4cdb-bf41-4658a8742373), [Chaos](https://forums.unrealengine.com/t/ending-debris-physics-without-removing-the-debris-how-my-chaos-destruction-plugin-manages-fragment-lifecycle/2856012), [Bugnet](https://bugnet.io/blog/how-to-fix-destructible-environment-performance) | За тик — не больше 8 новых конструкций; куски до двух блоков рассыпаются вещами |
 
+| Сопротивление толщи | Понселе: [NYU](https://wp.nyu.edu/hsr/modeling/geo-poncelet), [DRDO](https://publications.drdo.gov.in/ojs/index.php/dsj/article/download/17422/7763/69226), [APS](https://meetings-archive.aps.org/sccm/2017/l8/3/), [кратеры](https://arxiv.org/pdf/cond-mat/0503454), [зернистая среда](https://arxiv.org/pdf/2311.00898). Форрестол: [OSTI](https://www.osti.gov/servlets/purl/6721599), [FFI](https://www.ffi.no/en/publications-archive/prediction-of-concrete-penetration-using-forrestals-formula), [Sandia](https://www.sandia.gov/research/publications/details/penetration-into-limestone-targets-with-ogive-nose-steel-projectiles-1996-12-01/), [Young](https://digital.library.unt.edu/ark:/67531/metadc697639/m2/1/high_res_d/562498.pdf) | Сила — прочность плюс плотность на квадрат скорости. Второе слагаемое — обломки, которые надо сдвинуть; прочность в глубине в 7–20 раз больше, чем у пробки в стене |
+| Куда деваются обломки | [взрыв в тесноте, Леобен](https://pureadmin.unileoben.ac.at/portal/files/1069693/Fragmentation_in_small_scale_confined_blasting.pdf) | Чем меньше открытых сторон, тем крепче: отсюда четыре бока у толщи |
+| Обрушение одного за другим | [обзор моделей](https://arxiv.org/pdf/1509.02879), [Chaos](https://dev.epicgames.com/documentation/en-us/unreal-engine/destruction-overview) | Груз сломанного сразу ложится на соседей: каскад в одном подшаге |
+
 Патент US 12616900 (разрушение) — формулы не брать.
+
+## Отбор касаний
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Сколько касаний нужно | [Gregorius, GDC 2015](https://media.steampowered.com/apps/valve/2015/DirkGregorius_Contacts.pdf), [Catto, GDC 2007](https://box2d.org/files/ErinCatto_ContactManifolds_GDC2007.pdf), [AGX](https://www.algoryx.se/documentation/complete/agx/tags/agx-2.34.0.0/UserManual/source/contact_reduction.html), [Lloyd 2005](https://www.cs.ubc.ca/~lloyd/papers/icra2005.pdf) | Плоской грани хватает крайних точек. У них отбор на глаз, до четырёх; у нас — точная нижняя оболочка |
+| Сокращение для множества точек | [2111.15318](https://arxiv.org/pdf/2111.15318), [2306.06675](https://arxiv.org/pdf/2306.06675), [2010.03170](https://arxiv.org/pdf/2010.03170), [2010.02291](https://arxiv.org/pdf/2010.02291.pdf), [1904.07723](https://arxiv.org/pdf/1904.07723), [2205.03532](https://arxiv.org/pdf/2205.03532) | Сближение по плоскости линейно, поэтому лишние ограничения находятся без решения задачи |
+
+Патент US 12731315 (сокращение касаний кластерами с памятью между шагами) — ни кластеров, ни сохранения точек у нас нет.
+
+## Предел работы
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Столкновения к сроку | [O'Sullivan, Dingliana](https://gv2.scss.tcd.ie/cosulliv/Pubs/grace.pdf), [ACM](https://gv2.scss.tcd.ie/cosulliv/Pubs/acmcollisions.pdf), [CASA 2009](https://cg.informatik.uni-freiburg.de/publications/2009_CASA_timecriticalCollisionHandling.pdf) | Замедлить крушение заметно меньше, чем огрубить его: точность не трогаем |
+| Повторяемость | [lockstep](https://gafferongames.com/post/deterministic_lockstep/), [BeamNG](https://documentation.beamng.com/beamng_tech/deterministic_mode), [2611.12692](https://arxiv.org/pdf/2611.12692) | Предел в операциях, а не в часах: ответ не зависит от машины |
+
+## Трение и вращение
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Почему тело клинит в яме | Дюпон [1992](https://www.bu.edu/biorobotics/publications/92_Icra_friction.pdf), [1993](https://www.bu.edu/biorobotics/publications/93_Csme_friction.pdf), [1998](https://www.bu.edu/biorobotics/publications/98_Icra_friction.pdf), [Balkcom](https://www.cs.dartmouth.edu/~rlab/publications/Balkcom2002d.pdf), [парадокс Пэнлеве](https://arxiv.org/pdf/1601.03545) | Жёсткое тело с трением может застрять под любой силой. Настоящая стена такого не держит: раздавленный блок крошится |
+| Износ | [Рейе — Арчард](https://arxiv.org/pdf/2207.09561), [обзор 2021](https://link.springer.com/article/10.1007/s00603-021-02687-6) | Стёртое пропорционально работе трения; на крошку уходит вдесятеро больше, чем на скол |
+| Точное вращение | [Buss](https://mathweb.ucsd.edu/~sbuss/ResearchWeb/accuraterotation/index.html), [Laskar](https://arxiv.org/pdf/1809.04546), [SPIRAL](https://arxiv.org/pdf/2311.04106), [Roblox](https://corp.roblox.com/newsroom/2020/12/motion-of-spinning-bodies) | Кувыркание без роста энергии на длинном шаге |
 
 ## Раскол
 

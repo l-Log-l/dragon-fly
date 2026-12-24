@@ -5,21 +5,30 @@
 //! уже с дырой. Поэтому корабль, пробивший стекло, летит дальше, а не отскакивает от места, где стекла больше нет.
 //!
 //! - **Пятно.** Касания есть только у углов и рёбер, но плоский борт давит всей плоскостью. Сила раскладывается по всем
-//!   прижатым друг к другу блокам так, чтобы сохранились и она сама, и её момент.
+//!   прижатым друг к другу блокам так, чтобы сохранились и она сама, и её момент. Груз сломанного тут же ложится на соседей, см.
+//!   [`crate::crush`].
 //! - **Кто ломается.** Всю работу принимает слабый из двух блоков; равные делят её пополам. Блок под защитой прочнее любого:
 //!   ломается то, что в него врезалось.
+//! - **Толща.** Из тонкой стены блок вылетает целиком, а в глубине его обломкам некуда деться, и давить приходится всю дорогу. Поэтому
+//!   к прочности прибавляется по одной на каждый блок позади ([`Ground::hold`]): стену выбивает пробкой, и энергия на это растёт как
+//!   квадрат толщины (Рехт, Ипсон), а в скалу вдавливаются вплоть до [`THICK`] раз труднее (у Форрестола — от 7 до 20).
 //! - **Трещины.** Недобитый блок помнит, сколько в него уже вложено ([`Wear`]), и следующий удар его добивает.
 //! - **Трение.** Работа скольжения уходит в тепло и блоков не портит, пока сила на блок меньше той, что его раздавит. Больше —
 //!   поверхность крошится, и вся эта работа достаётся ей. Без этого вырванный из земли холм намертво клинило бы в собственной яме:
 //!   трение перекашивает его, стенки давят сильнее, растёт и трение — а выдержать такое не может ни одна стена.
+//! - **Обломки.** Сломанное ещё надо сдвинуть с дороги: тело делится с ним скоростью, `v' = v·M / (M + m)`. Вместе с прочностью это закон
+//!   Понселе, `F = A·(S + ρ·v²)`: быстрее 30 блоков/с камень держит уже не прочностью, а массой.
 //! - **Вес не ломает**: работы он не совершает.
 
-use crate::group::{price, state_at, Contact, Desk, Ground, Group};
+use crate::crush::{collapse, outline, time_for, twice, Cell, Load, Spot};
+use crate::group::{closing, price, state_at, Contact, Desk, Ground, Group};
 use crate::math::{blocks, blocks3, columns, fine};
 use crate::slots::{Id, WALL};
 use crate::world::{around, wider, SKIRT};
 use kernel::fixed::{add, block, sub, Point, BLOCK};
+use kernel::mass::PER_KILOGRAM;
 use kernel::rot::Frame;
+use kernel::section::{cell, Section};
 use kernel::volume::Volume;
 use solver::small::{add3, cross, dot3, length, scaled, sub3, V3};
 
@@ -33,12 +42,16 @@ pub(crate) const HEAL: u32 = 400;
 const CRUSH: f32 = 1.0 / 16.0;
 /// Сила, которая раздавит блок, на джоуль его прочности: работа — это сила на путь. У камня выходит 16 МН, у земли 2,4.
 pub(crate) const CRUMBLE: f32 = 1.0 / CRUSH;
+/// Крепче этого толща блок не делает: сила, которая его раздавила, проходит блок насквозь.
+const THICK: i32 = CRUMBLE as i32;
 /// Какая доля работы скольжения достаётся раздавленному блоку. Стереть камень в крошку куда дороже, чем расколоть ударом: на кубометр
 /// уходит 10–25 МДж, а не один.
 const GRIND: f32 = 0.1;
 /// Вместо места тела в группе: рельеф и стена границы мира.
 const LAND: u32 = u32::MAX;
 const BORDER: u32 = u32::MAX - 1;
+/// Как глубоко под поверхностью искать прижатый блок: сначала у самой, потом под ковром и прочей мелочью.
+const DEPTHS: [f32; 2] = [1.0 / 32.0, 0.125];
 
 /// Блок, сломанный ударом.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -64,20 +77,13 @@ pub struct Cracked {
 /// Трещины блока.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub(crate) struct Wear {
-    /// Сколько работы в него вложено, Дж.
+    /// Сколько работы в него вложено, Дж: как если бы он стоял один.
     pub taken: f32,
     pub strength: f32,
     /// Тик последнего удара.
     pub when: u32,
     /// Состояние блока: сменилось — и трещин нет.
     pub state: u32,
-}
-
-/// Точка пятна: место на плоскости касания и два прижатых блока.
-struct Spot {
-    at: [f32; 2],
-    blocks: [[i32; 3]; 2],
-    push: f32,
 }
 
 /// Работа удара над одним блоком. Удар прошёл долю `s` — совершено `first·s − second·s²/2`.
@@ -89,55 +95,57 @@ struct Strain {
     block: [i32; 3],
     /// То же или [`BORDER`].
     by: u32,
-    first: f32,
-    second: f32,
-    /// То же для трения: пойдёт в счёт, только если блок и так раздавлен.
-    rub: [f32; 2],
-    /// Для средней скорости сближения.
-    push: f32,
-    /// Импульс, прижавший блок: его целиком чувствуют оба, как бы ни делилась работа.
-    press: f32,
-    /// Сколько работы блок ещё выдержит, Дж.
+    load: Load,
+    /// До этой доли удара силы лежали иначе, и вот какая работа к ней совершена.
+    from: f32,
+    done: f32,
+    /// Сломался ещё в каскаде.
+    broken: bool,
+    /// Сколько работы блок выдержит, Дж, и во сколько раз это больше его собственной прочности.
     left: f32,
+    hold: f32,
     strength: f32,
     state: u32,
+    /// Сколько работы уйдёт на его обломки: масса на квадрат скорости. Ноль — расталкивать их некому.
+    debris: f32,
 }
 
 impl Strain {
+    /// Работа к доле `s`.
     fn work(&self, s: f32) -> f32 {
-        self.first * s - self.second * s * s / 2.0
-    }
-
-    /// Наибольшее сжатие за удар: дальше тела уже расходятся.
-    fn peak(&self) -> f32 {
-        let s = if self.second > self.first { self.first / self.second } else { 1.0 };
-        self.work(s)
-    }
-
-    fn breaks(&self) -> bool {
-        self.peak() > self.left
+        if s < self.from {
+            return self.done * s / self.from;
+        }
+        self.done + self.load.work(s) - self.load.work(self.from)
     }
 }
 
 /// Рабочее место: списки не освобождаются между ударами.
 #[derive(Default)]
 pub(crate) struct Scene {
-    flat: Vec<usize>,
+    /// Прижатые касания одного удара: высота вдоль нормали и номер в общем списке.
+    flat: Vec<(f32, usize)>,
     taken: Vec<bool>,
     spots: Vec<Spot>,
+    /// Чей блок, какой и под какой точкой.
+    seats: Vec<(usize, [i32; 3], u32)>,
+    cells: Vec<Cell>,
+    loads: Vec<([f32; 2], f32)>,
     strains: Vec<Strain>,
+    /// Работа каждого удара, пока он не начал слабеть, и чей он.
+    rates: Vec<(u32, f32)>,
+    /// Кучи, где в последний раз что-то сломалось.
+    holed: Vec<u32>,
     rim: Vec<[f32; 2]>,
 }
 
-/// Плоскость касания: точка, нормаль от второго тела к первому и две оси вдоль граней.
+/// Направление удара: точка отсчёта, нормаль от второго тела к первому и две оси вдоль граней.
 struct Plane {
     zero: Point,
     normal: V3,
     axes: [V3; 2],
     /// Где внутри своего блока лежит `zero`.
     inside: [f32; 2],
-    /// Половина зазора между поверхностями.
-    half: f32,
 }
 
 impl Plane {
@@ -146,7 +154,7 @@ impl Plane {
         self.axes.map(|axis| dot3(&r, &axis))
     }
 
-    /// Точка мира над местом `at` на высоте `up` от середины зазора.
+    /// Точка мира над местом `at` на высоте `up`.
     fn point(&self, at: [f32; 2], up: f32) -> Point {
         let r = add3(&add3(&scaled(&self.axes[0], at[0]), &scaled(&self.axes[1], at[1])), &scaled(&self.normal, up));
         add(self.zero, r.map(fine))
@@ -163,15 +171,15 @@ impl Group {
         }
         let mut scene = std::mem::take(&mut desk.scene);
         scene.strains.clear();
-        let (mut start, mut spots) = (0, 0);
+        scene.rates.clear();
+        let mut start = 0;
         for near in desk.contacts.chunk_by(|a, b| a.pair == b.pair) {
             if near.iter().any(Contact::wounds) {
-                spots += self.strain(ground, desk, start, near, &mut scene);
+                self.effort += self.strain(ground, desk, start, near, &mut scene, time);
             }
             start += near.len();
         }
-        self.effort += spots as u64 * price::SPOT;
-        let broken = self.yield_to(ground, desk, &mut scene.strains, time);
+        let broken = self.yield_to(ground, desk, &mut scene);
         desk.scene = scene;
         broken
     }
@@ -188,10 +196,13 @@ impl Group {
         self.terrain.as_ref().unwrap_or(&ground.terrain)
     }
 
-    /// Раскладывает удары одной пары тел по блокам. `start` — место первого из её касаний в общем списке. Возвращает, сколько точек
-    /// пришлось просмотреть.
-    fn strain(&self, ground: &Ground, desk: &Desk, start: usize, near: &[Contact], scene: &mut Scene) -> usize {
-        let mut spots = 0;
+    /// Раскладывает удары одной пары тел по блокам. `start` — место первого из её касаний в общем списке. Возвращает, сколько это
+    /// стоило.
+    ///
+    /// Всё, что прижато с одной стороны, — один удар, сколько бы в этой поверхности ни было ступеней: решённая сила лежит только на
+    /// крайних касаниях, а давит жёсткое тело всем, чем упёрлось.
+    fn strain(&self, ground: &Ground, desk: &Desk, start: usize, near: &[Contact], scene: &mut Scene, time: f32) -> u64 {
+        let mut effort = 0;
         scene.taken.clear();
         scene.taken.resize(near.len(), false);
         for i in 0..near.len() {
@@ -199,33 +210,36 @@ impl Group {
             if scene.taken[i] || !first.wounds() {
                 continue;
             }
-            // касания одной плоскости — один удар
             scene.flat.clear();
             for (k, c) in near.iter().enumerate() {
-                let level = dot3(&blocks3(sub(c.point, first.point)), &first.normal);
-                if !scene.taken[k] && c.wall == first.wall && (c.touches || c.rest <= CRUSH) && dot3(&c.normal, &first.normal) > 0.99 && level.abs() <= 2.0 * CRUSH {
+                if !scene.taken[k] && c.wall == first.wall && dot3(&c.normal, &first.normal) > 0.99 {
                     scene.taken[k] = true;
-                    scene.flat.push(start + k);
+                    if c.touches || c.gap - closing(&self.members, |i| desk.moves[i], c).0 * time <= CRUSH {
+                        scene.flat.push((dot3(&blocks3(sub(c.point, first.point)), &first.normal), start + k));
+                    }
                 }
             }
-            let plane = self.patch(ground, desk, scene);
-            self.press(ground, desk, &plane, scene);
-            spots += scene.spots.len();
+            scene.flat.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let plane = self.plane(desk, first);
+            scene.spots.clear();
+            let mut from = 0;
+            while from < scene.flat.len() {
+                let level = scene.flat[from].0;
+                let to = from + scene.flat[from..].iter().take_while(|f| f.0 <= level + 2.0 * CRUSH).count();
+                effort += self.patch(ground, desk, &plane, from..to, scene) as u64 * price::SCAN;
+                from = to;
+            }
+            effort += scene.spots.len() as u64 * price::SPOT;
+            self.press(ground, desk, &plane, scene, time);
         }
-        spots
+        effort
     }
 
-    /// Пятно касания: где под плоскостью `scene.flat` блоки обоих тел прижаты друг к другу.
-    fn patch(&self, ground: &Ground, desk: &Desk, scene: &mut Scene) -> Plane {
-        let Scene { flat, spots, rim, .. } = scene;
-        spots.clear();
-        let of = |i: &usize| &desk.contacts[*i];
-        let first = of(&flat[0]);
-        let frames = [desk.frames[first.a], first.b.map_or(Frame::WORLD, |b| desk.frames[b])];
-        let volumes = [&self.members[first.a].body.volume, self.volume(ground, first.b)];
-        // точки берутся по клеткам того тела, чья грань лежит в плоскости
-        let mut best = (0.0, 0, 0);
+    /// Плоскость удара: оси берутся по граням того тела, которому они ближе.
+    fn plane(&self, desk: &Desk, first: &Contact) -> Plane {
+        let frames = self.frames(desk, first);
         let turns = frames.map(|f| columns(&f.axes));
+        let mut best = (0.0, 0, 0);
         for (side, turn) in turns.iter().enumerate() {
             for (k, axis) in turn.iter().enumerate() {
                 let along = dot3(axis, &first.normal).abs();
@@ -237,31 +251,51 @@ impl Group {
         let (_, side, k) = best;
         let (u, v) = ((k + 1) % 3, (k + 2) % 3);
         let local = frames[side].local(first.point);
-        let plane = Plane {
-            zero: first.point,
-            normal: first.normal,
-            axes: [turns[side][u], turns[side][v]],
-            inside: [u, v].map(|i| blocks(local[i] & (BLOCK - 1))),
-            half: flat.iter().map(|i| of(i).gap).sum::<f32>() / flat.len() as f32 / 2.0,
-        };
+        Plane { zero: first.point, normal: first.normal, axes: [turns[side][u], turns[side][v]], inside: [u, v].map(|i| blocks(local[i] & (BLOCK - 1))) }
+    }
+
+    fn frames(&self, desk: &Desk, c: &Contact) -> [Frame; 2] {
+        [desk.frames[c.a], c.b.map_or(Frame::WORLD, |b| desk.frames[b])]
+    }
+
+    /// Пятно касания на одной высоте: где под касаниями `scene.flat[of]` блоки обоих тел прижаты друг к другу. Возвращает, сколько точек
+    /// просмотрено.
+    fn patch(&self, ground: &Ground, desk: &Desk, plane: &Plane, of: std::ops::Range<usize>, scene: &mut Scene) -> usize {
+        let Scene { flat, spots, rim, .. } = scene;
+        let (flat, known) = (&flat[of], spots.len());
+        let of = |f: &(f32, usize)| &desk.contacts[f.1];
+        let first = of(&flat[0]);
+        let frames = self.frames(desk, first);
+        let volumes = [&self.members[first.a].body.volume, self.volume(ground, first.b)];
+        let share = 1.0 / flat.len() as f32;
+        // середина между поверхностями и половина зазора между ними
+        let up = flat.iter().map(|f| f.0).sum::<f32>() * share;
+        let half = flat.iter().map(|f| of(f).gap).sum::<f32>() * share / 2.0;
+        // начало и оси плоскости в осях каждого тела: точек много, и поворачивать каждую незачем
+        let zeros = [1.0, -1.0].map(|sign| DEPTHS.map(|deep| plane.point([0.0; 2], up + sign * (half.max(0.0) + deep))));
+        let zeros: [[Point; 2]; 2] = std::array::from_fn(|side| zeros[side].map(|point| frames[side].local(point)));
+        let axes = frames.map(|frame| {
+            let own = columns(&frame.axes);
+            plane.axes.map(|axis| own.map(|c| dot3(&c, &axis)))
+        });
         // чьи блоки у поверхностей над этим местом; `nudge` — в глубь каждого тела от самого края
-        let pressed = |at: [f32; 2], nudge: [[f32; 2]; 2]| -> Option<[[i32; 3]; 2]> {
+        let pressed = |at: [f32; 2], nudge: Option<[[f32; 2]; 2]>| -> Option<[[i32; 3]; 2]> {
             let mut out = [[0; 3]; 2];
             for side in 0..2 {
-                let sign = if side == 0 { 1.0 } else { -1.0 };
-                let tries = [(1.0 / 32.0, 0.0), (1.0 / 32.0, CRUSH), (0.125, 0.0), (0.125, CRUSH)];
-                out[side] = tries.iter().find_map(|&(deep, aside)| {
-                    let at = [at[0] + nudge[side][0] * aside, at[1] + nudge[side][1] * aside];
-                    let point = frames[side].local(plane.point(at, sign * (plane.half.max(0.0) + deep)));
+                let under = |zero: &Point, at: [f32; 2]| {
+                    let point = add(*zero, add3(&scaled(&axes[side][0], at[0]), &scaled(&axes[side][1], at[1])).map(fine));
                     // за границей мира блоков нет, а давит она всей плоскостью
                     if side == 1 && first.wall { Some(point.map(block)) } else { volumes[side].block_at(&point, &ground.blocks) }
-                })?;
+                };
+                let aside = nudge.map(|n| [0, 1].map(|k| at[k] + n[side][k] * CRUSH));
+                out[side] = zeros[side].iter().find_map(|zero| under(zero, at).or_else(|| aside.and_then(|at| under(zero, at))))?;
             }
             Some(out)
         };
+        let mut scanned = 0;
 
         rim.clear();
-        rim.extend(flat.iter().map(|i| plane.flat(of(i).point)));
+        rim.extend(flat.iter().map(|f| plane.flat(of(f).point)));
         let mut low = rim[0];
         let mut high = rim[0];
         for p in rim.iter() {
@@ -279,14 +313,14 @@ impl Group {
             for y in range[1].0..=range[1].1 {
                 for x in range[0].0..=range[0].1 {
                     let at = [(x as f32 + 0.5) * step - plane.inside[0], (y as f32 + 0.5) * step - plane.inside[1]];
-                    let inside = (0..hull.len()).all(|i| twice(&hull[i], &hull[(i + 1) % hull.len()], &at) >= -1e-3);
-                    if let Some(blocks) = inside.then(|| pressed(at, [[0.0; 2]; 2])).flatten() {
-                        spots.push(Spot { at, blocks, push: 0.0 });
+                    if (0..hull.len()).all(|i| twice(&hull[i], &hull[(i + 1) % hull.len()], &at) >= -1e-3) {
+                        scanned += 1;
+                        spots.extend(pressed(at, None).map(|blocks| Spot { at, up, blocks, ..Spot::default() }));
                     }
                 }
             }
         }
-        if spots.is_empty() {
+        if spots.len() == known {
             // касание ребром или углом: точки вдоль самого длинного отрезка между касаниями
             let size = |a: &[f32; 2], b: &[f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
             let mut ends = (0.0, hull[0], hull[0]);
@@ -309,36 +343,35 @@ impl Group {
                 sum.map(|c| c / size)
             });
             let count = (ends.0 / step).ceil().max(1.0) as usize;
+            scanned += count;
             for i in 0..count {
                 let part = (i as f32 + 0.5) / count as f32;
                 let at = [0, 1].map(|k| ends.1[k] + (ends.2[k] - ends.1[k]) * part);
-                if let Some(blocks) = pressed(at, nudge) {
-                    spots.push(Spot { at, blocks, push: 0.0 });
-                }
+                spots.extend(pressed(at, Some(nudge)).map(|blocks| Spot { at, up, blocks, ..Spot::default() }));
             }
         }
-        if spots.is_empty() {
-            spots.extend(flat.iter().map(of).map(|c| Spot { at: plane.flat(c.point), blocks: c.blocks, push: 0.0 }));
+        if spots.len() == known {
+            spots.extend(flat.iter().map(|f| Spot { at: plane.flat(of(f).point), up: f.0, blocks: of(f).blocks, ..Spot::default() }));
         }
-        plane
+        scanned
     }
 
-    /// Делит удар между точками пятна и записывает, какую работу принял каждый блок.
-    fn press(&self, ground: &Ground, desk: &Desk, plane: &Plane, scene: &mut Scene) {
-        let Scene { flat, spots, strains, .. } = scene;
-        let first = &desk.contacts[flat[0]];
+    /// Делит удар между блоками пятна и записывает, какую работу принял каждый и кто сломался.
+    fn press(&self, ground: &Ground, desk: &Desk, plane: &Plane, scene: &mut Scene, time: f32) {
+        let Scene { flat, spots, seats, cells, loads, strains, rates, .. } = scene;
+        let of = |f: &(f32, usize)| &desk.contacts[f.1];
+        let first = of(&flat[0]);
         let ends = [Some(first.a), first.b];
-        spread(flat.iter().map(|&i| (plane.flat(desk.contacts[i].point), desk.contacts[i].load)), spots);
-        // скорость вдоль `line` по плоскости меняется линейно: в начале и вдоль двух осей
-        let field = |line: &V3, of: &dyn Fn(usize) -> (V3, V3)| {
-            let mut out = [0.0f32; 3];
+        // скорость вдоль `line` меняется линейно: в точке отсчёта, вдоль двух осей и вдоль нормали
+        let field = |line: &V3, speed: &dyn Fn(usize) -> (V3, V3)| {
+            let mut out = [0.0f32; 4];
             for (end, sign) in ends.into_iter().zip([1.0, -1.0]) {
                 let Some(i) = end else { continue };
-                let (velocity, spin) = of(i);
+                let (velocity, spin) = speed(i);
                 let arm = blocks3(sub(plane.zero, self.members[i].body.center_in_world()));
                 out[0] += sign * dot3(line, &add3(&velocity, &cross(&spin, &arm)));
-                for k in 0..2 {
-                    out[k + 1] += sign * dot3(line, &cross(&spin, &plane.axes[k]));
+                for (out, axis) in out[1..].iter_mut().zip([&plane.axes[0], &plane.axes[1], &plane.normal]) {
+                    *out += sign * dot3(line, &cross(&spin, axis));
                 }
             }
             out
@@ -347,68 +380,108 @@ impl Group {
         let gained = |i: usize| (sub3(&desk.settled[i].0, &desk.loose[i].0), sub3(&desk.settled[i].1, &desk.loose[i].1));
         let (before, change) = (field(&plane.normal, &own), field(&plane.normal, &gained));
         // трение делится между точками так же, как прижатие: столько его на единицу силы и вот куда оно тянет
-        let (load, drag) = flat.iter().map(|&i| &desk.contacts[i]).fold((0.0, [0.0; 3]), |(load, drag), c| (load + c.load, add3(&drag, &c.drag)));
+        let (load, drag) = flat.iter().map(of).fold((0.0, [0.0; 3]), |(load, drag), c| (load + c.load, add3(&drag, &c.drag)));
         let drag = scaled(&drag, 1.0 / load);
-        let grinds = flat.iter().any(|&i| desk.contacts[i].grinds);
-        let slide = if grinds { [field(&drag, &own), field(&drag, &gained)] } else { [[0.0; 3]; 2] };
-        let island = ends.into_iter().flatten().map(|i| desk.root[i]).find(|&r| r != u32::MAX).unwrap_or(u32::MAX);
-        let seats = [first.a as u32, if first.wall { BORDER } else { first.b.map_or(LAND, |i| i as u32) }];
+        let slide = flat.iter().any(|f| of(f).grinds).then(|| [field(&drag, &own), field(&drag, &gained)]);
+        let owners = [first.a as u32, if first.wall { BORDER } else { first.b.map_or(LAND, |i| i as u32) }];
         let volumes = [&self.members[first.a].body.volume, self.volume(ground, first.b)];
-        let mut last: Option<([[i32; 3]; 2], [(f32, f32, u32); 2])> = None;
-        for spot in spots.iter().filter(|s| s.push > 0.0) {
-            let along = |f: &[f32; 3]| f[0] + f[1] * spot.at[0] + f[2] * spot.at[1];
-            let approach = (-along(&before)).max(0.0);
-            let rubs = -along(&slide[0]);
-            if approach + rubs <= 0.0 {
-                continue;
-            }
-            // соседние точки обычно на тех же блоках
-            let known = match last {
-                Some((blocks, known)) if blocks == spot.blocks => known,
-                _ => [0, 1].map(|side| {
-                    if seats[side] == BORDER {
-                        (f32::INFINITY, f32::INFINITY, 0)
-                    } else {
-                        self.endurance(ground, ends[side], volumes[side], spot.blocks[side])
-                    }
-                }),
+
+        seats.clear();
+        for (n, spot) in spots.iter_mut().enumerate() {
+            let along = |f: &[f32; 4]| f[0] + f[1] * spot.at[0] + f[2] * spot.at[1] + f[3] * spot.up;
+            let approach = -along(&before);
+            spot.rush = if approach > 0.0 { [approach, along(&change)] } else { [0.0; 2] };
+            spot.rub = match &slide {
+                Some([before, change]) if along(before) < 0.0 => [-along(before) * GRIND, along(change) * GRIND],
+                _ => [0.0; 2],
             };
-            last = Some((spot.blocks, known));
-            let (a, b) = (known[0].0, known[1].0);
-            let shares = if a == b || (a - b).abs() <= 0.01 * a.min(b) {
+            seats.extend([0, 1].map(|side| (side, spot.blocks[side], n as u32)));
+        }
+        // куда удар толкает блоки каждого тела, в его осях
+        let frames = self.frames(desk, first);
+        let ways = [1.0, -1.0].map(|sign| scaled(&plane.normal, sign));
+        let ways: [[i32; 3]; 2] = std::array::from_fn(|side| {
+            let along = columns(&frames[side].axes).map(|axis| dot3(&axis, &ways[side]));
+            let most = (0..3).fold(0, |best, i| if along[i].abs() > along[best].abs() { i } else { best });
+            std::array::from_fn(|i| if i == most { along[i].signum() as i32 } else { 0 })
+        });
+        // соседние точки обычно на одном блоке
+        seats.sort_unstable();
+        cells.clear();
+        for same in seats.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+            let (side, block, _) = same[0];
+            let (left, strength, state) = if owners[side] == BORDER { (f32::INFINITY, f32::INFINITY, 0) } else { self.endurance(ground, ends[side], volumes[side], block) };
+            for seat in same {
+                spots[seat.2 as usize].cells[side] = cells.len() as u32;
+            }
+            cells.push(Cell::new(side, block, state, strength, left));
+        }
+        for spot in spots.iter_mut() {
+            // уступает тот, чей материал слабее, какой бы толстой ни была стена
+            let [a, b] = spot.cells.map(|c| cells[c as usize].own);
+            spot.shares = if a == b || (a - b).abs() <= 0.01 * a.min(b) {
                 [0.5, 0.5]
             } else if a < b {
                 [1.0, 0.0]
             } else {
                 [0.0, 1.0]
             };
-            for side in 0..2 {
-                let (left, strength, state) = known[side];
-                if shares[side] > 0.0 && left.is_finite() {
-                    let push = spot.push * shares[side];
-                    strains.push(Strain {
-                        island,
-                        whose: seats[side],
-                        block: spot.blocks[side],
-                        by: seats[1 - side],
-                        first: push * approach,
-                        second: if approach > 0.0 { push * along(&change) } else { 0.0 },
-                        rub: if rubs > 0.0 { [push * rubs * GRIND, push * along(&slide[1]) * GRIND] } else { [0.0; 2] },
-                        push,
-                        press: spot.push,
-                        left,
-                        strength,
-                        state,
-                    });
+        }
+        loads.clear();
+        loads.extend(flat.iter().map(of).filter(|c| c.load > 0.0).map(|c| (plane.flat(c.point), c.load)));
+        let hold = |c: &Cell| ground.hold(volumes[c.side], c.block, ways[c.side], c.strength);
+        let (passed, rate) = collapse(loads, spots, cells, CRUMBLE * time, hold);
+
+        let island = ends.into_iter().flatten().map(|i| desk.root[i]).find(|&r| r != u32::MAX).unwrap_or(u32::MAX);
+        rates.push((island, rate));
+        // Обломки одного тела расталкивает другое, а стоящее никого не расталкивает. Импульс у нас общий на обоих, поэтому масса обломков
+        // берётся с весом: сближение замедлится ровно так, как если бы толчок достался только тому, кто их толкает.
+        let mass = |end: Option<usize>| end.filter(|&i| self.members[i].moves()).map(|i| desk.swift[i].inertia.mass);
+        let pushes = match ends.map(mass) {
+            [Some(a), Some(b)] => [b / (a + b), a / (a + b)],
+            [a, b] => [a, b].map(|m| if m.is_some() { 1.0 } else { 0.0 }),
+        };
+        for c in cells {
+            if !c.broken {
+                // удар оставит след, только если вложит в блок достаточно
+                let most = c.done + c.load.rest(passed);
+                if most <= SCRATCH * c.strength {
+                    continue;
+                }
+                c.ask(hold);
+                if most <= SCRATCH * c.strength * c.hold {
+                    continue;
                 }
             }
+            let mut load = c.load;
+            if c.broken {
+                // в каскаде он забрал всё, что выдерживал
+                (load.first, load.second) = (c.whole() / passed.max(f32::MIN_POSITIVE), 0.0);
+            }
+            let speed = c.load.rush / c.load.push.max(f32::MIN_POSITIVE);
+            let mass = ground.weights.get(c.state).mass as f32 / PER_KILOGRAM as f32 * pushes[1 - c.side];
+            strains.push(Strain {
+                island,
+                whose: owners[c.side],
+                block: c.block,
+                by: owners[1 - c.side],
+                load,
+                from: if c.broken { 0.0 } else { passed },
+                done: if c.broken { 0.0 } else { c.done },
+                broken: c.broken,
+                left: c.whole(),
+                hold: c.hold,
+                strength: c.strength,
+                state: c.state,
+                debris: mass * speed * speed,
+            });
         }
     }
 
     /// Сколько работы блок ещё выдержит, сколько выдерживал целый, Дж, и его состояние.
     fn endurance(&self, ground: &Ground, of: Option<usize>, volume: &Volume, at: [i32; 3]) -> (f32, f32, u32) {
         let state = state_at(volume, at);
-        let strength = ground.materials.get(ground.blocks.state(state).material as usize).map_or(f32::INFINITY, |m| m.strength * 1000.0);
+        let strength = ground.strength(state);
         let key = (of.map_or(0, |i| self.members[i].id), at);
         if ground.spares(key.0, at) {
             return (f32::INFINITY, f32::INFINITY, state);
@@ -417,43 +490,54 @@ impl Group {
         ((strength - taken(ground.wear.get(&key)) - taken(self.dents.get(&key))).max(0.0), strength, state)
     }
 
-    /// Ломает блоки, над которыми совершено слишком много работы, и тормозит тела ровно на эту работу.
-    fn yield_to(&mut self, ground: &Ground, desk: &Desk, strains: &mut Vec<Strain>, time: f32) -> bool {
+    /// Ломает блоки, над которыми совершено слишком много работы, и тормозит тела ровно на эту работу и на разгон обломков.
+    fn yield_to(&mut self, ground: &Ground, desk: &Desk, scene: &mut Scene) -> bool {
+        let Scene { strains, rates, holed, .. } = scene;
         strains.sort_unstable_by_key(|s| (s.island, s.whose, s.block, s.by));
         strains.dedup_by(|next, kept| {
             let same = (next.island, next.whose, next.block) == (kept.island, kept.whose, kept.block);
             if same {
-                kept.first += next.first;
-                kept.second += next.second;
-                kept.rub = [kept.rub[0] + next.rub[0], kept.rub[1] + next.rub[1]];
-                kept.push += next.push;
-                kept.press += next.press;
+                kept.load.first += next.load.first;
+                kept.load.second += next.load.second;
+                kept.load.rush += next.load.rush;
+                kept.load.push += next.load.push;
+                kept.from = kept.from.max(next.from);
+                kept.done += next.done;
+                kept.broken |= next.broken;
+                (kept.left, kept.hold) = if next.left < kept.left { (next.left, next.hold) } else { (kept.left, kept.hold) };
+                kept.debris = kept.debris.max(next.debris);
             }
             same
         });
-        for s in strains.iter_mut().filter(|s| s.press > s.strength * CRUMBLE * time) {
-            s.first += s.rub[0];
-            s.second += s.rub[1];
+        for s in strains.iter_mut() {
+            s.broken |= s.done + s.load.rest(s.from) > s.left;
         }
-        strains.retain(|s| s.first > 0.0);
-        let any = strains.iter().any(|s| s.breaks());
+        holed.clear();
+        let any = strains.iter().any(|s| s.broken);
         let mut holes: Vec<(u32, [i32; 3])> = Vec::new();
         for hit in strains.chunk_by(|a, b| a.island == b.island) {
-            let (mut first, mut second, mut need, mut count) = (0.0f32, 0.0f32, 0.0f32, 0);
-            for s in hit.iter().filter(|s| s.breaks()) {
-                first += s.first;
-                second += s.second;
+            let island = hit[0].island;
+            let (mut all, mut need, mut debris, mut count) = (Load::default(), 0.0f32, 0.0f32, 0);
+            for s in hit.iter().filter(|s| s.broken) {
+                all.first += s.load.first;
+                all.second += s.load.second;
                 need += s.left;
+                debris += s.debris;
                 count += 1;
             }
             if any && count == 0 {
                 continue; // этот удар посчитается ещё раз
             }
-            // доля удара, к которой в сломанные блоки вложено ровно столько, сколько они выдерживали
-            let part = if count == 0 { 1.0 } else { (2.0 * need / (first + (first * first - 2.0 * second * need).max(0.0).sqrt())).clamp(0.0, 1.0) };
+            let mut part = 1.0;
             if count > 0 {
+                // доля удара, к которой в сломанные блоки вложено ровно столько, сколько они выдерживали
+                part = time_for(need, &all, 0.0).unwrap_or(1.0);
+                // остаток делится между телом и обломками, как при любом неупругом ударе
+                let whole: f32 = rates.iter().filter(|r| r.0 == island).map(|r| r.1).sum();
+                part += (1.0 - part) * debris / (whole + debris).max(f32::MIN_POSITIVE);
+                holed.push(island);
                 for i in 0..self.members.len() {
-                    if desk.root[i] == hit[0].island {
+                    if desk.root[i] == island {
                         let body = &mut self.members[i].body;
                         body.velocity = add3(&body.velocity, &scaled(&sub3(&desk.settled[i].0, &desk.loose[i].0), part));
                         body.spin = add3(&body.spin, &scaled(&sub3(&desk.settled[i].1, &desk.loose[i].1), part));
@@ -467,15 +551,15 @@ impl Group {
                     _ => Some(self.members[seat as usize].id),
                 };
                 let key = (id(s.whose).unwrap_or(0), s.block);
-                if s.breaks() {
+                if s.broken {
                     self.dents.remove(&key);
-                    self.smashed.push(Smashed { body: id(s.whose), block: s.block, by: id(s.by), speed: s.first / s.push });
+                    self.smashed.push(Smashed { body: id(s.whose), block: s.block, by: id(s.by), speed: s.load.rush / s.load.push.max(f32::MIN_POSITIVE) });
                     holes.push((s.whose, s.block));
                 } else {
                     let work = s.work(part);
                     if work > 0.0 {
                         let dent = self.dents.entry(key).or_insert(Wear { strength: s.strength, state: s.state, ..Wear::default() });
-                        dent.taken += work;
+                        dent.taken += work / s.hold;
                     }
                 }
             }
@@ -500,6 +584,18 @@ impl Group {
             self.torn.extend(lost.drain(..).map(|at| (part[0].0, at)));
         }
         any
+    }
+
+    /// Подшаг ломал, сколько мог, а всё ещё ломается. Дальше в таких кучах держит только вечное: бедрок, граница мира, блоки под защитой.
+    /// Остальное тело встретит в следующем подшаге, а упор в него отнял бы у тела энергию, которую этим блокам не поглотить.
+    pub(crate) fn burst(&self, ground: &Ground, desk: &mut Desk) {
+        self.thin(ground, desk);
+        let Desk { contacts, root, scene, .. } = desk;
+        contacts.retain(|c| {
+            let ends = [Some(c.a), c.b];
+            let holed = ends.into_iter().flatten().any(|i| scene.holed.contains(&root[i]));
+            !holed || c.wall || (0..2).any(|side| self.endurance(ground, ends[side], self.volume(ground, ends[side]), c.blocks[side]).0.is_infinite())
+        });
     }
 
     /// Находит новые углы и рёбра там, где что-то сломалось: они нужны только новому поиску касаний.
@@ -530,123 +626,50 @@ impl Group {
     }
 }
 
+impl Ground {
+    /// Прочность блока в этом состоянии, Дж.
+    fn strength(&self, state: u32) -> f32 {
+        self.materials.get(self.blocks.state(state).material as usize).map_or(f32::INFINITY, |m| m.strength * 1000.0)
+    }
+
+    /// Во сколько раз блок в клетке `at` крепче оттого, что его обломкам некуда деться. Удар толкает его в сторону `way`.
+    ///
+    /// Каждый блок позади прибавляет одну его прочность, если сам не слабее. С открытого бока обломки уходят, и толща помогает меньше.
+    fn hold(&self, volume: &Volume, at: [i32; 3], way: [i32; 3], strength: f32) -> f32 {
+        let mut near: Option<([i32; 3], Option<&Section>)> = None;
+        let mut helps = |step: [i32; 3]| {
+            let at = [0, 1, 2].map(|i| at[i] + step[i]);
+            let home = at.map(|c| c >> 4);
+            let section = match near {
+                Some((known, section)) if known == home => section,
+                _ => near.insert((home, volume.get(home))).1,
+            };
+            let state = section.map_or(0, |s| s.state(cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize)));
+            if state == 0 { 0.0 } else { (self.strength(state) / strength).min(1.0) }
+        };
+        let mut sides = 0.0;
+        for i in (0..3).filter(|&i| way[i] == 0) {
+            for sign in [-1, 1] {
+                let mut step = [0; 3];
+                step[i] = sign;
+                sides += helps(step) / 4.0;
+            }
+        }
+        let mut deep = 0.0;
+        for n in 1..THICK {
+            let one = if sides > 0.0 { helps(way.map(|c| c * n)) } else { 0.0 };
+            if one == 0.0 {
+                break;
+            }
+            deep += one;
+        }
+        1.0 + deep * sides * sides
+    }
+}
+
 impl Wear {
     /// Стоит ли помнить такой след.
     pub fn is_seen(&self) -> bool {
         self.taken >= SCRATCH * self.strength
-    }
-}
-
-/// Давление в точках пятна: меняется по нему линейно, а сумма и момент — те же, что у сил `loads`. Так давит жёсткая плита.
-fn spread(loads: impl Iterator<Item = ([f32; 2], f32)>, spots: &mut [Spot]) {
-    let count = spots.len() as f32;
-    let mut middle = [0.0f32; 2];
-    for spot in spots.iter() {
-        middle = [middle[0] + spot.at[0] / count, middle[1] + spot.at[1] / count];
-    }
-    // ширина пятна в пару сантиметров: у точек на одной прямой разброса поперёк неё нет
-    let mut spread = [1e-3 * count, 1e-3 * count, 0.0];
-    for spot in spots.iter() {
-        let (x, y) = (spot.at[0] - middle[0], spot.at[1] - middle[1]);
-        spread = [spread[0] + x * x, spread[1] + y * y, spread[2] + x * y];
-    }
-    let (mut push, mut twist) = (0.0f32, [0.0f32; 2]);
-    for (at, load) in loads {
-        push += load;
-        twist = [twist[0] + load * (at[0] - middle[0]), twist[1] + load * (at[1] - middle[1])];
-    }
-    let size = spread[0] * spread[1] - spread[2] * spread[2];
-    let slope = [(twist[0] * spread[1] - twist[1] * spread[2]) / size, (twist[1] * spread[0] - twist[0] * spread[2]) / size];
-    let mut sum = 0.0;
-    for spot in spots.iter_mut() {
-        // где плиту приподняло, она не тянет
-        spot.push = (push / count + slope[0] * (spot.at[0] - middle[0]) + slope[1] * (spot.at[1] - middle[1])).max(0.0);
-        sum += spot.push;
-    }
-    let scale = if sum > 0.0 { push / sum } else { 0.0 };
-    spots.iter_mut().for_each(|s| s.push *= scale);
-}
-
-/// Удвоенная площадь треугольника; больше нуля — обход против часовой стрелки.
-fn twice(a: &[f32; 2], b: &[f32; 2], c: &[f32; 2]) -> f32 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-/// Выпуклая оболочка точек против часовой стрелки. Точки остаются упорядоченными.
-fn outline(points: &mut Vec<[f32; 2]>) -> Vec<[f32; 2]> {
-    points.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-    points.dedup();
-    if points.len() < 3 {
-        return points.clone();
-    }
-    let mut hull: Vec<[f32; 2]> = Vec::with_capacity(points.len() + 1);
-    for down in [false, true] {
-        // верхняя половина продолжает нижнюю от её последней точки
-        let floor = hull.len().max(1);
-        let mut each = |p: &[f32; 2]| {
-            while hull.len() > floor && twice(&hull[hull.len() - 2], &hull[hull.len() - 1], p) <= 0.0 {
-                hull.pop();
-            }
-            hull.push(*p);
-        };
-        if down {
-            points.iter().rev().skip(1).for_each(&mut each);
-        } else {
-            points.iter().for_each(&mut each);
-        }
-    }
-    hull.pop();
-    hull
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use kernel::check::Random;
-
-    #[test]
-    fn outline_holds_every_point() {
-        let mut r = Random::new(3);
-        for _ in 0..2000 {
-            let count = r.range(1, 30) as usize;
-            let mut points: Vec<[f32; 2]> = (0..count).map(|_| [r.range(-6, 7) as f32 / 2.0, r.range(-6, 7) as f32 / 2.0]).collect();
-            let all = points.clone();
-            let hull = outline(&mut points);
-            assert!(hull.iter().all(|p| all.contains(p)));
-            if hull.len() >= 3 {
-                for i in 0..hull.len() {
-                    let (a, b) = (hull[i], hull[(i + 1) % hull.len()]);
-                    assert!(twice(&a, &b, &hull[(i + 2) % hull.len()]) > 0.0, "оболочка выпуклая: {hull:?}");
-                    assert!(all.iter().all(|p| twice(&a, &b, p) >= 0.0));
-                }
-            } else if hull.len() == 2 {
-                assert!(all.iter().all(|p| twice(&hull[0], &hull[1], p) == 0.0), "все точки на прямой: {all:?} {hull:?}");
-            }
-        }
-    }
-
-    /// Сила и момент пятна — те же, что у касаний, если плиту нигде не приподняло.
-    #[test]
-    fn spread_keeps_the_force_and_the_moment() {
-        let mut r = Random::new(8);
-        for _ in 0..500 {
-            let size = [r.range(2, 20) as f32, r.range(2, 20) as f32];
-            let mut spots = Vec::new();
-            for x in 0..size[0] as i32 * 2 {
-                for y in 0..size[1] as i32 * 2 {
-                    spots.push(Spot { at: [x as f32 / 2.0 + 0.25, y as f32 / 2.0 + 0.25], blocks: [[0; 3]; 2], push: 0.0 });
-                }
-            }
-            let loads: Vec<([f32; 2], f32)> = [[0.0, 0.0], [size[0], 0.0], [0.0, size[1]], size].iter().map(|at| (*at, 90.0 + r.range(0, 20) as f32)).collect();
-            spread(loads.iter().copied(), &mut spots);
-            let total = |of: &dyn Fn(&[f32; 2]) -> f32| {
-                let a: f32 = loads.iter().map(|(at, push)| of(at) * push).sum();
-                let b: f32 = spots.iter().map(|s| of(&s.at) * s.push).sum();
-                (a, b)
-            };
-            for (a, b) in [total(&|_| 1.0), total(&|at| at[0]), total(&|at| at[1])] {
-                assert!((a - b).abs() <= 2e-2 * a.abs(), "{a} против {b}");
-            }
-        }
     }
 }

@@ -14,8 +14,10 @@ use crate::smash::{Scene, Smashed, Wear, CRUMBLE, ROUNDS};
 use crate::world::{wider, REST};
 use kernel::contact::{find, hold, Fence, Known, Limits, Relative, Scratch, Touch, SKIN};
 use kernel::fixed::{add, from_block, sub, Point, BLOCK, UNITS};
+use kernel::mass::Weights;
 use kernel::rot::{Frame, Quat};
 use kernel::section::{cell, Blocks, Rows};
+use kernel::support::{Spot, Support, DEPTH, FAR, PLACE};
 use kernel::volume::Volume;
 use solver::laws::{judge, outside};
 use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE};
@@ -53,6 +55,7 @@ pub(crate) struct Ground {
     /// Граница мира, какой её поставила игра, и край, за который не выйти, даже оказавшись снаружи неё.
     pub fences: [Fence; 2],
     pub blocks: Blocks,
+    pub weights: Weights,
     pub materials: Vec<Material>,
     pub media: Media,
     pub gravity: f32,
@@ -117,6 +120,8 @@ const SWAY: f32 = 0.01;
 /// Точность связей при сдвиге, блоков в секунду. За подшаг это меньше 1/1000 блока, и следующий подшаг это исправит: место
 /// тела меряется заново, а нагрузку связь уже помнит.
 const SLACK: f32 = 0.05;
+/// Столько касаний с одной нормалью решаются все: искать среди них лишние дороже.
+const FEW: usize = 4;
 /// Столько раз уточняется, какой силой прижато трение.
 const PRESSES: u32 = 2;
 /// Доля импульса, которую связь помнит дальше, когда группе пора ослабить связи: раз в [`crate::world::FADES`] тиков.
@@ -133,8 +138,11 @@ pub(crate) mod price {
     /// Приложить угол к чужой грани, см. [`kernel::contact::Scratch::effort`].
     pub const LOOK: u64 = 30;
     pub const TOUCH: u64 = 200;
-    /// Точка пятна под ударом.
-    pub const SPOT: u64 = 480;
+    /// Проверить, нужно ли касание, см. [`kernel::support`].
+    pub const CHOOSE: u64 = 150;
+    /// Посмотреть, прижаты ли блоки в точке пятна, и разделить удар между прижатыми.
+    pub const SCAN: u64 = 80;
+    pub const SPOT: u64 = 180;
     /// Найти углы секции заново, когда в ней что-то сломалось.
     pub const TORN: u64 = 25_000;
     /// Клетка корпуса, если отсеки пришлось искать заново.
@@ -159,7 +167,7 @@ pub(crate) struct Member {
 }
 
 impl Member {
-    fn moves(&self) -> bool {
+    pub(crate) fn moves(&self) -> bool {
         self.body.is_free() && !self.waits && !self.body.asleep()
     }
 
@@ -266,6 +274,8 @@ pub(crate) struct Contact {
     pub b: Option<usize>,
     /// Не рельеф, а стена границы мира.
     pub wall: bool,
+    /// Номер нормали и отскока у этой пары: из касаний с одним номером держат только крайние. Липкие — со своим номером.
+    way: usize,
     pub normal: V3,
     side: [V3; 2],
     pub point: Point,
@@ -295,8 +305,6 @@ pub(crate) struct Contact {
     /// Сила прижатия, по которой взят предел трения.
     press: f32,
     pub touches: bool,
-    /// Каким зазор станет после сдвига.
-    pub rest: f32,
 }
 
 /// Строка шарнира в задаче.
@@ -317,7 +325,7 @@ pub(crate) struct Desk {
     scratch: Scratch,
     touches: Vec<Touch>,
     pub frames: Vec<Frame>,
-    swift: Vec<Swift>,
+    pub swift: Vec<Swift>,
     wades: Vec<Option<Wade>>,
     /// Отклик шарниров на поворот каждого тела.
     bends: Vec<[f32; 6]>,
@@ -326,6 +334,11 @@ pub(crate) struct Desk {
     olds: Vec<Memory>,
     kept: Vec<bool>,
     order: Vec<usize>,
+    /// Какие нормали встретились у пары: нормаль, стена ли это, липкая ли грань, отскок.
+    ways: Vec<([i32; 3], [bool; 2], f32)>,
+    support: Support,
+    spots: Vec<Spot>,
+    chosen: Vec<u32>,
     pub root: Vec<u32>,
     seat: Vec<u32>,
     ties: Vec<(u32, u32)>,
@@ -340,7 +353,8 @@ pub(crate) struct Desk {
     before: Vec<f32>,
     /// Первый ли это подшаг тика.
     first: bool,
-    moves: Vec<(V3, V3)>,
+    /// Скорости, с которыми тела проживут подшаг.
+    pub moves: Vec<(V3, V3)>,
     pub settled: Vec<(V3, V3)>,
     /// Какими стали бы скорости без касаний и шарниров.
     pub loose: Vec<(V3, V3)>,
@@ -406,7 +420,12 @@ impl Group {
             }
             self.collide(ground, desk, time);
             round += 1;
-            if !ground.breaks || round > ROUNDS || !self.smash(ground, desk, time) {
+            if !ground.breaks || !self.smash(ground, desk, time) {
+                break;
+            }
+            if round > ROUNDS {
+                self.burst(ground, desk);
+                self.collide(ground, desk, time);
                 break;
             }
             if self.effort >= limit {
@@ -515,15 +534,14 @@ impl Group {
     }
 
     /// Оставляет касания тех блоков, что ещё целы.
-    fn thin(&self, ground: &Ground, desk: &mut Desk) {
+    pub(crate) fn thin(&self, ground: &Ground, desk: &mut Desk) {
         let land = self.land(ground);
         desk.contacts.retain_mut(|c| {
             let other = c.b.map_or(land, |b| &self.members[b].body.volume);
             if state_at(&self.members[c.a].body.volume, c.blocks[0]) == 0 || !c.wall && state_at(other, c.blocks[1]) == 0 {
                 return false;
             }
-            (c.approach, c.slip) = closing(&self.members, c.a, c.b, c.point, &c.normal);
-            c.push = c.start;
+            (c.approach, c.slip) = closing(&self.members, |i| self.members[i].own_speed(), c);
             true
         });
     }
@@ -607,6 +625,7 @@ impl Group {
 
         let axes_b = columns(&frame_b.axes);
         let anchor = place.anchor.map(from_block);
+        desk.ways.clear();
         let first = desk.contacts.len();
         let mut meets = false;
         for touch in &desk.touches {
@@ -622,37 +641,46 @@ impl Group {
             let one = if normal[1].abs() < 0.7 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
             let side = cross(&normal, &one);
             let side = scaled(&side, 1.0 / dot3(&side, &side).sqrt());
-            let (approach, slip) = closing(&self.members, a, b, point, &normal);
             let start = known.map_or([0.0; 3], |k| old.pushes[k]);
-            // спящий должен проснуться до удара, а не после: иначе удар достался бы скале
-            meets |= touch.gap <= SKIN || blocks(touch.gap - SKIN) <= 1.5 * approach * time;
-            desk.contacts.push(Contact {
+            let bounce = ma.bounce.max(mb.bounce);
+            let glue = ma.stick.max(mb.stick) * 1000.0 * touch.area as f32 / (UNITS * UNITS) as f32;
+            let way = (touch.normal, [wall, glue > 0.0], bounce);
+            let way = desk.ways.iter().position(|w| *w == way).unwrap_or_else(|| {
+                desk.ways.push(way);
+                desk.ways.len() - 1
+            });
+            let mut contact = Contact {
                 pair: p,
                 slot: 0,
                 a,
                 b,
                 wall,
+                way,
                 normal,
                 side: [side, cross(&normal, &side)],
                 point,
                 blocks: [touch.block_a, touch.block_b],
                 gap: blocks(touch.gap),
                 friction: ma.friction.min(mb.friction),
-                bounce: ma.bounce.max(mb.bounce),
-                glue: ma.stick.max(mb.stick) * 1000.0 * touch.area as f32 / (UNITS * UNITS) as f32,
-                approach,
-                slip,
+                bounce,
+                glue,
+                approach: 0.0,
+                slip: 0.0,
                 bears: ma.strength.min(mb.strength) * 1000.0,
                 grinds: false,
                 start,
                 push: start,
                 load: 0.0,
                 drag: [0.0; 3],
-                known: known.is_some(),
+                // что в прошлый раз ничего не держало, то прижато заново
+                known: start != [0.0; 3],
                 press: 0.0,
                 touches: false,
-                rest: f32::MAX,
-            });
+            };
+            (contact.approach, contact.slip) = closing(&self.members, |i| self.members[i].own_speed(), &contact);
+            // спящий должен проснуться до удара, а не после: иначе удар достался бы скале
+            meets |= touch.gap <= SKIN || blocks(touch.gap - SKIN) <= 1.5 * contact.approach * time;
+            desk.contacts.push(contact);
         }
         for (slot, &i) in desk.order.iter().enumerate() {
             desk.contacts[first + i].slot = slot;
@@ -704,12 +732,17 @@ impl Group {
             }
         }
         let mut mine = Vec::new();
-        for i in 0..desk.contacts.len() {
-            let c = &desk.contacts[i];
+        let mut from = 0;
+        while from < desk.contacts.len() {
+            let c = &desk.contacts[from];
+            let to = from + desk.contacts[from..].iter().take_while(|other| other.pair == c.pair).count();
             if desk.root[c.a] == island || c.b.is_some_and(|b| desk.root[b] == island) {
-                mine.push(i);
-                self.contact_rows(desk, i, time);
+                self.choose(desk, from..to, time, &mut mine);
             }
+            from = to;
+        }
+        for &i in &mine {
+            self.contact_rows(desk, i, time);
         }
         for i in 0..self.links.len() {
             let ends = [self.links[i].a, self.links[i].b];
@@ -762,8 +795,7 @@ impl Group {
             // у заданных скоростей своя доля уже в желаемой скорости строки
             let shift = desk.problem.rows[row].target - c.wanted(time);
             // прилипшее касается, пока не оторвётся: отпускает его только предел силы
-            c.rest = c.gap + (desk.speeds[row] - shift) * time;
-            c.touches = c.glue > 0.0 || c.rest <= NEAR;
+            c.touches = c.glue > 0.0 || c.gap + (desk.speeds[row] - shift) * time <= NEAR;
             let bounce = if c.approach > HARD { c.bounce * c.approach } else { 0.0 };
             desk.problem.rows[row].target = if c.touches { bounce + shift } else { -1e6 };
             if !c.known {
@@ -814,6 +846,45 @@ impl Group {
         }
         let rows = &desk.problem.rows;
         desk.held.extend(desk.struts.iter().map(|s| (*s, rows[s.row].impulse, rows[s.row].push)));
+    }
+
+    /// Записывает в `mine`, какие из касаний одной пары решать: остальные из них следуют, см. [`kernel::support`].
+    fn choose(&mut self, desk: &mut Desk, of: std::ops::Range<usize>, time: f32, mine: &mut Vec<usize>) {
+        for c in &mut desk.contacts[of.clone()] {
+            (c.push, c.load, c.drag, c.touches, c.grinds) = ([0.0; 3], 0.0, [0.0; 3], false, false);
+        }
+        let from = mine.len();
+        if of.len() <= FEW {
+            mine.extend(of);
+        } else {
+            self.effort += of.len() as u64 * price::CHOOSE;
+            let contacts = &desk.contacts;
+            desk.order.clear();
+            desk.order.extend(of);
+            desk.order.sort_unstable_by_key(|&i| (contacts[i].way, i));
+            for same in desk.order.chunk_by(|&a, &b| contacts[a].way == contacts[b].way) {
+                let first = &contacts[same[0]];
+                // липкая грань ещё и держит, поэтому она всегда нужна
+                if same.len() <= FEW || first.glue > 0.0 {
+                    mine.extend(same);
+                    continue;
+                }
+                desk.spots.clear();
+                desk.spots.extend(same.iter().map(|&i| {
+                    let c = &contacts[i];
+                    let r = blocks3(sub(c.point, first.point));
+                    // вместо зазора — путь, на который строка пускает: из углубления тело выходит постепенно
+                    let gap = -c.wanted(time) * time;
+                    Spot { at: first.side.map(|side| (dot3(&r, &side) * PLACE).clamp(-FAR, FAR) as i32), gap: (gap * DEPTH) as i32 }
+                }));
+                desk.support.find(&desk.spots, &mut desk.chosen);
+                mine.extend(desk.chosen.iter().map(|&n| same[n as usize]));
+            }
+            mine[from..].sort_unstable();
+        }
+        for &i in &mine[from..] {
+            desk.contacts[i].push = desk.contacts[i].start;
+        }
     }
 
     /// Решает задачу и проверяет ответ.
@@ -1056,15 +1127,15 @@ pub(crate) fn state_at(volume: &Volume, at: [i32; 3]) -> u32 {
     volume.get(at.map(|c| c >> 4)).map_or(0, |s| s.state(cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize)))
 }
 
-/// Как быстро тела в точке касания сходятся вдоль нормали и как быстро скользят поперёк неё.
-fn closing(members: &[Member], a: usize, b: Option<usize>, point: Point, normal: &V3) -> (f32, f32) {
+/// Как быстро тела со скоростями `speed` сходятся в точке касания вдоль нормали и как быстро скользят поперёк неё.
+pub(crate) fn closing(members: &[Member], speed: impl Fn(usize) -> (V3, V3), c: &Contact) -> (f32, f32) {
     let speed = |i: usize| {
-        let (velocity, spin) = members[i].own_speed();
-        add3(&velocity, &cross(&spin, &blocks3(sub(point, members[i].body.at))))
+        let (velocity, spin) = speed(i);
+        add3(&velocity, &cross(&spin, &blocks3(sub(c.point, members[i].body.at))))
     };
-    let speed = sub3(&speed(a), &b.map_or([0.0; 3], speed));
-    let approach = -dot3(normal, &speed);
-    (approach, length(&add3(&speed, &scaled(normal, approach))))
+    let speed = sub3(&speed(c.a), &c.b.map_or([0.0; 3], speed));
+    let approach = -dot3(&c.normal, &speed);
+    (approach, length(&add3(&speed, &scaled(&c.normal, approach))))
 }
 
 impl Contact {

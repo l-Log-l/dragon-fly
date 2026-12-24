@@ -20,6 +20,7 @@ pub mod rot;
 pub mod section;
 pub mod shape;
 pub mod sums;
+pub mod support;
 pub mod tally;
 pub mod volume;
 

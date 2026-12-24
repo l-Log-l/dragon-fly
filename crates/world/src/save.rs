@@ -492,7 +492,6 @@ impl World {
 pub(crate) struct Whole<'a> {
     pub settings: &'a mut Settings,
     pub ground: &'a mut Ground,
-    pub weights: &'a mut Weights,
     pub bodies: &'a mut Slots<Body>,
     pub joints: &'a mut Slots<Joint>,
     pub memory: &'a mut BTreeMap<(Id, Id), Memory>,
@@ -520,7 +519,7 @@ impl Whole<'_> {
         tape.list(&mut spared, || ((0, [0; 3]), [0; ROWS]), |one, tape| tape.pass(one));
         ground.spared = spared.into_iter().collect();
         pass_volume(&mut ground.terrain, tape, &ground.blocks);
-        tape.pass(self.weights);
+        tape.pass(&mut ground.weights);
         let origin = Pose { at: [0; 3], rot: Quat::IDENTITY };
         self.bodies.pass(tape, || Body::new(crate::body::Kind::Free, origin), |body, tape| body.pass(tape, &ground.blocks));
         let nowhere = End { body: None, point: [0; 3], turn: Quat::IDENTITY };

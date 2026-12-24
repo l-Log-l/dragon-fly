@@ -296,3 +296,15 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
 
 Взяли из них одно правило: место хранится от корабля ([Unreal так и делает](https://docs.unrealengine.com/4.26/en-US/API/Runtime/Engine/GameFramework/ACharacter/SaveRelativeBasedMovement/index.html), [обсуждение](https://forums.unrealengine.com/t/use-relative-character-replication-when-attached-resolved/1913738.md),
 [платформы](https://code.tutsplus.com/platformer-mechanics-moving-platforms--cms-29344t)), а само существо — в файле корабля, поэтому раньше него появиться не может.
+
+## Рельсы на палубе
+
+- **Стык придумали на железнодорожных паромах**: край судна делают уступом под сходни, чтобы у рельсов не было ступеньки, а сходни подстраивают по высоте: [linkspan](https://en.wikipedia.org/wiki/Linkspan). У нас вместо сходней запас:
+  вверх 0,3 блока, вниз 0,6, вдоль 0,75.
+- Стальное колесо на рельсе тормозится на 0,001–0,002 своего веса, трогается с 0,008: [Wikipedia](https://en.wikipedia.org/wiki/Rolling_resistance), [таблица](https://engineeringtoolbox.com/amp/rolling-friction-resistance-d_1303.html), [обсуждение](https://www.physicsforums.com/threads/what-is-the-best-method-for-calculating-rolling-resistance-in-train-carriage.927850/).
+  Взяли 0,05: с настоящим груз ползал бы по палубе от любой волны.
+- Готового решения для вагонеток на кораблях в модах не нашлось. Ближайшие двигают рельсы вместе с составом: [Movable Tracks](https://modrinth.com/mod/movable-tracks), [Loconautics](https://www.curseforge.com/minecraft/mc-mods/loconautics).
+
+## Слух на кораблях
+
+Общие правила — [Sculk Sensor](https://minecraft.fandom.com/wiki/Sculk_Sensor). О том, как слышат датчики чужих модов с кораблями, ничего не нашлось.

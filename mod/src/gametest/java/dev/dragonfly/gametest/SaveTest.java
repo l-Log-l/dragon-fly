@@ -88,12 +88,13 @@ public class SaveTest {
 		check(test, quay(test, z).stream().allMatch(chunk -> test.getLevel().areEntitiesLoaded(chunk.toLong())), "место ещё не загружено");
 	}
 
-	/** Корабль 7×7 с сундуком, забором и рамкой. Он висит в воздухе в стороне {@code z} от клетки. */
+	/** Корабль 7×7 с сундуком, забором, рамкой и рельсом. Он висит в воздухе в стороне {@code z} от клетки. */
 	private static ServerConstruct ship(GameTestHelper test, int y, int z) {
 		fill(test, 1, y, z + 1, 7, y, z + 7, Blocks.OAK_PLANKS);
 		test.setBlock(1, y + 1, z + 1, Blocks.CHEST);
 		test.getBlockEntity(new BlockPos(1, y + 1, z + 1), BaseContainerBlockEntity.class).setItem(3, new ItemStack(Items.DIAMOND, 5));
 		test.setBlock(7, y + 1, z + 1, Blocks.OAK_FENCE);
+		test.setBlock(4, y + 1, z + 1, Blocks.POWERED_RAIL);
 		ItemFrame frame = new ItemFrame(test.getLevel(), test.absolutePos(new BlockPos(7, y + 1, z + 7)), Direction.UP);
 		frame.setItem(new ItemStack(Items.CLOCK));
 		test.getLevel().addFreshEntity(frame);
@@ -126,6 +127,7 @@ public class SaveTest {
 		idle.setNoAi(true);
 		crew.put("свинья без воли", idle);
 		crew.put("стойка", test.spawn(EntityType.ARMOR_STAND, new Vec3(1.6, y + 1, z + 3.2)));
+		crew.put("вагонетка", test.spawn(EntityType.MINECART, new Vec3(4.5, y + 1.0625, z + 1.5)));
 		Entity boat = test.spawn(EntityType.OAK_BOAT, new Vec3(3, y + 1, z + 5.7));
 		Mob chicken = test.spawnWithNoFreeWill(EntityType.CHICKEN, new Vec3(3, y + 1, z + 5.7));
 		check(test, chicken.startRiding(boat), "курица не села в лодку");

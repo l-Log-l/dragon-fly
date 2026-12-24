@@ -14,6 +14,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.InterpolationHandler;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.entity.vehicle.minecart.MinecartFurnace;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
@@ -41,6 +42,10 @@ public final class Ride {
 	long host;
 	/** Стоит не на самой конструкции, а на том, кто на ней едет: на лодке, на шалкере. */
 	boolean perched;
+	/** Вагонетка на рельсах своей конструкции: ведёт её сама игра, а палуба возит, как приклеенную. */
+	boolean railed;
+	/** Её рельсы вот-вот продолжатся чужими — причала или корабля: край той палубы ей в этом тике не стена, см. {@link Rails}. */
+	boolean leads;
 	/** Конструкция, в чьей воде оно было на своём последнем ходу: в залитом трюме, в бассейне на палубе. 0 — ни в чьей. */
 	long bath;
 	/** От чьей воды отсчитана его скорость. */
@@ -138,6 +143,7 @@ public final class Ride {
 	/** Рядом конструкции больше нет. Куда несёт, туда и несёт. */
 	void part() {
 		host = 0;
+		railed = false;
 		spine.body = 0;
 	}
 
@@ -376,6 +382,9 @@ public final class Ride {
 		entity.setYRot(entity.getYRot() + degrees);
 		entity.yRotO += degrees;
 		entity.setDeltaMovement(entity.getDeltaMovement().yRot(-degrees * Mth.DEG_TO_RAD));
+		if (entity instanceof MinecartFurnace furnace) {
+			furnace.push = furnace.push.yRot(-degrees * Mth.DEG_TO_RAD);
+		}
 		InterpolationHandler way = entity.getInterpolation();
 		if (way != null) {
 			way.interpolationData.yRot += degrees;

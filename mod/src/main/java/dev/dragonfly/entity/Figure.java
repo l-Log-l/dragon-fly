@@ -76,6 +76,12 @@ public final class Figure {
 		return construct.toYard((world.minX + world.maxX) / 2, world.minY + core, (world.minZ + world.maxZ) / 2).subtract(up.getUnitVec3().scale(core));
 	}
 
+	/** Где во дворе окажутся ноги того, кто пришёл туда в гости с этого места мира: верх там у всех один — верх конструкции. */
+	static Vec3 visiting(Construct construct, Entity entity, Vec3 feet) {
+		double core = core(entity);
+		return construct.toYard(feet.add(0, core, 0)).subtract(0, core - LIFT, 0);
+	}
+
 	/** Клетка двора, в которой оно стоит, или та, что выше неё на {@code height}. */
 	public static BlockPos cell(Construct construct, Entity entity, double height) {
 		return BlockPos.containing(sole(construct, entity).add(up(construct, entity).getUnitVec3().scale(height + LIFT)));

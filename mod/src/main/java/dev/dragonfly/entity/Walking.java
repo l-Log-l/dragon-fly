@@ -85,6 +85,8 @@ public class Walking {
 	private static final double GRIP = 0.15, HOLD = 0.3;
 	/** Столько тиков прижатый не задыхается: пакеты игрока опаздывают меньше. */
 	private static final int BREATH = 10;
+	/** Настолько вагонетка корабля задевает блоки за бортом без последствий: коробка её прямая, а корабль — нет. Блоков. */
+	private static final double SCRAPE = 0.2;
 	/** Дальше этого за тик не ходят, а телепортируются, блоков. */
 	private static final double LEAP = 5;
 
@@ -163,7 +165,7 @@ public class Walking {
 		}
 		double far = motion.length() * SPREAD + SKIN;
 		AABB space = entity.getBoundingBox().inflate(far, far + entity.maxUpStep(), far);
-		EngineWorld engine = constructs.touches(Figure.room(space)) ? constructs.engine() : null;
+		EngineWorld engine = (ride == null || !ride.leads) && constructs.touches(Figure.room(space)) ? constructs.engine() : null;
 		if (engine == null) {
 			if (ride != null) {
 				ride.walked = ride.perched = false;
@@ -335,7 +337,14 @@ public class Walking {
 			Ride.shift(entity, host.before(), host.frame());
 			return;
 		}
-		if (!own(entity) || stuck(entity) || waits(entity)) {
+		if (ride != null && ride.leads && !ride.railed) {
+			// вагонетка въезжает на палубу: борт её не отталкивает
+			return;
+		}
+		if (ride != null && ride.railed && (host == null || swept(entity, host))) {
+			ride.railed = false;
+		}
+		if (!own(entity) || stuck(entity) || waits(entity) || ride != null && ride.railed) {
 			if (host != null) {
 				ride.slip(Vec3.ZERO);
 				Ride.shift(entity, host.before(), host.frame());
@@ -434,6 +443,28 @@ public class Walking {
 
 	private static double pace(@Nullable Construct host) {
 		return host == null ? 1 : host.pace();
+	}
+
+	/** Въехала бы вагонетка вместе с палубой в блоки мира: низкий мост сметает её с рельсов. */
+	private boolean swept(Entity cart, Construct host) {
+		Vec3 at = cart.position();
+		return host.moving() && own(cart) && bumps(cart, host, at, Ride.moved(cart, at, host.before(), host.frame()));
+	}
+
+	/** Упрётся ли вагонетка по дороге отсюда туда в мир или в другой корабль. В чём она уже стоит, то её не держит: край причала на стыке. */
+	boolean bumps(Entity cart, Construct host, Vec3 from, Vec3 to) {
+		AABB here = cart.getBoundingBox().deflate(SCRAPE).move(from.subtract(cart.position()));
+		return !clear(cart, host, here.move(to.subtract(from))) && clear(cart, host, here);
+	}
+
+	/** Свободно ли это место от всех, кроме самого корабля: от блоков мира и других кораблей. */
+	private boolean clear(Entity entity, Construct ship, AABB box) {
+		for (VoxelShape shape : level.getBlockCollisions(entity, box)) {
+			if (!shape.isEmpty()) {
+				return false;
+			}
+		}
+		return fits(entity, box, ship);
 	}
 
 	// удары
@@ -913,6 +944,24 @@ public class Walking {
 		remember(entity, ride);
 	}
 
+	/** Вагонетка встала на рельсы корабля или, если {@code null}, мира. В мире она едет так же, как ехала, а скорость её теперь — от рельсов. */
+	void rail(Entity cart, @Nullable Construct ship) {
+		Ride ride = ship == null ? Ride.of(cart) : Ride.now(cart);
+		if (ride == null || ship == null && ride.host == 0 && ride.drift == Vec3.ZERO) {
+			return;
+		}
+		Vec3 at = Figure.pivot(cart);
+		ride.rebase(cart, ship == null ? Vec3.ZERO : ship.speed(at));
+		ride.leave();
+		if (ship != null) {
+			ride.host = ship.id;
+			ride.railed = true;
+			ride.drift = ship.speed(at);
+			ride.deck = ship.speedNow(at);
+		}
+		remember(cart, ride);
+	}
+
 	// что сказал сервер
 
 	/**
@@ -1025,7 +1074,7 @@ public class Walking {
 	public void weigh(Orders orders) {
 		for (Entity entity : riders) {
 			Ride ride = Ride.of(entity);
-			Construct host = ride == null ? null : constructs.get(ride.onConstruct() ? ride.footing.body : ride.perched ? ride.host : ride.bath);
+			Construct host = ride == null ? null : constructs.get(ride.onConstruct() ? ride.footing.body : ride.perched || ride.railed ? ride.host : ride.bath);
 			if (host == null || entity.isRemoved()) {
 				continue;
 			}

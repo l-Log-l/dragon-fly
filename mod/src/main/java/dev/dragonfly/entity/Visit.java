@@ -8,7 +8,9 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.vehicle.minecart.MinecartFurnace;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.entity.EntityInLevelCallback;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -26,7 +28,20 @@ public final class Visit implements AutoCloseable {
 	private final Construct construct;
 	private final Stance outside, inside;
 	private final int movements;
+	private final Quiet quiet;
 	private boolean over;
+
+	/** Пока существо в гостях, для игры оно стоит, где стояло: секции мира двору не чета. Но если оно исчезнет, она узнает. */
+	private record Quiet(EntityInLevelCallback outside) implements EntityInLevelCallback {
+		@Override
+		public void onMove() {
+		}
+
+		@Override
+		public void onRemove(Entity.RemovalReason reason) {
+			outside.onRemove(reason);
+		}
+	}
 
 	/**
 	 * @param point  точка существа в мире: во дворе она будет там, где её видно
@@ -50,7 +65,12 @@ public final class Visit implements AutoCloseable {
 		Vec3 look = frame.turnIn(Vec3.directionFromRotation(outside.pitch, outside.yaw));
 		Stance.turn(entity, Stance.yaw(look, outside.yaw) - outside.yaw, Stance.pitch(look) - outside.pitch);
 		Stance.settle(entity);
+		if (entity instanceof MinecartFurnace furnace) {
+			furnace.push = frame.turnIn(furnace.push);
+		}
 		inside = new Stance(entity);
+		quiet = new Quiet(entity.levelCallback);
+		entity.levelCallback = quiet;
 		Constructs.of(entity.level()).visits().add(this);
 	}
 
@@ -155,12 +175,19 @@ public final class Visit implements AutoCloseable {
 		float yaw = entity.yRot, pitch = entity.xRot;
 		boolean resized = entity.bb.getXsize() != inside.box.getXsize() || entity.bb.getYsize() != inside.box.getYsize();
 		Constructs.of(construct.level()).visits().remove(this);
+		if (entity.levelCallback == quiet) {
+			entity.levelCallback = quiet.outside;
+		}
+		if (entity instanceof MinecartFurnace furnace) {
+			furnace.push = construct.frame().turnOut(furnace.push);
+		}
 		while (entity.movementThisTick.size() > movements) {
 			entity.movementThisTick.removeLast();
 		}
 		if (!Yard.contains(at.x) || entity.level() != construct.level()) {
 			// игра сама отправила его в мир: там он уже на своём месте
 			entity.setOldPosAndRot();
+			entity.levelCallback.onMove();
 			return;
 		}
 		outside.restore();

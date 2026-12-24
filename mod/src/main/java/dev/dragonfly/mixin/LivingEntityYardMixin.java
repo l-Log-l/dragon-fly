@@ -87,6 +87,12 @@ abstract class LivingEntityYardMixin extends Entity {
 			place = original.call(vehicle, self);
 			nowhere = place.x == vehicle.getX() && place.z == vehicle.getZ();
 		}
-		return nowhere ? original.call(vehicle, self) : Figure.feet(host, self, place);
+		if (!nowhere) {
+			return Figure.feet(host, self, place);
+		}
+		// вагонетку на рельсах корабля ускоритель высаживает, пока она сама в гостях
+		Vec3[] ashore = {null};
+		Visit.outside(level(), () -> ashore[0] = original.call(vehicle, self));
+		return ashore[0];
 	}
 }

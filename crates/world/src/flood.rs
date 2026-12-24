@@ -1,8 +1,8 @@
 //! Вода внутри тела: пробоины, захлёстнутый трюм, крен от переливающейся воды.
 //!
 //! Корпус вытесняет воду всеми своими отсеками, а натёкшая внутрь вода просто весит. Уровень в отсеке следует из её объёма, а
-//! течёт она через проёмы по закону Торричелли. Когда уровни внутри и снаружи сравнялись, протекающий отсек перестаёт быть
-//! отсеком: там та же вода, что и вокруг.
+//! течёт она через проёмы по закону Торричелли. Уровни сравнялись — отсек с дырой остаётся отсеком: воду из него можно вычерпать, и
+//! море нальёт её снова. Отсеком он быть перестаёт, когда под водой у него столько проёмов, что держать воду нечему.
 
 use crate::body::Body;
 use crate::group::Ground;
@@ -16,6 +16,8 @@ use solver::small::{dot3, V3, V6};
 const HOLE: f32 = 0.6;
 /// Ближе этого уровни считаются равными, блоков.
 const EVEN: f32 = 0.02;
+/// Проёмов под водой больше такой доли поперечника отсека — и это уже открытое море: разницу уровней оно сгладит за секунду.
+const OPEN: f32 = 0.5;
 
 /// Вода в отсеке.
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -94,8 +96,8 @@ impl Cabin {
         (volume, plane)
     }
 
-    /// Уровень, при котором в отсеке столько воды.
-    fn level(&self, axis: usize, up: &V3, water: f32) -> f32 {
+    /// Самое низкое и самое высокое его место.
+    fn span(&self, axis: usize, up: &V3) -> (f32, f32) {
         let (a, u, v) = axes(axis);
         let (mut low, mut high) = (f32::MAX, f32::MIN);
         for post in &self.posts {
@@ -104,6 +106,12 @@ impl Cabin {
             low = low.min(ends[0].min(ends[1]));
             high = high.max(ends[0].max(ends[1]));
         }
+        (low, high)
+    }
+
+    /// Уровень, при котором в отсеке столько воды.
+    fn level(&self, axis: usize, up: &V3, water: f32) -> f32 {
+        let (mut low, mut high) = self.span(axis, up);
         if water >= self.volume {
             return high;
         }
@@ -369,6 +377,8 @@ impl Body {
             let hold = &mut cargo.holds[n];
             let level = if hold.water > 0.0 { cabin.level(axis, up, hold.water) } else { f32::MIN };
             let (mut inward, mut outward) = (0.0f32, 0.0f32);
+            // площадь проёмов, за которыми вода
+            let mut open = 0.0f32;
             // до каких уровней вода внутри может подняться и опуститься
             let (mut most, mut top, mut least) = (f32::MIN, f32::MIN, f32::MAX);
             for (at, side) in &cabin.gaps {
@@ -386,12 +396,15 @@ impl Body {
                 top = top.max(bottom + 2.0 * half);
                 most = most.max(sea);
                 least = least.min(sea.max(bottom));
+                // какая часть проёма ниже этого уровня
+                let below = |level: f32| ((level - bottom) / (2.0 * half).max(0.01)).clamp(0.0, 1.0);
+                open += below(sea);
                 let above = sea.max(level);
-                // часть проёма под водой и середина этой части
-                let share = ((above - bottom) / (2.0 * half).max(0.01)).clamp(0.0, 1.0);
+                let share = below(above);
                 if share <= 0.0 || sea == level {
                     continue;
                 }
+                // напор — до середины этой части
                 let head = above - sea.min(level).max(bottom + share * half);
                 let flow = HOLE * share * (2.0 * ground.gravity.max(0.0) * head.max(0.0)).sqrt();
                 if sea > level {
@@ -420,8 +433,11 @@ impl Body {
                 changed = true;
                 cargo.pouring |= (hold.water - before).abs() > 1e-4 * time * cabin.volume;
             }
-            if cabin.leaky && hold.water > 0.0 && cabin.level(axis, up, hold.water) >= most - EVEN {
-                released = Some(n);
+            if cabin.leaky && hold.water > 0.0 && open > 0.0 {
+                let (low, high) = cabin.span(axis, up);
+                if open * (high - low) > OPEN * cabin.volume && cabin.level(axis, up, hold.water) >= most - EVEN {
+                    released = Some(n);
+                }
             }
         }
         if released.is_some() {

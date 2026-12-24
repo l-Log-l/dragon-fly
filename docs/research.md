@@ -334,6 +334,10 @@
   У нас корабль любой формы и меняется на ходу, поэтому маска — по клеткам: сухие клетки уже нашёл движок, шейдер воды читает их из того же объёма, где лежит свет.
 - Сама игра этого не умеет и для лодок прячет воду плоским куском: [MC-229402](https://bugs-legacy.mojang.com/browse/MC-229402). Моды для кораблей ставят в трюм блоки воздуха или осушают его: [VS Waterworks](https://www.curseforge.com/minecraft/mc-mods/vs-waterworks), [Valkyrien Skies](https://www.curseforge.com/minecraft/mc-mods/valkyrien-sails).
 - Затопление отсек за отсеком, поверхность — ровная плоскость в каждом: [Still Wakes the Deep](https://www.unrealengine.com/en-US/blog/making-waves-developing-realistic-water-mechanics-for-still-wakes-the-deep-in-ue5).
+- **Пробитый отсек остаётся отсеком.** Корабелы считают его двумя способами: вода в нём — груз или отсека будто нет, и спрямляющий момент выходит один и тот же
+  ([учебник](https://ocw.snu.ac.kr/sites/default/files/NOTE/11-NAC-Static%20Equilibrium%20State%20after%20Flooding%28160213%29.pdf), [флот США](https://man.fas.org/dod-101/navy/docs/swos/dca/stg4-03.html)). У нас — груз: его можно вычерпать, а через
+  дыру он прибывает сам. Затопление во времени, приток по Бернулли с поправкой на край дыры: [сравнение программ](https://strathprints.strath.ac.uk/id/eprint/78168), [Ruponen 2019](https://link.springer.com/article/10.1007%2Fs13437-019-00186-8), [Braidotti 2024](https://arts.units.it/bitstream/11368/3088038/1/jmse-12-01367.pdf),
+  [Гамбург](https://tore.tuhh.de/bitstreams/1396f96c-04c7-4b75-a6eb-41433e3d0dbf/download). Какую дыру считать уже открытым морем, никто из них не говорит: половина поперечника отсека — наше правило.
 
 ## Дождь на палубе и сухая каюта
 

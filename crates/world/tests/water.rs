@@ -307,6 +307,87 @@ fn water_in_the_hold_makes_a_ship_lean_more() {
     }
 }
 
+/// Дырявый трюм, где вода дошла до уровня моря, остаётся трюмом. Вычерпали — море наливает снова, по Торричелли; заделали дыру — больше
+/// не прибывает.
+#[test]
+fn a_leaking_hold_is_bailed_out() {
+    let mut w = sea(2, 1);
+    let cells = boat([8, 6, 12], STONE);
+    let holed: Vec<_> = cells.iter().copied().filter(|(at, _)| *at != [4, 0, 6]).collect();
+    let id = body(&mut w, &cells, at(-4.0, LEVEL - 4.0, -6.0), Quat::IDENTITY);
+    hold(&mut w, id);
+    run(&mut w, 2);
+    put(&mut w, id, &holed);
+    let water = |w: &mut World| w.rooms(id)[0].water as f64;
+    // пол 6×10 на три блока ниже моря, дыра в один: 77 секунд
+    let full = |w: &mut World| {
+        let room = w.rooms(id)[0];
+        assert!(room.leaky && (room.water - 180.0).abs() < 1e-2 && (room.surface.unwrap() as f64 / BLOCK as f64 - LEVEL).abs() < 1e-3, "{room:?}");
+    };
+    run(&mut w, 1400);
+    let almost = water(&mut w);
+    assert!((170.0..179.9).contains(&almost), "{almost}");
+    run(&mut w, 200);
+    full(&mut w);
+    let number = w.body(id).unwrap().hull_version();
+    for _ in 0..2 {
+        assert!(w.pour(id, [3, 1, 3], 1, -64.0));
+        run(&mut w, 100);
+        // корень из напора убывает равномерно
+        let left = (64.0f64 / 60.0).sqrt() - 0.6 / 60.0 * 20.0f64.sqrt() / 2.0 * 5.0;
+        let want = 180.0 - 60.0 * left * left;
+        let got = water(&mut w);
+        assert!((got - want).abs() < 0.2, "{got} вместо {want}");
+        run(&mut w, 900);
+        full(&mut w);
+    }
+    assert_eq!(w.body(id).unwrap().hull_version(), number, "корпус всё тот же");
+    put(&mut w, id, &cells);
+    assert!(w.pour(id, [3, 1, 3], 1, -64.0));
+    run(&mut w, 100);
+    let room = w.rooms(id)[0];
+    assert!(!room.leaky && (room.water - 116.0).abs() < 0.01, "{room:?}");
+}
+
+/// Корабль с дырой в днище подняли из воды: трюм пустеет не разом, а как бочка с дырой.
+#[test]
+fn a_leaking_hold_drains_in_the_air() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, STONE);
+    let holed: Vec<_> = boat([5, 6, 5], STONE).into_iter().filter(|(at, _)| *at != [2, 0, 2]).collect();
+    let id = w.add_body(world::body::Kind::Free, Pose { at: at(0.0, 20.0, 0.0), rot: Quat::IDENTITY });
+    put(&mut w, id, &holed);
+    let mut rows = [0u16; kernel::section::ROWS];
+    (1..6).for_each(|y| (1..4).for_each(|z| rows[y << 4 | z] = 0b1110));
+    assert!(w.keep_dry(id, [0; 3], &rows) && w.pour(id, [2, 1, 2], 1, 27.0));
+    hold(&mut w, id);
+    run(&mut w, 100);
+    let left = 3.0f64.sqrt() - 0.6 / 9.0 * 20.0f64.sqrt() / 2.0 * 5.0;
+    let (got, want) = (w.rooms(id)[0].water as f64, 9.0 * left * left);
+    assert!((got - want).abs() < 0.02 * want, "{got} вместо {want}");
+    run(&mut w, 200);
+    let last = w.rooms(id)[0].water;
+    assert!(last < 0.01, "осталось {last}");
+}
+
+/// Деревянная лодка с дырой плавает полузатопленной, успокаивается и засыпает: вода внутри вровень с морем и никуда не течёт.
+#[test]
+fn a_waterlogged_boat_falls_asleep() {
+    let mut w = sea(2, 1);
+    let holed: Vec<_> = boat([8, 6, 12], PINE).into_iter().filter(|(at, _)| *at != [4, 0, 6]).collect();
+    let whole = boat([8, 6, 12], PINE);
+    let id = body(&mut w, &whole, at(-4.0, LEVEL - 2.0, -6.0), Quat::IDENTITY);
+    run(&mut w, 20);
+    put(&mut w, id, &holed);
+    let asleep = (0..4000).find(|_| {
+        run(&mut w, 1);
+        w.body(id).unwrap().asleep()
+    });
+    let room = w.rooms(id)[0];
+    println!("уснула за {asleep:?} тиков, {room:?}");
+    assert!(asleep.is_some() && room.leaky && (room.surface.unwrap() as f64 / BLOCK as f64 - LEVEL).abs() < 0.01, "{room:?}");
+}
+
 /// Колокол, открытый снизу, держит воздух на любой глубине, а с дырой наверху заполняется весь.
 #[test]
 fn a_diving_bell_keeps_its_air_until_the_top_is_open() {

@@ -76,10 +76,14 @@ public class WaterTest {
 
 	/** То же, но в море: оно стоит в стеклянном ящике 12×12, до высоты 6. */
 	private static ServerConstruct afloat(GameTestHelper test) {
+		sea(test);
+		return hull(test, Blocks.OAK_PLANKS);
+	}
+
+	private static void sea(GameTestHelper test) {
 		fill(test, 5, 0, 5, 18, 6, 18, Blocks.GLASS);
 		fill(test, 6, 1, 6, 17, 5, 17, Blocks.WATER);
 		fill(test, 6, 6, 6, 17, 6, 17, Blocks.AIR);
-		return hull(test, Blocks.OAK_PLANKS);
 	}
 
 	private static float pour(ServerConstruct ship, BlockPos yard, Fluid fluid, float blocks) {
@@ -465,6 +469,71 @@ public class WaterTest {
 			if (wet[0] > 0 && pig.isInWater() && pig.getFluidHeight(FluidTags.WATER) > 0.3) {
 				pig.discard();
 				test.succeed();
+			}
+		});
+	}
+
+	/**
+	 * Губка в трюме с пробоиной. Сухая ждёт, пока вода до неё дойдёт; вобранное море наливает снова, пока дыру не заделали, а после
+	 * этого трюм остаётся сухим.
+	 */
+	@GameTest(structure = WIDE, maxTicks = 250)
+	public void a_sponge_fights_a_leak(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		sea(test);
+		// каменный корпус ложится на дно: борта всё ещё выше моря, и уровень в нём ничто не качает
+		ServerConstruct ship = hull(test, Blocks.STONE_BRICKS);
+		double surface = test.absoluteVec(new Vec3(0, 6 - 1 / 9.0, 0)).y;
+		double[] full = {0};
+		BlockPos[] holes = new BlockPos[3];
+		BlockPos[] shelf = {null};
+		live(test, ship, t -> {
+			switch (t) {
+				case 20 -> {
+					shelf[0] = inYard(test, ship, HIGH, FLOOR + 1, HIGH);
+					level.setBlockAndUpdate(shelf[0], Blocks.SPONGE.defaultBlockState());
+					pour(ship, inside(ship), Fluids.WATER, 20);
+				}
+				case 32 -> {
+					check(test, level.getBlockState(shelf[0]).is(Blocks.SPONGE), "губка намокла раньше, чем вода до неё дошла");
+					pour(ship, inside(ship), Fluids.WATER, 20);
+				}
+				case 42 -> {
+					check(test, level.getBlockState(shelf[0]).is(Blocks.WET_SPONGE), "вода накрыла губку, а та сухая");
+					near(test, "воды после губки на полке", 0, water(ship), 0.01);
+					pour(ship, inside(ship), Fluids.WATER, 90);
+					for (int i = 0; i < holes.length; i++) {
+						holes[i] = inYard(test, ship, LOW - 1, FLOOR, 10 + i);
+						level.removeBlock(holes[i], false);
+					}
+				}
+				case 110 -> {
+					near(test, "вода вровень с морем", surface, surface(ship), 0.02);
+					full[0] = water(ship);
+					check(test, full[0] > 90, "воды всего %.1f", full[0]);
+					check(test, ship.rooms().leaky(ship.room(inside(ship))), "трюм цел, и проверка пуста");
+					level.setBlockAndUpdate(inside(ship), Blocks.SPONGE.defaultBlockState());
+					check(test, level.getBlockState(inside(ship)).is(Blocks.WET_SPONGE), "губка в дырявом трюме сухая");
+				}
+				case 112 -> check(test, water(ship) < full[0] - 55, "губка вобрала мало: осталось %.1f из %.1f", water(ship), full[0]);
+				case 170 -> {
+					check(test, water(ship) > full[0] / 2 && water(ship) < full[0] - 5, "море наливает не так: %.1f из %.1f", water(ship), full[0]);
+					for (BlockPos hole : holes) {
+						level.setBlockAndUpdate(hole, Blocks.STONE_BRICKS.defaultBlockState());
+					}
+				}
+				case 173, 176 -> {
+					BlockPos next = t == 173 ? inside(ship).east() : inside(ship).below();
+					level.setBlockAndUpdate(next, Blocks.SPONGE.defaultBlockState());
+					check(test, level.getBlockState(next).is(Blocks.WET_SPONGE), "губка сухая, а воды %.1f", water(ship));
+				}
+				case 200 -> {
+					check(test, !ship.rooms().leaky(ship.room(inside(ship).west())), "заделанный трюм всё ещё течёт");
+					near(test, "воды в заделанном трюме", 0, water(ship), 0.01);
+					test.succeed();
+				}
+				default -> {
+				}
 			}
 		});
 	}

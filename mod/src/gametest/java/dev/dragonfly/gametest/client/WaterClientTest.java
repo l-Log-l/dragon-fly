@@ -103,6 +103,24 @@ public class WaterClientTest implements FabricClientGameTest {
 				shot("9-breach-" + i);
 				hold(8);
 			}
+
+			// внутри набралось до уровня моря: сквозь пробоину вода одна и та же
+			pour(200);
+			hold(50);
+			look(6, 10, 0.5, 90, 38);
+			shot("a-level-above");
+			look(1, 3, 0.5, 90, 0);
+			fog(FogType.WATER, "в залитом трюме");
+			shot("a-level-in");
+			look(-8, 3, 0.5, 270, 0);
+			shot("a-level-out");
+			server.runOnServer(minecraft -> {
+				ServerLevel level = minecraft.overworld();
+				level.setBlockAndUpdate(corner(Deck.of(level)).offset(4, 1, 3), Blocks.SPONGE.defaultBlockState());
+			});
+			hold(2);
+			look(6, 10, 0.5, 90, 38);
+			shot("b-sponge");
 			check(dry < 0.02, "в сухом трюме синего %.1f%%: видно море", dry * 100);
 			check(wet > 0.6, "в залитом трюме синего всего %.1f%%", wet * 100);
 		}

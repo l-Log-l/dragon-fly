@@ -20,6 +20,8 @@ import dev.dragonfly.yard.Yard;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -27,9 +29,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Util;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HopperBlock;
@@ -47,6 +53,77 @@ public class ConstructTest {
 		List<String> missing = Fit.missing("dragonfly.mixins.json");
 		check(test, missing.isEmpty(), "не встали на место: %s", missing);
 		test.succeed();
+	}
+
+	/** Пока фоновые потоки строят мир, корабль рождается так же быстро: сервер их не ждёт. */
+	@GameTest(maxTicks = 40)
+	public void a_construct_is_born_at_once_however_busy_the_game_is(GameTestHelper test) {
+		fill(test, 1, 3, 1, 6, 3, 6, Blocks.OAK_PLANKS);
+		test.setBlock(3, 4, 3, Blocks.GLOWSTONE);
+		CountDownLatch busy = new CountDownLatch(1);
+		for (int i = 0; i < 4 * Runtime.getRuntime().availableProcessors(); i++) {
+			Util.backgroundExecutor().execute(() -> {
+				try {
+					busy.await(2, TimeUnit.SECONDS);
+				} catch (InterruptedException stop) {
+					Thread.currentThread().interrupt();
+				}
+			});
+		}
+		long start = System.nanoTime();
+		ServerConstruct ship = assemble(test, 1, 3, 1, 6, 4, 6);
+		double time = (System.nanoTime() - start) / 1e6;
+		busy.countDown();
+		live(test, ship, t -> {
+			if (t == 5) {
+				check(test, time < 500, "сборка заняла %.0f мс", time);
+				int light = test.getLevel().getBrightness(LightLayer.BLOCK, inYard(test, ship, 3, 5, 3));
+				check(test, light == 14, "над светокамнем светло на %d", light);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Чем быстрее корабль, тем больше мира вокруг ему нужно. Кроме него, просить этот мир некому: здесь загружен один чанк. */
+	@GameTest(maxTicks = 300)
+	public void a_ship_asks_for_the_world_it_needs(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		BlockPos at = new BlockPos(0, 10, 5000);
+		ChunkPos chunk = new ChunkPos(test.absolutePos(at));
+		level.setChunkForced(chunk.x, chunk.z, true);
+		ServerConstruct[] ship = {null};
+		Shipyard.play(test, t -> {
+			if (ship[0] != null) {
+				steer(test, ship[0], new Vec3(0, 700, 0), Vec3.ZERO);
+				if (ship[0].bounds().minY > test.absolutePos(at).getY() + 200) {
+					level.setChunkForced(chunk.x, chunk.z, false);
+					test.succeed();
+				}
+			} else if (level.isPositionEntityTicking(test.absolutePos(at))) {
+				test.setBlock(at, Blocks.OAK_PLANKS);
+				ship[0] = launch(test, at.getX(), at.getY(), at.getZ());
+			}
+		});
+	}
+
+	/** Толкнуть можно и в тот же тик, что собрали: движок узнает о теле позже, но ни броска, ни удара не потеряет. */
+	@GameTest(maxTicks = 60, structure = WIDE)
+	public void a_push_in_the_tick_of_assembly_counts(GameTestHelper test) {
+		Shipyard.open(test);
+		fill(test, 4, 3, 4, 6, 3, 6, Blocks.STONE);
+		fill(test, 14, 3, 14, 16, 3, 16, Blocks.STONE);
+		ServerConstruct thrown = assemble(test, 4, 3, 4, 6, 3, 6), hit = assemble(test, 14, 3, 14, 16, 3, 16);
+		ServerConstructs constructs = ServerConstructs.of(test.getLevel());
+		constructs.launch(thrown, new Vec3(0, 12, 0), Vec3.ZERO);
+		// 9 м³ камня
+		constructs.strike(hit, new Vec3(0, 9 * 2700 * 12, 0), Vec3.atCenterOf(test.absolutePos(new BlockPos(15, 3, 15))));
+		live(test, thrown, t -> {
+			if (t == 3) {
+				check(test, thrown.velocity().y > 8, "бросок пропал: %s", thrown.velocity());
+				check(test, hit.velocity().y > 8 && hit.velocity().y < 16, "удар пропал: %s при массе %s", hit.velocity(), hit.mass());
+				test.succeed();
+			}
+		});
 	}
 
 	/** Блоки уезжают во двор с содержимым, на полу ничего не выпало, тело падает, ложится и засыпает. */

@@ -4,8 +4,10 @@ mod common;
 use common::*;
 use kernel::fixed::FRAC;
 use kernel::rot::Quat;
+use solver::small::length;
 use std::collections::BTreeSet;
-use world::Settings;
+use world::slots::Id;
+use world::{Settings, World};
 
 #[test]
 fn fall_follows_gravity() {
@@ -96,30 +98,77 @@ fn slime_returns_its_share() {
     assert!((top - 3.2).abs() < 0.2, "отскок на {top}");
 }
 
+/// Брус `size` в пустоте, закрученный на `spin`.
+fn tossed(size: [i32; 3], spin: [f32; 3]) -> (World, Id) {
+    let mut w = new_world();
+    let b = body(&mut w, &brick(size, STONE), at(0.0, 5000.0, 0.0), Quat::IDENTITY);
+    w.set_gravity(0.0);
+    w.body_mut(b).unwrap().spin = spin;
+    (w, b)
+}
+
 #[test]
 fn free_tumbling_keeps_momentum_and_energy() {
-    // вращение вокруг средней оси неустойчиво: брусок кувыркается (эффект Джанибекова), энергия и момент — на месте
-    let mut w = new_world();
-    let b = body(&mut w, &brick([5, 1, 3], STONE), at(0.0, 5000.0, 0.0), Quat::IDENTITY);
-    w.set_gravity(0.0);
-    w.body_mut(b).unwrap().spin = [0.05, 0.02, 6.0]; // средняя ось — z
-    let before = (w.body(b).unwrap().energy(), w.body(b).unwrap().angular_momentum());
-    let (mut low, mut high, mut flips, mut up) = (f64::MAX, f64::MIN, 0, true);
-    for _ in 0..1200 {
-        run(&mut w, 1);
-        let body = w.body(b).unwrap();
-        low = low.min(body.energy() / before.0);
-        high = high.max(body.energy() / before.0);
-        let axis = body.pose().rot.matrix().m[2][2] > 0;
-        flips += (axis != up) as u32;
-        up = axis;
+    // вокруг средней оси вращение неустойчиво: брусок кувыркается (эффект Джанибекова). Длинному брусу энергии хватило бы раскрутиться
+    // вдоль себя в разы быстрее, и неточный шаг его туда и уводит. Энергия и момент — на месте
+    for (size, spin) in [([5, 1, 3], [0.05, 0.02, 6.0]), ([9, 1, 1], [3.0, 7.0, -4.0]), ([1, 40, 1], [2.0, 9.0, 1.0]), ([2, 3, 12], [4.0, 5.0, 9.0]), ([3, 3, 3], [5.0, 6.0, 7.0])] {
+        let (mut w, b) = tossed(size, spin);
+        let before = (w.body(b).unwrap().energy(), w.body(b).unwrap().angular_momentum());
+        let whole = length(&before.1);
+        let (mut low, mut high) = (f64::MAX, f64::MIN);
+        for _ in 0..1200 {
+            run(&mut w, 1);
+            let energy = w.body(b).unwrap().energy() / before.0;
+            (low, high) = (low.min(energy), high.max(energy));
+        }
+        let after = w.body(b).unwrap().angular_momentum();
+        println!("{size:?}: за минуту энергия {low:.5}..{high:.5}, момент {:?} → {after:?}", before.1);
+        assert!(low > 0.999 && high < 1.001, "{size:?}: энергия {low:.5}..{high:.5}");
+        assert!((0..3).all(|i| (after[i] - before.1[i]).abs() < 1e-3 * whole), "{size:?}: момент {:?} → {after:?}", before.1);
     }
-    let after = w.body(b).unwrap().angular_momentum();
-    println!("за минуту энергия {low:.4}..{high:.4}, переворотов {flips}, момент {:?} → {after:?}", before.1);
-    assert!(flips > 5, "переворачивается");
-    assert!(low > 0.97 && high < 1.03);
-    for i in 0..3 {
-        assert!((after[i] - before.1[i]).abs() < 1e-3 * before.1[2]);
+}
+
+/// Кувыркание идёт по часам Эйлера: полный оборот скорости в осях тела занимает `4K/ω`, где `K` — эллиптический интеграл.
+#[test]
+fn tumbling_keeps_the_time_of_euler() {
+    for (size, spin) in [([5, 1, 3], [1.0f32, 0.5, 5.0]), ([9, 1, 2], [2.0, 0.4, 3.0]), ([7, 2, 4], [0.3, 1.0, 4.0])] {
+        let (mut w, b) = tossed(size, spin);
+        // оси по возрастанию момента инерции
+        let square = size.map(|s| (s * s) as f64);
+        let mut axes = [0, 1, 2].map(|k| (square[(k + 1) % 3] + square[(k + 2) % 3], spin[k] as f64, k));
+        axes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let [(i1, w1, _), (i2, w2, middle), (i3, w3, _)] = axes;
+        let energy = i1 * w1 * w1 + i2 * w2 * w2 + i3 * w3 * w3;
+        let moment = (i1 * w1).powi(2) + (i2 * w2).powi(2) + (i3 * w3).powi(2);
+        // тело обходит либо ось наибольшего момента инерции, либо наименьшего
+        let (one, two) = ((i3 - i2) * (moment - energy * i1), (i2 - i1) * (energy * i3 - moment));
+        let rate = (one.max(two) / (i1 * i2 * i3)).sqrt();
+        // среднее арифметико-геометрическое сходится за несколько шагов
+        let (mut a, mut g) = (1.0f64, (1.0 - one.min(two) / one.max(two)).sqrt());
+        for _ in 0..8 {
+            (a, g) = ((a + g) / 2.0, (a * g).sqrt());
+        }
+        let period = 4.0 * std::f64::consts::FRAC_PI_2 / a / rate;
+
+        // скорость вдоль средней оси меняет знак дважды за период
+        let along = |w: &World| {
+            let body = w.body(b).unwrap();
+            let axis = [0, 1, 2].map(|i| body.pose().rot.matrix().m[i][middle] as f64);
+            (0..3).map(|i| axis[i] * body.spin[i] as f64).sum::<f64>()
+        };
+        let (mut old, mut turns) = (along(&w), Vec::new());
+        for tick in 0..1200 {
+            run(&mut w, 1);
+            let now = along(&w);
+            if (now > 0.0) != (old > 0.0) {
+                turns.push((tick as f64 + old / (old - now)) * TICK as f64);
+            }
+            old = now;
+        }
+        let count = (turns.len() - 1) as f64;
+        let found = (turns[turns.len() - 1] - turns[0]) / count * 2.0;
+        println!("{size:?}: период {found:.4} с, по Эйлеру {period:.4} с, переворотов {}", turns.len());
+        assert!(count > 10.0 && (found / period - 1.0).abs() < 2e-3, "{size:?}: период {found} вместо {period}");
     }
 }
 

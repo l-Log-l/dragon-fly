@@ -81,6 +81,73 @@ public class RideTest {
 		});
 	}
 
+	/** Корабль рванул вверх так быстро, как только может: команда едет с ним, а сервер этого не замечает, сколько бы её ни было. */
+	@GameTest(maxTicks = 200, structure = Shipyard.WIDE)
+	public void the_fastest_ship_is_no_burden(GameTestHelper test) {
+		fill(test, 8, 3, 8, 14, 3, 15, Blocks.STONE);
+		ServerConstruct deck = assemble(test, 8, 3, 8, 14, 3, 15);
+		Shipyard.open(test);
+		double start = test.absolutePos(new BlockPos(0, 4, 0)).getY();
+		List<Entity> crew = new ArrayList<>();
+		double[] height = {start}, best = {Double.MAX_VALUE};
+		long[] last = {0};
+		Shipyard.live(test, deck, t -> {
+			long now = System.nanoTime();
+			double top = deck.bounds().maxY;
+			steer(test, deck, t > 10 ? new Vec3(0, 800, 0) : Vec3.ZERO, Vec3.ZERO);
+			if (t == 2) {
+				for (int i = 0; i < 6; i++) {
+					crew.add(test.spawnWithNoFreeWill(EntityType.PIG, new Vec3(9 + i, 4.1, 9.5)));
+					crew.add(test.spawnItem(Items.DIAMOND, new Vec3(9 + i, 4.1, 13.5)));
+				}
+			}
+			// пока рельеф вокруг не подгружен, корабль ждёт: в счёт идут только тики полёта
+			if (top - height[0] > 30) {
+				best[0] = Math.min(best[0], (now - last[0]) / 1e6);
+			}
+			height[0] = top;
+			last[0] = now;
+			if (top - start > 200) {
+				List<String> off = crew.stream().map(one -> "%.2f".formatted(one.getY() - top)).toList();
+				System.out.printf("ПАЛУБА: на 800 блоках/с тик %.1f мс%n", best[0]);
+				check(test, crew.stream().allMatch(one -> Math.abs(one.getY() - top) < 0.1), "команда отстала от палубы: %s", off);
+				check(test, best[0] < 100, "тик на полной скорости — %.0f мс", best[0]);
+				crew.forEach(Entity::discard);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Вещь летит 30 блоков за тик: корабль её останавливает, где бы на этом пути он ни был. */
+	@GameTest(maxTicks = 100, structure = Shipyard.WIDE)
+	public void nothing_is_thrown_through_a_ship(GameTestHelper test) {
+		fill(test, 2, 3, 8, 8, 3, 15, Blocks.STONE);
+		fill(test, 2, 4, 8, 2, 6, 15, Blocks.STONE);
+		ServerConstruct ship = assemble(test, 2, 3, 8, 8, 6, 15);
+		Shipyard.open(test);
+		Entity[] thrown = {null, null};
+		Vec3[] zero = {null};
+		Shipyard.live(test, ship, t -> {
+			steer(test, ship, Vec3.ZERO, Vec3.ZERO);
+			if (t == 1) {
+				zero[0] = Vec3.atLowerCornerOf(Shipyard.inYard(test, ship, 0, 0, 0));
+			} else if (t == 5) {
+				thrown[0] = test.spawnItem(Items.DIAMOND, new Vec3(21.5, 5.5, 10.5));
+				thrown[0].setDeltaMovement(-30, 0, 0);
+				thrown[1] = test.spawnItem(Items.EMERALD, new Vec3(6.5, 48, 13.5));
+				thrown[1].setDeltaMovement(0, -30, 0);
+			} else if (t == 40) {
+				Vec3 side = Figure.sole(ship, thrown[0]).subtract(zero[0]), down = Figure.sole(ship, thrown[1]).subtract(zero[0]);
+				check(test, side.distanceTo(new Vec3(3.125, 4, 10.5)) < 0.05, "брошенная в стену не легла под ней: %s", side);
+				check(test, down.distanceTo(new Vec3(6.5, 4, 13.5)) < 0.05, "брошенную вниз палуба не остановила: %s", down);
+				for (Entity one : thrown) {
+					one.discard();
+				}
+				test.succeed();
+			}
+		});
+	}
+
 	/** Под ногами пропал блок: падает она вместе с кораблём, а не остаётся на месте. */
 	@GameTest(maxTicks = 120, structure = Shipyard.WIDE)
 	public void a_hole_in_the_deck_keeps_the_speed(GameTestHelper test) {

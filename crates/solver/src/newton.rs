@@ -60,6 +60,14 @@ pub struct Report {
     pub strained: u32,
 }
 
+impl Report {
+    /// Во что обошлось решение, наносекунды быстрого ядра: по счёту операций, поэтому на любой машине одинаково.
+    pub fn effort(&self, rows: usize, bodies: usize) -> u64 {
+        let [guesses, factorings, steps, rounds] = [self.guesses, self.factorings, self.steps, self.rounds].map(u64::from);
+        rows as u64 * (45 + 20 * guesses + 10 * factorings + 10 * steps + 8 * rounds) + bodies as u64 * 800 * factorings
+    }
+}
+
 /// Связь, которая и после всех раундов уступает больше стольких блоков в секунду, спорит с другими.
 pub const GIVE: f32 = 5e-3;
 /// Во столько раз связь жёстче, чем нужно её самому лёгкому телу.
@@ -279,7 +287,13 @@ impl Solver {
         let all: f32 = masses.iter().map(|m| 1.0 / (m * m)).sum();
         let (mut least, mut idle, mut guesses) = (f32::INFINITY, 0, 0);
         for _ in 0..settings.most_rounds {
-            let (whole, most) = self.ask(problem);
+            let (mut whole, mut most, late) = self.ask(problem);
+            if late > settings.give && most <= settings.give {
+                // Остальные уже держат, а эта связь снова прижалась только что: матрица помнит её отпущенной, и прибавить ей нечего.
+                // Но её точка отсчёта — от прошлого удара: забыть о ней значит оттолкнуть тело от места, где оно уже стоит.
+                self.ready = false;
+                (whole, most, _) = self.ask(problem);
+            }
             if most <= settings.speed_error * 0.05 {
                 return true;
             }
@@ -319,27 +333,31 @@ impl Solver {
         false
     }
 
-    /// Записывает, сколько импульса не хватает держащим связям, чтобы не уступать. Отвечает мерой — `Σ D·уступка²` — и худшей
-    /// уступкой, блоков в секунду.
-    fn ask(&mut self, problem: &Problem) -> (f32, f32) {
+    /// Записывает, сколько импульса не хватает держащим связям, чтобы не уступать. Отвечает мерой — `Σ D·уступка²`, худшей уступкой,
+    /// блоков в секунду, и худшей из тех, о которых разложенная матрица ещё не знает.
+    fn ask(&mut self, problem: &Problem) -> (f32, f32, f32) {
         self.asks.clear();
-        let (mut whole, mut most) = (0.0f32, 0.0f32);
+        let (mut whole, mut most, mut late) = (0.0f32, 0.0f32, 0.0f32);
         for (g, (group, modes)) in problem.groups.iter().zip(&self.modes).enumerate() {
             for i in 0..group.rows as usize {
                 let row = &problem.rows[self.asks.len()];
-                // режим только что сменился, а матрица ещё прежняя: такой связи — в следующий раз
+                // режим только что сменился, а матрица ещё прежняя: такую связь она не поднимет
                 let known = !self.ready || match group.allowed {
                     Allowed::Contact { .. } if i > 0 => self.built[g][1] != 0.0 && self.built[g][2] == 0.0,
                     _ => self.built[g][i] != 0.0,
                 };
                 // в решении импульс вырос ровно на жёсткость, умноженную на уступку
-                let ask = if row.firm && modes[i] == Mode::Holds && known { self.push[self.asks.len()] - row.impulse } else { 0.0 };
+                let mut ask = if row.firm && modes[i] == Mode::Holds { self.push[self.asks.len()] - row.impulse } else { 0.0 };
+                if !known {
+                    late = late.max(ask.abs() / row.stiffness);
+                    ask = 0.0;
+                }
                 self.asks.push(ask);
                 whole += ask * ask / row.stiffness;
                 most = most.max(ask.abs() / row.stiffness);
             }
         }
-        (whole, most)
+        (whole, most, late)
     }
 
     /// Прибавляет держащим связям импульс, с которым они почти перестали бы уступать, если режимы не сменятся.

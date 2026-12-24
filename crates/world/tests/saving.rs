@@ -9,7 +9,7 @@ use world::body::Kind;
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::Air;
 use world::save::Torn;
-use world::World;
+use world::{Settings, World};
 
 fn below(r: &mut Random, n: usize) -> usize {
     (r.next() % n as u64) as usize
@@ -129,14 +129,15 @@ fn water_goes_on_from_a_snapshot() {
 #[test]
 fn breaking_goes_on_from_a_snapshot() {
     in_parallel(6, |round| {
-        let mut w = new_world();
+        // у нечётных работы на тик отпущено так мало, что снимок застаёт недосчитанный тик
+        let mut w = scene_world(Settings { laws: true, effort: [0.6, 1e-3][round % 2], ..Settings::default() });
         floor(&mut w, [0, 0], 3, STONE);
         build(&mut w, (0..12).flat_map(|z| (0..8).map(move |y| ([10, y, z], if (y + z) % 3 == 0 { BRICK } else { GLASS }))));
         let ship: Vec<_> = brick([7, 2, 3], BRICK).into_iter().map(|(c, s)| (c, if c[0] == 3 { GLASS } else { s })).collect();
         let ids: Vec<_> = (0..3).map(|i| body(&mut w, &ship, at(-8.0 - 9.0 * i as f64, 1.5 + i as f64, 1.0 + 3.0 * i as f64), turned([0.0, 1.0, 0.2], 11.0 * round as f32))).collect();
         ids.iter().for_each(|&id| w.body_mut(id).unwrap().velocity = [16.0, 2.0, 0.0]);
         let (mut cracked, mut smashed) = (0, 0);
-        for _ in 0..[14, 18, 22, 26, 34, 60][round] {
+        for _ in 0..[14, 60, 22, 90, 34, 140][round] {
             w.step(TICK);
             cracked += w.cracked().len();
             smashed += w.smashed().len();

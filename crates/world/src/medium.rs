@@ -226,15 +226,15 @@ impl Around {
 
 impl Body {
     /// Раз в тик: каков корпус, где вокруг вода и сколько её натекло внутрь.
-    /// `near` — где тело побывает за тик, если рядом есть жидкость.
-    pub(crate) fn look(&mut self, ground: &Ground, near: Option<Route>, time: f32, sea: &mut Sea) {
+    /// `near` — где тело побывает за тик, если рядом есть жидкость. Возвращает, сколько клеток корпуса пришлось пересмотреть.
+    pub(crate) fn look(&mut self, ground: &Ground, near: Option<Route>, time: f32, sea: &mut Sea) -> usize {
         sea.ready = true;
         sea.place = Place::Dry;
         self.around.wet = false;
         if near.is_none() && ground.media.air.density <= 0.0 && self.around.cargo.is_empty() {
             self.around.skin = None;
             self.around.seen = None;
-            return;
+            return 0;
         }
         let turn = columns(&self.rot.matrix());
         let up = row(&turn, 1);
@@ -253,8 +253,10 @@ impl Body {
             Some(axis) if up[axis].abs() >= LEAN => axis,
             _ => leading(&up),
         };
+        let mut cells = 0;
         if self.around.stale || old != Some(axis) {
-            self.rebuild(&ground.blocks, axis, sea, None);
+            self.rebuild(ground, axis, sea, None);
+            cells = self.around.skin.as_ref().map_or(0, |skin| skin.hull.size);
         }
         if self.flood(ground, &up, time, sea) {
             self.around.seen = None;
@@ -262,6 +264,7 @@ impl Body {
         if sea.place == Place::Uneven {
             self.around.seen = None;
         }
+        cells
     }
 
     /// Вводит среду в инерцию тела. `None` — среды вокруг нет.
@@ -386,7 +389,8 @@ impl Body {
         let twist = add3(&twist, &self.momentum_of(&w));
         let turn = swift.inertia.unpack(&swift.inertia.row(&cross(&push, &w), &add3(&cross(&twist, &w), &cross(&push, &v))));
         let half = time * 0.5;
-        ((v, w), (scaled(&add3(&turn.0, &cross(&w, &v)), half), scaled(&turn.1, half)))
+        // в воздухе почти всё вращение — собственное, а оно считается точно
+        ((v, w), (scaled(&add3(&turn.0, &cross(&w, &v)), half), add3(&scaled(&turn.1, half), &self.finer(&w, time))))
     }
 
     /// После сдвига: импульс воды — для скоростей `speed`, с которыми подшаг закончился, вокруг нынешнего центра масс.

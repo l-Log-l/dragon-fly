@@ -94,6 +94,10 @@ public final class EngineWorld implements AutoCloseable {
 		recording = on;
 	}
 
+	public boolean records() {
+		return recording;
+	}
+
 	/** Записанное. Проигрывает его {@code cargo run -p bridge --bin replay}. */
 	public ByteBuffer recording() {
 		Engine.Answer all = new Engine.Answer();

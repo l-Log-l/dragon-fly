@@ -12,6 +12,7 @@ use crate::route::Route;
 use crate::save::{Tape, Whole};
 use crate::slots::{Id, Slots};
 use crate::smash::{Cracked, Smashed, Wear, HEAL};
+use kernel::contact::Fence;
 use kernel::fixed::{inside_world, Point, BLOCK, FRAC};
 use kernel::mass::{Sums, Weights, MAX_BLOCK};
 use kernel::pieces::{loose_pieces, Piece};
@@ -32,13 +33,15 @@ pub struct Settings {
     pub laws: bool,
     /// Ломаются ли блоки от ударов.
     pub breaks: bool,
+    /// Сколько секунд быстрого ядра вправе занять секунда жизни одной группы тел. Не уложилась — живёт медленнее, а не держит игру.
+    pub effort: f32,
     /// Сколько потоков считают, вместе с вызывающим; 0 — половина ядер, но не больше восьми: рядом работает сама игра.
     pub threads: usize,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { gravity: 10.0, heights: [-4, 20], laws: false, breaks: true, threads: 0 }
+        Settings { gravity: 10.0, heights: [-4, 20], laws: false, breaks: true, effort: 0.6, threads: 0 }
     }
 }
 
@@ -52,6 +55,10 @@ pub struct Stats {
     pub waiting: u32,
     /// Групп, расчёт которых оборвался на ошибке: их тела усыплены.
     pub failed: u32,
+    /// Групп, прошедших не весь тик: работы было больше, чем [`Settings::effort`].
+    pub slowed: u32,
+    /// Работа самой тяжёлой группы, наносекунды быстрого ядра.
+    pub effort: u64,
     pub tally: Tally,
 }
 
@@ -98,10 +105,12 @@ impl World {
             settings,
             ground: Ground {
                 terrain: Volume::new(),
+                fences: [Fence::NONE; 2],
                 blocks: Blocks::new(),
                 materials: vec![Material::default()],
                 media: Media::default(),
                 gravity: settings.gravity,
+                effort: settings.effort,
                 laws: settings.laws,
                 breaks: settings.breaks,
                 weakest: f32::INFINITY,
@@ -204,6 +213,13 @@ impl World {
     pub fn set_gravity(&mut self, gravity: f32) {
         self.ground.gravity = gravity;
         self.wake_all();
+    }
+
+    /// Граница мира: 0 — та, что поставлена в игре, 1 — последний край. Свободное тело за неё не выйдет, а вернуться сможет. Стена
+    /// никого не толкает: кого она обошла, тот свободен. Спящие у прежней стены и у новой просыпаются.
+    pub fn set_fence(&mut self, number: usize, fence: Fence) {
+        let Some(old) = self.ground.fences.get_mut(number).map(|old| std::mem::replace(old, fence)).filter(|old| *old != fence) else { return };
+        self.wake_those(|body| body.space().map(|space| wider(space, BLOCK)).is_some_and(|[low, high]| [old, fence].iter().any(|f| f.crosses(&low, &high))));
     }
 
     /// Сколько потоков считают.
@@ -372,7 +388,7 @@ impl World {
         self.wake(from);
         let Some((piece, whole)) = self.bodies.pair_mut(id, from) else { return false };
         (piece.velocity, piece.spin) = (velocity, spin);
-        whole.share(piece, &self.ground.blocks);
+        whole.share(piece, &self.ground);
         true
     }
 
@@ -430,9 +446,9 @@ impl World {
 
     /// Отсеки тела.
     pub fn rooms(&mut self, id: Id) -> Vec<RoomView> {
-        let table = &self.ground.blocks;
+        let ground = &self.ground;
         self.bodies.get_mut(id).map_or(Vec::new(), |body| {
-            body.enclose(table);
+            body.enclose(ground);
             body.rooms().collect()
         })
     }
@@ -451,7 +467,7 @@ impl World {
     fn enclosed(&mut self, id: Id) -> Option<&mut Body> {
         self.wake(id);
         let body = self.bodies.get_mut(id)?;
-        body.enclose(&self.ground.blocks);
+        body.enclose(&self.ground);
         Some(body)
     }
 
@@ -535,8 +551,12 @@ impl World {
     fn wake_near(&mut self, at: [i32; 3]) {
         let low = at.map(|c| ((c as i64) << (FRAC + 4)) - BLOCK);
         let high = low.map(|c| c + 18 * BLOCK);
-        let near = |b: &Body| b.space().is_some_and(|s| meet(&s, &[low, high])) && Girth::new(b, 0.0).is_some_and(|g| g.needs(at));
-        let beds: BTreeSet<u32> = self.bodies.iter().filter(|(_, b)| b.bed != 0 && near(b)).map(|(_, b)| b.bed).collect();
+        self.wake_those(|b| b.space().is_some_and(|s| meet(&s, &[low, high])) && Girth::new(b, 0.0).is_some_and(|g| g.needs(at)));
+    }
+
+    /// Будит спящих, о ком сказано `true`, вместе со всей их кучей.
+    fn wake_those(&mut self, which: impl Fn(&Body) -> bool) {
+        let beds: BTreeSet<u32> = self.bodies.iter().filter(|(_, b)| b.bed != 0 && which(b)).map(|(_, b)| b.bed).collect();
         beds.into_iter().for_each(|bed| self.wake_bed(bed));
     }
 
@@ -616,7 +636,7 @@ impl World {
         }
         let holes: Vec<[i32; 3]> = self.smashed.iter().filter(|s| s.body.is_none()).map(|s| s.block).collect();
         if !holes.is_empty() {
-            self.ground.terrain.pierce(&holes, &self.ground.blocks);
+            self.ground.terrain.pierce(&holes, &self.ground.blocks, &mut Vec::new());
             let places: BTreeSet<[i32; 3]> = holes.iter().map(|b| b.map(|c| c >> 4)).collect();
             places.into_iter().for_each(|at| self.wake_near(at));
         }
@@ -708,7 +728,10 @@ impl World {
             if let (true, Some(space), Some(girth)) = (body.is_free() && !body.held, spaces[i], girths[i]) {
                 // спящего могут разбудить посреди тика: рельеф под ним нужен сразу
                 let more = if body.asleep() { SPARE } else { 0.0 };
-                (solid, waits, wet) = self.survey(&wider(space, fine(more)), &girth.wider(more));
+                let space = wider(space, fine(more));
+                (solid, waits, wet) = self.survey(&space, &girth.wider(more));
+                // стена границы держит так же, как рельеф
+                solid |= self.ground.walled(&space);
             }
             if solid {
                 let memory = self.memory.remove(&(id, 0)).unwrap_or_default();
@@ -840,6 +863,8 @@ impl World {
         self.hits.extend(group.hits);
         self.smashed.extend(group.smashed);
         self.stats.tally.add(&group.tally);
+        self.stats.slowed += (!group.failed && group.tally.substeps < group.substeps) as u32;
+        self.stats.effort = self.stats.effort.max(group.effort);
     }
 
     /// Всё, что помнит мир, на ленте снимка.

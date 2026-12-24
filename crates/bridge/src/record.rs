@@ -6,6 +6,7 @@
 use crate::protocol::stamp;
 use crate::space::Space;
 use std::mem::take;
+use std::time::{Duration, Instant};
 
 const HEAD: &[u8; 8] = b"DFREC\0\0\x01";
 const SNAPSHOT: u8 = 1;
@@ -79,8 +80,16 @@ pub struct Played {
     pub parted: Option<u32>,
 }
 
-/// Повторяет запись. `watch` видит мир после каждого шага.
-pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32)) -> Result<Played, String> {
+/// Сколько времени ушло на шаг при повторе.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spent {
+    /// На приказы и вопросы перед ним.
+    pub orders: Duration,
+    pub step: Duration,
+}
+
+/// Повторяет запись. `watch` видит мир после каждого шага: номер шага и сколько он шёл.
+pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32, Spent)) -> Result<Played, String> {
     let mut rest = file.strip_prefix(HEAD).ok_or("это не запись движка")?;
     let (print, tail) = rest.split_at_checked(8).ok_or("запись обрывается в самом начале")?;
     if print != stamp().to_le_bytes() {
@@ -89,10 +98,12 @@ pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32))
     rest = tail;
     let mut space: Option<Space> = None;
     let mut played = Played::default();
+    let mut spent = Spent::default();
     while let Some((head, tail)) = rest.split_at_checked(5) {
         let size = u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize;
         let (data, tail) = tail.split_at_checked(size).ok_or("запись обрывается посреди куска")?;
         rest = tail;
+        let start = Instant::now();
         match (head[0], &mut space) {
             (SNAPSHOT, None) => space = Some(Space::load(data, threads).map_err(|e| format!("снимок в начале записи не читается: {e:?}"))?),
             // следующий снимок должен совпасть с тем, до чего дошёл повтор
@@ -107,13 +118,17 @@ pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32))
             (STEP, Some(space)) if size == 12 => {
                 let time = f32::from_le_bytes([data[0], data[1], data[2], data[3]]);
                 space.step(time);
+                spent.step = start.elapsed();
                 played.steps += 1;
                 if space.print().to_le_bytes() != data[4..] {
                     played.parted.get_or_insert(played.steps);
                 }
-                watch(space, played.steps);
+                watch(space, played.steps, take(&mut spent));
             }
             _ => return Err("в записи неизвестный кусок".into()),
+        }
+        if matches!(head[0], ORDERS | ASKED) {
+            spent.orders += start.elapsed();
         }
     }
     if rest.is_empty() {

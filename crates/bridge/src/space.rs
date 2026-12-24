@@ -153,7 +153,7 @@ impl Space {
     pub fn new(settings: &crate::protocol::Settings) -> Space {
         // у самой игры высоты — до ±128 секций
         let heights = [settings.bottom, settings.top].map(|y| y.clamp(-1024, 1024));
-        let world = World::new(Settings { gravity: settings.gravity, heights, laws: settings.laws, breaks: settings.breaks, threads: settings.threads as usize });
+        let world = World::new(Settings { gravity: settings.gravity, heights, laws: settings.laws, breaks: settings.breaks, threads: settings.threads as usize, ..Settings::default() });
         Space::of(world)
     }
 
@@ -440,6 +440,7 @@ impl Space {
             groups: stats.groups,
             waiting: stats.waiting,
             failed: stats.failed,
+            slowed: stats.slowed,
             unsolved: stats.tally.unsolved,
             contacts: stats.tally.contacts,
         }
@@ -639,7 +640,7 @@ fn tell_walk(walk: &walk::Walk, out: &mut Vec<u8>) {
         Some(f) => Footing { on: if f.body.is_some() { 2 } else { 1 }, body: f.body.unwrap_or(0), block: f.block, normal: f.normal, local: f.local },
     };
     let spine = walk.spine.map_or(Spine { body: 0, side: 0 }, |s| Spine { body: s.body, side: s.side });
-    Tread { feet: walk.feet, footing, spine, drift: walk.drift }.write(out);
+    Tread { feet: walk.feet, footing, spine, drift: walk.drift, low: walk.need[0], high: walk.need[1] }.write(out);
     (walk.bumps.len() as u32).write(out);
     for bump in &walk.bumps {
         Bump { body: bump.body.unwrap_or(0), block: bump.block, normal: bump.normal, speed: bump.speed, yields: bump.yields }.write(out);

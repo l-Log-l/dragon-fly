@@ -86,6 +86,43 @@ public class DockTest {
 		test.succeed();
 	}
 
+	/** Корабль лёг на землю вверх дном. Посадка поднимает его, переворачивает и ставит на киль там же, ничего не сломав ни в нём, ни под ним. */
+	@GameTest(structure = WIDE, maxTicks = 400)
+	public void an_overturned_ship_lands_on_its_keel(GameTestHelper test) {
+		open(test);
+		fill(test, 2, 0, 2, 21, 0, 21, Blocks.DIRT);
+		fill(test, 6, 6, 9, 16, 6, 13, Blocks.OAK_PLANKS);
+		fill(test, 13, 7, 10, 15, 8, 12, Blocks.OAK_PLANKS);
+		test.setBlock(11, 7, 11, Blocks.CHEST);
+		test.getBlockEntity(new BlockPos(11, 7, 11), BaseContainerBlockEntity.class).setItem(3, new ItemStack(Items.COAL, 5));
+		ServerConstruct ship = assemble(test, 6, 6, 9, 16, 8, 13);
+		int planks = 11 * 5 + 3 * 2 * 3;
+		double floor = test.absolutePos(new BlockPos(0, 1, 0)).getY();
+		int[] lies = {0}, asked = {0}, ground = {0};
+		live(test, ship, t -> {
+			if (t <= 20) {
+				steer(test, ship, Vec3.ZERO, new Vec3(Math.PI, 0, 0));
+			} else if (lies[0] == 0) {
+				boolean near = ship.bounds().minY < floor + 0.3;
+				steer(test, ship, near ? Vec3.ZERO : new Vec3(0, -3, 0), Vec3.ZERO);
+				lies[0] = near ? t : 0;
+			} else if (asked[0] == 0 && t > lies[0] + 20) {
+				check(test, ship.frame().upright() < -0.8, "не перевернулся: %.2f", ship.frame().upright());
+				land(test, ship);
+				asked[0] = t;
+				ground[0] = find(test, Blocks.DIRT).size();
+			} else if (asked[0] != 0 && landed(test, ship)) {
+				System.out.printf("ПОСАДКА: вверх дном, 11×5: %d тиков%n", t - asked[0]);
+				check(test, find(test, Blocks.OAK_PLANKS).size() == planks, "досок %d из %d", find(test, Blocks.OAK_PLANKS).size(), planks);
+				check(test, find(test, Blocks.DIRT).size() == ground[0], "земли %d из %d", find(test, Blocks.DIRT).size(), ground[0]);
+				BlockPos chest = find(test, Blocks.CHEST).getFirst();
+				check(test, test.getBlockState(chest.below()).is(Blocks.OAK_PLANKS) && test.getBlockState(chest.above()).isAir(), "сундук стоит не на палубе");
+				check(test, test.getBlockEntity(chest, BaseContainerBlockEntity.class).getItem(3).getCount() == 5, "сундук пуст");
+				test.succeed();
+			}
+		});
+	}
+
 	/** Повернувшись почти на четверть, корабль доворачивает и встаёт со всем, что на нём есть: вещами, ступенями, рамками, свиньёй. */
 	@GameTest(structure = WIDE, maxTicks = 200)
 	public void a_ship_turns_and_lands_with_all_it_has(GameTestHelper test) {

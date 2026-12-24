@@ -5,6 +5,7 @@
 
 use crate::math::{blocks, fine, turned};
 use crate::flood::Cabin;
+use crate::group::Ground;
 use crate::medium::{Liquid, Media};
 use kernel::fixed::{from_block, Point, BLOCK, FRAC, UNITS};
 use kernel::fluid::{Bath, Probe};
@@ -420,7 +421,7 @@ impl Skin {
                     middle[a] = (piece.from + piece.to) * 0.5;
                     middle[u] = post.across[0];
                     middle[v] = post.across[1];
-                    for column in columns_around(bath, world(&middle)).into_iter().flatten() {
+                    for column in columns_around(bath, terrain, table, world(&middle)).into_iter().flatten() {
                         let liquid = media.liquid(column.kind);
                         soak.cut(self.hull.axis, &piece, &up, blocks(column.top - at[1]), liquid.density * column.share);
                     }
@@ -432,7 +433,7 @@ impl Skin {
                 let mut out = face.at;
                 out[face.axis] += if face.normal[face.axis] > 0.0 { 0.25 } else { -0.25 };
                 let mut whole = 0.0;
-                for column in columns_around(bath, world(&out)).into_iter().flatten() {
+                for column in columns_around(bath, terrain, table, world(&out)).into_iter().flatten() {
                     let share = submerged(face, &up, blocks(column.top - at[1])) * column.share;
                     if share > 0.0 {
                         whole += share;
@@ -458,9 +459,9 @@ impl Skin {
     }
 
     /// Высота поверхности над точкой у центра масс `at`: `None` — там сухо.
-    pub fn surface(bath: &Bath, at: Point, point: Point) -> Option<(u8, f32)> {
+    pub fn surface(bath: &mut Bath, ground: &Ground, at: Point, point: Point) -> Option<(u8, f32)> {
         let mut best: Option<(u8, f32, f32)> = None;
-        for column in columns_around(bath, point).into_iter().flatten() {
+        for column in columns_around(bath, &ground.terrain, &ground.blocks, point).into_iter().flatten() {
             if best.map_or(true, |b| column.share > b.2) {
                 best = Some((column.kind, blocks(column.top - at[1]), column.share));
             }
@@ -575,7 +576,7 @@ struct Column {
 
 /// Четыре столбца мира вокруг точки. Доли плавно меняются с её сдвигом: иначе на каждой границе клеток сила прыгала бы.
 /// Столбцы, где стоит целый блок, не в счёт.
-fn columns_around(bath: &Bath, point: Point) -> [Option<Column>; 4] {
+fn columns_around(bath: &mut Bath, terrain: &Volume, table: &Blocks, point: Point) -> [Option<Column>; 4] {
     let half = BLOCK / 2;
     let (x, z) = (point[0] - half, point[2] - half);
     let y = (point[1] >> FRAC) as i32;
@@ -587,11 +588,11 @@ fn columns_around(bath: &Bath, point: Point) -> [Option<Column>; 4] {
         let (i, k) = (n & 1, n >> 1);
         let share = (if i == 0 { 1.0 - px } else { px }) * (if k == 0 { 1.0 - pz } else { pz });
         let cell = [(x >> FRAC) as i32 + i as i32, y, (z >> FRAC) as i32 + k as i32];
-        let mut probe = (bath.at(cell), cell);
+        let mut probe = (bath.at(terrain, table, cell), cell);
         if probe.0 == Probe::Dry {
             // точка над водой, а сам кусок тела в ней может быть
             let below = [cell[0], y - 1, cell[2]];
-            probe = match bath.at(below) {
+            probe = match bath.at(terrain, table, below) {
                 Probe::Wet(kind, top) => (Probe::Wet(kind, top), below),
                 _ => probe,
             };

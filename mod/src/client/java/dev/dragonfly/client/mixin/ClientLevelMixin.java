@@ -12,8 +12,11 @@ import dev.dragonfly.construct.Depths;
 import dev.dragonfly.yard.Yard;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
@@ -70,6 +73,19 @@ abstract class ClientLevelMixin implements Constructs.Holder {
 	private FluidState dragonfly$murk(FluidState fluid, @Local(argsOnly = true) BlockPos.MutableBlockPos pos) {
 		ClientLevel level = (ClientLevel) (Object) this;
 		return fluid.isEmpty() || Yard.contains(pos) || Depths.hull(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) == null ? fluid : Fluids.EMPTY.defaultFluidState();
+	}
+
+	/** Капли собираются под блоком, а у опрокинутого корабля «под» — не там, где у его двора. */
+	@WrapOperation(method = "doAnimateTick", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/client/multiplayer/ClientLevel;trySpawnDripParticles(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/core/particles/ParticleOptions;Z)V"))
+	private void dragonfly$drip(ClientLevel level, BlockPos below, BlockState state, ParticleOptions drop, boolean tight, Operation<Void> original,
+			@Local(argsOnly = true) BlockPos.MutableBlockPos wet) {
+		Direction down = Constructs.down(level, wet);
+		if (down == Direction.DOWN) {
+			original.call(level, below, state, drop, tight);
+		} else {
+			Ambience.drip(level, wet, down, drop);
+		}
 	}
 
 	@Inject(method = "animateTick", at = @At("RETURN"))

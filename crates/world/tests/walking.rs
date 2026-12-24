@@ -567,6 +567,68 @@ fn a_wall_tells_how_hard_it_hits() {
     }
 }
 
+/// Какой рельеф нужен, перенос говорит сам: остальной ничего в ответе не меняет, сколько бы блоков за тик ни пролетел корабль.
+#[test]
+fn carry_names_the_terrain_it_needs() {
+    let (hits, fast) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    in_parallel(400, |round| {
+        let mut r = Random::new(8200 + round as u64);
+        let mut w = empty();
+        // палуба со стеной на корме: на одной едут, другая толкает
+        let mut cells = deck(5);
+        cells.extend((1..4).flat_map(|y| (-5..5).map(move |z| ([-5, y, z], STONE))));
+        let id = driven(&mut w, &cells, [0; 3], turn(r.signed() as f32 * 180.0, r.signed() as f32 * 20.0, r.signed() as f32 * 20.0));
+        let place = [r.signed() * 4.5, 1.31, r.signed() * 4.5];
+        let mut who = put(&w, id, player([0; 3]), at(place[0], place[1], place[2]));
+        go(&w, &mut who, [0.0, GRAVITY, 0.0]);
+        let far = [0.3, 3.0, 45.0][round % 3];
+        let way = [r.signed(), r.signed() * 0.5, r.signed()].map(|c| c * far);
+        // глыбы на пути, но не там, где существо уже стоит
+        let from = blocks(who.feet);
+        let mut rocks: Vec<[[f32; 3]; 2]> = Vec::new();
+        while rocks.len() < 300 {
+            let part = r.signed().abs() * 1.2;
+            let low = [0, 1, 2].map(|i| (from[i] + way[i] * part + r.signed() * (2.0 + far * 0.2)).floor() as f32);
+            let clear = (0..3).any(|i| low[i] as f64 > from[i] + [0.4, 1.9, 0.4][i] || (low[i] as f64) < from[i] - [1.4, 1.1, 1.4][i]);
+            if clear {
+                rocks.push([low, low.map(|c| c + 1.0)]);
+            }
+        }
+        let body = w.body_mut(id).unwrap();
+        let pose = body.pose();
+        body.drive(Pose { at: add(pose.at, at(way[0], way[1], way[2])), rot: turn(r.signed() as f32 * 9.0, 0.0, 0.0).after(pose.rot) });
+        let all = w.carry(&who, [0.0; 3], &Around { boxes: &rocks, ..Around::default() });
+        let [low, high] = all.need.map(blocks);
+        let near: Vec<_> = rocks.iter().filter(|b| (0..3).all(|i| (b[0][i] as f64) < high[i] && b[1][i] as f64 > low[i])).copied().collect();
+        let own = w.carry(&who, [0.0; 3], &Around { boxes: &near, ..Around::default() });
+        assert_eq!((all.feet, all.footing, &all.bumps, all.drift, all.need), (own.feet, own.footing, &own.bumps, own.drift, own.need), "раунд {round}");
+        let feet = blocks(own.feet);
+        assert!((0..3).all(|i| low[i] <= feet[i] && feet[i] <= high[i]), "раунд {round}: {feet:?} вне {low:?}..{high:?}");
+        // нужная коробка — вдоль пути, а не вокруг него
+        assert!((0..3).all(|i| high[i] - low[i] <= way[i].abs() + 5.0 + far * 0.2), "раунд {round}: {low:?}..{high:?} на пути {way:?}");
+        hits.fetch_add(own.bumps.iter().any(|b| b.body.is_none()) as usize, Relaxed);
+        fast.fetch_add((far > 40.0 && own.footing.is_some()) as usize, Relaxed);
+    });
+    let (hits, fast) = (hits.into_inner(), fast.into_inner());
+    assert!(hits > 100 && fast > 40, "о рельеф задели {hits} раз, на быстрой палубе устояли {fast}");
+}
+
+/// Корабль, который переставили, а не пролетел сам, никого на своём пути не сбивает и рельефа за сотни блоков не просит.
+#[test]
+fn a_ship_that_was_put_elsewhere_hits_nobody() {
+    for (far, hits) in [(30.0, true), (300.0, false)] {
+        let mut w = empty();
+        let wall: Vec<_> = (0..4).flat_map(|y| (-3..3).map(move |z| ([-1, y, z], STONE))).collect();
+        let id = driven(&mut w, &wall, [0; 3], Quat::IDENTITY);
+        let who = player(at(5.0, 0.5, 0.0));
+        w.body_mut(id).unwrap().drive(Pose { at: at(far, 0.0, 0.0), rot: Quat::IDENTITY });
+        let walk = w.carry(&who, [0.0; 3], &Around::default());
+        assert_eq!((!walk.bumps.is_empty(), walk.feet != who.feet), (hits, hits), "корабль сдвинулся на {far}: {walk:?}");
+        let [low, high] = walk.need.map(blocks);
+        assert!((0..3).all(|i| high[i] - low[i] < 40.0), "корабль сдвинулся на {far}: рельеф {low:?}..{high:?}");
+    }
+}
+
 /// Сдвинули мимо движка чуть-чуть — едет дальше с нового места; переставили далеко — палуба за ним не тянется.
 #[test]
 fn who_was_moved_aside_rides_from_the_new_place() {

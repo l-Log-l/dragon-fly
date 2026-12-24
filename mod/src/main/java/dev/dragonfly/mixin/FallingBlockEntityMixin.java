@@ -51,6 +51,12 @@ abstract class FallingBlockEntityMixin extends Entity {
 		}
 	}
 
+	/** Есть ли на что лечь. */
+	@WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;below()Lnet/minecraft/core/BlockPos;"))
+	private BlockPos dragonfly$under(BlockPos pos, Operation<BlockPos> original) {
+		return Constructs.under(level(), pos);
+	}
+
 	/** Попал ли сухой бетон в воду. */
 	@WrapOperation(method = "tick", at = @At(value = "INVOKE", ordinal = 0,
 			target = "Lnet/minecraft/world/level/Level;getFluidState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/material/FluidState;"))

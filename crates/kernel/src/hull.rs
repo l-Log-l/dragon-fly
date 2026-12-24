@@ -101,6 +101,8 @@ struct Grid {
     /// `low[0]` кратно 16: строка секции лежит в слове целиком.
     low: [i32; 3],
     size: [usize; 3],
+    /// Первая и последняя клетки, где стоят блоки.
+    filled: [[i32; 3]; 2],
     /// На сколько слов сосед вдоль Y и Z; вдоль X — следующее слово.
     step: [usize; 3],
     /// Вода может быть в клетке.
@@ -121,13 +123,14 @@ impl Hull {
     /// `kept` — прежний корпус и его отсеки, где должно остаться сухо, хотя стена уже пробита: вода туда ещё не дошла.
     pub fn find(volume: &Volume, blocks: &Blocks, axis: usize, kept: Option<(&Hull, &[bool])>) -> Hull {
         let mut hull = Hull { axis, sections: Vec::new(), rooms: Vec::new(), size: 0 };
-        let Some((low, size)) = extent(volume) else { return hull };
+        let Some(filled) = extent(volume) else { return hull };
+        let size = framed(filled).1;
         hull.size = size[0] * size[1] * size[2];
         if hull.size > MOST_CELLS {
             hull.sections = coarse(volume);
             return hull;
         }
-        let mut grid = Grid::new(volume, blocks, low, size);
+        let mut grid = Grid::new(volume, blocks, filled);
         if axis == 0 {
             let mut turned = grid.turned();
             turned.shut(2);
@@ -181,8 +184,8 @@ impl HullSection {
     }
 }
 
-/// Коробка тела с каймой: угол и размеры в клетках.
-fn extent(volume: &Volume) -> Option<([i32; 3], [usize; 3])> {
+/// Первая и последняя клетки, где стоят блоки.
+fn extent(volume: &Volume) -> Option<[[i32; 3]; 2]> {
     let mut low = [i32::MAX; 3];
     let mut high = [i32::MIN; 3];
     for entry in volume.entries() {
@@ -197,13 +200,15 @@ fn extent(volume: &Volume) -> Option<([i32; 3], [usize; 3])> {
             }
         }
     }
-    if low[0] > high[0] {
-        return None;
-    }
+    (low[0] <= high[0]).then_some([low, high])
+}
+
+/// Сетка для такой коробки, с каймой: угол и размеры в клетках.
+fn framed([low, high]: [[i32; 3]; 2]) -> ([i32; 3], [usize; 3]) {
     let low = [low[0] - 1 & !15, low[1] - 1, low[2] - 1];
     let mut size = [0, 1, 2].map(|i| (high[i] - low[i] + 2) as usize);
     size[0] = size[0].next_multiple_of(64);
-    Some((low, size))
+    (low, size)
 }
 
 /// Вода из `seed` растекается по строке: бит `i` в `up` связывает клетки `i` и `i + 1`, `down` — те же связи задом наперёд.
@@ -246,13 +251,15 @@ fn swapped(from: &[u64], size: [usize; 3], deep: usize) -> Vec<u64> {
 }
 
 impl Grid {
-    fn new(volume: &Volume, blocks: &Blocks, low: [i32; 3], size: [usize; 3]) -> Grid {
+    fn new(volume: &Volume, blocks: &Blocks, filled: [[i32; 3]; 2]) -> Grid {
+        let (low, size) = framed(filled);
         let wide = size[0] / 64;
         let count = wide * size[1] * size[2];
         let none = vec![0u64; count];
         let mut grid = Grid {
             low,
             size,
+            filled,
             step: [1, size[2] * wide, wide],
             pass: vec![u64::MAX; count],
             links: [none.clone(), none.clone(), none.clone()],
@@ -352,6 +359,7 @@ impl Grid {
         Grid {
             low: self.low,
             size,
+            filled: self.filled,
             step: [1, size[2] * wide, wide],
             pass: turn(&self.pass),
             links: [turn(&self.links[2]), turn(&self.links[1]), turn(&self.links[0])],
@@ -434,11 +442,19 @@ impl Grid {
         self.shut = shut;
     }
 
+    /// Оставляет сухим то, что было отсеком. За пределами оставшихся блоков воздух держать нечему, и там отсек кончается.
     fn keep(&mut self, old: &Hull, rooms: &[bool]) {
+        let [low, high] = self.filled;
         for section in &old.sections {
+            let [x, y, z] = section.at.map(|c| c * 16);
+            let across = (0..16).filter(|i| (low[0]..=high[0]).contains(&(x + i))).fold(0u16, |bits, i| bits | 1 << i);
             for dry in section.dry.iter().filter(|d| rooms[d.room as usize]) {
+                let (y, z) = (y + (dry.row >> 4) as i32, z + (dry.row & 15) as i32);
+                if !(low[1]..=high[1]).contains(&y) || !(low[2]..=high[2]).contains(&z) {
+                    continue;
+                }
                 if let Some((word, shift)) = self.row(section.at, dry.row as usize) {
-                    let new = (dry.bits as u64) << shift & self.pass[word] & !self.shut[word];
+                    let new = ((dry.bits & across) as u64) << shift & self.pass[word] & !self.shut[word];
                     self.shut[word] |= new;
                     self.kept[word] |= new;
                 }
@@ -943,122 +959,140 @@ mod tests {
                     }
                 }
             }
-            let state = |at: [i32; 3]| cells.get(&at).copied().unwrap_or(AIR);
-            let holds_water = |s: u32| s != STONE && s != DOOR;
-            // проход между соседями — по определению, без списков и сеток
-            let pass = |a: [i32; 3], axis: usize| {
-                let mut c = a;
-                c[axis] += 1;
-                holds_water(state(a)) && holds_water(state(c)) && !sealed[&(state(a), state(c), axis)]
-            };
-            let all: Vec<[i32; 3]> = (-1..=size).flat_map(|y| (-1..=size).flat_map(move |z| (-1..=size).map(move |x| [x, y, z]))).map(|c| [0, 1, 2].map(|i| c[i] + off[i])).collect();
-            let edge = |at: [i32; 3]| (0..3).any(|i| at[i] == off[i] - 1 || at[i] == off[i] + size);
-            let paths: Vec<([i32; 3], usize, [i32; 3])> = all
-                .iter()
-                .flat_map(|&at| (0..3).map(move |k| (at, k)))
-                .filter(|&(at, k)| at[k] < off[k] + size && pass(at, k))
-                .map(|(at, k)| {
-                    let mut to = at;
-                    to[k] += 1;
-                    (at, k, to)
-                })
-                .collect();
             let axis = round % 3;
-            let h = hull(&cells, axis, None);
-            let mut dry: HashMap<[i32; 3], bool> = HashMap::new();
-            for up in [1i32, -1] {
-                // уровень, с которого вода попадает в клетку: наименьший по всем путям наивысший слой пути
-                let mut spill: HashMap<[i32; 3], i32> = all.iter().map(|&at| (at, if edge(at) { up * at[axis] } else { i32::MAX })).collect();
-                loop {
-                    let mut changed = false;
-                    for &(at, _, to) in &paths {
-                        let (a, c) = (spill[&at], spill[&to]);
-                        let (via_c, via_a) = (c.max(up * at[axis]), a.max(up * to[axis]));
-                        if via_c < a {
-                            spill.insert(at, via_c);
-                            changed = true;
+            let every = [true; 512];
+            let examine = |cells: &HashMap<[i32; 3], u32>, old: Option<(&Hull, &HashMap<[i32; 3], bool>)>| {
+                let state = |at: [i32; 3]| cells.get(&at).copied().unwrap_or(AIR);
+                let holds_water = |s: u32| s != STONE && s != DOOR;
+                // проход между соседями — по определению, без списков и сеток
+                let pass = |a: [i32; 3], axis: usize| {
+                    let mut c = a;
+                    c[axis] += 1;
+                    holds_water(state(a)) && holds_water(state(c)) && !sealed[&(state(a), state(c), axis)]
+                };
+                let all: Vec<[i32; 3]> = (-1..=size).flat_map(|y| (-1..=size).flat_map(move |z| (-1..=size).map(move |x| [x, y, z]))).map(|c| [0, 1, 2].map(|i| c[i] + off[i])).collect();
+                let edge = |at: [i32; 3]| (0..3).any(|i| at[i] == off[i] - 1 || at[i] == off[i] + size);
+                let paths: Vec<([i32; 3], usize, [i32; 3])> = all
+                    .iter()
+                    .flat_map(|&at| (0..3).map(move |k| (at, k)))
+                    .filter(|&(at, k)| at[k] < off[k] + size && pass(at, k))
+                    .map(|(at, k)| {
+                        let mut to = at;
+                        to[k] += 1;
+                        (at, k, to)
+                    })
+                    .collect();
+                let h = hull(cells, axis, old.map(|(h, _)| (h, &every[..h.rooms.len()])));
+                let mut dry: HashMap<[i32; 3], bool> = HashMap::new();
+                for up in [1i32, -1] {
+                    // уровень, с которого вода попадает в клетку: наименьший по всем путям наивысший слой пути
+                    let mut spill: HashMap<[i32; 3], i32> = all.iter().map(|&at| (at, if edge(at) { up * at[axis] } else { i32::MAX })).collect();
+                    loop {
+                        let mut changed = false;
+                        for &(at, _, to) in &paths {
+                            let (a, c) = (spill[&at], spill[&to]);
+                            let (via_c, via_a) = (c.max(up * at[axis]), a.max(up * to[axis]));
+                            if via_c < a {
+                                spill.insert(at, via_c);
+                                changed = true;
+                            }
+                            if via_a < c {
+                                spill.insert(to, via_a);
+                                changed = true;
+                            }
                         }
-                        if via_a < c {
-                            spill.insert(to, via_a);
-                            changed = true;
+                        if !changed {
+                            break;
                         }
                     }
-                    if !changed {
-                        break;
+                    for &at in &all {
+                        *dry.entry(at).or_insert(false) |= holds_water(state(at)) && spill[&at] > up * at[axis];
+                    }
+                }
+                if let Some((_, old)) = old {
+                    // что было сухим, пока сухо, но только между оставшимися блоками
+                    let ends = [0, 1, 2].map(|i| (cells.keys().map(|at| at[i]).min().unwrap(), cells.keys().map(|at| at[i]).max().unwrap()));
+                    for &at in &all {
+                        let among = (0..3).all(|i| (ends[i].0..=ends[i].1).contains(&at[i]));
+                        *dry.get_mut(&at).unwrap() |= old[&at] && among && holds_water(state(at));
                     }
                 }
                 for &at in &all {
-                    *dry.entry(at).or_insert(false) |= holds_water(state(at)) && spill[&at] > up * at[axis];
+                    let own = h.section(at.map(|c| c >> 4));
+                    assert_eq!(own.and_then(|s| s.room(cell_of(at))).is_some(), dry[&at], "раунд {round}, клетка {at:?}");
+                    let bulk = dry[&at] || !holds_water(state(at));
+                    let row = ((at[1] & 15) << 4 | at[2] & 15) as usize;
+                    assert_eq!(own.is_some_and(|s| s.bulk[row] >> (at[0] & 15) & 1 == 1), bulk);
+                    for side in 0..SIDES {
+                        let mut to = at;
+                        to[side % 3] += if side >= 3 { 1 } else { -1 };
+                        let near_bulk = dry.get(&to).copied().unwrap_or(false) || !holds_water(state(to));
+                        let leads = pass(if side >= 3 { at } else { to }, side % 3);
+                        let shown = own.is_some_and(|s| s.faces[side][row] >> (at[0] & 15) & 1 == 1);
+                        assert_eq!(shown, bulk && !near_bulk && !leads, "раунд {round}, {at:?}, сторона {side}");
+                        let opening = h.rooms.iter().any(|r| r.openings.contains(&Opening { cell: at, side: side as u8 }));
+                        assert_eq!(opening, dry[&at] && leads && !near_bulk);
+                        // наклон — по прямому обходу от каждой грани
+                        let solid = |at: [i32; 3]| dry.get(&at).copied().unwrap_or(false) || !matches!(state(at), AIR | FENCE);
+                        let tilt = if solid(at) && !solid(to) { [1, 2].map(|k| tilt(&solid, at, side, (side + k) % 3)) } else { [0, 0] };
+                        assert_eq!(slope(&h, at, side), tilt, "раунд {round}, {at:?}, сторона {side}");
+                    }
                 }
-            }
-            for &at in &all {
-                let own = h.section(at.map(|c| c >> 4));
-                assert_eq!(own.and_then(|s| s.room(cell_of(at))).is_some(), dry[&at], "раунд {round}, клетка {at:?}");
-                let bulk = dry[&at] || !holds_water(state(at));
-                let row = ((at[1] & 15) << 4 | at[2] & 15) as usize;
-                assert_eq!(own.is_some_and(|s| s.bulk[row] >> (at[0] & 15) & 1 == 1), bulk);
-                for side in 0..SIDES {
-                    let mut to = at;
-                    to[side % 3] += if side >= 3 { 1 } else { -1 };
-                    let near_bulk = dry.get(&to).copied().unwrap_or(false) || !holds_water(state(to));
-                    let leads = pass(if side >= 3 { at } else { to }, side % 3);
-                    let shown = own.is_some_and(|s| s.faces[side][row] >> (at[0] & 15) & 1 == 1);
-                    assert_eq!(shown, bulk && !near_bulk && !leads, "раунд {round}, {at:?}, сторона {side}");
-                    let opening = h.rooms.iter().any(|r| r.openings.contains(&Opening { cell: at, side: side as u8 }));
-                    assert_eq!(opening, dry[&at] && leads && !near_bulk);
-                    // наклон — по прямому обходу от каждой грани
-                    let solid = |at: [i32; 3]| dry.get(&at).copied().unwrap_or(false) || !matches!(state(at), AIR | FENCE);
-                    let tilt = if solid(at) && !solid(to) { [1, 2].map(|k| tilt(&solid, at, side, (side + k) % 3)) } else { [0, 0] };
-                    assert_eq!(slope(&h, at, side), tilt, "раунд {round}, {at:?}, сторона {side}");
+                // рёбра: по четыре клетки вокруг каждого
+                let mut edges = 0;
+                let bulk = |at: [i32; 3]| dry.get(&at).copied().unwrap_or(false) || !holds_water(state(at));
+                for &at in &all {
+                    for axis in 0..3 {
+                        let around: Vec<bool> = (0..4).map(|k| {
+                            let mut c = at;
+                            c[(axis + 1) % 3] += k & 1;
+                            c[(axis + 2) % 3] += k >> 1;
+                            bulk(c)
+                        }).collect();
+                        edges += match around.iter().filter(|b| **b).count() {
+                            1 => 1,
+                            3 => -1,
+                            _ => 0,
+                        };
+                    }
                 }
-            }
-            // рёбра: по четыре клетки вокруг каждого
-            let mut edges = 0;
-            let bulk = |at: [i32; 3]| dry.get(&at).copied().unwrap_or(false) || !holds_water(state(at));
-            for &at in &all {
-                for axis in 0..3 {
-                    let around: Vec<bool> = (0..4).map(|k| {
-                        let mut c = at;
-                        c[(axis + 1) % 3] += k & 1;
-                        c[(axis + 2) % 3] += k >> 1;
-                        bulk(c)
-                    }).collect();
-                    edges += match around.iter().filter(|b| **b).count() {
-                        1 => 1,
-                        3 => -1,
-                        _ => 0,
-                    };
+                assert_eq!(h.sections.iter().map(|s| s.edges).sum::<i32>(), edges, "раунд {round}");
+                // что сообщается, то один отсек; клеток в отсеках столько, сколько сухих
+                assert_eq!(h.rooms.iter().map(|r| r.count).sum::<u32>() as usize, dry.values().filter(|d| **d).count());
+                let room = |at: [i32; 3]| h.section(at.map(|c| c >> 4)).and_then(|s| s.room(cell_of(at)));
+                let mut joined: Vec<u32> = (0..h.rooms.len() as u32).collect();
+                for &(at, _, to) in &paths {
+                    assert!(!(dry[&at] && dry[&to]) || room(at) == room(to));
                 }
-            }
-            assert_eq!(h.sections.iter().map(|s| s.edges).sum::<i32>(), edges, "раунд {round}");
-            // что сообщается, то один отсек; клеток в отсеках столько, сколько сухих
-            assert_eq!(h.rooms.iter().map(|r| r.count).sum::<u32>() as usize, dry.values().filter(|d| **d).count());
-            let room = |at: [i32; 3]| h.section(at.map(|c| c >> 4)).and_then(|s| s.room(cell_of(at)));
-            let mut joined: Vec<u32> = (0..h.rooms.len() as u32).collect();
-            for &(at, _, to) in &paths {
-                assert!(!(dry[&at] && dry[&to]) || room(at) == room(to));
-            }
-            let mut seen: std::collections::HashSet<[i32; 3]> = Default::default();
-            for &at in all.iter().filter(|at| dry[*at]) {
-                if !seen.insert(at) {
-                    continue;
-                }
-                // от каждой новой клетки обходится весь её отсек; второй раз тот же номер встретиться не может
-                let number = room(at).unwrap();
-                let place = joined.iter().position(|&n| n == number).expect("два разных отсека с одним номером");
-                joined.swap_remove(place);
-                let mut now = vec![at];
-                while let Some(at) = now.pop() {
-                    for &(a, _, c) in &paths {
-                        for to in [(a, c), (c, a)].into_iter().filter(|p| p.0 == at && dry[&p.1]).map(|p| p.1) {
-                            if seen.insert(to) {
-                                now.push(to);
+                let mut seen: std::collections::HashSet<[i32; 3]> = Default::default();
+                for &at in all.iter().filter(|at| dry[*at]) {
+                    if !seen.insert(at) {
+                        continue;
+                    }
+                    // от каждой новой клетки обходится весь её отсек; второй раз тот же номер встретиться не может
+                    let number = room(at).unwrap();
+                    let place = joined.iter().position(|&n| n == number).expect("два разных отсека с одним номером");
+                    joined.swap_remove(place);
+                    let mut now = vec![at];
+                    while let Some(at) = now.pop() {
+                        for &(a, _, c) in &paths {
+                            for to in [(a, c), (c, a)].into_iter().filter(|p| p.0 == at && dry[&p.1]).map(|p| p.1) {
+                                if seen.insert(to) {
+                                    now.push(to);
+                                }
                             }
                         }
                     }
                 }
-            }
-            assert!(joined.is_empty());
+                assert!(joined.is_empty());
+                (h, dry)
+            };
+            let (whole, dry) = examine(&cells, None);
+            // отломился целый край или россыпь блоков
+            let (side, cut) = (r.range(0, 3) as usize, r.range(1, 4) as i32);
+            let mut broken = cells.clone();
+            broken.retain(|at, _| if round % 2 == 0 { at[side] - off[side] >= cut } else { r.range(0, 4) > 0 });
+            examine(&broken, Some((&whole, &dry)));
         });
     }
 

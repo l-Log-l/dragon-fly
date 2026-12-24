@@ -13,6 +13,7 @@ use crate::medium::{Air, Liquid};
 use crate::slots::{Id, Slots};
 use crate::smash::Wear;
 use crate::world::{Settings, World};
+use kernel::contact::Fence;
 use kernel::fluid::Fluid;
 use kernel::hull::{DryRow, Hull, HullSection, Opening, Part, Room, Slope, SIDES};
 use kernel::mass::{Sums, Weights};
@@ -24,7 +25,7 @@ use kernel::volume::Volume;
 use std::collections::BTreeMap;
 
 /// С чего начинается снимок.
-const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD1");
+const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD2");
 
 /// Снимок не прочитан.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -206,8 +207,9 @@ fields! {
     Liquid { density, drag, flow, calm }
     Air { density, drag, sea, thinning, wind }
     // число потоков — дело машины, а не мира
-    Settings { gravity, heights, laws, breaks }
+    Settings { gravity, heights, laws, breaks, effort }
     Wear { taken, strength, when, state }
+    Fence { low, high }
     End { body, point, turn }
     Joint { a, b, axes, drives, collide, strength, turns, pushes, time, place, force, torque }
     Memory { known, pushes, time }
@@ -507,8 +509,10 @@ impl Whole<'_> {
         tape.pass(&mut ground.media.liquids);
         tape.pass(&mut ground.media.air);
         tape.pass(&mut ground.gravity);
+        tape.pass(&mut ground.effort);
         tape.pass(&mut ground.laws);
         tape.pass(&mut ground.breaks);
+        tape.pass(&mut ground.fences);
         let mut wear: Vec<((Id, [i32; 3]), Wear)> = std::mem::take(&mut ground.wear).into_iter().collect();
         tape.pass(&mut wear);
         ground.wear = wear.into_iter().collect();

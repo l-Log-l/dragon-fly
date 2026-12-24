@@ -109,7 +109,12 @@ public final class Figure {
 
 	/** Дальше этого от своей коробки в мире оно не бывает ни в каких осях. */
 	public static AABB room(AABB world) {
-		return world.inflate(Math.max(world.getXsize(), world.getYsize()));
+		return room(world, world);
+	}
+
+	/** То же на всём пути {@code path}: в начале его оно занимало {@code world}. */
+	public static AABB room(AABB path, AABB world) {
+		return path.inflate(Math.max(world.getXsize(), world.getYsize()));
 	}
 
 	/** Ноги того, чья подошва стоит на этом месте двора, — в мире. */

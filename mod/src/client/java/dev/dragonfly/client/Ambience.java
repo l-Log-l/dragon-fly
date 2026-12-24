@@ -2,10 +2,16 @@ package dev.dragonfly.client;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.Shapes;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -17,6 +23,8 @@ public final class Ambience {
 	private static final int TRIES = 667, NEAR = 16, FAR = 32;
 	/** До стольких клеток быстрее перебрать все, чем гадать, как игра. */
 	private static final int FEW = 3000;
+	/** Настолько ниже блока висит капля. */
+	private static final double HANGS = 0.05;
 
 	private static final double[] NEARBY = weights(NEAR), AFAR = weights(FAR);
 
@@ -30,6 +38,48 @@ public final class Ambience {
 			weights[i] = (double) (reach - i) / (reach * reach);
 		}
 		return weights;
+	}
+
+	/**
+	 * Капля под блоком, на котором стоит вода. Правила те же, что у игры, только низ здесь — любая сторона двора.
+	 *
+	 * @param wet клетка с водой
+	 */
+	public static void drip(ClientLevel level, BlockPos wet, Direction down, ParticleOptions drop) {
+		BlockPos pos = wet.relative(down);
+		BlockState state = level.getBlockState(pos);
+		if (!level.getFluidState(pos).isEmpty()) {
+			return;
+		}
+		Direction up = down.getOpposite();
+		VoxelShape shape = state.getCollisionShape(level, pos);
+		double bottom = 0;
+		if (reach(shape, up) < 1) {
+			// воду держит дно её собственной клетки
+			if (!level.getBlockState(wet).isFaceSturdy(level, wet, down)) {
+				return;
+			}
+			shape = Shapes.block();
+		} else if (state.is(BlockTags.IMPERMEABLE)) {
+			return;
+		} else {
+			bottom = reach(shape, down);
+			BlockPos under = pos.relative(down);
+			if (bottom == 1 && (!level.getFluidState(under).isEmpty() || reach(level.getBlockState(under).getCollisionShape(level, under), up) == 1)) {
+				return;
+			}
+		}
+		double[] at = new double[3];
+		for (Direction.Axis axis : Direction.Axis.values()) {
+			at[axis.ordinal()] = pos.get(axis) + (axis != down.getAxis() ? Mth.lerp(level.random.nextDouble(), shape.min(axis), shape.max(axis))
+					: 0.5 + (bottom + HANGS - 0.5) * down.getAxisDirection().getStep());
+		}
+		level.addParticle(drop, at[0], at[1], at[2], 0, 0, 0);
+	}
+
+	/** Докуда форма блока достаёт в эту сторону от противоположной грани клетки. */
+	private static double reach(VoxelShape shape, Direction side) {
+		return side.getAxisDirection() == Direction.AxisDirection.POSITIVE ? shape.max(side.getAxis()) : 1 - shape.min(side.getAxis());
 	}
 
 	/** @param x,y,z блок, в котором игрок */

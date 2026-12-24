@@ -8,7 +8,6 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
-import org.jspecify.annotations.Nullable;
 
 /** Переезд клеток: {@code from} встаёт на место {@code to}, остальные — вокруг неё, повернувшись на четверти оборота. */
 public record Placement(Vec3i from, Rotation turn, Vec3i to) {
@@ -20,7 +19,7 @@ public record Placement(Vec3i from, Rotation turn, Vec3i to) {
 
 	/** Все на прежних местах. */
 	public static final Placement STAY = shift(Vec3i.ZERO);
-	/** Сильнее накренившуюся конструкцию на сетку не поставить, а её палуба уже не пол: 45°. */
+	/** У сильнее накренившейся конструкции палуба уже не пол: 45°. */
 	public static final double UPRIGHT = Math.sqrt(0.5);
 
 	public static Placement shift(Vec3i by) {
@@ -84,17 +83,21 @@ public record Placement(Vec3i from, Rotation turn, Vec3i to) {
 	}
 
 	/**
-	 * Место на сетке мира, ближайшее к позе конструкции.
+	 * Место на сетке мира, ближайшее к позе конструкции. Поворачивать блоки игра умеет только вокруг вертикали, поэтому опрокинутая
+	 * сначала встанет на киль — там, где лежит, и вокруг самой длинной своей стороны: так её краям идти ближе всего.
 	 *
 	 * @param zero её нуль
 	 * @param box  коробка её блоков, от нуля
-	 * @return {@code null} — она лежит на боку, а поворачивать блоки игра умеет только вокруг вертикали
 	 */
-	public static @Nullable Placement nearest(Vec3i zero, Frame frame, AABB box) {
-		if (frame.upright() < UPRIGHT) {
-			return null;
-		}
+	public static Placement nearest(Vec3i zero, Frame frame, AABB box) {
+		Frame lies = new Frame(0, 0, 0, frame.turn());
+		AABB size = AABB.ofSize(Vec3.ZERO, box.getXsize(), box.getYsize(), box.getZsize());
 		Rotation best = quarter(frame);
+		for (Rotation turn : Rotation.values()) {
+			if (lies.apart(quarter(turn), size) < lies.apart(quarter(best), size) - 1e-6) {
+				best = turn;
+			}
+		}
 		Vec3 middle = box.getCenter();
 		Vec3 off = frame.out(middle.x, middle.y, middle.z).subtract(new Placement(zero, best, Vec3i.ZERO).frame().out(middle.x, middle.y, middle.z));
 		return new Placement(zero, best, new Vec3i((int) Math.round(off.x), (int) Math.round(off.y), (int) Math.round(off.z)));

@@ -7,7 +7,7 @@ import java.nio.ByteBuffer;
 /** Начало отчёта о тике. За ним списки, каждый — число и записи: {@code Moved}, {@code Filled}, {@code Struck}, {@code Smashed}, {@code Cracked}, {@code Loose}, {@code Snapped}, нужные секции рельефа ({@code cell}), забытые секции рельефа ({@code cell}), сообщения о неполадках (длина и текст). */
 public final class Head {
 	/** Байт в сообщении. */
-	public static final int SIZE = 40;
+	public static final int SIZE = 44;
 
 	public long tick;
 	/** Сколько микросекунд считался. */
@@ -19,6 +19,8 @@ public final class Head {
 	public int waiting;
 	/** Групп, расчёт которых оборвался. */
 	public int failed;
+	/** Групп, у которых работы было больше, чем отпущено на тик: они прожили не весь тик. */
+	public int slowed;
 	/** Решений, которые не сошлись. */
 	public int unsolved;
 	public int contacts;
@@ -31,6 +33,7 @@ public final class Head {
 		groups = bytes.getInt();
 		waiting = bytes.getInt();
 		failed = bytes.getInt();
+		slowed = bytes.getInt();
 		unsolved = bytes.getInt();
 		contacts = bytes.getInt();
 	}
@@ -43,6 +46,7 @@ public final class Head {
 		bytes.putInt(groups);
 		bytes.putInt(waiting);
 		bytes.putInt(failed);
+		bytes.putInt(slowed);
 		bytes.putInt(unsolved);
 		bytes.putInt(contacts);
 	}

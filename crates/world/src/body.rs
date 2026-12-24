@@ -2,9 +2,10 @@
 
 use crate::flood::Hold;
 use crate::math::{blocks, blocks3, columns, fine, principal, tamed, turn_by, turned};
-use crate::medium::{Around, Wake};
+use crate::medium::{into, Around, Wake};
 use crate::save::{pass_volume, Tape};
 use crate::skin::Skin;
+use crate::spin::{midway, steady};
 use kernel::fixed::{add, from_block, from_units, inside_world, sub, Point, FAR, UNITS};
 use kernel::hull::Hull;
 use kernel::mass::{section_offset, Sums, PER_KILOGRAM};
@@ -510,13 +511,18 @@ impl Body {
         self.tame(&velocity, &add3(&self.spin, &self.spin_from(&axes, &scaled(&self.torque, time))))
     }
 
-    /// Насколько вращение само изменится к середине `time`: момент импульса стоит на месте, а тело под ним поворачивается.
-    ///
-    /// Поворот со скоростью середины шага держит энергию. Со скоростью его начала кувыркающееся тело разгонялось бы.
+    /// Насколько вращение само изменится к середине `time`: момент импульса стоит на месте, а тело под ним поворачивается ([`spin`](crate::spin)).
     pub(crate) fn drift(&self, spin: &V3, time: f32) -> V3 {
         let axes = self.principal_in_world();
-        let momentum = self.momentum_from(&axes, spin);
-        self.spin_from(&axes, &scaled(&cross(&momentum, spin), time * 0.5))
+        let own = into(&axes, spin);
+        turned(&axes, &sub3(&steady(&self.moments, &own, time), &own))
+    }
+
+    /// Чем [`Body::drift`] точнее оценки по начальной скорости: поправка тому, кто считает её вместе с увлечённой водой.
+    pub(crate) fn finer(&self, spin: &V3, time: f32) -> V3 {
+        let axes = self.principal_in_world();
+        let own = into(&axes, spin);
+        turned(&axes, &sub3(&steady(&self.moments, &own, time), &midway(&self.moments, &own, time)))
     }
 
     /// Сдвигает тело за `time` со скоростями `velocity` и `spin`.

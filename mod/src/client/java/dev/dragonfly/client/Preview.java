@@ -123,9 +123,8 @@ public final class Preview {
 	}
 
 	private void landing(@Nullable ClientConstruct construct) {
-		Placement place = construct == null ? null : Placement.nearest(construct.zero, construct.frame(), construct.box());
-		if (place != null) {
-			draw(Outline.of(place.frame().out(construct.box())), BOX);
+		if (construct != null) {
+			draw(Outline.of(Placement.nearest(construct.zero, construct.frame(), construct.box()).frame().out(construct.box())), BOX);
 		}
 	}
 

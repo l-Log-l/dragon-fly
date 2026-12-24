@@ -168,7 +168,7 @@ mod tests {
                     group
                 })
                 .collect();
-            let ground = Ground { gravity: round as f32, ..Ground::default() };
+            let ground = Ground { gravity: round as f32, effort: 1.0, ..Ground::default() };
             let (ground, groups) = pool.run(ground, groups, &mut Desk::default());
             assert_eq!(ground.gravity, round as f32);
             for (i, group) in groups.iter().enumerate() {

@@ -5,13 +5,18 @@
 #[path = "../tests/common/mod.rs"]
 mod common;
 use common::*;
+use kernel::mass::PER_KILOGRAM;
 use kernel::rot::Quat;
+use kernel::section::{Block, CELLS};
+use kernel::shape::{Shape, CUBE};
 use std::time::Instant;
+use world::group::Material;
 use world::joint::{Drive, End, Joint};
 use world::{Settings, World};
 
+/// Меряется сама работа, поэтому предела на тик здесь нет.
 fn world(threads: usize) -> World {
-    scene_world(Settings { threads, ..Settings::default() })
+    scene_world(Settings { threads, effort: f32::INFINITY, ..Settings::default() })
 }
 
 /// Отдельные корабли на полу: много независимых групп.
@@ -137,12 +142,79 @@ fn strolls() {
     }
 }
 
+/// Кусок холма вырвали из земли, подбросили, и он падает обратно в свою яму: что стоит самый тяжёлый удар. Здесь предел на тик работает.
+fn crash(size: i32, speed: f32, tilt: f32, threads: usize) {
+    const DIRT: u32 = 24;
+    const ROCK: u32 = 25;
+    let mut w = scene_world(Settings { threads, ..Settings::default() });
+    for (state, material, kg, strength) in [(DIRT, 6, 1500, 150.0), (ROCK, 7, 2600, 1000.0)] {
+        w.blocks_mut().set_state(state, Block { shape: CUBE, material, solid: true, ..Block::default() });
+        w.weights_mut().set(state, kg * PER_KILOGRAM, &Shape::from_boxes(&[[0, 0, 0, 256, 256, 256]]).unwrap());
+        w.set_material(material, Material { strength, ..Material::default() });
+    }
+    // земля волнами, а сверху пятнами трава и деревья
+    let half = size / 2;
+    let top = |x: i32, z: i32| ((x as f32 * 0.13).sin() * 5.0 + (z as f32 * 0.11 + 1.0).cos() * 6.0 + (x as f32 * 0.31 + z as f32 * 0.23).sin() * 2.0) as i32 + size / 4;
+    let state = |x: i32, y: i32, z: i32| {
+        let deep = top(x, z) - y;
+        match deep {
+            ..=-1 => if x.rem_euclid(7) == 3 && z.rem_euclid(6) == 2 && deep >= -5 { PINE } else if deep >= -7 && deep < -3 && x.rem_euclid(7).abs_diff(3) <= 2 && z.rem_euclid(6).abs_diff(2) <= 2 { GLASS } else { AIR },
+            0..=3 => DIRT,
+            _ => ROCK,
+        }
+    };
+    let inside = |x: i32, y: i32, z: i32| -half <= x && x < half && -half <= z && z < half && y >= -half;
+    let wide = size / 32 + 3;
+    for x in -wide..wide {
+        for z in -wide..wide {
+            for y in -8..12 {
+                let states: Vec<u32> = (0..CELLS as i32).map(|i| (x * 16 + (i & 15), y * 16 + (i >> 8), z * 16 + (i >> 4 & 15))).map(|(x, y, z)| if inside(x, y, z) { AIR } else { state(x, y, z) }).collect();
+                let s = section(&w, &states);
+                w.put_terrain([x, y, z], s);
+            }
+        }
+    }
+    let mut cells = Vec::new();
+    for x in -half..half {
+        for z in -half..half {
+            for y in -half..top(x, z) + 8 {
+                cells.push(([x, y, z], state(x, y, z)));
+            }
+        }
+    }
+    cells.retain(|c| c.1 != AIR);
+    let rise = speed < 0.0;
+    let id = body(&mut w, &cells, at(0.0, if rise { 0.0 } else { size as f64 }, 0.0), turned([0.3, 0.2, 1.0], if rise { 0.0 } else { tilt }));
+    w.body_mut(id).unwrap().velocity = [0.0, -speed, 0.0];
+    if rise {
+        w.body_mut(id).unwrap().spin = [0.03 * tilt, 0.0, 0.05 * tilt];
+    }
+    let (mut all, mut worst, mut broken, mut most, mut slowed) = (0.0f64, 0.0f64, 0, 0, 0);
+    for tick in 0..120 {
+        let start = Instant::now();
+        w.step(TICK);
+        let time = start.elapsed().as_secs_f64() * 1e3;
+        let (smashed, loose, stats) = (w.smashed().len(), w.loose().len(), w.stats());
+        let t = stats.tally;
+        if time > 20.0 || rise && tick < 12 {
+            println!("  тик {tick}: {time:.0} мс, сломано {smashed}, отвалилось {loose}, подшагов {}, касаний {}, работы {:.0}, скорость {:.1}", t.substeps, t.contacts, stats.effort as f64 / 1e6, w.body(id).map_or(0.0, |b| b.velocity[1]));
+        }
+        (all, worst, broken, most, slowed) = (all + time, worst.max(time), broken + smashed, most.max(smashed), slowed + stats.slowed);
+    }
+    println!("холм из {} блоков на {speed} блоках/с, наклон {tilt}°, потоков {threads}: всего {all:.0} мс, худший тик {worst:.0}, замедлено тиков {slowed}; сломано {broken}, за тик до {most}", cells.len());
+}
+
 fn main() {
     let most = std::thread::available_parallelism().map_or(1, |n| n.get());
     let scenes: [(&str, fn(usize) -> World); 8] = [("64 корабля", ships), ("те же в воздухе", windy), ("куча из 200", heap), ("куча из разных", jumble), ("20 машин", cars), ("64 лодки", boats), ("лайнер", liner), ("река", river)];
     let only: Vec<String> = std::env::args().skip(1).collect();
     if only.is_empty() || only.iter().any(|o| o == "существо") {
         strolls();
+    }
+    if only.iter().any(|o| o == "удар") {
+        for (size, speed, tilt) in [(16, 30.0, 5.0), (32, 40.0, 3.0), (40, 100.0, 5.0), (32, 300.0, 3.0), (32, 800.0, 3.0), (32, -60.0, 1.0)] {
+            crash(size, speed, tilt, 8);
+        }
     }
     for (name, scene) in scenes.into_iter().filter(|(name, _)| only.is_empty() || only.iter().any(|o| name.contains(o.as_str()))) {
         for threads in [1, 2, 4, 8].into_iter().filter(|&t| t <= most) {

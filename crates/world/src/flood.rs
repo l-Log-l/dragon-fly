@@ -10,7 +10,6 @@ use crate::math::{blocks, columns, fine, turned};
 use crate::medium::{row, Media, Place, Sea};
 use crate::skin::{axes, leading, quartered, wet_part, Post, Skin, FEW};
 use kernel::hull::{Hull, Room};
-use kernel::section::Blocks;
 use solver::small::{dot3, V3, V6};
 
 /// Через дыру с острыми краями проходит столько от того, что дала бы гладкая труба.
@@ -278,7 +277,8 @@ fn each_dry(hull: &Hull, mut visit: impl FnMut(u32, [i32; 3])) {
 
 impl Body {
     /// Ищет корпус заново: сменились блоки или тело легло на другой бок. Вода внутри остаётся на своих местах.
-    pub(crate) fn rebuild(&mut self, table: &Blocks, axis: usize, sea: &Sea, released: Option<usize>) {
+    pub(crate) fn rebuild(&mut self, ground: &Ground, axis: usize, sea: &mut Sea, released: Option<usize>) {
+        let table = &ground.blocks;
         let old = self.around.skin.take();
         let wet = sea.place != Place::Dry;
         let old_holds = std::mem::take(&mut self.around.cargo.holds);
@@ -315,7 +315,7 @@ impl Body {
                     Place::Even(kind, level) => Some((kind, blocks(level - self.at[1]))),
                     Place::Uneven => {
                         let r = turned(&turn, &[0, 1, 2].map(|i| corner[i] + at[i] as f32 + 0.5)).map(fine);
-                        Skin::surface(&sea.bath, self.at, [0, 1, 2].map(|i| self.at[i] + r[i]))
+                        Skin::surface(&mut sea.bath, ground, self.at, [0, 1, 2].map(|i| self.at[i] + r[i]))
                     }
                 };
                 if let Some((kind, level)) = sea {
@@ -343,7 +343,7 @@ impl Body {
     }
 
     /// Вода течёт через проёмы. `true` — внутри её стало больше или меньше.
-    pub(crate) fn flood(&mut self, ground: &Ground, up: &V3, time: f32, sea: &Sea) -> bool {
+    pub(crate) fn flood(&mut self, ground: &Ground, up: &V3, time: f32, sea: &mut Sea) -> bool {
         let turn = columns(&self.rot.matrix());
         let here = self.at;
         let Some(skin) = self.around.skin.as_deref_mut() else { return false };
@@ -377,7 +377,7 @@ impl Body {
                     Place::Even(kind, _) => Some((kind, highest)),
                     Place::Uneven => {
                         let r = turned(&turn, at).map(fine);
-                        Skin::surface(&sea.bath, here, [0, 1, 2].map(|i| here[i] + r[i]))
+                        Skin::surface(&mut sea.bath, ground, here, [0, 1, 2].map(|i| here[i] + r[i]))
                     }
                 };
                 let (kind, sea) = outside.unwrap_or((0, f32::MIN));
@@ -425,7 +425,7 @@ impl Body {
             }
         }
         if released.is_some() {
-            self.rebuild(&ground.blocks, axis, sea, released);
+            self.rebuild(ground, axis, sea, released);
             self.around.cargo.pouring = true;
         }
         changed
@@ -433,19 +433,19 @@ impl Body {
 
     /// Находит отсеки, если до сих пор они никому не были нужны. Рядом с водой корпус обновит следующий тик: только он знает,
     /// докуда она поднялась снаружи и что из неё окажется внутри. До тех пор верен прежний.
-    pub(crate) fn enclose(&mut self, table: &Blocks) {
+    pub(crate) fn enclose(&mut self, ground: &Ground) {
         if self.around.skin.is_none() || self.around.stale && !self.around.wet {
             let up = row(&columns(&self.rot.matrix()), 1);
-            self.rebuild(table, leading(&up), &Sea::default(), None);
+            self.rebuild(ground, leading(&up), &mut Sea::default(), None);
         }
     }
 
     /// Кусок отвалился вместе с целым баком: вода в нём осталась. Позы и клетки у обоих одни и те же.
-    pub(crate) fn share(&mut self, piece: &mut Body, table: &Blocks) {
+    pub(crate) fn share(&mut self, piece: &mut Body, ground: &Ground) {
         let around = &mut self.around;
         let Some(skin) = around.skin.as_deref_mut().filter(|_| !around.cargo.is_empty()) else { return };
         skin.fill();
-        piece.rebuild(table, skin.hull.axis, &Sea::default(), None);
+        piece.rebuild(ground, skin.hull.axis, &mut Sea::default(), None);
         let Some(own) = piece.around.skin.as_deref_mut() else { return };
         let up = row(&columns(&self.rot.matrix()), 1);
         let holds = &mut around.cargo.holds;

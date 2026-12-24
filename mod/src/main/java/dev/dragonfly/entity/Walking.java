@@ -31,6 +31,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.TagKey;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -89,6 +90,15 @@ public class Walking {
 	private static final double SCRAPE = 0.2;
 	/** Дальше этого за тик не ходят, а телепортируются, блоков. */
 	private static final double LEAP = 5;
+	/**
+	 * Собирать блоки вокруг летящего приходится во все стороны: вдоль стены корабля он уходит куда угодно. Поэтому длинный шаг делится на
+	 * такие: иначе у вещи, сорвавшейся с быстрого корабля, набралось бы два миллиона клеток.
+	 */
+	private static final double STRIDE = 2;
+	/** Дальше этого за тик никто не идёт и никого не несёт: то же число, что у движка. */
+	private static final double FAR = 64;
+	/** На столько вглубь блоков может оказаться тот, кого оттуда ещё вытолкнут: за рельефом перенос смотрит чуть дальше. */
+	private static final double FREE = 0.35;
 
 	private final Level level;
 	private final Constructs<?> constructs;
@@ -106,6 +116,8 @@ public class Walking {
 	private final Bump bump = new Bump();
 	private final Solids solids = new Solids();
 	private final Ids through = new Ids();
+	/** О что оно уже опёрлось плечом на этом шаге. */
+	private final List<Lean> leans = new ArrayList<>();
 	private double baseX, baseY, baseZ;
 	/** Который это перенос. */
 	private int tick;
@@ -163,9 +175,9 @@ public class Walking {
 			}
 			return null;
 		}
-		double far = motion.length() * SPREAD + SKIN;
-		AABB space = entity.getBoundingBox().inflate(far, far + entity.maxUpStep(), far);
-		EngineWorld engine = (ride == null || !ride.leads) && constructs.touches(Figure.room(space)) ? constructs.engine() : null;
+		AABB box = entity.getBoundingBox();
+		AABB path = box.expandTowards(motion).inflate(SKIN, SKIN + entity.maxUpStep(), SKIN);
+		EngineWorld engine = (ride == null || !ride.leads) && constructs.touches(Figure.room(path, box)) ? constructs.engine() : null;
 		if (engine == null) {
 			if (ride != null) {
 				ride.walked = ride.perched = false;
@@ -175,33 +187,35 @@ public class Walking {
 			return null;
 		}
 		ride = Ride.now(entity);
-		prepare(entity, ride, space);
-		level.getEntityCollisions(entity, space).forEach(this::add);
-		boolean own = own(entity);
-		through.clear();
-		if (!own) {
-			// игрок видел чужие корабли там, где они были чуть раньше, и мимо них уже прошёл
-			for (Construct construct : constructs.near(space)) {
-				if (construct.id != ride.host && construct instanceof ServerConstruct ship && ship.rush() > SLOW) {
-					through.add(ship.id);
-				}
-			}
-		}
-		engine.questions().walk(walker, (float) motion.x, (float) motion.y, (float) motion.z, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids, through);
-		ByteBuffer answer = engine.ask();
-		tread.read(answer);
-		boolean touched = tread.footing.on == 2;
+		describe(entity, ride);
+		boolean own = own(entity), touched = false;
+		double length = Math.min(motion.length(), FAR);
+		int parts = Math.max(Mth.ceil(length / STRIDE), 1);
+		Vec3 part = parts == 1 ? motion : motion.scale(length / motion.length() / parts);
+		double far = part.length() * SPREAD + SKIN;
 		ride.walls.clear();
-		for (int i = answer.getInt(); i > 0; i--) {
-			bump.read(answer);
-			Vec3 normal = new Vec3(bump.normalX, bump.normalY, bump.normalZ);
-			ride.walls.add(normal);
-			if (bump.body != 0) {
-				touched = true;
-				if (normal.dot(motion) < -1e-3) {
-					lean(entity, normal, bump.body);
+		leans.clear();
+		for (int i = 0; i < parts; i++) {
+			if (i > 0) {
+				walker.feetX = tread.feetX;
+				walker.feetY = tread.feetY;
+				walker.feetZ = tread.feetZ;
+				Ride.copy(tread.footing, walker.footing);
+				Ride.copy(tread.spine, walker.spine);
+			}
+			AABB space = here(entity).inflate(far, far + entity.maxUpStep(), far);
+			gather(entity, space);
+			level.getEntityCollisions(entity, space).forEach(this::add);
+			through.clear();
+			if (!own) {
+				// игрок видел чужие корабли там, где они были чуть раньше, и мимо них уже прошёл
+				for (Construct construct : constructs.near(space)) {
+					if (construct.id != ride.host && construct instanceof ServerConstruct ship && ship.rush() > SLOW) {
+						through.add(ship.id);
+					}
 				}
 			}
+			touched |= step(engine, entity, ride, part);
 		}
 		Vec3 way = way(entity, motion);
 		if (!own && tread.footing.on == 0) {
@@ -234,6 +248,32 @@ public class Walking {
 		return touched ? way : null;
 	}
 
+	private record Lean(long body, Vec3 normal) {
+	}
+
+	/** Один отрезок шага: куда по нему дошло {@link #walker}, скажет {@link #tread}. Ответ — касались ли конструкции. */
+	private boolean step(EngineWorld engine, Entity entity, Ride ride, Vec3 motion) {
+		engine.questions().walk(walker, (float) motion.x, (float) motion.y, (float) motion.z, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids, through);
+		ByteBuffer answer = engine.ask();
+		tread.read(answer);
+		boolean touched = tread.footing.on == 2;
+		for (int i = answer.getInt(); i > 0; i--) {
+			bump.read(answer);
+			Vec3 normal = new Vec3(bump.normalX, bump.normalY, bump.normalZ);
+			ride.walls.add(normal);
+			if (bump.body != 0) {
+				touched = true;
+				long body = bump.body;
+				// в ту же стену оно упирается каждым отрезком, а толкает её один раз
+				if (normal.dot(motion) < -1e-3 && leans.stream().noneMatch(one -> one.body == body && one.normal.dot(normal) > 0.999)) {
+					leans.add(new Lean(body, normal));
+					lean(entity, normal, body);
+				}
+			}
+		}
+		return touched;
+	}
+
 	/** Конструкция, на которой едет то существо, на чью спину или палубу встало это. */
 	private @Nullable Construct perch(Entity entity, double feet) {
 		AABB sole = entity.getBoundingBox();
@@ -248,7 +288,8 @@ public class Walking {
 
 	/** Насколько существо сдвинулось. Там, где ничто не помешало, — ровно на сколько просили: по равенству игра судит, упёрлось ли оно. */
 	private Vec3 way(Entity entity, Vec3 motion) {
-		double x = Pose.blocks(tread.feetX - walker.feetX), y = Pose.blocks(tread.feetY - walker.feetY), z = Pose.blocks(tread.feetZ - walker.feetZ);
+		AABB box = entity.getBoundingBox();
+		double x = Pose.blocks(tread.feetX - middleX(box)), y = Pose.blocks(tread.feetY - Pose.fixed(box.minY)), z = Pose.blocks(tread.feetZ - middleZ(box));
 		x = Math.abs(x - motion.x) < 1e-5 ? motion.x : x;
 		z = Math.abs(z - motion.z) < 1e-5 ? motion.z : z;
 		if (tread.footing.on == 0) {
@@ -257,7 +298,6 @@ public class Walking {
 			y = Math.nextUp(y);
 		}
 		WorldBorder border = level.getWorldBorder();
-		AABB box = entity.getBoundingBox();
 		if (border.isInsideCloseToBorder(entity, box.expandTowards(x, y, z))) {
 			List<VoxelShape> edge = List.of(border.getCollisionShape());
 			x = Shapes.collide(Direction.Axis.X, box.move(0, y, 0), edge, x);
@@ -266,12 +306,20 @@ public class Walking {
 		return new Vec3(x, y, z);
 	}
 
-	/** Описывает существо и рельеф вокруг него: форма части блоков зависит от того, кто идёт, поэтому собирает её игра. */
-	private void prepare(Entity entity, @Nullable Ride ride, AABB space) {
+	private static long middleX(AABB box) {
+		return Pose.fixed((box.minX + box.maxX) / 2);
+	}
+
+	private static long middleZ(AABB box) {
+		return Pose.fixed((box.minZ + box.maxZ) / 2);
+	}
+
+	/** Описывает существо: какое оно, где стоит и на чём. */
+	private void describe(Entity entity, @Nullable Ride ride) {
 		AABB box = entity.getBoundingBox();
-		walker.feetX = Pose.fixed((box.minX + box.maxX) / 2);
+		walker.feetX = middleX(box);
 		walker.feetY = Pose.fixed(box.minY);
-		walker.feetZ = Pose.fixed((box.minZ + box.maxZ) / 2);
+		walker.feetZ = middleZ(box);
 		walker.width = (float) box.getXsize();
 		walker.height = (float) box.getYsize();
 		walker.step = entity.maxUpStep();
@@ -282,9 +330,20 @@ public class Walking {
 			Ride.copy(ride.footing, walker.footing);
 			Ride.copy(ride.spine, walker.spine);
 		}
-		baseX = Math.floor(box.minX);
-		baseY = Math.floor(box.minY);
-		baseZ = Math.floor(box.minZ);
+	}
+
+	/** Его коробка там, где сейчас {@link #walker}. */
+	private AABB here(Entity entity) {
+		AABB box = entity.getBoundingBox();
+		return box.move(Pose.blocks(walker.feetX - middleX(box)), Pose.blocks(walker.feetY - Pose.fixed(box.minY)), Pose.blocks(walker.feetZ - middleZ(box)));
+	}
+
+	/** Собирает рельеф в этой коробке: форма части блоков зависит от того, кто идёт, поэтому называет её игра. */
+	private void gather(Entity entity, AABB space) {
+		Vec3 middle = space.getCenter();
+		baseX = Math.floor(middle.x);
+		baseY = Math.floor(middle.y);
+		baseZ = Math.floor(middle.z);
 		solids.clear();
 		for (VoxelShape shape : level.getBlockCollisions(entity, space)) {
 			add(shape);
@@ -332,8 +391,8 @@ public class Walking {
 	private void carry(Entity entity, double moved) {
 		Ride ride = Ride.of(entity);
 		Construct host = ride == null ? null : constructs.get(ride.host);
-		if (host != null && host.frozen()) {
-			// для команды замершего корабля время тоже стоит: сдвинуться он может, только если его переставили
+		if (host != null && (host.frozen() || carriedFar(entity, host))) {
+			// корабль не летел, а переставлен: замерший иначе и не сдвинется, а у игрока он так догоняет опоздавшие вести
 			Ride.shift(entity, host.before(), host.frame());
 			return;
 		}
@@ -362,10 +421,13 @@ public class Walking {
 		}
 		Vec3 old = entity.position();
 		Vec3 way = Vec3.ZERO;
+		double time = 0;
 		if (ride != null && !ride.onConstruct()) {
 			fly(entity, ride, host);
 			host = constructs.get(ride.host);
-			way = ride.drift.scale(pace(host));
+			// столько шагов сервера он пролетит за этот тик
+			time = Math.min(pace(host), FAR / Math.max(ride.drift.length(), 1));
+			way = ride.drift.scale(time);
 		}
 		EngineWorld engine = moved == 0 && still(way) ? null : constructs.engine();
 		if (engine == null) {
@@ -374,12 +436,9 @@ public class Walking {
 			}
 			return;
 		}
-		double far = Math.max(moved, way.length()) * SPREAD + SKIN;
-		prepare(entity, ride, entity.getBoundingBox().inflate(far));
-		engine.questions().carry(walker, (float) way.x, (float) way.y, (float) way.z, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids);
-		ByteBuffer answer = engine.ask();
-		tread.read(answer);
-		Hit hit = hardest(answer, entity, still(way) && ride != null ? ride.shove(tick) : way.scale(1 / Math.max(pace(host), 1e-3)), ride);
+		Vec3 pivot = Figure.pivot(entity);
+		ByteBuffer answer = tow(engine, entity, ride, way, ride != null && ride.onConstruct() && host != null ? host.ridden(pivot).subtract(pivot) : way);
+		Hit hit = hardest(answer, entity, ride == null ? Vec3.ZERO : still(way) ? ride.shove(tick) : ride.drift, ride);
 		boolean still = tread.feetX == walker.feetX && tread.feetY == walker.feetY && tread.feetZ == walker.feetZ;
 		if (ride == null) {
 			if (still && tread.footing.on != 2) {
@@ -395,7 +454,7 @@ public class Walking {
 		Vec3 loose = null;
 		if (ride.onConstruct()) {
 			host = constructs.get(ride.footing.body);
-			Vec3 pivot = now.add(0, Figure.core(entity), 0);
+			pivot = now.add(0, Figure.core(entity), 0);
 			Vec3 under = host == null ? Vec3.ZERO : host.speed(pivot);
 			if (stood && host != null) {
 				loose = jolt(entity, ride, host.speedNow(pivot));
@@ -409,9 +468,12 @@ public class Walking {
 		} else if (!ride.perched && (tread.footing.on == 1 || walker.footing.on != 2 && entity.onGround())) {
 			ride.leave();
 			host = null;
-		} else if (walker.footing.on != 2 && pace(host) > 0) {
-			// из-под кого опора ушла, тот летит дальше с её скоростью
-			ride.drift = new Vec3(tread.driftX, tread.driftY, tread.driftZ).scale(1 / pace(host));
+		} else if (walker.footing.on != 2) {
+			// из-под кого опора ушла, тот летит дальше с её скоростью, а сбитый с места — со скоростью стены
+			double steps = time == 0 && hit != null && hit.wall != null ? hit.wall.pace() : time;
+			if (steps > 0) {
+				ride.drift = tamed(new Vec3(tread.driftX, tread.driftY, tread.driftZ).scale(1 / steps));
+			}
 		}
 		entity.setPos(now.x, now.y, now.z);
 		if (host != null && host.moving()) {
@@ -439,6 +501,34 @@ public class Walking {
 		}
 		remember(entity, ride);
 		carried.add(entity);
+	}
+
+	private static boolean carriedFar(Entity entity, Construct host) {
+		Vec3 pivot = Figure.pivot(entity);
+		return host.ridden(pivot).distanceToSqr(pivot) > FAR * FAR;
+	}
+
+	private static Vec3 tamed(Vec3 way) {
+		double far = way.length();
+		return far <= FAR ? way : far < Double.POSITIVE_INFINITY ? way.scale(FAR / far) : Vec3.ZERO;
+	}
+
+	/** Спрашивает движок, куда унесло существо. {@code guess} — куда, скорее всего: рельеф собирается вдоль этого пути. */
+	private ByteBuffer tow(EngineWorld engine, Entity entity, @Nullable Ride ride, Vec3 way, Vec3 guess) {
+		describe(entity, ride);
+		AABB space = entity.getBoundingBox().expandTowards(guess).inflate(FREE);
+		for (boolean again = false; ; again = true) {
+			gather(entity, space);
+			engine.questions().carry(walker, (float) way.x, (float) way.y, (float) way.z, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids);
+			ByteBuffer answer = engine.ask();
+			tread.read(answer);
+			AABB need = new AABB(Pose.blocks(tread.lowX), Pose.blocks(tread.lowY), Pose.blocks(tread.lowZ), Pose.blocks(tread.highX), Pose.blocks(tread.highY), Pose.blocks(tread.highZ));
+			// с догадкой нужное сошлось? Стена могла и толкнуть, и отвести в сторону
+			if (again || space.minmax(need).equals(space)) {
+				return answer;
+			}
+			space = need;
+		}
 	}
 
 	private static double pace(@Nullable Construct host) {
@@ -826,7 +916,8 @@ public class Walking {
 			return;
 		}
 		Ride ride = Ride.now(entity);
-		prepare(entity, ride, entity.getBoundingBox().inflate(SKIN));
+		describe(entity, ride);
+		gather(entity, entity.getBoundingBox().inflate(SKIN));
 		through.clear();
 		engine.questions().walk(walker, 0, -PROBE, 0, Pose.fixed(baseX), Pose.fixed(baseY), Pose.fixed(baseZ), solids, through);
 		tread.read(engine.ask());
@@ -1042,7 +1133,7 @@ public class Walking {
 	 */
 	public void tug(Entity tied, Entity holder, Vec3 pull) {
 		Orders orders = constructs.orders();
-		if (orders == null || !(holder instanceof LeashFenceKnotEntity) || !(Ride.host(holder) instanceof ServerConstruct ship) || Ride.host(tied) == ship) {
+		if (orders == null || !(holder instanceof LeashFenceKnotEntity) || !(Ride.host(holder) instanceof ServerConstruct ship) || Ride.host(tied) == ship || !ship.embodied()) {
 			return;
 		}
 		double impulse = Math.min(Weight.of(tied) * GRAVITY / FALLING, ship.mass()) * TICKS;
@@ -1066,7 +1157,8 @@ public class Walking {
 			Vec3 speed = under.scale(TICKS).add(hit.scale(scale));
 			orders.tread(on.body, tread.feetX, tread.feetY, tread.feetZ, on.normalX, on.normalY, on.normalZ, (float) speed.x, (float) speed.y, (float) speed.z, Weight.of(entity));
 		} else if (ride.onConstruct() && on.on != 2 && motion.y > 0) {
-			orders.strike(ride.footing.body, 0, (float) -motion.y * scale * Weight.of(entity), 0, walker.feetX, walker.feetY, walker.feetZ);
+			AABB box = entity.getBoundingBox();
+			orders.strike(ride.footing.body, 0, (float) -motion.y * scale * Weight.of(entity), 0, middleX(box), Pose.fixed(box.minY), middleZ(box));
 		}
 	}
 

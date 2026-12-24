@@ -1,5 +1,6 @@
 package dev.dragonfly.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstructs;
@@ -11,16 +12,22 @@ import java.util.concurrent.CompletableFuture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.GenerationChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.StaticCache2D;
+import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.ImposterProtoChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.chunk.status.ChunkStep;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -28,6 +35,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ChunkMap.class)
@@ -39,6 +47,49 @@ abstract class ChunkMapMixin {
 	@Shadow
 	@Final
 	private Long2ByteMap chunkTypeCache;
+	@Shadow
+	@Final
+	private PoiManager poiManager;
+
+	@Shadow
+	private ChunkAccess createEmptyChunk(ChunkPos pos) {
+		throw new AssertionError();
+	}
+
+	/**
+	 * Место новой конструкции готово сразу. Любой другой чанк идёт через общую очередь фоновых потоков, и не раз: пока они строят мир,
+	 * сервер ждал бы пустого чанка секунду. А на нетронутом месте ни читать, ни строить нечего.
+	 */
+	@Inject(method = "runGenerationTask", at = @At("HEAD"), cancellable = true)
+	private void dragonfly$outOfTurn(ChunkGenerationTask task, CallbackInfo info) {
+		if (ServerConstructs.untouched(level, task.getCenter().getPos())) {
+			dragonfly$run(task);
+			info.cancel();
+		}
+	}
+
+	@Unique
+	private static void dragonfly$run(ChunkGenerationTask task) {
+		CompletableFuture<?> waiting = task.runUntilWait();
+		if (waiting != null) {
+			waiting.thenRun(() -> dragonfly$run(task));
+		}
+	}
+
+	@Inject(method = "applyStep", at = @At("HEAD"), cancellable = true)
+	private void dragonfly$emptyAtOnce(GenerationChunkHolder holder, ChunkStep step, StaticCache2D<GenerationChunkHolder> cache, CallbackInfoReturnable<CompletableFuture<ChunkAccess>> result) {
+		if (step.targetStatus() == ChunkStatus.EMPTY && ServerConstructs.untouched(level, holder.getPos())) {
+			poiManager.prefetch(holder.getPos());
+			result.setReturnValue(CompletableFuture.completedFuture(createEmptyChunk(holder.getPos())));
+		}
+	}
+
+	/** Свет получил свои задания по порядку, и блоки, что поставят следом, он учтёт после них: ждать его незачем. */
+	@ModifyReturnValue(method = "applyStep", at = @At("RETURN"))
+	private CompletableFuture<ChunkAccess> dragonfly$lightLater(CompletableFuture<ChunkAccess> lit, @Local(argsOnly = true) GenerationChunkHolder holder, @Local(argsOnly = true) ChunkStep step) {
+		boolean light = step.targetStatus() == ChunkStatus.INITIALIZE_LIGHT || step.targetStatus() == ChunkStatus.LIGHT;
+		return light && ServerConstructs.untouched(level, holder.getPos()) ? CompletableFuture.completedFuture(holder.getChunkIfPresentUnchecked(step.targetStatus().getParent())) : lit;
+	}
 
 	/** Генератор во дворе ничего не строит: новый чанк сразу готов и пуст. */
 	@Inject(method = "createEmptyChunk", at = @At("HEAD"), cancellable = true)

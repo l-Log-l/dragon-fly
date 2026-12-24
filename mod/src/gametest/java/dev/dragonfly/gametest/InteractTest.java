@@ -287,6 +287,36 @@ public class InteractTest {
 		});
 	}
 
+	/** Корабль перевернулся: песок и наковальня с палубы ссыпались, а на днище, которое теперь сверху, стоят, и упавшее туда ложится. */
+	@GameTest(maxTicks = 200, structure = Shipyard.WIDE)
+	public void what_falls_knows_where_down_is(GameTestHelper test) {
+		Shipyard.open(test);
+		fill(test, 8, 8, 8, 14, 8, 14, Blocks.STONE);
+		fill(test, 11, 9, 11, 11, 10, 11, Blocks.SAND);
+		test.setBlock(9, 9, 9, Blocks.ANVIL);
+		ServerConstruct deck = assemble(test, 8, 8, 8, 14, 10, 14);
+		BlockPos[] bottom = {null};
+		Shipyard.live(test, deck, t -> {
+			steer(test, deck, Vec3.ZERO, t > 20 && t <= 40 ? new Vec3(Math.PI, 0, 0) : Vec3.ZERO);
+			if (t == 1) {
+				bottom[0] = inYard(test, deck, 11, 7, 11);
+			} else if (t == 20) {
+				check(test, count(deck, Blocks.SAND) == 2 && count(deck, Blocks.ANVIL) == 1, "на ровной палубе песка %d, наковален %d", count(deck, Blocks.SAND), count(deck, Blocks.ANVIL));
+			} else if (t == 50) {
+				check(test, deck.frame().upright() < -0.99, "не перевернулся: %.3f", deck.frame().upright());
+				check(test, count(deck, Blocks.SAND) + count(deck, Blocks.ANVIL) == 0, "под палубой висят: песок %d, наковальни %d", count(deck, Blocks.SAND), count(deck, Blocks.ANVIL));
+				test.getLevel().setBlockAndUpdate(bottom[0], Blocks.ANVIL.defaultBlockState());
+				test.getLevel().setBlockAndUpdate(bottom[0].east(), Blocks.SAND.defaultBlockState());
+				test.getLevel().setBlockAndUpdate(bottom[0].east().below(), Blocks.SAND.defaultBlockState());
+				FallingBlockEntity.fall(test.getLevel(), BlockPos.containing(deck.bounds().getCenter()).offset(-2, 5, 0), Blocks.GRAVEL.defaultBlockState());
+			} else if (t == 90) {
+				check(test, count(deck, Blocks.ANVIL) == 1 && count(deck, Blocks.SAND) == 2, "на днище осталось: наковален %d, песка %d", count(deck, Blocks.ANVIL), count(deck, Blocks.SAND));
+				check(test, count(deck, Blocks.GRAVEL) == 1, "гравия на днище: %d, предметом: %s", count(deck, Blocks.GRAVEL), items(deck, Items.GRAVEL));
+				test.succeed();
+			}
+		});
+	}
+
 	/** Огонь на палубе жжёт, паутина держит. */
 	@GameTest(maxTicks = 100)
 	public void fire_burns_and_a_web_holds(GameTestHelper test) {

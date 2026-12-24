@@ -672,3 +672,151 @@ fn glue_works_on_every_side_and_anywhere() {
         }
     }
 }
+
+// ---- ограда ----
+
+fn held(fences: &[Fence], body: &Volume, place: &Relative, known: &[Known]) -> Vec<Touch> {
+    let mut out = Vec::new();
+    hold(fences, body, place, &Limits::default(), known, &mut out);
+    out
+}
+
+/// Где в мире углы всех коробок тела.
+fn corners_of(parts: &[Solid]) -> Vec<[f64; 3]> {
+    let side = |bits: usize, k: usize| if bits >> k & 1 == 1 { 1.0 } else { -1.0 };
+    parts.iter().flat_map(|s| (0..8).map(move |bits| [0, 1, 2].map(|i| s.center[i] + (0..3).map(|k| side(bits, k) * s.half[k] * s.axes[k][i]).sum::<f64>()))).collect()
+}
+
+fn any_turn(r: &mut Random) -> Quat {
+    match r.range(0, 4) {
+        0 => Quat::IDENTITY,
+        1 => yaw(r.signed() * 3.0),
+        2 => turned([r.signed() * 0.05, r.signed() * 0.05, r.signed() * 0.05]),
+        _ => random_rotation(r),
+    }
+}
+
+#[test]
+fn a_fence_feels_the_farthest_corner_and_nothing_else() {
+    let b = blocks();
+    let fence = Fence { low: [-30, -17, -40], high: [25, 22, 31] };
+    in_parallel(64, |round| {
+        let mut r = Random::new(4100 + round as u64);
+        for case in 0..60 {
+            let cells = random_body(&mut r, 5);
+            let (ship, rot, face) = (ready(&cells, &b), any_turn(&mut r), r.range(0, 6) as usize);
+            let (axis, up) = (face >> 1, face & 1 == 1);
+            let inside = |p: &[f64; 3]| if up { p[axis] - fence.low[axis] as f64 } else { fence.high[axis] as f64 - p[axis] };
+            let farthest = |at: Point| corners_of(&solids(&cells, &b, &pose(at, rot))).iter().map(inside).fold(f64::MAX, f64::min);
+            // подвинуть так, чтобы самый дальний угол оказался на заданном расстоянии от стены
+            let mut spot = at(r.signed() * 4.0, r.signed() * 4.0, r.signed() * 4.0);
+            let want = r.signed() * 0.6;
+            let shift = at(want - farthest(spot), 0.0, 0.0)[0];
+            spot[axis] += if up { shift } else { -shift };
+            let now = pose(spot, rot);
+            let gap = farthest(spot);
+            let mut back = [0; 3];
+            back[axis] = if up { BLOCK } else { -BLOCK };
+            let place = Relative::new(&now, &Frame::WORLD, &pose(add(spot, back), rot), &Frame::WORLD);
+            let list = held(&[Fence::NONE, fence], &ship, &place, &[]);
+            let what = format!("раунд {round}, случай {case}: до стены {gap:.4}, касаний {}", list.len());
+
+            let deepest = list.iter().map(|t| float(t.gap)).fold(f64::MAX, f64::min);
+            if gap > -0.499 && gap < 0.249 {
+                assert!((deepest - gap).abs() < 1e-5, "{what}, найдено {deepest}");
+            } else if gap > 0.251 {
+                assert!(list.is_empty(), "{what}");
+            }
+            let real = corners_of(&solids(&cells, &b, &now));
+            for t in &list {
+                let mut p = [0, 1, 2].map(|i| float(t.point[i] + from_block(place.anchor[i])));
+                p[axis] += float(t.gap) / if up { 2.0 } else { -2.0 };
+                assert!(real.iter().any(|c| (0..3).all(|i| (c[i] - p[i]).abs() < 1e-5)), "{what}: угла нет");
+                assert!(t.is_wall() && t.normal[axis] == if up { ROT_ONE } else { -ROT_ONE });
+                assert!(cells.iter().any(|(c, _)| *c == t.block_a), "{what}: чужой блок");
+                assert_eq!(t.block_b[axis], if up { fence.low[axis] - 1 } else { fence.high[axis] });
+            }
+            // коробка с запасом в глубину касания стену видит
+            let bounds = [0, 1, 2].map(|i| real.iter().fold((f64::MAX, f64::MIN), |(l, h), c| (l.min(c[i]), h.max(c[i]))));
+            let (low, high) = (bounds.map(|b| ((b.0 - 0.5) * BLOCK as f64) as i64), bounds.map(|b| ((b.1 + 0.5) * BLOCK as f64) as i64));
+            assert!(list.is_empty() || fence.crosses(&low, &high), "{what}: стена не замечена");
+
+            // кто и раньше был снаружи, тот свободен; кого держали — держат
+            let still = Relative::still(&now, &Frame::WORLD);
+            assert!(held(&[fence], &ship, &still, &[]).iter().all(|t| t.gap >= -SKIN), "{what}: вытолкнут");
+            assert_eq!(held(&[fence], &ship, &still, &remembered(&list)), list, "{what}: отпущен");
+            // стена двух оград — одна стена
+            assert_eq!(held(&[fence, fence], &ship, &place, &[]), list, "{what}: вдвое");
+        }
+    });
+}
+
+#[test]
+fn a_fence_ends_at_its_corners() {
+    let b = blocks();
+    let ship = ready(&brick([0; 3], [2, 2, 2], STONE), &b);
+    let fence = Fence { low: [0; 3], high: [8; 3] };
+    let place = |x: f64, z: f64| pose(at(x, 3.0, z), Quat::IDENTITY);
+    let list = |x: f64, z: f64| held(&[fence], &ship, &Relative::still(&place(x, z), &Frame::WORLD), &[]).len();
+    assert_eq!(list(3.0, 5.95), 4, "вплотную к стене");
+    assert_eq!(list(3.0, 3.0), 0, "посередине");
+    assert_eq!(list(5.95, 5.95), 8, "в углу");
+    assert_eq!(list(6.0, 6.0), 8, "в углу вплотную");
+    assert_eq!(list(3.0, 8.05), 0, "снаружи вплотную");
+    for z in [5.95, 6.0, 7.95, 8.0, 8.05] {
+        assert_eq!(list(9.0, z), 0, "снаружи, у продолжения стены, z = {z}");
+        assert_eq!(list(8.0, z), 0, "снаружи, вплотную к продолжению другой, z = {z}");
+    }
+    for x in [-2.0, 0.0, 5.9, 6.0, 8.0] {
+        assert_eq!(list(x, 8.0), 0, "снаружи вдоль стены, x = {x}");
+    }
+
+    // вдавленный в угол ограды остаётся внутри обеих стен
+    let deep = Relative::new(&place(6.1, 6.2), &Frame::WORLD, &place(5.9, 6.0), &Frame::WORLD);
+    let first = held(&[fence], &ship, &deep, &[]);
+    assert_eq!(first.len(), 8);
+    let still = Relative::still(&place(6.1, 6.2), &Frame::WORLD);
+    assert_eq!(held(&[fence], &ship, &still, &remembered(&first)), first);
+    // вышедший за одну стену через другую не держится
+    assert_eq!(held(&[fence], &ship, &still, &[]), []);
+}
+
+#[test]
+fn blocks_flush_behind_a_fence_do_not_matter() {
+    let b = blocks();
+    let ship = ready(&brick([0; 3], [3, 3, 3], STONE), &b);
+    // пол внутри и снаружи, за стеной — ещё и скала
+    let mut cells = brick([-4, -1, -4], [14, 0, 14], STONE);
+    cells.extend(brick([8, 0, -4], [12, 6, 14], STONE));
+    let land = ready(&cells, &b);
+    let fence = Fence { low: [i32::MIN; 3], high: [8, i32::MAX, i32::MAX] };
+    let all = |x: f64, fences: &[Fence]| {
+        let place = Relative::still(&pose(at(x, 0.0, 2.0), Quat::IDENTITY), &Frame::WORLD);
+        let mut out = touches(&ship, &land, &place, &b, &[]);
+        hold(fences, &ship, &place, &Limits::default(), &[], &mut out);
+        out
+    };
+    let toward = |list: &[Touch]| list.iter().filter(|t| t.normal[0] < 0).map(|t| t.is_wall()).collect::<Vec<_>>();
+    assert_eq!(toward(&all(4.99, &[])), [false; 4], "без ограды держит скала");
+    let list = all(4.99, &[fence]);
+    assert_eq!(toward(&list), [true; 4], "с оградой — только она");
+    assert_eq!(list.iter().filter(|t| is_up(t)).count(), 4, "пол остаётся полом");
+    assert!(list.windows(2).all(|w| !w[0].is_wall() || w[1].is_wall()), "сперва рельеф, потом стена");
+}
+
+#[test]
+fn a_fence_at_the_edge_of_the_world_gives_the_same_bits() {
+    let b = blocks();
+    in_parallel(40, |round| {
+        let mut r = Random::new(8800 + round as u64);
+        let (ship, rot) = (ready(&random_body(&mut r, 6), &b), random_rotation(&mut r));
+        let (start, back) = (at(r.signed() * 5.0, r.signed() * 5.0, r.signed() * 5.0), at(r.signed() * 0.3, r.signed() * 0.3, r.signed() * 0.3));
+        let list = |shift: [i32; 3]| {
+            let fence = Fence { low: shift.map(|c| c - 4), high: shift.map(|c| c + 5) };
+            let spot = add(start, shift.map(from_block));
+            let place = Relative::new(&pose(spot, rot), &Frame::WORLD, &pose(add(spot, back), rot), &Frame::WORLD);
+            held(&[fence], &ship, &place, &[]).iter().map(|t| (t.point, t.normal, t.gap, t.name, t.block_a)).collect::<Vec<_>>()
+        };
+        assert_eq!(list([0; 3]), list([29_999_979, -61, -29_999_980]), "раунд {round}");
+    });
+}

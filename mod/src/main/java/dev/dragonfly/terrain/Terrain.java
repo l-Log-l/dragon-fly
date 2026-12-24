@@ -2,6 +2,7 @@ package dev.dragonfly.terrain;
 
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.construct.Tickets;
 import dev.dragonfly.engine.protocol.CellShapes;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.States;
@@ -30,9 +31,12 @@ public final class Terrain {
 		this.book = book;
 	}
 
-	/** Движку нужна эта секция. */
+	/** Движку нужна эта секция. Чем быстрее тело, тем дальше от него: туда оно может попасть за тик. */
 	public void want(int x, int y, int z) {
 		asked.add(SectionPos.asLong(x, y, z));
+		if (level.getChunkSource().getChunkNow(x, z) == null) {
+			Tickets.want(level, new ChunkPos(x, z));
+		}
 	}
 
 	/** Движок её забыл. */

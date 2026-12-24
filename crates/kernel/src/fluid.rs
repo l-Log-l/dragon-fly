@@ -1,7 +1,7 @@
 //! Жидкость мира вокруг тела: где она, до какой высоты стоит и куда течёт. Правила — самого Minecraft (`FlowingFluid`).
 
 use crate::fixed::{from_block, from_units, UNITS};
-use crate::section::{cell, Blocks};
+use crate::section::{cell, Blocks, Section, CELLS};
 use crate::shape::{seals, Shape, CUBE};
 use crate::volume::Volume;
 
@@ -51,17 +51,24 @@ impl Flow {
 /// Жидкость в коробке клеток мира.
 ///
 /// В озере и в море поверхность всюду одна: тогда хватает одного числа. У рек, водопадов и берегов с перепадами
-/// поверхность своя у каждой клетки.
+/// поверхность своя у каждой клетки, и считается она только в тех секциях, о которых спросили: коробка у быстрого тела огромная, а
+/// касается оно немногого.
 #[derive(Default)]
 pub struct Bath {
     low: [i32; 3],
-    size: [usize; 3],
+    high: [i32; 3],
     /// Поверхность одна на всю коробку: вид жидкости и высота.
     pub level: Option<(u8, i64)>,
     /// Выше этого жидкости в коробке нет.
     pub top: i64,
-    /// Клетки по порядку y, z, x: вид жидкости, поверхность её столбца (единицы формы от низа коробки) и течение.
-    kinds: Vec<u8>,
+    /// Секции коробки по порядку y, z, x: место в `pools` + 1; 0 — ещё не спрашивали.
+    seats: Vec<u32>,
+    pools: Vec<Pool>,
+}
+
+/// Жидкость одной секции.
+struct Pool {
+    /// Поверхность столбца каждой мокрой клетки, единицы формы от низа коробки.
     tops: Vec<i32>,
     flows: Vec<Flow>,
 }
@@ -78,8 +85,6 @@ pub enum Probe {
 
 /// Выше этого поверхность не ищем.
 const TALL: i32 = 512;
-/// В `Bath::kinds`: целый блок.
-const SOLID: u8 = u8::MAX;
 
 impl Bath {
     /// Осматривает клетки `low..=high` в тех секциях, которые нужны: остальные ничего о воде не говорят, их могло и не быть.
@@ -87,64 +92,63 @@ impl Bath {
     pub fn look(&mut self, terrain: &Volume, blocks: &Blocks, low: [i32; 3], high: [i32; 3], needs: impl Fn([i32; 3]) -> bool) -> bool {
         self.level = None;
         self.low = low;
-        self.size = [0, 1, 2].map(|i| (high[i] - low[i] + 1).max(0) as usize);
-        self.kinds.clear();
-        self.tops.clear();
-        self.flows.clear();
+        self.high = high;
+        self.seats.clear();
+        self.pools.clear();
+        let (from, to) = (low.map(|c| c >> 4), high.map(|c| c >> 4));
+        let sections = || (from[1]..=to[1]).flat_map(move |y| (from[2]..=to[2]).flat_map(move |z| (from[0]..=to[0]).map(move |x| [x, y, z])));
+        if !sections().any(|at| terrain.get(at).is_some_and(|s| s.any_wet) && needs(at)) {
+            return false;
+        }
         // по слоям: есть ли жидкость и есть ли место, где её нет
-        let mut layers = vec![(false, false); self.size[1]];
+        let mut layers = vec![(false, false); (high[1] - low[1] + 1).max(0) as usize];
         let (mut kind, mut even, mut any) = (0u8, true, false);
-        for sy in low[1] >> 4..=high[1] >> 4 {
-            for sz in low[2] >> 4..=high[2] >> 4 {
-                for sx in low[0] >> 4..=high[0] >> 4 {
-                    if !needs([sx, sy, sz]) {
-                        continue;
-                    }
-                    let section = terrain.get([sx, sy, sz]);
-                    let (from, to) = ((low[0] - sx * 16).max(0), (high[0] - sx * 16).min(15));
-                    let mask = ((1u32 << (to + 1)) - (1u32 << from)) as u16;
-                    let mut wet_here = false;
-                    for y in low[1].max(sy * 16)..=high[1].min(sy * 16 + 15) {
-                        let layer = &mut layers[(y - low[1]) as usize];
-                        for z in low[2].max(sz * 16)..=high[2].min(sz * 16 + 15) {
-                            let row = ((y & 15) << 4 | z & 15) as usize;
-                            let (wet, filled) = section.map_or((0, 0), |s| (s.wet[row], s.full[row] | s.partial[row]));
-                            wet_here |= wet & mask != 0;
-                            layer.0 |= wet & mask != 0;
-                            layer.1 |= !(wet | filled) & mask != 0;
-                        }
-                    }
-                    if let (true, Some(s)) = (wet_here, section) {
-                        any = true;
-                        even &= s.still != 0 && (kind == 0 || kind == s.still);
-                        kind = s.still;
-                    }
+        for at @ [sx, sy, sz] in sections().filter(|&at| needs(at)) {
+            let section = terrain.get(at);
+            let mask = part_of_row(low[0], high[0], sx);
+            let mut wet_here = false;
+            for y in low[1].max(sy * 16)..=high[1].min(sy * 16 + 15) {
+                let layer = &mut layers[(y - low[1]) as usize];
+                for z in low[2].max(sz * 16)..=high[2].min(sz * 16 + 15) {
+                    let row = ((y & 15) << 4 | z & 15) as usize;
+                    let (wet, filled) = section.map_or((0, 0), |s| (s.wet[row], s.full[row] | s.partial[row]));
+                    wet_here |= wet & mask != 0;
+                    layer.0 |= wet & mask != 0;
+                    layer.1 |= !(wet | filled) & mask != 0;
                 }
+            }
+            if let (true, Some(s)) = (wet_here, section) {
+                any = true;
+                even &= s.still != 0 && (kind == 0 || kind == s.still);
+                kind = s.still;
             }
         }
         if !any {
             return false;
         }
         let surface = layers.iter().rposition(|l| l.0).unwrap_or(0);
+        let mut top = low[1] + surface as i32;
+        let drowned = surface + 1 == layers.len();
         if even && layers[..=surface].iter().all(|l| !l.1) {
-            let mut top = low[1] + surface as i32;
-            if surface + 1 == layers.len() {
+            if drowned {
                 top = self.climb(terrain, blocks, kind, top);
             }
             self.top = from_block(top) + from_units(Fluid::source(kind).height());
             self.level = Some((kind, self.top));
             return true;
         }
-        self.survey(terrain, blocks);
-        self.top = from_block(low[1]) + from_units(self.tops.iter().copied().max().unwrap_or(0));
+        // вода и над коробкой: выше неё в коробке ничего нет
+        let above = if drowned { TALL } else { 0 };
+        self.top = from_block(top + above) + from_units(Fluid::source(kind).height());
+        self.seats.resize((0..3).map(|i| (to[i] - from[i] + 1) as usize).product(), 0);
         true
     }
 
     /// Коробка целиком под водой: где поверхность над ней.
     fn climb(&self, terrain: &Volume, blocks: &Blocks, kind: u8, top: i32) -> i32 {
-        for z in 0..self.size[2] as i32 {
-            for x in 0..self.size[0] as i32 {
-                let at = [self.low[0] + x, top, self.low[2] + z];
+        for z in self.low[2]..=self.high[2] {
+            for x in self.low[0]..=self.high[0] {
+                let at = [x, top, z];
                 if fluid(terrain, blocks, at).kind == kind {
                     return surface(terrain, blocks, at).0;
                 }
@@ -153,71 +157,86 @@ impl Bath {
         top
     }
 
-    /// Поверхность у каждой клетки своя.
-    fn survey(&mut self, terrain: &Volume, blocks: &Blocks) {
-        let [wide, high, deep] = self.size;
-        self.kinds.resize(wide * high * deep, 0);
-        self.tops.resize(wide * high * deep, i32::MIN);
-        self.flows.resize(wide * high * deep, Flow::default());
-        let layer = wide * deep;
-        for y in (0..high).rev() {
-            for z in 0..deep {
-                for x in 0..wide {
-                    let at = [self.low[0] + x as i32, self.low[1] + y as i32, self.low[2] + z as i32];
-                    let i = (y * deep + z) * wide + x;
-                    let found = fluid(terrain, blocks, at);
-                    if found.kind == 0 {
-                        self.kinds[i] = if block_at(terrain, blocks, at).0 == CUBE { SOLID } else { 0 };
-                        continue;
-                    }
-                    self.kinds[i] = found.kind;
-                    self.tops[i] = if y + 1 < high && self.kinds[i + layer] == found.kind {
-                        self.tops[i + layer]
-                    } else if y + 1 < high {
-                        y as i32 * UNITS + found.height()
-                    } else {
-                        let (top, own) = surface(terrain, blocks, at);
+    /// Поверхности столбцов в мокрой секции коробки: место в `pools`.
+    fn pool(&mut self, terrain: &Volume, blocks: &Blocks, section: &Section, at: [i32; 3]) -> usize {
+        let (from, to) = (self.low.map(|c| c >> 4), self.high.map(|c| c >> 4));
+        let wide = [0, 1, 2].map(|i| (to[i] - from[i] + 1) as usize);
+        let place = [0, 1, 2].map(|i| (at[i] - from[i]) as usize);
+        let seat = (place[1] * wide[2] + place[2]) * wide[0] + place[0];
+        if self.seats[seat] != 0 {
+            return self.seats[seat] as usize - 1;
+        }
+        // столбец продолжается в секции над этой
+        let over = [at[0], at[1] + 1, at[2]];
+        let above = terrain.get(over).filter(|s| at[1] < to[1] && s.wet[..16].iter().any(|&row| row != 0)).map(|s| self.pool(terrain, blocks, s, over));
+        let mut tops = vec![i32::MIN; CELLS];
+        let mask = part_of_row(self.low[0], self.high[0], at[0]);
+        for y in (self.low[1].max(at[1] * 16)..=self.high[1].min(at[1] * 16 + 15)).rev() {
+            for z in self.low[2].max(at[2] * 16)..=self.high[2].min(at[2] * 16 + 15) {
+                let row = ((y & 15) << 4 | z & 15) as usize;
+                let mut wet = section.wet[row] & mask;
+                while wet != 0 {
+                    let i = row << 4 | wet.trailing_zeros() as usize;
+                    wet &= wet - 1;
+                    let own = section.fluid(i, blocks);
+                    let cell = [at[0] * 16 + (i & 15) as i32, y, z];
+                    tops[i] = if y == self.high[1] {
+                        let (top, own) = surface(terrain, blocks, cell);
                         (top - self.low[1]) * UNITS + own.height()
+                    } else if fluid(terrain, blocks, [cell[0], y + 1, z]).kind != own.kind {
+                        (y - self.low[1]) * UNITS + own.height()
+                    } else if y & 15 < 15 {
+                        tops[i + 256]
+                    } else {
+                        above.map_or(i32::MIN, |n| self.pools[n].tops[i & 255])
                     };
                 }
             }
         }
+        self.pools.push(Pool { tops, flows: Vec::new() });
+        self.seats[seat] = self.pools.len() as u32;
+        self.pools.len() - 1
     }
 
-    fn index(&self, at: [i32; 3]) -> Option<usize> {
-        let mut to = [0usize; 3];
-        for i in 0..3 {
-            let own = at[i].wrapping_sub(self.low[i]);
-            if own < 0 || own as usize >= self.size[i] {
-                return None;
-            }
-            to[i] = own as usize;
-        }
-        Some((to[1] * self.size[2] + to[2]) * self.size[0] + to[0])
+    fn holds(&self, at: [i32; 3]) -> bool {
+        (0..3).all(|i| self.low[i] <= at[i] && at[i] <= self.high[i])
     }
 
-    /// Что в клетке мира. Для ровной воды спрашивать незачем: есть `level`.
-    #[inline]
-    pub fn at(&self, at: [i32; 3]) -> Probe {
-        let Some(i) = self.index(at) else { return Probe::Solid };
-        match self.kinds.get(i) {
-            None | Some(&SOLID) => Probe::Solid,
-            Some(0) => Probe::Dry,
-            Some(&kind) => Probe::Wet(kind, from_block(self.low[1]) + from_units(self.tops[i])),
+    /// Что в клетке мира. Для ровной воды спрашивать незачем: есть `level`. Мир — тот же, что при осмотре.
+    pub fn at(&mut self, terrain: &Volume, blocks: &Blocks, at: [i32; 3]) -> Probe {
+        if self.seats.is_empty() || !self.holds(at) {
+            return Probe::Solid;
         }
+        let (place, i) = (at.map(|c| c >> 4), cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize));
+        let Some(section) = terrain.get(place) else { return Probe::Dry };
+        let kind = section.fluid(i, blocks).kind;
+        if kind == 0 {
+            return if section.shape(i, blocks) == CUBE { Probe::Solid } else { Probe::Dry };
+        }
+        let pool = self.pool(terrain, blocks, section, place);
+        Probe::Wet(kind, from_block(self.low[1]) + from_units(self.pools[pool].tops[i]))
     }
 
     /// Течение в клетке мира.
     pub fn flow(&mut self, terrain: &Volume, blocks: &Blocks, at: [i32; 3]) -> Flow {
-        let Some(i) = self.index(at) else { return Flow::default() };
-        if self.flows.is_empty() || matches!(self.kinds[i], 0 | SOLID) {
+        let (place, i) = (at.map(|c| c >> 4), cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize));
+        let Some(section) = terrain.get(place).filter(|s| !self.seats.is_empty() && self.holds(at) && s.fluid(i, blocks).kind != 0) else {
             return Flow::default();
+        };
+        let pool = self.pool(terrain, blocks, section, place);
+        let flows = &mut self.pools[pool].flows;
+        flows.resize(CELLS, Flow::default());
+        if !flows[i].known {
+            flows[i] = flow(terrain, blocks, at);
         }
-        if !self.flows[i].known {
-            self.flows[i] = flow(terrain, blocks, at);
-        }
-        self.flows[i]
+        flows[i]
     }
+}
+
+/// Клетки строки секции `section`, попавшие в отрезок `low..=high`.
+fn part_of_row(low: i32, high: i32, section: i32) -> u16 {
+    let (from, to) = ((low - section * 16).max(0), (high - section * 16).min(15));
+    if from > to { 0 } else { ((1u32 << (to + 1)) - (1u32 << from)) as u16 }
 }
 
 /// Жидкость в клетке мира.
@@ -347,8 +366,8 @@ mod tests {
         // за краем загруженного — пусто, это уже не ровная вода
         assert!(bath.look(&t, &b, [30, 2, 30], [60, 4, 38], |_| true));
         assert_eq!(bath.level, None);
-        assert_eq!(bath.at([31, 2, 31]), Probe::Wet(1, top(5)));
-        assert_eq!((bath.at([50, 2, 31]), bath.at([50, 2, 100])), (Probe::Dry, Probe::Solid));
+        assert_eq!(bath.at(&t, &b, [31, 2, 31]), Probe::Wet(1, top(5)));
+        assert_eq!((bath.at(&t, &b, [50, 2, 31]), bath.at(&t, &b, [50, 2, 100])), (Probe::Dry, Probe::Solid));
         // пузырь под водой
         let t = body(&lake(6, |x, y, z| if (x, y, z) == (20, 3, 20) { FENCE } else { AIR }), &b);
         assert!(bath.look(&t, &b, [10, 2, 10], [30, 8, 30], |_| true) && bath.level.is_some(), "забор стоит в воде, а не в пузыре");
@@ -356,7 +375,7 @@ mod tests {
         cells.iter_mut().filter(|c| c.0 == [20, 3, 20]).for_each(|c| c.1 = AIR);
         let t = body(&cells, &b);
         assert!(bath.look(&t, &b, [10, 2, 10], [30, 8, 30], |_| true) && bath.level.is_none());
-        assert_eq!((bath.at([20, 3, 20]), bath.at([20, 2, 20]), bath.at([20, 4, 20])), (Probe::Dry, Probe::Wet(1, 2 * BLOCK + from_units(228)), Probe::Wet(1, top(5))));
+        assert_eq!((bath.at(&t, &b, [20, 3, 20]), bath.at(&t, &b, [20, 2, 20]), bath.at(&t, &b, [20, 4, 20])), (Probe::Dry, Probe::Wet(1, 2 * BLOCK + from_units(228)), Probe::Wet(1, top(5))));
     }
 
     /// `FlowingFluid.getFlow` и `getHeight`, записанные заново дробными, как в игре.
@@ -427,17 +446,20 @@ mod tests {
                     }
                 }
             }
-            let list: Vec<_> = cells.iter().map(|(a, s)| (*a, *s)).collect();
+            // куда бы ни пришлись границы секций
+            let from = [0, 1, 2].map(|_| r.range(-20, 20) as i32);
+            let far = |at: [i32; 3]| [0, 1, 2].map(|i| at[i] + from[i]);
+            let list: Vec<_> = cells.iter().map(|(a, s)| (far(*a), *s)).collect();
             let t = body(&list, &b);
             let mut bath = Bath::default();
-            assert!(bath.look(&t, &b, [1, 1, 1], [8, 8, 8], |_| true));
+            assert!(bath.look(&t, &b, far([1, 1, 1]), far([8, 8, 8]), |_| true));
             assert!(bath.level.is_none());
             for y in 1..9 {
                 for z in 1..9 {
                     for x in 1..9 {
                         let at = [x, y, z];
                         let own = b.state(cells[&at]).fluid;
-                        let found = bath.at(at);
+                        let found = bath.at(&t, &b, far(at));
                         let Probe::Wet(kind, surface) = found else {
                             assert_eq!((own.kind, found == Probe::Solid), (0, cells[&at] == STONE));
                             continue;
@@ -449,9 +471,10 @@ mod tests {
                             top += 1;
                         }
                         let want = top as f64 + vanilla(&cells, &b, [x, top, z]).1;
-                        assert!((surface as f64 / BLOCK as f64 - want).abs() < 0.003);
+                        assert!((surface as f64 / BLOCK as f64 - from[1] as f64 - want).abs() < 0.003);
+                        assert!(surface <= bath.top);
                         let (want, _) = vanilla(&cells, &b, at);
-                        let flow = bath.flow(&t, &b, at);
+                        let flow = bath.flow(&t, &b, far(at));
                         let side = ((flow.x as f64).powi(2) + (flow.z as f64).powi(2)).sqrt();
                         let mut got = if side > 0.0 { [flow.x as f64 / side, 0.0, flow.z as f64 / side] } else { [0.0; 3] };
                         if flow.down {

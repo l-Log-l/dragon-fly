@@ -5,18 +5,26 @@ import dev.dragonfly.block.Fluids;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
+import dev.dragonfly.entity.Figure;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.BrushableBlock;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -28,6 +36,8 @@ import org.jspecify.annotations.Nullable;
 public final class ServerConstruct extends Construct {
 	/** За столько тиков до сервера доходит то, что игрок видел у себя. */
 	private static final int MEMORY = 40;
+	/** Через столько тиков падает песок, оставшийся без опоры: как в игре. */
+	private static final int SPILL = 2;
 
 	/** Имя, которое переживает перезапуск; {@link #id} новый при каждой загрузке. */
 	public final UUID uuid;
@@ -43,6 +53,8 @@ public final class ServerConstruct extends Construct {
 	private float mass;
 	private Vec3 center = Vec3.ZERO;
 	private boolean asleep;
+	/** Какой стороной вверх она была в прошлом тике. */
+	private @Nullable Direction up;
 	/** Самая большая скорость её края за последние {@link #MEMORY} тиков, блоков за тик, и когда это было. */
 	private double rush;
 	private long rushed;
@@ -61,6 +73,8 @@ public final class ServerConstruct extends Construct {
 	boolean moved = true;
 	/** Есть ли её тело в движке. */
 	private boolean embodied;
+	/** Что велели телу, пока его ещё нет. */
+	private final List<Consumer<Orders>> waiting = new ArrayList<>();
 	/** Запись, из которой её поднимают; {@code null}, когда тело уже есть. */
 	Ledger.@Nullable Entry saved;
 	/** Какой корпус описан в {@link #rooms()}, по счёту движка; 0 — ещё никакой. */
@@ -254,18 +268,33 @@ public final class ServerConstruct extends Construct {
 	/** Клетки двора с её блоками. Текущая вода не в счёт: она лишь след источника. */
 	public LongOpenHashSet cells() {
 		LongOpenHashSet cells = new LongOpenHashSet();
+		each(state -> !state.isAir() && !runs(state), (pos, state) -> cells.add(pos.asLong()));
+		return cells;
+	}
+
+	/** Перебирает такие её блоки. */
+	private void each(Predicate<BlockState> which, BiConsumer<BlockPos, BlockState> then) {
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 		for (long key : occupied()) {
 			SectionPos at = SectionPos.of(key);
 			LevelChunk chunk = chunk(at.x(), at.z());
 			LevelChunkSection section = chunk == null ? null : chunk.getSection(level.getSectionIndexFromSectionY(at.y()));
-			for (int i = 0; section != null && i < 4096; i++) {
+			if (section == null || !section.maybeHas(which)) {
+				continue;
+			}
+			for (int i = 0; i < 4096; i++) {
 				BlockState state = section.getBlockState(i & 15, i >> 8, i >> 4 & 15);
-				if (!state.isAir() && !runs(state)) {
-					cells.add(BlockPos.asLong(at.minBlockX() + (i & 15), at.minBlockY() + (i >> 8), at.minBlockZ() + (i >> 4 & 15)));
+				if (which.test(state)) {
+					then.accept(pos.set(at.minBlockX() + (i & 15), at.minBlockY() + (i >> 8), at.minBlockZ() + (i >> 4 & 15)), state);
 				}
 			}
 		}
-		return cells;
+	}
+
+	/** Она опрокинулась: на чём лежал песок, то теперь у него сбоку или над головой. Каждый такой блок сам решит, падать ли ему. */
+	private void spill() {
+		each(state -> state.getBlock() instanceof FallingBlock || state.getBlock() instanceof BrushableBlock,
+				(pos, state) -> level.scheduleTick(pos.immutable(), state.getBlock(), SPILL));
 	}
 
 	/** Сменилось, что в ней под защитой. */
@@ -309,8 +338,19 @@ public final class ServerConstruct extends Construct {
 			kept.stream().filter(hold -> hold.water() > 0)
 					.forEach(hold -> orders.pour(id, hold.cell().getX(), hold.cell().getY(), hold.cell().getZ(), Fluids.kind(hold.fluid()), hold.water()));
 		}
+		waiting.forEach(what -> what.accept(orders));
+		waiting.clear();
 		if (!live) {
 			orders.hold(id, true);
+		}
+	}
+
+	/** Приказ её телу. Толкнуть могут и в тот же тик, что собрали, когда движок о ней ещё не знает: тогда — как только узнает. */
+	void order(Orders orders, Consumer<Orders> what) {
+		if (embodied) {
+			what.accept(orders);
+		} else {
+			waiting.add(what);
 		}
 	}
 
@@ -356,6 +396,11 @@ public final class ServerConstruct extends Construct {
 		asleep = now.asleep;
 		moved = true;
 		advance(Frame.of(now.pose));
+		Direction above = Figure.up(this);
+		if (up != null && up != above) {
+			spill();
+		}
+		up = above;
 		double fastest = (velocity.length() + spin.length() * Math.hypot(Math.hypot(box().getXsize(), box().getYsize()), box().getZsize())) / 20;
 		if (fastest >= rush()) {
 			rush = fastest;

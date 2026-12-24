@@ -24,7 +24,8 @@
 			"dev.dragonfly.gametest.client.WaterClientTest",
 			"dev.dragonfly.gametest.client.RainClientTest",
 			"dev.dragonfly.gametest.client.HomeClientTest",
-			"dev.dragonfly.gametest.client.RailClientTest"]
+			"dev.dragonfly.gametest.client.RailClientTest",
+			"dev.dragonfly.gametest.client.CrashClientTest"]
 	},
 	"mixins": ["dragonfly-test.mixins.json"],
 	"depends": {

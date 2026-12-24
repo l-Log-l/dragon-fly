@@ -4,7 +4,7 @@ mod common;
 use common::*;
 use kernel::rot::Quat;
 use world::slots::Id;
-use world::World;
+use world::{Settings, World};
 
 /// Пустота без тяжести: движение меняют только удары. Стена — плоскость `x = 20`.
 fn range(wall: impl IntoIterator<Item = ([i32; 3], u32)>) -> World {
@@ -299,6 +299,72 @@ fn a_spared_block_outlives_everything() {
     let b = shot(&mut w, &brick([1, 1, 1], GLASS), 15.0, 30.0);
     assert!(w.spare(Some(b), [0; 3], &[u16::MAX; 256]) && !w.spare(Some(b + 1), [0; 3], &rows));
     assert_eq!(fly(&mut w, 40), []);
+}
+
+/// Предел работы на тик меняет только то, сколько тиков идёт крушение. Здесь он нулевой: за тик — один круг расчёта.
+#[test]
+fn a_limit_on_work_changes_nothing_but_the_pace() {
+    let fall = |effort: f32, tilt: f32| {
+        let mut w = scene_world(Settings { laws: true, effort, ..Settings::default() });
+        floor(&mut w, [0, 0], 6, AIR);
+        w.set_gravity(0.0);
+        build(&mut w, (0..8).flat_map(|x| plate(20 + x, 7, if x % 3 == 2 { BRICK } else { GLASS }, 0, GLASS)));
+        let b = body(&mut w, &brick([4, 3, 3], STONE), at(10.0, 66.0, 2.0), turned([0.3, 1.0, 0.2], tilt));
+        w.body_mut(b).unwrap().velocity = [25.0, 0.0, 0.0];
+        let (mut broken, mut slowed, mut ticks) = (Vec::new(), 0, 0);
+        while center(&w, b)[0] < 45.0 && ticks < 1500 {
+            broken.extend(fly(&mut w, 1));
+            slowed += w.stats().slowed;
+            ticks += 1;
+        }
+        let v = w.body(b).unwrap().velocity;
+        broken.sort_unstable();
+        println!("наклон {tilt}°, предел {effort}: тиков {ticks}, из них неполных {slowed}; сломано {}, на выходе {v:?}", broken.len());
+        (broken, v, slowed)
+    };
+    for tilt in [0.0, 9.0] {
+        let (quick, slow) = (fall(f32::INFINITY, tilt), fall(0.0, tilt));
+        assert!(quick.2 == 0 && slow.2 > 40, "неполных тиков {} и {}", quick.2, slow.2);
+        if tilt == 0.0 {
+            assert!(quick.0 == slow.0 && quick.1 == slow.1, "плашмя — те же блоки и та же скорость до бита: {:?} и {:?}", quick.1, slow.1);
+        } else {
+            // наискось после трёх кругов быстрый расчёт новых касаний уже не ищет, а медленный начинает тик с поиска
+            let (a, b) = (quick.0.len() as f32, slow.0.len() as f32);
+            assert!((a - b).abs() < 0.05 * a, "сломано {a} и {b}");
+            assert!((0..3).all(|i| (quick.1[i] - slow.1[i]).abs() < 0.03 * 25.0), "{:?} и {:?}", quick.1, slow.1);
+        }
+    }
+}
+
+/// Тяжёлое крушение: каменный холм проламывает кирпич до скалы. Тик не берёт работы больше отпущенного, если не считать последнего
+/// круга. Энергия убывает; доли процента возвращаются, когда стены ямы выталкивают из себя вошедший в них край.
+#[test]
+fn a_huge_crash_is_shown_in_slow_motion() {
+    let effort = 0.02;
+    let mut w = scene_world(Settings { effort, ..Settings::default() });
+    floor(&mut w, [0, 0], 4, AIR);
+    build(&mut w, (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-16..0).map(move |y| ([x, y, z], if y < -12 { STONE } else { BRICK })))));
+    let hill = body(&mut w, &brick([14, 14, 14], STONE), at(-7.0, 1.0, -7.0), turned([1.0, 0.2, 0.3], 4.0));
+    w.body_mut(hill).unwrap().velocity = [0.0, -20.0, 0.0];
+    let limit = (effort * TICK * 1e9) as u64;
+    let whole = |w: &World| w.body(hill).map_or(0.0, |b| b.mass() as f64 * 10.0 * (height(w, hill) + 16.0)) + w.energy();
+    let (mut slowed, mut broken, mut most, mut before) = (0, 0, 0, whole(&w));
+    let first = before;
+    for tick in 0..400 {
+        run(&mut w, 1);
+        let now = whole(&w);
+        assert!(now <= before + 5e-3 * first && now <= first, "тик {tick}: энергия выросла с {before:.0} до {now:.0} Дж");
+        before = now;
+        slowed += w.stats().slowed;
+        broken += w.smashed().len();
+        most = most.max(w.stats().effort);
+        if w.body(hill).unwrap().asleep() {
+            println!("уснул на тике {tick}: неполных {slowed}, сломано {broken}, больше всего работы {:.1} мс при пределе {:.1}", most as f64 / 1e6, limit as f64 / 1e6);
+            assert!(slowed > 40 && broken > 2000 && most < 2 * limit);
+            return;
+        }
+    }
+    panic!("холм так и не лёг: {:?}, {:?}", w.stats(), w.body(hill).unwrap().velocity);
 }
 
 #[test]

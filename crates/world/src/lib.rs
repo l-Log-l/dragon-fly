@@ -26,6 +26,7 @@ mod girth;
 mod pool;
 mod route;
 mod skin;
+mod spin;
 mod world;
 
 pub use world::{Settings, Stats, World, LONGEST};

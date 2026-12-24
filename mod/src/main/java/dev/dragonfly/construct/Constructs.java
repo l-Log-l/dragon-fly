@@ -2,6 +2,7 @@ package dev.dragonfly.construct;
 
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Visit;
 import dev.dragonfly.entity.Walking;
 import dev.dragonfly.yard.Yard;
@@ -19,6 +20,7 @@ import java.util.function.Consumer;
 import java.util.function.ToIntBiFunction;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.util.Mth;
@@ -113,6 +115,17 @@ public abstract class Constructs<C extends Construct> {
 	/** Клетка мира, в которой сейчас эта клетка двора. Остальные и так в мире. */
 	public static BlockPos place(Level level, BlockPos pos) {
 		return Yard.contains(pos) ? BlockPos.containing(toWorld(level, Vec3.atCenterOf(pos))) : pos;
+	}
+
+	/** Куда из этой клетки падают. У конструкции, которая лежит на боку или вверх дном, низ двора смотрит в стену или в небо. */
+	public static Direction down(Level level, BlockPos pos) {
+		Construct construct = at(level, pos);
+		return construct == null ? Direction.DOWN : Figure.up(construct).getOpposite();
+	}
+
+	/** Клетка, которая на самом деле под этой. */
+	public static BlockPos under(Level level, BlockPos pos) {
+		return pos.relative(down(level, pos));
 	}
 
 	/** Квадрат расстояния между местами, одно из которых во дворе, а другое в мире. */

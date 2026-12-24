@@ -115,6 +115,9 @@ pub struct Walk {
     pub bumps: Vec<Bump>,
     /// На сколько за последний тик сдвинулось место, где существо стоит. Того, кто в воздухе, — куда несёт дальше.
     pub drift: V3,
+    /// Только у переноса: в какой коробке мира ему понадобился рельеф. Куда унесёт существо, заранее неизвестно, а за быстрым
+    /// кораблём это десятки блоков. Если дали меньше, ответ неточен: надо спросить ещё раз, дав хотя бы столько.
+    pub need: [Point; 2],
 }
 
 /// Коробки рельефа рядом с существом: их собирает сама игра, потому что форма части блоков зависит от того, кто идёт.
@@ -403,8 +406,8 @@ impl Walker {
         [pivot.map(|c| c - wide), pivot.map(|c| c + wide)]
     }
 
-    /// Конструкция глазами существа, которое пройдёт `far`. `frame` — её поза.
-    fn solid(&self, id: Id, body: &Body, table: &Blocks, frame: &Frame, far: f32) -> Solid {
+    /// Конструкция глазами существа, которое пройдёт по прямой `way` в её осях или `far` неизвестно куда. `frame` — её поза.
+    fn solid(&self, id: Id, body: &Body, table: &Blocks, frame: &Frame, way: &V3, far: f32) -> Solid {
         let turn = columns(&frame.axes);
         let up = row(&turn, 1);
         let (half, rise) = self.figure(self.side(id, &up));
@@ -414,8 +417,9 @@ impl Walker {
         // на ступень поднимаются поперёк опоры, а она бывает и другой конструкцией
         let lift = self.footing.map_or(up, |f| into(&turn, &f.normal));
         let wide = [0, 1, 2].map(|i| half[i] + up[i].abs().max(lift[i].abs()) * self.step + far * SPREAD + 0.1);
-        let low = [0, 1, 2].map(|i| origin[i] + (start[i] - wide[i]).floor() as i32);
-        let high = [0, 1, 2].map(|i| origin[i] + (start[i] + wide[i]).floor() as i32);
+        // встретив грань, прямой путь теряет одну из координат, но из своей коробки не выходит: грани здесь стоят вдоль осей
+        let low = [0, 1, 2].map(|i| origin[i] + (start[i] + way[i].min(0.0) - wide[i]).floor() as i32);
+        let high = [0, 1, 2].map(|i| origin[i] + (start[i] + way[i].max(0.0) + wide[i]).floor() as i32);
         let mut slabs = Vec::new();
         collect(body.volume(), table, origin, low, high, &mut slabs);
         Solid { body: Some(id), turn, half, start, slabs }
@@ -510,7 +514,7 @@ impl World {
         let far = length(&motion);
         let space = walker.space(far);
         let table = self.blocks_of();
-        let mut solids: Vec<Solid> = self.near(&space).filter(|(id, _)| stops(*id)).map(|(id, body)| walker.solid(id, body, table, &body.frame(), far)).collect();
+        let mut solids: Vec<Solid> = self.near(&space).filter(|(id, _)| stops(*id)).map(|(id, body)| walker.solid(id, body, table, &body.frame(), &[0.0; 3], far)).collect();
         solids.extend(walker.terrain(around));
         let mut course = Course { solids, gone: [0.0; 3] };
         course.free();
@@ -596,7 +600,7 @@ impl World {
         }
         let feet = add(walker.feet, course.gone.map(fine));
         let footing = ground.map(|h| self.footing(walker, h.body, h.block, h.normal, feet));
-        Walk { feet, footing, spine: self.spine(walker, &footing), bumps, drift: footing.and_then(|f| self.shift(&f)).unwrap_or_default() }
+        Walk { feet, footing, spine: self.spine(walker, &footing), bumps, drift: footing.and_then(|f| self.shift(&f)).unwrap_or_default(), ..Walk::default() }
     }
 
     /// Нет ли в коробке мира блоков конструкций. Касание блоком не считается.
@@ -629,8 +633,12 @@ impl World {
         if let Some((held, side, body)) = self.held(walker) {
             // куда уехало место под ногами; нормаль повернулась вместе с палубой
             let frame = body.frame();
-            gone = blocks3(sub(frame.point(shifted(held.local, side, walker.core())), pivot));
-            footing = Some(Footing { normal: turned(&columns(&frame.axes), &unit(side)), ..held });
+            let ride = blocks3(sub(frame.point(shifted(held.local, side, walker.core())), pivot));
+            // палуба, что за тик улетела дальше, просто ушла из-под ног
+            if length(&ride) <= LEAP {
+                gone = ride;
+                footing = Some(Footing { normal: turned(&columns(&frame.axes), &unit(side)), ..held });
+            }
         }
         let ride = gone;
         let (spine, over) = self.straighten(walker, &gone);
@@ -649,11 +657,12 @@ impl World {
                 let old = body.tick.local(pivot);
                 let new = frame.local(add(pivot, gone.map(fine)));
                 let mut way = blocks3(sub(new, old));
-                if way.iter().all(|c| c.abs() < 1e-6) {
+                // так далеко за тик не летают: корабль переставили, и по дороге он никого не задел
+                if way.iter().all(|c| c.abs() < 1e-6) || length(&way) > 2.0 * LEAP {
                     continue;
                 }
                 let from = Walker { feet: add(walker.feet, sub(frame.point(old), pivot)), ..*walker };
-                let solid = from.solid(id, body, table, &frame, length(&way));
+                let solid = from.solid(id, body, table, &frame, &way, 0.0);
                 let mut at = solid.start;
                 let mut touched = None;
                 for _ in 0..4 {
@@ -687,6 +696,11 @@ impl World {
             }
         }
         // рельеф не уступает никому
+        let (middle, half) = (walker.middle(), walker.figure(4).0);
+        let need = [
+            [0, 1, 2].map(|i| middle[i] + fine(gone[i].min(0.0) - half[i] - DEEP)),
+            [0, 1, 2].map(|i| middle[i] + fine(gone[i].max(0.0) + half[i] + DEEP)),
+        ];
         let mut course = Course { solids: walker.terrain(around).into_iter().collect(), gone: [0.0; 3] };
         for _ in 0..3 {
             let Some(hit) = course.go(&gone) else { break };
@@ -696,14 +710,14 @@ impl World {
         }
         let at = Walker { feet: add(walker.feet, course.gone.map(fine)), ..*walker };
         same &= course.gone == ride;
-        let mut course = Course { solids: near.iter().map(|(id, body)| at.solid(*id, body, table, &body.frame(), DEEP)).collect(), gone: [0.0; 3] };
+        let mut course = Course { solids: near.iter().map(|(id, body)| at.solid(*id, body, table, &body.frame(), &[0.0; 3], DEEP)).collect(), gone: [0.0; 3] };
         course.solids.extend(at.terrain(around));
         course.free();
         let feet = add(at.feet, course.gone.map(fine));
         // кого ничто не сдвинуло, тот стоит точно там же: ошибки округления не копятся
         same &= course.gone == [0.0; 3];
         let footing = footing.map(|f| if same { f } else { self.footing(walker, f.body, f.block, f.normal, feet) });
-        Walk { feet, footing, spine: self.spine(walker, &footing), bumps, drift: footing.and_then(|f| self.shift(&f)).unwrap_or(drift) }
+        Walk { feet, footing, spine: self.spine(walker, &footing), bumps, drift: footing.and_then(|f| self.shift(&f)).unwrap_or(drift), need }
     }
 
     /// Конструкция повернулась: вдоль чего теперь вытянут тот, кто с ней едет, сдвинувшись на `gone`. Пока он стоит на прежней палубе и
@@ -723,7 +737,7 @@ impl World {
         let head = turned(&turn, &scaled(&unit(spine.side), walker.height - 2.0 * walker.core()));
         for over in [still, head] {
             let upright = Walker { feet: add(walker.feet, add3(gone, &over).map(fine)), spine: Some(next), ..*walker };
-            let solid = upright.solid(spine.body, body, self.blocks_of(), &frame, 0.0);
+            let solid = upright.solid(spine.body, body, self.blocks_of(), &frame, &[0.0; 3], 0.0);
             if !solid.slabs.iter().any(|slab| overlaps(&solid.half, &solid.start, slab)) {
                 return (Some(next), over);
             }

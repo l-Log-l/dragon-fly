@@ -593,18 +593,18 @@ fn a_recording_plays_back_exactly() {
         }
         let file = game.call(function::RECORDING, &[]).unwrap();
         for threads in [1, 3] {
-            let played = play(&file, threads, |_, _| ()).unwrap();
+            let played = play(&file, threads, |_, _, _| ()).unwrap();
             // 70 тиков кусками по 25: прошлый кусок целиком и 20 тиков нового
             assert_eq!((played.steps, played.parted), (45, None), "раунд {round}, потоков {threads}");
         }
         // чужая или оборванная запись — отказ
-        assert!(play(&file[..file.len() - 3], 1, |_, _| ()).is_err() && play(b"DFREC", 1, |_, _| ()).is_err());
+        assert!(play(&file[..file.len() - 3], 1, |_, _, _| ()).is_err() && play(b"DFREC", 1, |_, _, _| ()).is_err());
         // а запись, где изменили один приказ, расходится: значит, сверка что-то сверяет
         let mut other = file.clone();
         let push = file.windows(4).position(|w| w == [27, 32, 0, 0]);
         if let Some(at) = push {
             other[at + 4 + 8 + 3] ^= 0x04;
-            let played = play(&other, 1, |_, _| ()).unwrap();
+            let played = play(&other, 1, |_, _, _| ()).unwrap();
             assert!(played.parted.is_some(), "раунд {round}: подмена импульса не замечена");
         }
     });

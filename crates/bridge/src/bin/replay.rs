@@ -1,7 +1,7 @@
 //! Повторяет запись «чёрного ящика».
 //!
-//! `cargo run --release -p bridge --bin replay -- файл.dfr [номер тела]` — сходится ли повтор и где он разошёлся; с номером
-//! тела печатает его путь по тикам.
+//! `cargo run --release -p bridge --bin replay -- файл.dfr [номер тела]` — сходится ли повтор, где он разошёлся и какие шаги были
+//! самыми долгими; с номером тела печатает его путь по тикам.
 
 use dragonfly_engine::record::play;
 
@@ -17,8 +17,10 @@ fn main() {
         std::process::exit(2);
     });
     let mut troubles = 0;
-    let played = play(&file, 0, |space, step| {
+    let mut times = Vec::new();
+    let played = play(&file, 0, |space, step, spent| {
         let stats = space.world().stats();
+        times.push((spent.orders + spent.step, spent, step, stats));
         if stats.failed + stats.tally.unsolved > 0 {
             troubles += 1;
             println!("шаг {step}: групп с ошибкой {}, неточных решений {}", stats.failed, stats.tally.unsolved);
@@ -28,6 +30,19 @@ fn main() {
             println!("шаг {step}: центр {at:.4?}, скорость {:.4?}, вращение {:.4?}{}", body.velocity, body.spin, if body.asleep() { ", спит" } else { "" });
         }
     });
+    times.sort_by_key(|t| std::cmp::Reverse(t.0));
+    for (_, spent, step, stats) in times.iter().take(10) {
+        println!(
+            "шаг {step}: приказы {:.1} мс, расчёт {:.1} мс; тел {}, групп {} (замедлено {}), касаний {}, самая тяжёлая группа {:.1} мс",
+            spent.orders.as_secs_f64() * 1e3,
+            spent.step.as_secs_f64() * 1e3,
+            stats.awake + stats.asleep,
+            stats.groups,
+            stats.slowed,
+            stats.tally.contacts,
+            stats.effort as f64 / 1e6
+        );
+    }
     match played {
         Ok(played) => match played.parted {
             None => println!("шагов {}, повтор совпал с записью бит в бит, неполадок {troubles}", played.steps),

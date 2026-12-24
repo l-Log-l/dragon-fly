@@ -71,7 +71,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private static final int PATIENCE = 5;
 	/** Столько тиков она ждёт того, кто её позвал. */
 	private static final int CALLED = 100;
-	/** Чанки мира загружаются с таким запасом вокруг неё, блоков: столько же рядом с ней летит тот, кто подпрыгнул. */
+	/** Чанки мира загружаются с таким запасом вокруг неё, блоков, и ещё на её путь за тик: рядом с ней летит тот, кто подпрыгнул. */
 	private static final double MARGIN = 4;
 	/** Пока она не сдвинулась дальше этого, чанки под ней те же. */
 	private static final double STEP = 1;
@@ -626,7 +626,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		construct.hullFrame = frame;
 		construct.hullBox = box;
 		LongOpenHashSet now = new LongOpenHashSet();
-		new Shadow(frame, box.inflate(MARGIN + STEP)).chunks(now::add);
+		new Shadow(frame, box.inflate(MARGIN + STEP + construct.rush())).chunks(now::add);
 		cover(construct, now);
 	}
 
@@ -873,8 +873,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Толкает конструкцию: импульс в кг·блок/с в точке мира. */
 	public void strike(ServerConstruct construct, Vec3 impulse, Vec3 point) {
-		physicsNow().orders().strike(construct.id, (float) impulse.x, (float) impulse.y, (float) impulse.z,
-				Pose.fixed(point.x), Pose.fixed(point.y), Pose.fixed(point.z));
+		construct.order(physicsNow().orders(), orders -> orders.strike(construct.id, (float) impulse.x, (float) impulse.y, (float) impulse.z,
+				Pose.fixed(point.x), Pose.fixed(point.y), Pose.fixed(point.z)));
 	}
 
 	/**
@@ -910,7 +910,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Задаёт скорости: блоков и радиан в секунду. */
 	public void launch(ServerConstruct construct, Vec3 velocity, Vec3 spin) {
-		physicsNow().orders().motion(construct.id, (float) velocity.x, (float) velocity.y, (float) velocity.z, (float) spin.x, (float) spin.y, (float) spin.z);
+		construct.order(physicsNow().orders(), orders -> orders.motion(construct.id, (float) velocity.x, (float) velocity.y, (float) velocity.z, (float) spin.x, (float) spin.y, (float) spin.z));
 	}
 
 	@Override

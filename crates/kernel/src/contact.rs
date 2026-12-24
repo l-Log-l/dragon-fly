@@ -19,6 +19,9 @@
 //!
 //! **Липкие грани** касаются ещё и площадью ([`crate::features::PadAt`]). Держит только то, что прижато вплотную; прилипшее
 //! отпускает, растянувшись на [`TEAR`]. На расстоянии не притягивает ничего.
+//!
+//! **Ограда** ([`Fence`]) — стены без блоков: из коробки тело не выпустят, а внутрь впустят. Плоскость трогают только углы, рёбра ей
+//! не нужны. Кто где был, решает та же память: угол, который и раньше был снаружи, стена не замечает.
 
 use crate::fixed::{block, fraction, from_block, from_units, isqrt, round_div, round_shift, round_shift_wide, Point, BLOCK, FRAC, UNITS, UNIT_BITS, UNIT_SHIFT};
 use crate::rot::{Frame, ROT, ROT_ONE};
@@ -60,6 +63,45 @@ pub struct Touch {
     pub area: u32,
     pub block_a: [i32; 3],
     pub block_b: [i32; 3],
+}
+
+/// Вид касания о стену ограды — в старших битах [`Touch::kind`]. 0 — угол, 1 — рёбра, 2 — липкая грань.
+const WALL: u16 = 3 << 12;
+
+impl Touch {
+    /// Стена ли это ограды: блока за ней нет.
+    #[inline]
+    pub fn is_wall(&self) -> bool {
+        self.kind & WALL == WALL
+    }
+}
+
+/// Ограда: коробка, из которой тело не выпустят, а внутрь впустят.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fence {
+    /// Границы блоков. [`i32::MIN`] снизу и [`i32::MAX`] сверху — стены с этой стороны нет.
+    pub low: [i32; 3],
+    pub high: [i32; 3],
+}
+
+impl Default for Fence {
+    fn default() -> Self {
+        Fence::NONE
+    }
+}
+
+impl Fence {
+    pub const NONE: Fence = Fence { low: [i32::MIN; 3], high: [i32::MAX; 3] };
+
+    /// Задевает ли коробка мира хоть одну из стен.
+    pub fn crosses(&self, low: &Point, high: &Point) -> bool {
+        let [from, to] = [self.low, self.high].map(|c| c.map(from_block));
+        let across = |i: usize, wall: i64| {
+            let (u, v) = others(i);
+            low[i] <= wall && wall <= high[i] && low[u] <= to[u] && from[u] <= high[u] && low[v] <= to[v] && from[v] <= high[v]
+        };
+        (0..3).any(|i| self.low[i] != i32::MIN && across(i, from[i]) || self.high[i] != i32::MAX && across(i, to[i]))
+    }
 }
 
 /// Касание прошлого поиска: имя и грань.
@@ -113,7 +155,18 @@ pub struct Scratch {
     pairs: Vec<(u32, u32)>,
     singles: Vec<u32>,
     refused: Vec<Touch>,
+    looked: u64,
 }
+
+impl Scratch {
+    /// Во что обошёлся последний поиск: углов, которые пришлось приложить к чужим граням. Прочая работа переведена в них же.
+    pub fn effort(&self) -> u64 {
+        self.looked + self.pairs.len() as u64 * 16
+    }
+}
+
+/// Поискать рёбра вокруг одного ребра — как приложить столько углов.
+const EDGE: u64 = 3;
 
 /// Тело и блок, от угла которого считаются его координаты.
 #[derive(Clone, Copy)]
@@ -161,6 +214,7 @@ impl Space {
 struct Found<'a> {
     out: &'a mut Vec<Touch>,
     refused: &'a mut Vec<Touch>,
+    looked: &'a mut u64,
 }
 
 impl Found<'_> {
@@ -191,13 +245,14 @@ impl Found<'_> {
 /// ([`Volume::prepare`]). `known` — касания прошлого поиска по возрастанию имени.
 pub fn find(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &Limits, known: &[Known], scratch: &mut Scratch, out: &mut Vec<Touch>) {
     out.clear();
+    scratch.looked = 0;
     let (first, second) = (Side { volume: a, zero: [0; 3] }, Side { volume: b, zero: place.anchor });
     let Some((space_a, space_b)) = near_sections(&first, &second, &place.now, limits.margin, &mut scratch.pairs) else {
         return;
     };
     let search = Search { blocks, limits, known };
     scratch.refused.clear();
-    let mut found = Found { out, refused: &mut scratch.refused };
+    let mut found = Found { out, refused: &mut scratch.refused, looked: &mut scratch.looked };
 
     // углы второго тела — в осях первого, потом перевести в общие
     let (now, before) = (Frame::WORLD.seen_from(&place.now), Frame::WORLD.seen_from(&place.before));
@@ -217,9 +272,139 @@ pub fn find(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &
     search.edges(&first, &second, place, &now, &space_b, &scratch.singles, &mut found);
 
     found.way_out();
-    out.sort_unstable_by_key(|t| (t.point, t.normal, t.kind));
+    out.sort_unstable_by_key(|t| (t.point, t.normal, t.kind, t.name));
     // столбы двух заборов друг на друге перекрываются: одно ребро находится дважды
     out.dedup_by_key(|t| t.name);
+}
+
+/// Касания тела о стены оград: прибавляются к касаниям с рельефом, которые уже есть в `out`. `place` — где тело в мире, счёт ведётся
+/// от того же блока, что и у [`find`].
+///
+/// Стена не толкает: угол глубже кожи она держит, только если застала его внутри. Поэтому, если ограда сжалась и тело оказалось за ней,
+/// оно свободно и может вернуться.
+pub fn hold(fences: &[Fence], body: &Volume, place: &Relative, limits: &Limits, known: &[Known], out: &mut Vec<Touch>) {
+    let mut land = out.len();
+    let side = Side { volume: body, zero: [0; 3] };
+    let facing = Facing::new(&place.now);
+    for fence in fences {
+        let (walls, all) = (Walls::new(fence, &place.anchor), out.len());
+        for entry in body.entries() {
+            let (Some(bounds), Some(features)) = (entry.bounds, &entry.features) else {
+                continue;
+            };
+            let origin = side.units(entry.at);
+            let seen = seen_space(&place.now, origin, bounds);
+            let near = [0, 1, 2, 3, 4, 5].map(|face| {
+                let (one, two) = (walls.gap(face, &seen.low), walls.gap(face, &seen.high));
+                one.min(two) <= limits.margin && one.max(two) >= -limits.depth
+            });
+            for solid in 0..8 {
+                let faces = &facing.faces[solid][..facing.count[solid]];
+                if !faces.iter().any(|&face| near[face as usize]) {
+                    continue;
+                }
+                let inward = facing.inward[solid];
+                for corner in &features.corners[solid] {
+                    let local = [0, 1, 2].map(|i| origin[i] + corner.at[i] as i32);
+                    let p = place.now.point_units(local);
+                    let kind = |face: usize| WALL | (solid as u16) << 4 | (face as u16) << 1;
+                    let name = |face: usize| name_of(kind(face), line_of(&side, local, [0, 1, 2]), 0);
+                    // угол внутри, или его там застали
+                    let holds = |face: usize| {
+                        let gap = walls.gap(face, &p);
+                        let was = || walls.gap(face, &place.before.point_units(local));
+                        gap >= -SKIN || gap >= -limits.depth && (was() >= -SKIN || knows(known, name(face), walls.plane(face)))
+                    };
+                    // за углом ограды стены уже нет: там снаружи всё тело
+                    let inside = |axis: usize| {
+                        let own = p[axis] + inward[axis];
+                        let beyond = if own < walls.at[axis * 2 + 1] {
+                            axis * 2 + 1
+                        } else if own > walls.at[axis * 2] {
+                            axis * 2
+                        } else {
+                            return true;
+                        };
+                        faces.contains(&(beyond as u8)) && holds(beyond)
+                    };
+                    for face in faces.iter().map(|&face| face as usize) {
+                        let (axis, up) = (face >> 1, face & 1 == 1);
+                        let (u, v) = others(axis);
+                        let gap = walls.gap(face, &p);
+                        if gap > limits.margin || !holds(face) || !inside(u) || !inside(v) {
+                            continue;
+                        }
+                        let mut normal = [0; 3];
+                        normal[axis] = if up { ROT_ONE } else { -ROT_ONE };
+                        let mut point = p;
+                        point[axis] = (p[axis] + walls.at[face]) >> 1;
+                        let mut block_b = [0, 1, 2].map(|i| block(p[i]) + place.anchor[i]);
+                        block_b[axis] = walls.beyond(face);
+                        let block_a = block_of(entry.at, corner.cell);
+                        out.push(Touch { point, normal, gap, name: name(face), plane: walls.plane(face), kind: kind(face), area: 0, block_a, block_b });
+                    }
+                }
+            }
+        }
+        if out.len() > all {
+            // блок, чья грань лежит в самой стене, стоит уже за ней: держит стена, а не он
+            let (before, mut n) = (out.len(), 0);
+            out.retain(|touch| {
+                n += 1;
+                n > land || !walls.hides(touch)
+            });
+            land -= before - out.len();
+        }
+    }
+    out[land..].sort_unstable_by_key(|t| (t.point, t.normal, t.kind));
+    // стены двух оград могли совпасть
+    let mut last = None;
+    let mut n = 0;
+    out.retain(|touch| {
+        n += 1;
+        n <= land || last.replace(touch.name) != Some(touch.name)
+    });
+}
+
+/// Стены ограды от блока, от которого ведётся счёт касаний. Номер стены — ось * 2, плюс 1, если внутрь от неё — в сторону роста.
+struct Walls {
+    at: [i64; 6],
+    blocks: [i32; 6],
+}
+
+impl Walls {
+    fn new(fence: &Fence, anchor: &[i32; 3]) -> Walls {
+        let blocks = [0, 1, 2, 3, 4, 5].map(|face| if face & 1 == 1 { fence.low[face >> 1] } else { fence.high[face >> 1] });
+        // дальше миллиарда блоков от тела стены всё равно что нет
+        let at = [0, 1, 2, 3, 4, 5].map(|face| (blocks[face] as i64 - anchor[face >> 1] as i64).clamp(-1 << 30, 1 << 30) << FRAC);
+        Walls { at, blocks }
+    }
+
+    /// Сколько от точки до стены; меньше нуля — точка снаружи.
+    #[inline]
+    fn gap(&self, face: usize, p: &Point) -> i64 {
+        let c = p[face >> 1];
+        if face & 1 == 1 { c - self.at[face] } else { self.at[face] - c }
+    }
+
+    fn plane(&self, face: usize) -> i64 {
+        self.blocks[face] as i64 * UNITS as i64
+    }
+
+    /// Первый ряд блоков за стеной.
+    fn beyond(&self, face: usize) -> i32 {
+        self.blocks[face].wrapping_sub((face & 1) as i32)
+    }
+
+    /// Касание ли это с блоком за стеной, чья грань лежит в ней самой.
+    fn hides(&self, touch: &Touch) -> bool {
+        (0..6).any(|face| {
+            let axis = face >> 1;
+            let along = if face & 1 == 1 { touch.normal[axis] } else { -touch.normal[axis] };
+            let surface = touch.point[axis] - round_shift(touch.normal[axis] as i64 * touch.gap, ROT + 1);
+            along > ROT_ONE - ROT_ONE / 64 && touch.block_b[axis] == self.beyond(face) && (surface - self.at[face]).abs() <= SKIN
+        })
+    }
 }
 
 fn unique(pairs: &[(u32, u32)], first: bool, out: &mut Vec<u32>) {
@@ -316,24 +501,16 @@ struct Line {
     v: i64,
 }
 
+/// Нашлось ли это касание и в прошлый раз.
+fn knows(known: &[Known], name: u64, plane: i64) -> bool {
+    let from = known.partition_point(|k| k.0 < name);
+    known[from..].iter().take_while(|k| k.0 == name).any(|k| k.1 == plane)
+}
+
 impl Search<'_> {
+    #[inline]
     fn is_known(&self, name: u64, plane: i64) -> bool {
-        let (mut low, mut high) = (0, self.known.len());
-        while low < high {
-            let middle = (low + high) / 2;
-            if self.known[middle].0 < name {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        while low < self.known.len() && self.known[low].0 == name {
-            if self.known[low].1 == plane {
-                return true;
-            }
-            low += 1;
-        }
-        false
+        knows(self.known, name, plane)
     }
 
     /// Углы одного тела о грани другого. `now` и `before` — первое в осях второго.
@@ -357,6 +534,7 @@ impl Search<'_> {
                     if !space.meets(&p, &p) {
                         continue;
                     }
+                    *found.looked += faces.len() as u64;
                     let inward = facing.inward[solid];
                     let own = [p[0] + inward[0], p[1] + inward[1], p[2] + inward[2]];
                     // из глубоких касаний угла верно одно: то, чью грань он пересёк последней
@@ -613,6 +791,7 @@ impl Search<'_> {
                         line: line_of(a, local, [(axis + 1) % 3, (axis + 2) % 3, 3]),
                     };
                     let near = Space { low, high }.wider(self.limits.margin);
+                    *found.looked += EDGE;
                     self.edges_near(&bodies, &partners, &mine, &near, found);
                 }
             }
@@ -637,29 +816,29 @@ impl Search<'_> {
                         continue;
                     };
                     let origin = b.units(entry.at);
-                    let x = ((from[0] - sx * 16).max(0), (to[0] - sx * 16).min(15));
-                    let y = ((from[1] - sy * 16).max(0), (to[1] - sy * 16).min(15));
-                    let z = ((from[2] - sz * 16).max(0), (to[2] - sz * 16).min(15));
+                    let spare = if entry.section.large.is_empty() { wider } else { 0 };
+                    let [x, y, z] = [sx, sy, sz].map(|c| c * 16);
+                    let [x, y, z] = [(0, x), (1, y), (2, z)].map(|(i, c)| ((from[i] + spare - c).max(0), (to[i] - spare - c).min(15)));
+                    if x.0 > x.1 {
+                        continue;
+                    }
                     let mask = (((1u32 << (x.1 - x.0 + 1)) - 1) << x.0) as u16;
-                    for i in 0..partners.count[mine.kind] {
-                        let partner = &partners.list[partners.of[mine.kind][i] as usize];
-                        for kind_b in 0..4 {
-                            let kind = partner.axis * 4 + kind_b;
-                            let list = &features.edges[kind];
-                            if partner.kinds >> kind_b & 1 == 0 || list.is_empty() {
+                    for row_y in y.0..=y.1 {
+                        for row_z in z.0..=z.1 {
+                            let row = (row_y << 4 | row_z) as usize;
+                            if features.edge_any[row] & mask == 0 {
                                 continue;
                             }
-                            for row_y in y.0..=y.1 {
-                                for row_z in z.0..=z.1 {
-                                    let row = (row_y << 4 | row_z) as usize;
-                                    let mut bits = features.edge_cells[kind][row] & mask;
+                            for i in 0..partners.count[mine.kind] {
+                                let partner = &partners.list[partners.of[mine.kind][i] as usize];
+                                for kind_b in 0..4 {
+                                    let kind = partner.axis * 4 + kind_b;
+                                    let mut bits = if partner.kinds >> kind_b & 1 == 1 { features.edge_cells[kind][row] & mask } else { 0 };
                                     while bits != 0 {
                                         let number = (row << 4) as u16 | bits.trailing_zeros() as u16;
                                         bits &= bits - 1;
-                                        let mut i = first_of(list, number);
-                                        while i < list.len() && list[i].cell == number {
-                                            let edge = &list[i];
-                                            i += 1;
+                                        let list = &features.edges[kind];
+                                        for edge in list[first_of(list, number)..].iter().take_while(|e| e.cell == number) {
                                             let other = [origin[0] + edge.at[0] as i32, origin[1] + edge.at[1] as i32, origin[2] + edge.at[2] as i32];
                                             let theirs = Theirs { kind, local: other, length: from_units(edge.length as i32), block: block_of(entry.at, number) };
                                             self.edge_pair(bodies, partner, mine, &theirs, found);

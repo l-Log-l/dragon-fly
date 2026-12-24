@@ -29,11 +29,15 @@ final class Landing {
 	private static final double FAST = 5, SPINNING = 1.5;
 	/** Какую долю оставшегося пути она проходит за секунду и быстрее чего не движется, блоков и радиан в секунду. */
 	private static final double PACE = 5, SWIFT = 4, TURNING = 2;
+	/** Так она поворачивается, пока ещё не поднялась: если поднять мешает крыша, понемногу довернёт и под ней, радиан в секунду. */
+	private static final double CREEP = 0.25;
+	/** Во скольких местах оставшегося поворота смотреть, как низко уйдёт её край. */
+	private static final int LOOKS = 8;
 	/** Сильнее моторы её не тянут, блоков/с²: тяготение, и ещё столько же сверху. */
 	private static final float PULL = 20;
 	/** Ближе этого она уже на месте; если упёрлась, хватит и второго, блоков. */
 	private static final double THERE = 1 / 64.0, ALMOST = 0.25;
-	/** Столько тиков она пробует встать. */
+	/** Столько тиков она ещё пробует, если к месту больше не приближается. */
 	private static final int PATIENCE = 100;
 	/** Если ближайшее место занято, пробует соседние, не дальше стольких блоков; сначала — ближние, из равных — верхние. */
 	private static final int REACH = 2;
@@ -45,6 +49,8 @@ final class Landing {
 	/** Кто попросил: ему и ответ. */
 	private final @Nullable UUID who;
 	private Placement goal;
+	/** Сколько ей оставалось пути, когда было меньше всего, и сколько тиков с тех пор прошло. */
+	private double closest = Double.MAX_VALUE;
 	private int ticks;
 	/** Есть ли уже моторы в движке. */
 	private boolean guided;
@@ -66,7 +72,7 @@ final class Landing {
 		return List.copyOf(all);
 	}
 
-	/** @throws AssemblyException она несётся, лежит на боку или рядом нет места */
+	/** @throws AssemblyException она несётся или рядом нет места */
 	static Landing begin(ServerConstructs constructs, ServerConstruct construct, long joint, @Nullable ServerPlayer who) throws AssemblyException {
 		if (construct.velocity().length() > FAST || construct.spin().length() > SPINNING) {
 			throw Assembly.refusal("too_fast");
@@ -78,9 +84,6 @@ final class Landing {
 
 	private static Placement place(ServerConstruct construct, @Nullable ServerPlayer who) throws AssemblyException {
 		Placement ideal = Placement.nearest(construct.zero, construct.frame(), construct.box());
-		if (ideal == null) {
-			throw Assembly.refusal("tilted");
-		}
 		long[] cells = construct.cells().toLongArray();
 		// блок, о который споткнулось прошлое место, скорее всего мешает и этому
 		int stumble = 0;
@@ -134,26 +137,54 @@ final class Landing {
 		return false;
 	}
 
-	/** Моторы ведут её к месту, тем медленнее, чем ближе. Держат они и вес, и качку, поэтому промаха не остаётся. */
+	/**
+	 * Моторы ведут её к месту, тем медленнее, чем ближе. Держат они и вес, и качку, поэтому промаха не остаётся. Лежащая вверх дном
+	 * сперва поднимается: поворачиваясь, она встанет на ребро, и под ним должно хватить места.
+	 */
 	private void guide() {
 		Orders orders = constructs.orders();
 		Frame now = construct.frame(), there = goal.frame();
-		Vec3 center = construct.center(), to = there.out(center.x, center.y, center.z);
+		Vec3 center = construct.center();
+		double lift = lift(now, there, center);
+		Vec3 to = there.out(center.x, center.y, center.z).add(0, lift, 0);
 		if (!guided) {
 			guided = true;
 			orders.joint(joint, 0, Pose.fixed(to.x), Pose.fixed(to.y), Pose.fixed(to.z), 0, 0, 0, 1 << 30,
 					construct.id, Pose.fixed(center.x), Pose.fixed(center.y), Pose.fixed(center.z), 0, 0, 0, 1 << 30, 0b111111, true);
 		}
-		Vec3 go = most(to.subtract(now.out(center.x, center.y, center.z)).scale(PACE), SWIFT), turn = most(turn(now, there).scale(PACE), TURNING);
+		double size = Math.max(construct.box().getMaxPosition().distanceTo(construct.box().getMinPosition()), 1);
+		Vec3 way = to.subtract(now.out(center.x, center.y, center.z)), turn = turn(now, there);
+		double rest = way.length() + turn.length() * size / 2;
+		if (rest < closest - ALMOST) {
+			closest = rest;
+			ticks = 0;
+		}
+		// большой корабль так просто не остановить: быстрее он движется и вертится, только пока есть где затормозить
+		Vec3 go = most(way.scale(PACE), Math.min(Math.max(SWIFT, lift / 3), Math.sqrt(PULL * way.length())));
+		turn = most(turn.scale(PACE), way.y > ALMOST ? CREEP : Math.min(TURNING, Math.sqrt(2 * PULL / size * turn.length())));
 		float force = construct.mass() * PULL;
 		// момент, который разгонит её край так же, как сила — середину
-		float torque = force * (float) Math.max(construct.box().getMaxPosition().distanceTo(construct.box().getMinPosition()), 1) / 6;
+		float torque = force * (float) size / 6;
 		orders.motor(joint, 0, (float) go.x, force);
 		orders.motor(joint, 1, (float) go.y, force);
 		orders.motor(joint, 2, (float) go.z, force);
 		orders.motor(joint, 3, (float) turn.x, torque);
 		orders.motor(joint, 4, (float) turn.y, torque);
 		orders.motor(joint, 5, (float) turn.z, torque);
+	}
+
+	/** На сколько выше места держать её середину, чтобы на оставшемся повороте ни один край не ушёл ниже дна этого места. */
+	private double lift(Frame now, Frame there, Vec3 center) {
+		double deepest = 0;
+		for (int i = 0; i < LOOKS; i++) {
+			deepest = Math.max(deepest, under(now.toward(there, (double) i / LOOKS, center), center));
+		}
+		return Math.max(deepest - under(there, center), 0);
+	}
+
+	/** На сколько ниже её середины самый нижний край. */
+	private double under(Frame frame, Vec3 center) {
+		return frame.out(center.x, center.y, center.z).y - frame.out(construct.box()).minY;
 	}
 
 	private static Vec3 most(Vec3 speed, double most) {
@@ -194,6 +225,7 @@ final class Landing {
 		try {
 			if (blocked(construct.level(), construct.cells().toLongArray(), goal, player, 0) >= 0) {
 				goal = place(construct, player);
+				closest = Double.MAX_VALUE;
 				release();
 				return false;
 			}

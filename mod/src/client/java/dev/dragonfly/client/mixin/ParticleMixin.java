@@ -1,15 +1,20 @@
 package dev.dragonfly.client.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import dev.dragonfly.client.Mote;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Depths;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -133,17 +138,36 @@ abstract class ParticleMixin implements Mote {
 		}
 	}
 
-	/** На наклонной палубе вес тянет не вдоль её осей. */
-	@Inject(method = "tick", at = @At(value = "FIELD", target = "Lnet/minecraft/client/particle/Particle;yd:D", opcode = Opcodes.PUTFIELD, ordinal = 0, shift = At.Shift.AFTER))
-	private void dragonfly$fall(CallbackInfo info) {
-		Construct construct = gravity == 0 || !Yard.contains(x) ? null : Constructs.at(level, x, z);
+	@Override
+	public void dragonfly$pull(double pull) {
+		Construct construct = pull == 0 ? null : Constructs.at(level, x, z);
 		if (construct != null) {
-			double pull = 0.04 * gravity;
 			Vec3 down = construct.frame().turnIn(new Vec3(0, -pull, 0));
 			xd += down.x;
 			yd += down.y + pull;
 			zd += down.z;
 		}
+	}
+
+	/** На наклонной палубе вес тянет не вдоль её осей. */
+	@Inject(method = "tick", at = @At(value = "FIELD", target = "Lnet/minecraft/client/particle/Particle;yd:D", opcode = Opcodes.PUTFIELD, ordinal = 0, shift = At.Shift.AFTER))
+	private void dragonfly$fall(CallbackInfo info) {
+		dragonfly$pull(0.04 * gravity);
+	}
+
+	/** Легла ли она: на опрокинутом корабле пол — это его потолок или стена. */
+	@WrapOperation(method = "move", at = @At(value = "FIELD", target = "Lnet/minecraft/client/particle/Particle;onGround:Z", opcode = Opcodes.PUTFIELD))
+	private void dragonfly$lie(Particle self, boolean lies, Operation<Void> original,
+			@Local(ordinal = 0, argsOnly = true) double wentX, @Local(ordinal = 1, argsOnly = true) double wentY, @Local(ordinal = 2, argsOnly = true) double wentZ,
+			@Local(ordinal = 3) double wayX, @Local(ordinal = 4) double wayY, @Local(ordinal = 5) double wayZ) {
+		Construct construct = Constructs.at(level, x, z);
+		Direction down = construct == null ? Direction.DOWN : Figure.up(construct).getOpposite();
+		if (down != Direction.DOWN) {
+			Direction.Axis axis = down.getAxis();
+			double way = axis.choose(wayX, wayY, wayZ);
+			lies = way != axis.choose(wentX, wentY, wentZ) && way * down.getAxisDirection().getStep() > 0;
+		}
+		original.call(self, lies);
 	}
 
 	// кадр

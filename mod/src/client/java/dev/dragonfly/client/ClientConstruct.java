@@ -36,6 +36,10 @@ public final class ClientConstruct extends Construct {
 	private @Nullable Long2ObjectOpenHashMap<char[]> draft;
 	/** Поза в последнем нарисованном кадре. */
 	private Frame shown;
+	/** До какого шага сервера её путь уже показан. */
+	private double reached;
+	/** До этого шага она стояла: пока вестей не было, показывать было нечего. */
+	private int stood;
 	/** Двигалась ли она в прошлом тике. */
 	private boolean moved;
 	private double pace = 1;
@@ -56,6 +60,7 @@ public final class ClientConstruct extends Construct {
 		this.home = home;
 		this.chunks = chunks;
 		moments.add(new Moment(step, frame, List.of()));
+		reached = stood = step;
 		from = to = shown = frame;
 		model = new ConstructModel(this);
 		tint = new Tint(this);
@@ -67,6 +72,8 @@ public final class ClientConstruct extends Construct {
 		moments.clear();
 		// отсеки у куска свои, и о них сервер скажет отдельно
 		whole.moments.forEach(moment -> moments.add(new Moment(moment.step, moment.frame, List.of())));
+		reached = whole.reached;
+		stood = whole.stood;
 		heard(born.step, born.frame, whole.velocity, whole.spin, List.of());
 		velocity = whole.velocity;
 		spin = whole.spin;
@@ -102,7 +109,8 @@ public final class ClientConstruct extends Construct {
 		}
 		if (step > last.step + 1) {
 			// между ними она стояла: о тех, кто не двигался, сервер молчит
-			moments.add(new Moment(step - 1, last.frame, last.fills));
+			stood = step - 1;
+			moments.add(new Moment(stood, last.frame, last.fills));
 		}
 		moments.add(new Moment(step, frame, fills));
 		this.velocity = velocity;
@@ -135,11 +143,18 @@ public final class ClientConstruct extends Construct {
 		rooms().fill(are);
 	}
 
-	/** Новый тик: встаёт туда, где была на сервере в миг {@code now}; прошлый тик показывал миг {@code was}. */
+	/**
+	 * Новый тик: встаёт туда, где была на сервере в миг {@code now}; часы прошлого тика показывали {@code was}.
+	 *
+	 * <p>Время её пути отсчитывается от того мига, до которого его в самом деле показали. Весть опоздала — корабль на экране замер, а
+	 * часы ушли вперёд, и по ним весь догнанный путь пришёлся бы на сотую долю шага: команда улетела бы с палубы в сто раз быстрее неё.
+	 */
 	void advance(double was, double now) {
-		int last = moments.getLast().step;
-		pace = Math.max(Math.min(now, last) - Math.min(was, last), 0);
-		Moment here = at(now);
+		reached = Math.max(reached, Math.min(was, stood));
+		double goal = Math.max(Math.min(now, moments.getLast().step), reached);
+		pace = goal - reached;
+		reached = goal;
+		Moment here = at(goal);
 		advance(here.frame);
 		were = are;
 		are = here.fills;

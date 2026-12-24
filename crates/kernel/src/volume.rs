@@ -4,14 +4,15 @@ use crate::features::Features;
 use crate::fixed::{block, fraction, Point, UNITS, UNIT_SHIFT};
 use crate::section::{cell, Blocks, Rows, Section, ROWS};
 use crate::shape::EMPTY;
+use std::sync::Arc;
 
-/// Секция и всё, что про неё посчитано.
+/// Секция и всё, что про неё посчитано. Блоки и углы на месте не меняются, а только заменяются: копия тела держит те же самые.
 #[derive(Clone)]
 pub struct Entry {
     pub at: [i32; 3],
-    pub section: Section,
+    pub section: Arc<Section>,
     /// Углы и рёбра. Считаются при первой надобности, забываются при изменении секции или её соседа.
-    pub features: Option<Box<Features>>,
+    pub features: Option<Arc<Features>>,
     /// Наименьшая коробка со всеми формами секции, в единицах формы от её угла. `None` — секция пуста.
     pub bounds: Option<[i32; 6]>,
     /// Сколько секций здесь и вокруг (3×3×3) держат формы, выходящие за клетку.
@@ -94,6 +95,7 @@ impl Volume {
 
     /// Кладёт новую копию секции на место прежней. Если формы блоков те же, готовые углы и рёбра остаются.
     pub fn put(&mut self, at: [i32; 3], section: Section, blocks: &Blocks) {
+        let section = Arc::new(section);
         let bounds = section.bounds();
         let large = !section.large.is_empty();
         let mut changed = [u16::MAX; ROWS];
@@ -225,24 +227,26 @@ impl Volume {
     pub fn prepare(&mut self, index: usize, blocks: &Blocks) {
         if self.entries[index].features.is_none() {
             let found = Features::find(&self.hood(self.entries[index].at), blocks);
-            self.entries[index].features = Some(Box::new(found));
+            self.entries[index].features = Some(Arc::new(found));
         }
     }
 
-    /// Вынимает блоки из клеток `cells`. Углы и рёбра, которые были готовы, готовы и после этого.
-    pub fn pierce(&mut self, cells: &[[i32; 3]], blocks: &Blocks) {
+    /// Вынимает блоки из клеток `cells`. В `lost` записывает секции, чьи углы и рёбра были готовы, а теперь устарели.
+    pub fn pierce(&mut self, cells: &[[i32; 3]], blocks: &Blocks, lost: &mut Vec<[i32; 3]>) {
         let mut cells = cells.to_vec();
         cells.sort_unstable_by_key(|at| at.map(|c| c >> 4));
-        let ready: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries[i].features.is_some()).collect();
         for part in cells.chunk_by(|a, b| a.map(|c| c >> 4) == b.map(|c| c >> 4)) {
             let at = part[0].map(|c| c >> 4);
-            if let Some(section) = self.get(at) {
-                let holes: Vec<u16> = part.iter().map(|at| cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize) as u16).collect();
-                self.put(at, section.without(&holes, blocks), blocks);
-            }
+            let Some(section) = self.get(at) else {
+                continue;
+            };
+            let holes: Vec<u16> = part.iter().map(|at| cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize) as u16).collect();
+            let section = section.without(&holes, blocks);
+            let ready: [Option<usize>; 27] = std::array::from_fn(|i| self.find(around(at, i as i32)).filter(|&n| self.entries[n].features.is_some()));
+            self.put(at, section, blocks);
+            // секция только заменилась, поэтому номера прежние
+            lost.extend(ready.into_iter().flatten().filter(|&n| self.entries[n].features.is_none()).map(|n| self.entries[n].at));
         }
-        // секции только заменялись, поэтому номера у них прежние
-        ready.into_iter().for_each(|i| self.prepare(i, blocks));
     }
 
     /// Копия той части тела, чьи секции подходят. У крайних из них углы посчитаны по настоящим соседям, но пересчитать их
@@ -415,7 +419,13 @@ pub mod tests {
                 let all = list(&cells);
                 let holes: Vec<[i32; 3]> = (0..r.range(1, 60)).map(|_| all[r.range(0, all.len() as i64) as usize].0).collect();
                 cells.retain(|at, _| !holes.contains(at));
-                v.pierce(&holes, &b);
+                let mut lost = Vec::new();
+                v.pierce(&holes, &b, &mut lost);
+                assert!(lost.iter().all(|&at| v.entries[v.find(at).unwrap()].features.is_none()));
+                for at in lost {
+                    let index = v.find(at).unwrap();
+                    v.prepare(index, &b);
+                }
                 let mut want = body(&list(&cells), &b);
                 (0..want.len()).for_each(|i| want.prepare(i, &b));
                 assert_eq!(v.has_large(), want.has_large());

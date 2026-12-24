@@ -3,9 +3,15 @@ package dev.dragonfly.command;
 import com.mojang.brigadier.CommandDispatcher;
 import dev.dragonfly.construct.Physics;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.EngineException;
 import dev.dragonfly.engine.Engines;
 import dev.dragonfly.engine.protocol.Head;
+import java.io.IOException;
+import java.nio.channels.WritableByteChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Locale;
@@ -14,8 +20,9 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Util;
 
-/** {@code /dragonengine info | reload | reloadbuild}: что делает движок и как сменить его, не выходя из игры. */
+/** {@code /dragonengine info | record | reload | reloadbuild}: что делает движок и как сменить его, не выходя из игры. */
 public final class EngineCommand {
 	/** Сколько последних строк сборки показать, если она не удалась. */
 	private static final int LAST = 8;
@@ -28,6 +35,7 @@ public final class EngineCommand {
 	public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(Commands.literal("dragonengine").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
 				.then(Commands.literal("info").executes(c -> info(c.getSource())))
+				.then(Commands.literal("record").executes(c -> record(c.getSource())))
 				.then(Commands.literal("reload").executes(c -> say(c.getSource(), Engines::reload)))
 				.then(Commands.literal("reloadbuild").requires(source -> Engines.canBuild()).executes(c -> build(c.getSource()))));
 	}
@@ -39,10 +47,40 @@ public final class EngineCommand {
 			if (physics != null) {
 				Head head = physics.head();
 				source.sendSuccess(() -> Component.translatable("commands.dragonfly.engine.info", level.dimension().identifier().toString(),
-						String.format(Locale.ROOT, "%.2f", head.micros / 1000.0), head.awake + head.asleep, head.asleep, head.waiting, head.groups, head.contacts,
-						head.unsolved), false);
+						String.format(Locale.ROOT, "%.2f", head.micros / 1000.0), head.awake + head.asleep, head.asleep, head.waiting, head.groups, head.slowed,
+						head.contacts, head.unsolved), false);
 			}
 		}
+		return 1;
+	}
+
+	/**
+	 * «Чёрный ящик» измерения. Первый вызов включает его, второй кладёт последние секунды в файл: по нему то, что случилось у игрока,
+	 * повторяется у разработчика бит в бит.
+	 */
+	private static int record(CommandSourceStack source) {
+		EngineWorld engine = ServerConstructs.of(source.getLevel()).engine();
+		if (engine == null) {
+			source.sendFailure(Component.translatable("commands.dragonfly.engine.nothing"));
+			return 0;
+		}
+		if (!engine.records()) {
+			engine.record(true);
+			source.sendSuccess(() -> Component.translatable("commands.dragonfly.engine.recording"), true);
+			return 1;
+		}
+		Path file = source.getServer().getFile("debug").resolve("dragonfly-" + Util.getFilenameFormattedDateTime() + ".dfr").normalize();
+		try {
+			Files.createDirectories(file.getParent());
+			try (WritableByteChannel to = Files.newByteChannel(file, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+				to.write(engine.recording());
+			}
+		} catch (IOException refused) {
+			source.sendFailure(Component.literal(refused.toString()));
+			return 0;
+		}
+		engine.record(false);
+		source.sendSuccess(() -> Component.translatable("commands.dragonfly.engine.recorded", file.toString()), true);
 		return 1;
 	}
 

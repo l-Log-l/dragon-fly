@@ -54,6 +54,8 @@ pub struct Features {
     pub edges: [Vec<EdgeAt>; 12],
     /// Клетки, у которых есть ребро этого вида: поиск рёбер рядом с чужим ребром идёт по битам.
     pub edge_cells: [Rows; 12],
+    /// Клетки, у которых есть хоть какое-то ребро: таких строк мало, и остальные поиск проходит не глядя.
+    pub edge_any: Rows,
     /// Точки липких граней; точки одной заплаты стоят рядом.
     pub pads: Vec<PadAt>,
 }
@@ -74,7 +76,7 @@ struct Around<'a> {
 
 impl Features {
     fn empty() -> Features {
-        Features { corners: Default::default(), edges: Default::default(), edge_cells: [[0; ROWS]; 12], pads: Vec::new() }
+        Features { corners: Default::default(), edges: Default::default(), edge_cells: [[0; ROWS]; 12], edge_any: [0; ROWS], pads: Vec::new() }
     }
 
     pub fn find(hood: &Hood, blocks: &Blocks) -> Features {
@@ -115,6 +117,7 @@ impl Features {
             for i in 0..found.edges[kind].len() {
                 let at = found.edges[kind][i].cell;
                 found.edge_cells[kind][at as usize >> 4] |= 1 << (at & 15);
+                found.edge_any[at as usize >> 4] |= 1 << (at & 15);
             }
         }
         if !center.sticky.is_empty() {
@@ -630,6 +633,7 @@ pub mod tests {
                     cells.dedup();
                     assert_eq!(bits as usize, cells.len());
                 }
+                assert!((0..ROWS).all(|row| fast.edge_any[row] == fast.edge_cells.iter().fold(0, |any, cells| any | cells[row])));
             }
         });
     }
@@ -742,7 +746,7 @@ pub mod tests {
         let mut v = body(&[([5, 5, 5], STONE)], &b);
         v.prepare(0, &b);
         let change = |v: &mut Volume, state: u32| {
-            let section = body(&[([5, 5, 5], state)], &b).entries()[0].section.clone();
+            let section = crate::section::Section::clone(&body(&[([5, 5, 5], state)], &b).entries()[0].section);
             v.put([0; 3], section, &b);
             v.prepare(0, &b);
             v.entries()[0].features.as_ref().unwrap().pads.len()

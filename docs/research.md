@@ -194,7 +194,7 @@
 
 | Что | Источник | Что взяли |
 |---|---|---|
-| Клей: конструкция — то, что склеено | [Create Aeronautics](https://www.curseforge.com/minecraft/mc-mods/create-aeronautics), [Simulated](https://github.com/Creators-of-Aeronautics/Simulated-Project) | Не взяли: сборщик захватывает лишнее, и для правки границ понадобились отдельные моды — [Papa](https://www.curseforge.com/minecraft/mc-mods/papa-portable-aeronautics-physics-assembler), [Glue Adjust](https://www.curseforge.com/minecraft/mc-mods/create-glue-adjust) |
+| Клей: конструкция — то, что склеено | [Create Aeronautics](https://www.curseforge.com/minecraft/mc-mods/create-aeronautics) ([ещё](https://modrinth.com/project/F8Ajb72C)), [Simulated](https://github.com/Creators-of-Aeronautics/Simulated-Project) | Клей — разметка для стапеля, а не единственный способ собрать корабль. Их сборщик захватывает лишнее, и для правки границ понадобились отдельные моды: [Papa](https://www.curseforge.com/minecraft/mc-mods/papa-portable-aeronautics-physics-assembler), [Glue Adjust](https://www.curseforge.com/minecraft/mc-mods/create-glue-adjust), [PhysicsKnife](https://www.curseforge.com/minecraft/mc-mods/create-aeronautics-physicsknife), [Easy Assembly](https://www.modpackindex.com/mod/200626/create-aeronautics-easy-assembly). Поэтому у нас заранее видно, что возьмёт стапель, и вся постройка обхватывается одним щелчком |
 | Связное от штурвала | [Sails and Airships](https://modrinth.com/mod/sails-and-airships), [Eureka](https://modrinth.com/mod/eureka/changelog), [Davincis Vessels](https://www.9minecraft.net/uk/davincis-vessels-mod/wiki/), [Movecraft](https://dev.bukkit.org/projects/ships?page=39) | Связь по грани и ребру, запрет на природное, предел числа блоков; при стоянке — ближайшая сторона света |
 | Список разрешённых блоков | [BlockShips](https://modrinth.com/plugin/blockships) | Не взяли: новые моды пришлось бы вписывать. Наоборот, перечислена только земля |
 | Выделение в редакторах вокселей | [VOXL](https://william-saxton.github.io/VOXL-Editor/advanced.html), [Catharsis](https://catharsis-e4x.pages.dev/dev_tools/area_selection), [GeoDict](https://geodict-userguide.math2market.de/2026/gui_guisidebar_voxelselection.html) | Контур до подтверждения: игрок заранее видит, что уедет, в том числе под землёй |
@@ -202,6 +202,33 @@
 
 Пружины для посадки не годятся: под весом останется промах `g/ω²`, при частоте 0,8 Гц — почти полблока. Мотор держит скорость, а вес берёт
 на себя решатель, поэтому промах уходит по экспоненте.
+
+## Волна сборки
+
+- **Одна переменная времени на всех.** Задержка блока — от расстояния до сердца, поэтому процессору двигать нечего: [превращение картинки в воксели, Codrops](https://tympanus.net/codrops/2026/01/05/how-to-create-a-pixel-to-voxel-video-drop-effect-with-three-js-and-rapier/).
+- **Опорная точка — в свободных байтах вершины.** Так движут листву и толпы: [Unreal](https://medium.com/realities-io/optimized-detail-animation-in-vertex-shader-for-mobile-in-ue4-e564c6029588), [Pivot Painter](https://dev.epicgames.com/documentation/unreal-engine/pivot-painter-tool-2.0-in-unreal-engine), [Houdini](https://www.sidefx.com/docs/houdini/nodes/out/labs--vertex_animation_textures-4.0.html).
+  У вершины блока свободны старшие байты света: настоящий свет не больше 240.
+- **Щелей не будет, если обе стороны считают сдвиг из одних и тех же данных**: [NVIDIA, 2012](https://developer.download.nvidia.com/assets/gamedev/files/gdc12/GDC12_DUDASH_MyTessellationHasCracks.pdf). Целая сетка подменяется разобранной в тот миг, когда они ещё
+  совпадают: [three.js](https://discourse.threejs.org/t/smoothing-cracks-gaps-in-fractured-gltf/24769.md).
+- **Без `discard`**: он выключает раннюю проверку глубины — [Android](https://developer.android.com/games/optimize/optimization-tips), [PowerVR](https://docs.imgtec.com/starter-guides/powervr-architecture/html/topics/rules/do-not-use-discard.html), [Mali](https://developer.arm.com/community/arm-community-blogs/b/mobile-graphics-and-gaming-blog/posts/hidden-surface-graphics-removal-methods-in-mali-gpus),
+  [разбор](https://therealmjp.github.io/posts/to-earlyz-or-not-to-earlyz), [замер](https://github.com/buildaworldnet/IrrlichtBAW/wiki/Early-Fragment-Tests,-Hi-Z,-Depth,-Stencil-and-other-benchmarks). Лишнюю грань вершинный шейдер стягивает в точку.
+- **Отдельный конвейер вместо ветки**: [Unity](https://docs.unity3d.com/2021.2/Documentation/Manual/shader-branching.html), [Impeller](https://flutter.googlesource.com/mirrors/engine/+/HEAD/impeller/docs/shader_optimization.md), [замер, 1–4 %](https://gamedev.net/forums/topic/649458-shader-branching-costs-for-34constant34-conditions), [Jetson](https://forums.developer.nvidia.com/t/performance-cost-of-uniform-branching/335363).
+- **Светящаяся кромка фронта**: [GameDev.net](https://gamedev.net/shaderlab/14-sprite-dissolve-effect/), [Codrops](https://tympanus.net/codrops/2025/02/17/implementing-a-dissolve-effect-with-shaders-and-particles-in-three-js/). Кромка — точный интеграл полоски по точке экрана, а не подобранный порог:
+  [Quilez](https://iquilezles.org/articles/filterableprocedurals), [ещё](https://iquilezles.org/articles/checkerfiltering/), [GPU Gems](https://developer.nvidia.com/gpugems/gpugems/part-iv-image-processing/chapter-25-fast-filter-width-estimates-texture-maps).
+- **Движение**: полсекунды на блок и разгон к краю — [web.dev](https://web.dev/articles/the-basics-of-easing), [кривые, JCGT 2022](https://jcgt.org/published/0011/03/02/paper.pdf); приседание и отдача — [12 принципов](https://www.gamedeveloper.com/production/the-12-principles-of-animation-in-video-games), [пружины](https://gamedeveloper.com/game-platforms/instant-game-feel---springs-explained);
+  зачем это вообще — [обзор «ощущения игры»](https://arxiv.org/pdf/2011.09201), [juice](https://www.gameanalytics.com/blog/squeezing-more-juice-out-of-your-game-design). Соседнее в Minecraft: [Chunks fade in](https://modrinth.com/mod/chunks-fade-in).
+
+**Подмена картинки.** Приём общий: прежняя сетка живёт, пока не готова новая, и меняются они одним шагом. Жалобы на обратное —
+«чанк исчезает и появляется»: [Unity](https://discussions.unity.com/t/how-to-speed-up-voxel-game-with-surfacenets/770852). В самой игре так до сих пор
+моргают поршни — на миг сквозь них видно, что за стеной: [MC-54546](https://bugs.mojang.com/browse/MC-54546). Готового решения для «блоки мира стали кораблём» не нашлось: у одной
+сетки подмена одна, а у нас ждать надо сразу мир, корабль и свет обоих.
+
+## Плёнка клея
+
+- **Область видна и за блоками**, но бледнее: без подсказки глубины полупрозрачные коробки не прочесть — [SFU](https://vvise.iat.sfu.ca/user/data/papers/transparency.pdf), [выделение объёма](https://discovery.ucl.ac.uk/10107943/1/Slicing-Volume_IEEEVR20.pdf), [правка вокселей, TUM](https://www.cs.cit.tum.de/fileadmin/w00cfj/cg/Research/Publications/2008/Direct_Volume_Editing/vis08_DVE.pdf).
+- **Два прохода вместо текстуры глубины**: щиты обычно сравнивают себя с ней ([Unity](https://discussions.unity.com/t/highlight-intersection-shader/755202), [Godot](https://godotshaders.com/?p=9696), [разбор](https://medium.com/@aarhed/shield-shader-85cdaf903db7)), а она есть не при всех настройках игры. Обратная проверка глубины даёт то же даром.
+- **Тонкая линия любой дали** — ширина от `fwidth` и предел снизу: [Golus](https://bgolus.medium.com/the-best-darn-grid-shader-yet-727f9278b9d8) ([код](https://gist.github.com/bgolus/3a561077c86b5bfead0d6cc521097bae)), [Wallace](https://madebyevan.com/shaders/grid), [поле](https://codepen.io/prisoner849/pen/NWrJmrG).
+- **Мёд** гуще там, где взгляд идёт вскользь: [TurboSquid](https://resources.turbosquid.com/library-tutorials/honey/), [просвечивающие тела](https://en.wikibooks.org/wiki/GLSL_Programming/Unity/Translucent_Bodies), [Godot](https://godotshaders.com/shader/stylized-skin/). Картинка — из атласа самой игры, поэтому ресурс-паки меняют и её.
 
 ## Удары по существам
 

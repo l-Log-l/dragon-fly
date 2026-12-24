@@ -2,11 +2,12 @@ package dev.dragonfly.client.render;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import dev.dragonfly.client.light.Shine;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import org.jspecify.annotations.Nullable;
 
 /** Часть картинки конструкции: секция её блоков или вода в этой секции. */
-interface Piece {
+public interface Piece {
 	/** Кому отдают, что рисовать. */
 	interface Sink {
 		/** @param indices порядок вершин; {@code null} — по четыре подряд */
@@ -20,6 +21,11 @@ interface Piece {
 	int y();
 
 	int z();
+
+	/** Движет ли её блоки волна и как: {@link Shine#LOOSE}, {@link Shine#SMOOTH} или никак. */
+	default int wave() {
+		return 0;
+	}
 
 	void draw(Sink sink);
 }

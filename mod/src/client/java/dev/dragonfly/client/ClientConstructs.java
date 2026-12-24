@@ -3,6 +3,7 @@ package dev.dragonfly.client;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.Ghost;
+import dev.dragonfly.client.render.Swap;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.Placement;
@@ -14,10 +15,12 @@ import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
 import dev.dragonfly.net.LandPayload;
+import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
+import dev.dragonfly.net.WavePayload;
 import dev.dragonfly.yard.Yard;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,6 +49,9 @@ import org.jspecify.annotations.Nullable;
 public final class ClientConstructs extends Constructs<ClientConstruct> implements AutoCloseable {
 	private final ClientLevel level;
 	private final Clock clock = new Clock();
+	/** Сколько тиков прожил этот мир и какая доля следующего прошла к этому кадру. */
+	private long ticks;
+	private float part;
 	private final Walking walking;
 	/** Чанки двора: у самой игры есть место только для чанков вокруг игрока. Цвет травы здесь спрашивают и фоновые потоки. */
 	private final Map<Long, LevelChunk> chunks = new ConcurrentHashMap<>();
@@ -58,6 +64,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	private final Map<BlockPos, BlockPos> beacons = new HashMap<>();
 	/** Севшие конструкции, чьих блоков мир ещё не показывает. */
 	private final List<Ghost> ghosts = new ArrayList<>();
+	/** Только что собранные, на чьём месте ещё видно блоки мира. */
+	private final List<Swap> swaps = new ArrayList<>();
 	/** Мир движка: он знает формы и позы конструкций, но сам ничего не двигает. */
 	private @Nullable EngineWorld world;
 	private @Nullable BlockBook book;
@@ -103,10 +111,19 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		if (whole != null) {
 			construct.parted(whole);
 			parted.add(new Parted(whole, construct));
+			swaps.forEach(swap -> swap.part(whole, construct));
 		}
 		add(construct);
 		for (LevelChunk chunk : chunksOf(construct.plot)) {
 			construct.changedColumn(chunk.getPos().x, chunk.getPos().z);
+		}
+	}
+
+	/** Её только что собрали из блоков мира. Что их там больше нет, игра ещё не знает. */
+	void lift(LiftPayload payload) {
+		ClientConstruct construct = get(payload.id());
+		if (construct != null) {
+			swaps.add(new Swap(level, construct, payload.box(), now()));
 		}
 	}
 
@@ -126,6 +143,19 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		if (construct != null) {
 			construct.heard(payload);
 		}
+	}
+
+	/** По ней пошла волна: её собрали или вот-вот посадят. */
+	void wave(WavePayload payload) {
+		ClientConstruct construct = get(payload.id());
+		if (construct != null) {
+			construct.wave(new Ripple(construct, payload.wave(), payload.age(), now()));
+		}
+	}
+
+	/** Часы, по которым идут волны, в тиках. */
+	public double now() {
+		return ticks + part;
 	}
 
 	void vanish(VanishPayload payload) {
@@ -162,6 +192,20 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		return ghosts;
 	}
 
+	public List<Swap> swaps() {
+		return swaps;
+	}
+
+	/** В этой клетке мира сменился блок. {@code true} — свет здесь пока останется прежним. */
+	public boolean keepsLight(BlockPos pos) {
+		for (Swap swap : swaps) {
+			if (swap.keepsLight(pos)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private void bury(Predicate<Ghost> which) {
 		ghosts.stream().filter(which).forEach(Ghost::close);
 		ghosts.removeIf(which);
@@ -192,6 +236,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			world.orders().remove(construct.id);
 		}
 		remove(construct);
+		swaps.forEach(swap -> swap.leave(construct));
 	}
 
 	@Override
@@ -207,6 +252,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 
 	/** Начало тика, раньше всех существ: они пойдут уже по новым позам. */
 	void tick() {
+		ticks++;
+		part = 0;
 		clock.tick();
 		bury(Ghost::over);
 		if (isEmpty()) {
@@ -220,6 +267,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			tell(construct);
 			track(construct);
 			construct.tint.tick();
+			construct.tick(now());
 		}
 		world.obey();
 		parted.removeIf(one -> {
@@ -254,7 +302,13 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 
 	/** Начался кадр между тиками: конструкции встают туда, где их сейчас видно. */
 	void show(float part) {
+		this.part = part;
 		for (ClientConstruct construct : all()) {
+			if (!construct.whole() && construct.arrived()) {
+				// она вся здесь, и показать её можно, не дожидаясь тика
+				construct.embody(world().orders(), construct.frame());
+				tell(construct);
+			}
 			construct.show(part);
 			track(construct);
 		}
@@ -341,6 +395,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	@Override
 	public void close() {
 		inhabit(false);
+		swaps.forEach(Swap::show);
+		swaps.clear();
 		all().forEach(construct -> construct.model.close());
 		ghosts.forEach(Ghost::close);
 		ghosts.clear();

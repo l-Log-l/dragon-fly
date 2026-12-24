@@ -1,5 +1,6 @@
 package dev.dragonfly.gametest.client;
 
+import dev.dragonfly.Rules;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.ServerConstruct;
@@ -102,9 +103,10 @@ public class CrashClientTest implements FabricClientGameTest {
 	private static ServerConstruct assemble(ServerLevel level, BlockPos place) {
 		BlockPos middle = level.getHeightmapPos(Heightmap.Types.OCEAN_FLOOR, place);
 		long start = System.nanoTime();
-		LongOpenHashSet blocks = Assembly.box(level, middle.offset(-HALF, -DEEP, -HALF), middle.offset(HALF - 1, 40, HALF - 1));
-		long chosen = System.nanoTime();
+		level.getGameRules().set(Rules.MOST_BLOCKS, 1 << 20, level.getServer());
 		try {
+			LongOpenHashSet blocks = Assembly.box(level, middle.offset(-HALF, -DEEP, -HALF), middle.offset(HALF - 1, 40, HALF - 1));
+			long chosen = System.nanoTime();
 			ServerConstruct hill = Assembly.assemble(level, blocks);
 			System.out.printf(Locale.ROOT, "ПАДЕНИЕ собрано %d блоков: выбор %.0f мс, сборка %.0f мс%n", blocks.size(), (chosen - start) / 1e6, (System.nanoTime() - chosen) / 1e6);
 			return hill;

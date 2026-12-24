@@ -19,7 +19,7 @@ public final class Later<T> {
 	private final String name;
 	private @Nullable T ready;
 	private @Nullable CompletableFuture<Done<T>> next;
-	private boolean stale = true;
+	private boolean stale = true, known;
 	private long rested = System.nanoTime();
 
 	public Later(String name) {
@@ -34,6 +34,11 @@ public final class Later<T> {
 	/** Последнее готовое; {@code null} — ещё не сосчитано или считать нечего. */
 	public @Nullable T get() {
 		return ready;
+	}
+
+	/** Считали ли это хоть раз — даже если считать оказалось нечего. */
+	public boolean known() {
+		return known;
 	}
 
 	/**
@@ -51,6 +56,7 @@ public final class Later<T> {
 				LOG.error("{}: не сосчитано", name, problem);
 			}
 			next = null;
+			known = true;
 		}
 		if (!stale || next != null || System.nanoTime() - rested < 0) {
 			return;
@@ -59,6 +65,7 @@ public final class Later<T> {
 		Supplier<T> count = work.get();
 		if (count == null) {
 			ready = null;
+			known = true;
 			return;
 		}
 		next = CompletableFuture.supplyAsync(() -> {

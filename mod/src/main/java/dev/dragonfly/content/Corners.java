@@ -14,7 +14,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import org.jspecify.annotations.Nullable;
 
-/** Коробка, которую игрок отмечает киянкой: первый угол и, когда отмечен, второй. Хранится в самой киянке. */
+/** Коробка, которую игрок отмечает киянкой или клеем: первый угол и, когда отмечен, второй. Хранится в самом предмете. */
 public record Corners(ResourceKey<Level> dimension, BlockPos first, Optional<BlockPos> second) {
 	public static final Codec<Corners> CODEC = RecordCodecBuilder.create(i -> i.group(
 			ResourceKey.codec(Registries.DIMENSION).fieldOf("dimension").forGetter(Corners::dimension),
@@ -24,9 +24,9 @@ public record Corners(ResourceKey<Level> dimension, BlockPos first, Optional<Blo
 	public static final StreamCodec<RegistryFriendlyByteBuf, Corners> STREAM_CODEC = StreamCodec.composite(ResourceKey.streamCodec(Registries.DIMENSION), Corners::dimension,
 			BlockPos.STREAM_CODEC, Corners::first, ByteBufCodecs.optional(BlockPos.STREAM_CODEC), Corners::second, Corners::new);
 
-	/** Отмеченное этой киянкой в этом мире. */
-	public static @Nullable Corners of(ItemStack mallet, Level level) {
-		Corners corners = mallet.get(Contents.CORNERS);
+	/** Отмеченное этим предметом в этом мире. */
+	public static @Nullable Corners of(ItemStack tool, Level level) {
+		Corners corners = tool.get(Contents.CORNERS);
 		return corners == null || corners.dimension != level.dimension() ? null : corners;
 	}
 

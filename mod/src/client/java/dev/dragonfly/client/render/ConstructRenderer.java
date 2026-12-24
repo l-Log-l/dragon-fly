@@ -1,5 +1,6 @@
 package dev.dragonfly.client.render;
 
+import com.google.common.base.Suppliers;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -14,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.SortedSet;
+import java.util.function.Supplier;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.PrioritizeChunkUpdates;
@@ -28,9 +30,12 @@ import net.minecraft.client.renderer.chunk.RenderRegionCache;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.entity.state.ItemFrameRenderState;
+import net.minecraft.client.renderer.entity.state.PaintingRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.state.CameraRenderState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -54,6 +59,9 @@ public final class ConstructRenderer {
 	private final MeshBuilder builder = new MeshBuilder(minecraft);
 	private final List<ConstructModel> models = new ArrayList<>();
 	private List<Ghost> ghosts = List.of();
+	private List<Swap> swaps = List.of();
+	/** Часы этого кадра: по ним идут волны. */
+	private double now;
 
 	private ConstructRenderer() {
 	}
@@ -77,6 +85,7 @@ public final class ConstructRenderer {
 
 	/** Сменились настройки или ресурсы: всё собрать заново. */
 	public void reset(ClientLevel level) {
+		ClientConstructs.of(level).swaps().forEach(Swap::show);
 		ClientConstructs.of(level).all().forEach(construct -> construct.model.reset());
 		ClientConstructs.of(level).ghosts().forEach(Ghost::close);
 		Flat.forget();
@@ -86,6 +95,9 @@ public final class ConstructRenderer {
 
 	/** Начало кадра: позы, глаз, что попало в кадр. */
 	public void look(ClientLevel level, Camera camera, Frustum frustum, ViewArea area) {
+		now = ClientConstructs.of(level).now();
+		swaps = ClientConstructs.of(level).swaps();
+		swaps.forEach(swap -> swap.look(area, now));
 		models.clear();
 		for (ClientConstruct construct : ClientConstructs.of(level).all()) {
 			construct.model.look(camera.position(), frustum);
@@ -102,6 +114,7 @@ public final class ConstructRenderer {
 	/** Мир показал досчитанные сетки, а новых ещё не заказал. */
 	public void settle() {
 		ghosts.forEach(Ghost::settle);
+		swaps.forEach(Swap::settle);
 	}
 
 	/** Показывает досчитанные сетки и заказывает новые, сначала ближние. */
@@ -109,16 +122,16 @@ public final class ConstructRenderer {
 		builder.finish();
 		PrioritizeChunkUpdates order = minecraft.options.prioritizeChunkUpdates().get();
 		long deadline = System.nanoTime() + BUDGET;
-		RenderRegionCache cache = null;
+		Supplier<RenderRegionCache> cache = Suppliers.memoize(RenderRegionCache::new);
 		for (ConstructModel model : models) {
 			if (model.stale() && builder.ready()) {
-				if (cache == null) {
-					cache = new RenderRegionCache();
-				}
-				model.build(builder, cache, order != PrioritizeChunkUpdates.NONE, order == PrioritizeChunkUpdates.NEARBY, deadline);
+				model.build(builder, cache.get(), order != PrioritizeChunkUpdates.NONE, order == PrioritizeChunkUpdates.NEARBY, deadline);
 			}
+			model.loosen(builder, cache, now);
 			model.sort(builder);
 		}
+		swaps.forEach(swap -> swap.build(cache.get(), deadline));
+		swaps.removeIf(swap -> swap.finish(now));
 	}
 
 	/** Добавляет секции конструкций к секциям мира, которые сейчас будут нарисованы, и отдаёт нашему шейдеру те, до которых достаёт их свет. */
@@ -137,8 +150,8 @@ public final class ConstructRenderer {
 		List<DynamicUniforms.ChunkSectionInfo> infos = new ArrayList<>();
 		for (int i = 0; i < numbers.length; i++) {
 			ConstructModel model = here.get(i);
-			for (Piece piece : model.pieces()) {
-				shown.add(new Shown(piece, numbers[i] == 0 ? -1 : shine.own(numbers[i], piece.x(), piece.y(), piece.z()), model.eye.distanceToSqr(piece.x() + 8, piece.y() + 8, piece.z() + 8)));
+			for (Piece piece : model.pieces(numbers[i] != 0)) {
+				shown.add(new Shown(piece, numbers[i] == 0 ? -1 : shine.own(numbers[i], piece), model.eye.distanceToSqr(piece.x() + 8, piece.y() + 8, piece.z() + 8)));
 				infos.add(place(model, piece, view, camera, world.textureView().getWidth(0), world.textureView().getHeight(0)));
 			}
 		}
@@ -237,6 +250,7 @@ public final class ConstructRenderer {
 				BlockPos at = state.blockPos;
 				poses.pushPose();
 				poses.translate(at.getX() - model.construct.zero.getX(), at.getY() - model.construct.zero.getY(), at.getZ() - model.construct.zero.getZ());
+				model.ride(poses, at, now);
 				dispatcher.submit(state, poses, nodes, own);
 				poses.popPose();
 			}
@@ -283,6 +297,14 @@ public final class ConstructRenderer {
 			BlockPos zero = construct.zero;
 			poses.pushPose();
 			enter(poses, construct.frame(), camera.pos);
+			Direction side = state instanceof ItemFrameRenderState frame ? frame.direction : state instanceof PaintingRenderState painting ? painting.direction : null;
+			if (side != null) {
+				// волна уносит её вместе со стеной, на которой она висит
+				BlockPos wall = BlockPos.containing(state.x, state.y, state.z).relative(side.getOpposite()), at = wall.subtract(zero);
+				poses.translate(at.getX(), at.getY(), at.getZ());
+				construct.model.ride(poses, wall, get().now);
+				poses.translate(-at.getX(), -at.getY(), -at.getZ());
+			}
 			draw.draw(yardCamera(construct, camera), state.x - zero.getX(), state.y - zero.getY(), state.z - zero.getZ());
 			poses.popPose();
 		} else if (lean != null) {

@@ -38,8 +38,13 @@ public final class OwnLight {
 		return light.get();
 	}
 
+	/** Сосчитан ли он хоть раз. */
+	public boolean known() {
+		return light.known();
+	}
+
 	/** Раз в кадр: забирает досчитанное, заказывает новое. */
-	void refresh() {
+	public void refresh() {
 		turn();
 		light.refresh(() -> {
 			List<Spread.Blocks> blocks = new ArrayList<>();

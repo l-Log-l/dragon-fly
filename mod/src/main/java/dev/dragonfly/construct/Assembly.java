@@ -15,14 +15,18 @@ public final class Assembly {
 	private Assembly() {
 	}
 
-	/** Блоки коробки, которым есть куда ехать: не воздух, не жидкость и не коренная порода. */
-	public static LongOpenHashSet box(ServerLevel level, BlockPos a, BlockPos b) {
-		LongOpenHashSet blocks = new LongOpenHashSet();
-		for (BlockPos pos : BlockPos.betweenClosed(a, b)) {
-			if (Selection.movable(level, pos)) {
-				blocks.add(pos.asLong());
-			}
+	/**
+	 * Блоки коробки, которым есть куда ехать: не воздух, не жидкость и не коренная порода.
+	 *
+	 * @throws AssemblyException коробка длиннее, чем бывает конструкция, загружена не вся, или блоков в ней слишком много
+	 */
+	public static LongOpenHashSet box(ServerLevel level, BlockPos a, BlockPos b) throws AssemblyException {
+		Patch box = Patch.of(a, b);
+		if (box.longest() > 2 * Yard.REACH) {
+			throw refusal("too_long", 2 * Yard.REACH);
 		}
+		LongOpenHashSet blocks = new LongOpenHashSet();
+		Selection.box(level, box, level.getGameRules().get(Rules.MOST_BLOCKS), blocks);
 		return blocks;
 	}
 
@@ -42,11 +46,16 @@ public final class Assembly {
 	}
 
 	/**
-	 * Собирает конструкцию из этих блоков.
+	 * Собирает конструкцию из этих блоков. Те, что держатся за землю или за что-то ещё, чего с собой не берут, остаются на месте.
 	 *
 	 * @throws AssemblyException блоков нет, они уже чья-то часть, не загружены или занимают слишком много места
 	 */
-	public static ServerConstruct assemble(ServerLevel level, LongOpenHashSet blocks) throws AssemblyException {
+	public static ServerConstruct assemble(ServerLevel level, LongOpenHashSet chosen) throws AssemblyException {
+		if (!loaded(level, chosen)) {
+			throw refusal("not_loaded");
+		}
+		LongOpenHashSet blocks = new LongOpenHashSet(chosen);
+		Selection.leave(level, blocks);
 		if (blocks.isEmpty()) {
 			throw refusal("nothing");
 		}
@@ -67,9 +76,6 @@ public final class Assembly {
 		if (Yard.contains(highX)) {
 			throw refusal("already");
 		}
-		if (!loaded(level, blocks)) {
-			throw refusal("not_loaded");
-		}
 		ServerConstructs constructs = ServerConstructs.of(level);
 		int plot = constructs.freePlot();
 		if (plot < 0) {
@@ -83,6 +89,7 @@ public final class Assembly {
 		ServerConstruct construct = constructs.create(plot, Frame.at(anchor.getX(), anchor.getY(), anchor.getZ()), cargo.columns(anchor));
 		cargo.settle(constructs, construct, anchor);
 		constructs.tell(construct);
+		constructs.lifted(construct, Patch.around(cargo.cells()));
 		Waters.launch(constructs, construct, cargo);
 		cargo.announce();
 		// конструкция — всегда одно целое: что с остальным не связано, тут же станет отдельным

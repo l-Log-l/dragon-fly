@@ -181,7 +181,7 @@ public final class Sight {
 	}
 
 	/** С какой доли пути по какую он идёт внутри коробки; {@code null} — мимо. */
-	private static double @Nullable [] within(AABB box, Vec3 from, Vec3 to) {
+	public static double @Nullable [] within(AABB box, Vec3 from, Vec3 to) {
 		double enter = 0, exit = 1;
 		for (Direction.Axis axis : Direction.Axis.VALUES) {
 			double at = from.get(axis), way = to.get(axis) - at;

@@ -1,7 +1,9 @@
 package dev.dragonfly.gametest.client;
 
+import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
+import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.ServerConstruct;
@@ -10,6 +12,7 @@ import dev.dragonfly.entity.Figure;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -28,6 +31,20 @@ record Deck(ClientGameTestContext context, TestServerContext server) {
 
 	static ClientConstruct of(Minecraft client) {
 		return ClientConstructs.of(client.level).all().iterator().next();
+	}
+
+	/** Спускает постройку, в которой есть этот блок, и держит её на месте, пока её не увидит игрок: ни на волос не опустилась. */
+	void launch(int x, int y, int z) {
+		server.runOnServer(minecraft -> {
+			try {
+				Assembly.launch(minecraft.overworld(), new BlockPos(x, y, z));
+			} catch (AssemblyException refused) {
+				throw new AssertionError(refused.reason().getString());
+			}
+		});
+		do {
+			steer(Vec3.ZERO, Vec3.ZERO);
+		} while (context.computeOnClient(client -> ClientConstructs.of(client.level).isEmpty()));
 	}
 
 	/** Задаёт скорости и ждёт тик: если звать каждый тик, палуба движется ровно и не падает. */

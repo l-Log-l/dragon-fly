@@ -11,21 +11,17 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.TooltipDisplay;
 import net.minecraft.world.item.context.UseOnContext;
-import net.minecraft.world.level.Level;
 
 /**
  * Киянка корабела. Удар по постройке спускает её, по конструкции — сажает. Крадучись ею отмечают два угла коробки: тогда удар берёт
  * ровно то, что в ней, а на самой конструкции — отделяет эту часть.
  */
-public final class MalletItem extends Item {
+public final class MalletItem extends CornersItem {
 	/** Столько тиков между ударами: второй щелчок по ещё не осевшей постройке почти всегда случаен. */
 	private static final int REST = 10;
 
@@ -70,7 +66,7 @@ public final class MalletItem extends Item {
 		if (construct == null) {
 			Shipyards.launch(level, pos, player);
 		} else {
-			Shipyards.land(construct, player);
+			Shipyards.land(construct, pos, false, player);
 		}
 	}
 
@@ -78,16 +74,5 @@ public final class MalletItem extends Item {
 	public void appendHoverText(ItemStack mallet, TooltipContext context, TooltipDisplay display, Consumer<Component> lines, TooltipFlag flag) {
 		lines.accept(Component.translatable("item.dragonfly.mallet.strike").withStyle(ChatFormatting.GRAY));
 		lines.accept(Component.translatable("item.dragonfly.mallet.sneak").withStyle(ChatFormatting.GRAY));
-	}
-
-	/** Крадучись в воздух — забыть отмеченное. */
-	@Override
-	public InteractionResult use(Level level, Player player, InteractionHand hand) {
-		ItemStack mallet = player.getItemInHand(hand);
-		if (!player.isSecondaryUseActive() || !mallet.has(Contents.CORNERS)) {
-			return InteractionResult.PASS;
-		}
-		mallet.remove(Contents.CORNERS);
-		return InteractionResult.SUCCESS;
 	}
 }

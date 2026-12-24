@@ -1,6 +1,7 @@
 package dev.dragonfly.gametest;
 
 import static dev.dragonfly.gametest.Shipyard.WIDE;
+import static dev.dragonfly.gametest.Shipyard.adopt;
 import static dev.dragonfly.gametest.Shipyard.assemble;
 import static dev.dragonfly.gametest.Shipyard.check;
 import static dev.dragonfly.gametest.Shipyard.fill;
@@ -18,18 +19,21 @@ import static dev.dragonfly.gametest.Shipyard.put;
 import static dev.dragonfly.gametest.Shipyard.steer;
 
 import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Sight;
 import dev.dragonfly.content.Contents;
 import dev.dragonfly.content.Corners;
-import dev.dragonfly.content.KeelBlock;
+import dev.dragonfly.content.LaunchBlock;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -37,19 +41,26 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.PointedDripstoneBlock;
 import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -84,6 +95,119 @@ public class DockTest {
 		test.assertBlockPresent(Blocks.STONE, 3, 0, 3);
 		check(test, test.getLevel().getBlockState(inYard(test, ship, 3, 2, 3)).is(Blocks.TORCH), "факел не поехал");
 		test.succeed();
+	}
+
+	/**
+	 * Дом без пола стоит прямо на земле. Дверь, фонарь у стены, знамя и сугроб держатся за землю и остаются на ней, а что держится за
+	 * дом — едет. Киянкой при этом ударили по самой двери.
+	 */
+	@GameTest(maxTicks = 40)
+	public void what_stands_on_the_ground_stays_there(GameTestHelper test) {
+		floor(test);
+		fill(test, 1, 1, 1, 5, 3, 5, Blocks.OAK_PLANKS);
+		fill(test, 2, 1, 2, 4, 2, 4, Blocks.AIR);
+		BlockState door = Blocks.OAK_DOOR.defaultBlockState();
+		test.setBlock(3, 1, 5, door.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
+		test.setBlock(3, 2, 5, door.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+		test.setBlock(6, 1, 3, Blocks.LANTERN);
+		test.setBlock(6, 1, 1, Blocks.WHITE_BANNER);
+		test.setBlock(3, 4, 3, Blocks.LANTERN);
+		test.setBlock(4, 4, 3, Blocks.RED_CARPET);
+		BlockState drift = Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 4);
+		test.setBlock(6, 1, 5, drift);
+		test.setBlock(2, 4, 2, drift);
+		test.setBlock(6, 3, 5, Blocks.OAK_PLANKS);
+		test.setBlock(6, 2, 5, Blocks.POINTED_DRIPSTONE.defaultBlockState().setValue(PointedDripstoneBlock.TIP_DIRECTION, Direction.DOWN));
+		test.setBlock(1, 2, 6, Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.SOUTH));
+		test.setBlock(2, 1, 2, Blocks.CHEST);
+		((BaseContainerBlockEntity) test.getBlockEntity(new BlockPos(2, 1, 2), BaseContainerBlockEntity.class)).setItem(0, new ItemStack(Items.DIAMOND, 7));
+		ServerConstruct ship = launch(test, 3, 2, 5);
+		ServerLevel level = test.getLevel();
+		check(test, left(test).size() == 5, "на земле осталось: %s", left(test));
+		test.assertBlockPresent(Blocks.SNOW, 6, 1, 5);
+		test.assertBlockProperty(new BlockPos(3, 1, 5), DoorBlock.HALF, DoubleBlockHalf.LOWER);
+		test.assertBlockProperty(new BlockPos(3, 2, 5), DoorBlock.HALF, DoubleBlockHalf.UPPER);
+		test.assertBlockPresent(Blocks.LANTERN, 6, 1, 3);
+		test.assertBlockPresent(Blocks.WHITE_BANNER, 6, 1, 1);
+		check(test, level.getBlockState(inYard(test, ship, 3, 4, 3)).is(Blocks.LANTERN) && level.getBlockState(inYard(test, ship, 4, 4, 3)).is(Blocks.RED_CARPET)
+				&& level.getBlockState(inYard(test, ship, 1, 2, 6)).is(Blocks.WALL_TORCH) && level.getBlockState(inYard(test, ship, 6, 2, 5)).is(Blocks.POINTED_DRIPSTONE)
+				&& level.getBlockState(inYard(test, ship, 2, 4, 2)) == drift, "что держалось за дом, не поехало");
+		check(test, level.getBlockEntity(inYard(test, ship, 2, 1, 2)) instanceof BaseContainerBlockEntity chest && chest.getItem(0).getCount() == 7, "сундук приехал не таким");
+		live(test, ship, t -> {
+			if (t == 5) {
+				test.assertBlockPresent(Blocks.OAK_DOOR, 3, 2, 5);
+				check(test, level.getEntitiesOfClass(ItemEntity.class, test.getBounds()).isEmpty() && level.getEntitiesOfClass(ItemEntity.class, ship.box().inflate(2).move(ship.zero)).isEmpty(), "что-то сломалось и выпало");
+				test.succeed();
+			}
+		});
+	}
+
+	private static List<BlockPos> left(GameTestHelper test) {
+		return find(test, state -> !state.isAir() && !state.is(Blocks.STONE) && !state.is(Blocks.BARRIER));
+	}
+
+	/** Бамбук растёт из земли, кувшинки лежат на воде. Задевают они и корабль, и сарай за ними, но друг с другом их не связывают. */
+	@GameTest
+	public void a_grove_binds_nothing(GameTestHelper test) {
+		floor(test);
+		fill(test, 1, 1, 1, 2, 3, 6, Blocks.OAK_PLANKS);
+		fill(test, 5, 1, 1, 6, 3, 6, Blocks.SPRUCE_PLANKS);
+		fill(test, 3, 0, 2, 4, 0, 2, Blocks.DIRT);
+		fill(test, 3, 1, 2, 4, 3, 2, Blocks.BAMBOO);
+		fill(test, 3, 0, 5, 4, 0, 5, Blocks.WATER);
+		fill(test, 3, 1, 5, 4, 1, 5, Blocks.LILY_PAD);
+		ServerConstruct ship = launch(test, 1, 1, 1);
+		check(test, ship.cells().size() == 36, "поехало блоков: %d", ship.cells().size());
+		check(test, find(test, Blocks.SPRUCE_PLANKS).size() == 36 && find(test, Blocks.BAMBOO).size() == 6 && find(test, Blocks.LILY_PAD).size() == 2, "осталось: %s", left(test));
+		test.succeed();
+	}
+
+	/** Коробкой берут всё, что в неё попало, но трава и цветы растут на лугу и на нём остаются. Так же и на палубе, когда отделяют её кусок. */
+	@GameTest(maxTicks = 40)
+	public void a_box_leaves_the_meadow(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		fill(test, 0, 0, 0, 7, 0, 7, Blocks.GRASS_BLOCK);
+		fill(test, 2, 1, 2, 4, 1, 4, Blocks.OAK_PLANKS);
+		test.setBlock(5, 1, 5, Blocks.SHORT_GRASS);
+		test.setBlock(6, 1, 5, Blocks.POPPY);
+		DoublePlantBlock.placeAt(level, Blocks.SUNFLOWER.defaultBlockState(), test.absolutePos(new BlockPos(1, 1, 5)), Block.UPDATE_ALL);
+		test.setBlock(3, 2, 3, Blocks.LANTERN);
+		test.setBlock(2, 2, 2, Blocks.RED_CARPET);
+		ServerConstruct ship = assemble(test, 0, 1, 0, 7, 4, 7);
+		check(test, ship.cells().size() == 11, "поехало блоков: %d", ship.cells().size());
+		check(test, find(test, Blocks.SUNFLOWER).size() == 2 && find(test, Blocks.POPPY).size() == 1 && find(test, Blocks.SHORT_GRASS).size() == 1, "на лугу: %s", left(test));
+		LongOpenHashSet corner = new LongOpenHashSet();
+		for (BlockPos pos : List.of(new BlockPos(2, 1, 2), new BlockPos(2, 2, 2), new BlockPos(3, 2, 3))) {
+			corner.add(inYard(test, ship, pos.getX(), pos.getY(), pos.getZ()).asLong());
+		}
+		live(test, ship, t -> {
+			if (t == 5) {
+				ServerConstruct off;
+				try {
+					off = adopt(test, ServerConstructs.of(level).split(ship, corner));
+				} catch (AssemblyException refused) {
+					throw test.assertionException(refused.reason());
+				}
+				check(test, off.cells().size() == 2, "отделилось блоков: %d", off.cells().size());
+				check(test, ship.cells().size() == 9 && level.getBlockState(inYard(test, ship, 3, 2, 3)).is(Blocks.LANTERN), "фонарь ушёл с палубы: %s", ship.cells().size());
+				test.succeed();
+			}
+		});
+	}
+
+	/** На одной земле и стоящем на ней фонаре корабля не соберёшь, и фонарь при этом цел. */
+	@GameTest(maxTicks = 20)
+	public void nothing_but_a_lantern_is_not_a_ship(GameTestHelper test) {
+		floor(test);
+		test.setBlock(3, 1, 3, Blocks.LANTERN);
+		try {
+			ServerConstruct ship = Assembly.launch(test.getLevel(), test.absolutePos(new BlockPos(3, 1, 3)));
+			adopt(test, ship);
+			throw test.assertionException(Component.literal("фонарь стал кораблём"));
+		} catch (AssemblyException refused) {
+			test.assertBlockPresent(Blocks.LANTERN, 3, 1, 3);
+			test.succeed();
+		}
 	}
 
 	/** Корабль лёг на землю вверх дном. Посадка поднимает его, переворачивает и ставит на киль там же, ничего не сломав ни в нём, ни под ним. */
@@ -269,14 +393,14 @@ public class DockTest {
 				check(test, ship[0] != null && level.getBlockState(keel).isAir(), "киль не сработал");
 				Shipyard.adopt(test, ship[0]);
 				BlockState now = level.getBlockState(inYard(test, ship[0], 3, 1, 3));
-				check(test, now.is(Contents.KEEL) && now.getValue(KeelBlock.AFLOAT), "киль не знает, что он на плаву: %s", now);
+				check(test, now.is(Contents.KEEL) && now.getValue(LaunchBlock.AFLOAT), "киль не знает, что он на плаву: %s", now);
 				test.assertBlockPresent(Blocks.LEVER, 2, 1, 3);
 			} else if (t == 8) {
 				BlockPos inside = inYard(test, ship[0], 3, 1, 3);
-				check(test, !level.getBlockState(inside).getValue(KeelBlock.POWERED), "рычаг остался в мире, а киль под током");
+				check(test, !level.getBlockState(inside).getValue(LaunchBlock.POWERED), "рычаг остался в мире, а киль под током");
 				level.setBlockAndUpdate(inside.above(), Blocks.REDSTONE_BLOCK.defaultBlockState());
 			} else if (t > 8 && landed(test, ship[0])) {
-				check(test, level.getBlockState(keel).is(Contents.KEEL) && !level.getBlockState(keel).getValue(KeelBlock.AFLOAT), "киль не на месте: %s", level.getBlockState(keel));
+				check(test, level.getBlockState(keel).is(Contents.KEEL) && !level.getBlockState(keel).getValue(LaunchBlock.AFLOAT), "киль не на месте: %s", level.getBlockState(keel));
 				test.succeed();
 			}
 		});

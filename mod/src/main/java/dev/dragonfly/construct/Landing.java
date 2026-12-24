@@ -48,6 +48,11 @@ final class Landing {
 	private final long joint;
 	/** Кто попросил: ему и ответ. */
 	private final @Nullable UUID who;
+	/** Клетка двора, в которой напоследок сойдётся волна; {@code null} — обойтись без неё. */
+	private final @Nullable BlockPos heart;
+	private final boolean glued;
+	/** Прошла ли уже волна. */
+	private boolean waved;
 	private Placement goal;
 	/** Сколько ей оставалось пути, когда было меньше всего, и сколько тиков с тех пор прошло. */
 	private double closest = Double.MAX_VALUE;
@@ -55,12 +60,14 @@ final class Landing {
 	/** Есть ли уже моторы в движке. */
 	private boolean guided;
 
-	private Landing(ServerConstructs constructs, ServerConstruct construct, long joint, @Nullable UUID who, Placement goal) {
+	private Landing(ServerConstructs constructs, ServerConstruct construct, long joint, @Nullable ServerPlayer who, @Nullable BlockPos heart, boolean glued) throws AssemblyException {
 		this.constructs = constructs;
 		this.construct = construct;
 		this.joint = joint;
-		this.who = who;
-		this.goal = goal;
+		this.who = who == null ? null : who.getUUID();
+		this.heart = heart;
+		this.glued = glued;
+		goal = place(construct, who);
 	}
 
 	private static List<Vec3i> shifts() {
@@ -73,11 +80,12 @@ final class Landing {
 	}
 
 	/** @throws AssemblyException она несётся или рядом нет места */
-	static Landing begin(ServerConstructs constructs, ServerConstruct construct, long joint, @Nullable ServerPlayer who) throws AssemblyException {
+	static Landing begin(ServerConstructs constructs, ServerConstruct construct, long joint, @Nullable ServerPlayer who, @Nullable BlockPos heart, boolean glued)
+			throws AssemblyException {
 		if (construct.velocity().length() > FAST || construct.spin().length() > SPINNING) {
 			throw Assembly.refusal("too_fast");
 		}
-		return new Landing(constructs, construct, joint, who == null ? null : who.getUUID(), place(construct, who));
+		return new Landing(constructs, construct, joint, who, heart, glued);
 	}
 
 	// место
@@ -122,7 +130,7 @@ final class Landing {
 
 	/** Раз в тик, когда конструкции уже встали на новые места. {@code true} — посадка окончена, удачно или нет. */
 	boolean tick() {
-		if (!construct.embodied() || construct.frozen() || construct.mass() == 0) {
+		if (!construct.embodied() || construct.frozen() || construct.mass() == 0 || construct.wave != null) {
 			return false;
 		}
 		double left = construct.frame().apart(goal.frame(), construct.box());
@@ -219,19 +227,25 @@ final class Landing {
 
 	// конец
 
-	/** Встала. {@code false} — пока шла, место заняли: пойдёт к другому. */
+	/** Встала. {@code false} — ещё не всё: пока шла, место заняли, и пойдёт к другому, или на прощание по ней пошла волна. */
 	private boolean settle() {
 		ServerPlayer player = player();
 		try {
 			if (blocked(construct.level(), construct.cells().toLongArray(), goal, player, 0) >= 0) {
 				goal = place(construct, player);
 				closest = Double.MAX_VALUE;
+				waved = false;
 				release();
 				return false;
 			}
 		} catch (AssemblyException refused) {
 			say(refused.reason());
 			return true;
+		}
+		if (heart != null && !waved) {
+			waved = true;
+			constructs.wave(construct, Wave.over(construct, heart, true, glued), true);
+			return false;
 		}
 		constructs.land(construct, goal);
 		say(Component.translatable("construct.dragonfly.landed"));

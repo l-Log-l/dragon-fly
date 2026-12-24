@@ -41,11 +41,10 @@ final class Flat {
 		for (MeshData mesh : results.renderedLayers.values()) {
 			ByteBuffer bytes = mesh.vertexBuffer();
 			for (int quad = 0; quad < mesh.drawState().vertexCount() / 4; quad++) {
-				int one = bytes.position() + quad * 4 * STRIDE, opposite = one + 2 * STRIDE;
-				float x = bytes.get(one + NORMAL) / 127f, y = bytes.get(one + NORMAL + 1) / 127f, z = bytes.get(one + NORMAL + 2) / 127f;
-				at.set(section.minBlockX() + cell(bytes, one, opposite, 0, x), section.minBlockY() + cell(bytes, one, opposite, 4, y), section.minBlockZ() + cell(bytes, one, opposite, 8, z));
+				int one = bytes.position() + quad * 4 * STRIDE;
+				Direction side = cell(bytes, one, section, at);
 				int sides = section.x() == at.getX() >> 4 && section.y() == at.getY() >> 4 && section.z() == at.getZ() >> 4 ? sides(region.getBlockState(at)) : 0;
-				if (sides != 0 && (sides >> Direction.getApproximateNearest(x, y, z).ordinal() & 1) != 0) {
+				if ((sides >> side.ordinal() & 1) != 0) {
 					for (int i = 0; i < 12; i++) {
 						int part = one + i / 3 * STRIDE + NORMAL + i % 3;
 						bytes.put(part, (byte) (bytes.get(part) / 2));
@@ -55,9 +54,20 @@ final class Flat {
 		}
 	}
 
-	/** Клетка, чей блок нарисовал эту грань: чуть внутрь от её середины. */
-	private static int cell(ByteBuffer bytes, int one, int opposite, int axis, float normal) {
-		return (int) Math.floor((bytes.getFloat(one + axis) + bytes.getFloat(opposite + axis)) / 2 - normal * 0.01f);
+	/**
+	 * Находит клетку, чей блок нарисовал эту грань: она чуть внутрь от её середины.
+	 *
+	 * @param first где в сетке первая из её четырёх вершин
+	 * @return куда она смотрит
+	 */
+	static Direction cell(ByteBuffer bytes, int first, SectionPos section, BlockPos.MutableBlockPos at) {
+		float x = bytes.get(first + NORMAL), y = bytes.get(first + NORMAL + 1), z = bytes.get(first + NORMAL + 2);
+		at.set(section.minBlockX() + cell(bytes, first, x), section.minBlockY() + cell(bytes, first + 4, y), section.minBlockZ() + cell(bytes, first + 8, z));
+		return Direction.getApproximateNearest(x, y, z);
+	}
+
+	private static int cell(ByteBuffer bytes, int place, float normal) {
+		return (int) Math.floor((bytes.getFloat(place) + bytes.getFloat(place + 2 * STRIDE)) / 2 - normal / 127 * 0.01f);
 	}
 
 	private static int sides(BlockState state) {

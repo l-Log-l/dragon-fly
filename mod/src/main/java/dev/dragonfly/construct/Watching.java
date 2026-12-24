@@ -3,9 +3,11 @@ package dev.dragonfly.construct;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.LandPayload;
+import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
+import dev.dragonfly.net.WavePayload;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
@@ -120,32 +122,71 @@ final class Watching {
 
 	private void watch(ServerConstruct construct, Shadow shadow, ServerPlayer player) {
 		LongOpenHashSet given = construct.watchers.get(player);
-		boolean watches = given != null;
-		boolean sees = sees(player, shadow, watches ? SLACK : 0) && ServerPlayNetworking.canSend(player, AppearPayload.TYPE);
-		if (sees && !watches) {
-			given = new LongOpenHashSet();
-			construct.watchers.put(player, given);
-			ServerPlayNetworking.send(player, new AppearPayload(construct.id, construct.plot, step, construct.columns().size(), construct.frame().pose(), construct.from));
-			if (!construct.rooms().cells().isEmpty()) {
-				RoomsPayload.of(construct, construct.rooms().cells().keySet(), true).forEach(part -> ServerPlayNetworking.send(player, part));
+		if (!meets(player, shadow, given == null ? 0 : SLACK)) {
+			if (given != null) {
+				construct.watchers.remove(player);
+				forget(construct, player, given);
 			}
-			if (Ride.host(player) == construct) {
-				constructs.tellRide(player, player, false);
-			}
-			// тех, кто на ней, игрок мог увидеть раньше неё самой
-			for (Entity entity : constructs.walking().riders()) {
-				if (Ride.host(entity) == construct && PlayerLookup.tracking(entity).contains(player)) {
-					constructs.tellRide(entity, player, true);
-				}
-			}
-		} else if (watches && !sees) {
-			construct.watchers.remove(player);
-			forget(construct, player, given);
 			return;
 		}
-		if (sees && given.size() < construct.columns().size()) {
+		if (given == null) {
+			given = greet(construct, player);
+		}
+		if (given.size() < construct.columns().size()) {
 			give(construct, player, given);
 		}
+	}
+
+	/** Видит ли он её и поймёт ли, что ему о ней скажут. */
+	private boolean meets(ServerPlayer player, Shadow shadow, double margin) {
+		return sees(player, shadow, margin) && ServerPlayNetworking.canSend(player, AppearPayload.TYPE);
+	}
+
+	/** Знакомит игрока с конструкцией. Чанки ей ещё предстоит {@link #give отдать}. */
+	private LongOpenHashSet greet(ServerConstruct construct, ServerPlayer player) {
+		LongOpenHashSet given = new LongOpenHashSet();
+		construct.watchers.put(player, given);
+		ServerPlayNetworking.send(player, new AppearPayload(construct.id, construct.plot, step, construct.columns().size(), construct.frame().pose(), construct.from));
+		if (!construct.rooms().cells().isEmpty()) {
+			RoomsPayload.of(construct, construct.rooms().cells().keySet(), true).forEach(part -> ServerPlayNetworking.send(player, part));
+		}
+		if (construct.wave != null && construct.from == 0) {
+			// отколовшийся кусок донашивает волну целого, и игрок это знает сам
+			ServerPlayNetworking.send(player, message(construct));
+		}
+		if (Ride.host(player) == construct) {
+			constructs.tellRide(player, player, false);
+		}
+		// тех, кто на ней, игрок мог увидеть раньше неё самой
+		for (Entity entity : constructs.walking().riders()) {
+			if (Ride.host(entity) == construct && PlayerLookup.tracking(entity).contains(player)) {
+				constructs.tellRide(entity, player, true);
+			}
+		}
+		return given;
+	}
+
+	/**
+	 * Блоки мира из этой коробки только что стали конструкцией. Игрок узнаёт о ней сразу: что блоков на прежнем месте больше нет, игра
+	 * скажет ему ещё до конца тика, а он к тому времени уже придержит прежнюю картинку.
+	 */
+	void lift(ServerConstruct construct, Patch box) {
+		Shadow shadow = new Shadow(construct.frame(), construct.box());
+		for (ServerPlayer player : level.players()) {
+			if (meets(player, shadow, 0)) {
+				greet(construct, player);
+				ServerPlayNetworking.send(player, new LiftPayload(construct.id, box));
+			}
+		}
+	}
+
+	/** По конструкции пошла волна. */
+	void wave(ServerConstruct construct) {
+		construct.watchers.keySet().forEach(player -> ServerPlayNetworking.send(player, message(construct)));
+	}
+
+	private WavePayload message(ServerConstruct construct) {
+		return new WavePayload(construct.id, construct.wave, (int) (level.getGameTime() - construct.waved));
 	}
 
 	/** Отдаёт на отправку чанки, которых у игрока ещё нет: конструкция только что появилась или выросла. */

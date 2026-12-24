@@ -7,19 +7,25 @@ import dev.dragonfly.command.EngineCommand;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Tickets;
 import dev.dragonfly.content.Contents;
+import dev.dragonfly.content.GlueItem;
+import dev.dragonfly.content.Gluers;
 import dev.dragonfly.engine.Engines;
 import dev.dragonfly.entity.Recall;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
+import dev.dragonfly.net.GluePayload;
 import dev.dragonfly.entity.Standing;
 import dev.dragonfly.net.LandPayload;
+import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.LimitPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.StandPayload;
+import dev.dragonfly.net.UngluePayload;
 import dev.dragonfly.net.VanishPayload;
+import dev.dragonfly.net.WavePayload;
 import dev.dragonfly.yard.Border;
 import dev.dragonfly.yard.Yard;
 import net.fabricmc.api.ModInitializer;
@@ -30,7 +36,9 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.fabricmc.loader.api.FabricLoader;
@@ -53,16 +61,22 @@ public final class DragonFly implements ModInitializer {
 
 		PayloadTypeRegistry.playS2C().register(AppearPayload.TYPE, AppearPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(BeaconPayload.TYPE, BeaconPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(GluePayload.TYPE, GluePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(VanishPayload.TYPE, VanishPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LandPayload.TYPE, LandPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(LiftPayload.TYPE, LiftPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LimitPayload.TYPE, LimitPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(MotionPayload.TYPE, MotionPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RidePayload.TYPE, RidePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RoomsPayload.TYPE, RoomsPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(WavePayload.TYPE, WavePayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(StandPayload.TYPE, StandPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(BlowPayload.TYPE, BlowPayload.CODEC);
+		PayloadTypeRegistry.playC2S().register(UngluePayload.TYPE, UngluePayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(StandPayload.TYPE, (payload, context) -> ((Standing.Listener) context.player().connection).dragonfly$stand(payload));
 		ServerPlayNetworking.registerGlobalReceiver(BlowPayload.TYPE, (payload, context) -> ServerConstructs.of(context.player().level()).walking().struck(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(UngluePayload.TYPE, (payload, context) -> GlueItem.tear(context.player(), payload.patch()));
+		UseBlockCallback.EVENT.register(GlueItem::press);
 
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("materials"), new Materials());
 		CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> {
@@ -74,7 +88,11 @@ public final class DragonFly implements ModInitializer {
 		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).refresh()));
 
 		ServerTickEvents.START_WORLD_TICK.register(level -> ServerConstructs.of(level).begin());
-		ServerTickEvents.END_WORLD_TICK.register(level -> ServerConstructs.of(level).end());
+		ServerTickEvents.END_WORLD_TICK.register(level -> {
+			ServerConstructs.of(level).end();
+			Gluers.tick(level);
+		});
+		ServerPlayConnectionEvents.DISCONNECT.register((connection, server) -> Gluers.forget(connection.player));
 		ServerTickEvents.END_SERVER_TICK.register(server -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).start()));
 		ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> Recall.wake(level, entity));
 		ServerChunkEvents.CHUNK_LOAD.register((level, chunk) -> {

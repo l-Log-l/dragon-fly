@@ -234,7 +234,9 @@ final class Cargo {
 			Recall.moved(level, pos -> cells.contains(pos.asLong()) ? there.of(pos) : null);
 		}
 		if (there != Placement.STAY) {
-			ServerConstructs.of(level).trail().moved(places, there);
+			ServerConstructs constructs = ServerConstructs.of(level);
+			constructs.trail().moved(places, there);
+			constructs.glue().moved(level, order, there);
 		}
 	}
 

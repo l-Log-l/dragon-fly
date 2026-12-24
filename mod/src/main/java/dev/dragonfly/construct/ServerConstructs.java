@@ -275,8 +275,26 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return Yard.containsChunk(chunk.x) && of(level).untouched.contains(Yard.plotOfChunk(chunk.x, chunk.z));
 	}
 
+	/** Склеенные области измерения. */
+	public Glue glue() {
+		return ledger().glue;
+	}
+
+	/** Склеивает эту область. {@code false} — она уже склеена или областей в измерении слишком много. */
+	public boolean glue(Patch patch) {
+		ledger().setDirty();
+		return glue().add(patch);
+	}
+
+	/** Убирает клей с этой области. {@code false} — его там нет. */
+	public boolean unglue(Patch patch) {
+		ledger().setDirty();
+		return glue().remove(patch);
+	}
+
 	/** Убирает конструкцию насовсем. Блоков на её месте остаться не должно. */
 	public void discard(ServerConstruct construct) {
+		glue().forget(construct.plot);
 		ledger().ruins.put(construct.plot, new Ledger.Ruin(construct.plot, List.copyOf(construct.columns())));
 		drop(construct);
 		ledger().setDirty();
@@ -317,6 +335,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		newborn.remove(construct);
 	}
 
+	/** Блоки мира из этой коробки только что стали конструкцией. */
+	void lifted(ServerConstruct construct, Patch box) {
+		watching.lift(construct, box);
+	}
+
 	/**
 	 * Отделяет от конструкции эти её блоки: дальше они — своя.
 	 *
@@ -336,8 +359,18 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	 * @throws AssemblyException сейчас её не посадить
 	 */
 	public void land(ServerConstruct construct, @Nullable ServerPlayer who) throws AssemblyException {
+		land(construct, who, null, false);
+	}
+
+	/**
+	 * То же, но напоследок по ней пройдёт {@link Wave волна}.
+	 *
+	 * @param heart клетка двора, в которой волна сойдётся; {@code null} — обойтись без неё
+	 * @param glued склеена ли она клеем
+	 */
+	public void land(ServerConstruct construct, @Nullable ServerPlayer who, @Nullable BlockPos heart, boolean glued) throws AssemblyException {
 		if (construct.landing == null) {
-			construct.landing = Landing.begin(this, construct, handles.next(), who);
+			construct.landing = Landing.begin(this, construct, handles.next(), who, heart, glued);
 		}
 	}
 
@@ -352,7 +385,38 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			construct.landing.release();
 			handles.release(construct.landing.joint());
 			construct.landing = null;
+			if (construct.wave != null && construct.wave.landing()) {
+				calm(construct);
+			}
 		}
+	}
+
+	// волна
+
+	/**
+	 * Пускает по конструкции волну: её увидят все, кто видит конструкцию.
+	 *
+	 * @param stays стоять ли ей на месте, пока волна не пройдёт
+	 */
+	public void wave(ServerConstruct construct, Wave wave, boolean stays) {
+		construct.wave = wave;
+		construct.waved = level.getGameTime();
+		construct.stays = stays;
+		watching.wave(construct);
+		hold(construct);
+	}
+
+	/** Больше её не ждёт: волна прошла, или конструкция понадобилась раньше. Игроки досмотрят волну и на ходу. */
+	public void calm(ServerConstruct construct) {
+		if (construct.wave != null) {
+			construct.wave = null;
+			construct.stays = false;
+			hold(construct);
+		}
+	}
+
+	private void hold(ServerConstruct construct) {
+		construct.order(physicsNow().orders(), orders -> orders.hold(construct.id, construct.held()));
 	}
 
 	/** Конструкция стоит точно над своим местом: её блоки уходят туда, а её самой больше нет. */
@@ -415,6 +479,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			impacts.act();
 			parting.act(impacts);
 			for (ServerConstruct construct : List.copyOf(all())) {
+				if (construct.wave != null && level.getGameTime() - construct.waved >= construct.wave.ticks()) {
+					calm(construct);
+				}
 				if (construct.landing != null && construct.landing.tick()) {
 					letGo(construct);
 				}
@@ -580,7 +647,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			boolean lives = lives(shadow);
 			if (construct.live() != lives) {
 				construct.live(lives);
-				physicsNow().orders().hold(construct.id, !lives);
+				hold(construct);
 			}
 			if (lives || seen(shadow, LATE) || construct.called > level.getGameTime()) {
 				construct.lonely = 0;
@@ -862,6 +929,12 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Есть ли в мире конструкция с этим местом, хотя бы на покое. */
 	public boolean knows(int plot) {
 		return onPlot(plot) != null || ledger().resting.values().stream().anyMatch(entry -> entry.plot() == plot);
+	}
+
+	/** Видит ли игрок то место, где эта клетка: клетки мира видны всегда, а клетки двора — вместе с их конструкцией. */
+	public boolean shows(ServerPlayer player, BlockPos pos) {
+		ServerConstruct construct = Yard.contains(pos) ? at(pos.getX(), pos.getZ()) : null;
+		return construct != null ? construct.watchers.containsKey(player) : !Yard.contains(pos);
 	}
 
 	/** Виден ли чанк двора игроку. */

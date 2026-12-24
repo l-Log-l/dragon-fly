@@ -89,6 +89,10 @@ public final class ServerConstruct extends Construct {
 	long from;
 	/** Садится ли она сейчас. */
 	@Nullable Landing landing;
+	/** Волна, которая сейчас по ней идёт, с какого она тика и стоит ли на это время сама конструкция. */
+	@Nullable Wave wave;
+	long waved;
+	boolean stays;
 	/** Кого из её блоков достала вода. */
 	final Tide tide;
 
@@ -340,9 +344,14 @@ public final class ServerConstruct extends Construct {
 		}
 		waiting.forEach(what -> what.accept(orders));
 		waiting.clear();
-		if (!live) {
+		if (held()) {
 			orders.hold(id, true);
 		}
+	}
+
+	/** Держать ли её тело на месте: мир вокруг замер, или по ней ещё идёт волна. */
+	boolean held() {
+		return !live || stays;
 	}
 
 	/** Приказ её телу. Толкнуть могут и в тот же тик, что собрали, когда движок о ней ещё не знает: тогда — как только узнает. */

@@ -1,0 +1,6 @@
+{
+	"variants": {
+		"afloat=false": {"model": "dragonfly:block/cradle"},
+		"afloat=true": {"model": "dragonfly:block/cradle_afloat"}
+	}
+}

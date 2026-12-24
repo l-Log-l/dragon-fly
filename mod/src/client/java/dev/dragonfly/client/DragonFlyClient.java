@@ -1,29 +1,52 @@
 package dev.dragonfly.client;
 
+import dev.dragonfly.DragonFly;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
+import dev.dragonfly.net.GluePayload;
 import dev.dragonfly.net.LandPayload;
+import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.LimitPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
+import dev.dragonfly.net.WavePayload;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
+import net.fabricmc.fabric.api.event.Event;
+import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.minecraft.client.Minecraft;
+import net.minecraft.resources.Identifier;
 
 public final class DragonFlyClient implements ClientModInitializer {
+	/** Раньше остальных решает, новый ли это щелчок. */
+	private static final Identifier FIRST = DragonFly.id("first");
+
 	@Override
 	public void onInitializeClient() {
 		ClientPlayNetworking.registerGlobalReceiver(AppearPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).appear(payload));
+		ClientPlayNetworking.registerGlobalReceiver(LiftPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).lift(payload));
 		ClientPlayNetworking.registerGlobalReceiver(MotionPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).motion(payload));
 		ClientPlayNetworking.registerGlobalReceiver(VanishPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).vanish(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LandPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).land(payload));
 		ClientPlayNetworking.registerGlobalReceiver(RidePayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).ride(payload));
 		ClientPlayNetworking.registerGlobalReceiver(RoomsPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).rooms(payload));
 		ClientPlayNetworking.registerGlobalReceiver(BeaconPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).beacon(payload));
+		ClientPlayNetworking.registerGlobalReceiver(WavePayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).wave(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LimitPayload.TYPE, (payload, context) -> Preview.get().most(payload.blocks()));
 		ClientTickEvents.START_WORLD_TICK.register(level -> ClientConstructs.of(level).tick());
 		ClientTickEvents.END_CLIENT_TICK.register(Preview.get()::tick);
+
+		GlueView glue = GlueView.get();
+		ClientPlayNetworking.registerGlobalReceiver(GluePayload.TYPE, (payload, context) -> glue.show(context.client().level, payload.patches()));
+		ClientTickEvents.END_CLIENT_TICK.register(glue::tick);
+		WorldRenderEvents.END_MAIN.register(context -> glue.draw(Minecraft.getInstance(), context.worldState().cameraRenderState.pos));
+		ClientPreAttackCallback.EVENT.register(glue::hit);
+		UseBlockCallback.EVENT.addPhaseOrdering(FIRST, Event.DEFAULT_PHASE);
+		UseBlockCallback.EVENT.register(FIRST, (player, level, hand, hit) -> glue.press(player, level, hand));
 	}
 }

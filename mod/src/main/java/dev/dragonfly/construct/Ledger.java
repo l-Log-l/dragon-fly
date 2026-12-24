@@ -120,7 +120,8 @@ final class Ledger extends SavedData {
 			Entry.CODEC.listOf().fieldOf("constructs").forGetter(Ledger::everything),
 			Codec.INT.optionalFieldOf("next_plot", 0).forGetter(l -> l.next),
 			Ruin.CODEC.listOf().optionalFieldOf("ruins", List.of()).forGetter(l -> List.copyOf(l.ruins.values())),
-			Trail.CODEC.optionalFieldOf("trail").forGetter(l -> Optional.of(l.trail))
+			Trail.CODEC.optionalFieldOf("trail").forGetter(l -> Optional.of(l.trail)),
+			Glue.CODEC.optionalFieldOf("glue").forGetter(l -> Optional.of(l.glue))
 	).apply(i, Ledger::new));
 
 	static final SavedDataType<Ledger> TYPE = new SavedDataType<>("dragonfly_constructs", Ledger::new, CODEC, null);
@@ -135,16 +136,19 @@ final class Ledger extends SavedData {
 	int next;
 	/** Куда переехали блоки, которые помнят по координатам. */
 	final Trail trail;
+	final Glue glue;
 
 	private Ledger() {
 		trail = new Trail();
+		glue = new Glue();
 	}
 
-	private Ledger(List<Entry> entries, int next, List<Ruin> ruins, Optional<Trail> trail) {
+	private Ledger(List<Entry> entries, int next, List<Ruin> ruins, Optional<Trail> trail, Optional<Glue> glue) {
 		entries.forEach(entry -> resting.put(entry.uuid, entry));
 		ruins.forEach(ruin -> this.ruins.put(ruin.plot, ruin));
 		this.next = next;
 		this.trail = trail.orElseGet(Trail::new);
+		this.glue = glue.orElseGet(Glue::new);
 	}
 
 	private List<Entry> everything() {

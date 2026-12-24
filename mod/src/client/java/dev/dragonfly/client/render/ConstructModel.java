@@ -1,11 +1,16 @@
 package dev.dragonfly.client.render;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import dev.dragonfly.client.ClientConstruct;
+import dev.dragonfly.client.Ripple;
+import dev.dragonfly.client.light.ShipShader;
 import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.construct.Frame;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.function.Supplier;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.RenderRegionCache;
 import net.minecraft.client.renderer.chunk.TranslucencyPointOfView;
@@ -20,16 +25,20 @@ import org.jspecify.annotations.Nullable;
 
 /** Как выглядит одна конструкция: сетки её секций и поза на этот кадр. */
 public final class ConstructModel implements AutoCloseable {
-	/** Ближе этого новая секция собирается в том же кадре: иначе на миг не было бы ни блоков мира, ни конструкции. */
+	/** Ближе этого новая секция собирается в том же кадре: иначе блок, который только что поставили, появился бы не сразу. */
 	private static final double NEAR = 48 * 48;
 	/** Прозрачное вплотную к глазам упорядочивают при каждом шаге, квадрат расстояния до середины секции. */
 	private static final double CLOSE = 24 * 24;
+	/** Стольким ближним секциям волна раздвигает каждый блок, а по дальним идёт гладкой рябью: там блоков не различить. */
+	private static final int MOST_LOOSE = 96;
 
 	final ClientConstruct construct;
 	private final Flood flood;
 	private final Long2ObjectOpenHashMap<SectionModel> sections = new Long2ObjectOpenHashMap<>();
 	/** Секции, которые надо собрать. */
 	private final List<SectionModel> dirty = new ArrayList<>();
+	/** За кем движутся клетки двора, где волна несёт что-то кроме блоков. */
+	private final Long2ObjectOpenHashMap<Leap> leaps = new Long2ObjectOpenHashMap<>();
 
 	// на этот кадр
 	Frame frame = Frame.ZERO;
@@ -40,6 +49,8 @@ public final class ConstructModel implements AutoCloseable {
 	/** Попадает ли в кадр её свет: он достаёт дальше блоков. */
 	boolean shines;
 	private @Nullable Frustum frustum;
+	/** Её картинка ещё не готова, и на её месте стоит {@link Swap прежняя}, из блоков мира. */
+	boolean hidden;
 	/** Её блоки уже стали блоками мира, и он вот-вот покажет их сам: вода исчезает вместе с ними, секция за секцией. */
 	boolean fading;
 	/** Секции с сетками, которые попали в кадр. */
@@ -78,6 +89,8 @@ public final class ConstructModel implements AutoCloseable {
 			sections.put(node, section);
 		}
 		section.urgent |= byPlayer;
+		section.version++;
+		leaps.clear();
 		if (!section.dirty) {
 			section.dirty = true;
 			dirty.add(section);
@@ -102,8 +115,13 @@ public final class ConstructModel implements AutoCloseable {
 		yardEye = eye.add(construct.zero.getX(), construct.zero.getY(), construct.zero.getZ());
 		distance = construct.box().distanceToSqr(eye);
 		this.frustum = frustum;
+		gather();
+	}
+
+	/** Что от неё попало в кадр. */
+	private void gather() {
 		seen.clear();
-		shines = frustum.isVisible(frame.out(construct.box().inflate(Shine.REACH)));
+		shines = !hidden && frustum.isVisible(frame.out(construct.box().inflate(Shine.REACH)));
 		if (shines && frustum.isVisible(frame.out(construct.box()))) {
 			for (SectionModel section : sections.values()) {
 				if (section.mesh != null && sees(section)) {
@@ -113,12 +131,24 @@ public final class ConstructModel implements AutoCloseable {
 		}
 	}
 
+	/** Прежней картинки больше нет: видна она сама, и уже в этом кадре. */
+	void reveal() {
+		hidden = false;
+		if (frustum != null) {
+			gather();
+		}
+	}
+
 	private boolean sees(Piece piece) {
 		return frustum.isVisible(frame.out(new AABB(piece.x(), piece.y(), piece.z(), piece.x() + 16, piece.y() + 16, piece.z() + 16)));
 	}
 
-	/** Всё, что от неё видно в этом кадре. Вода раньше блоков: сквозь стекло борта видна она, а не наоборот. */
-	List<Piece> pieces() {
+	/**
+	 * Всё, что от неё видно в этом кадре. Вода раньше блоков: сквозь стекло борта видна она, а не наоборот.
+	 *
+	 * @param ours рисует ли её наш шейдер: волну знает только он
+	 */
+	List<Piece> pieces(boolean ours) {
 		flood.refresh(distance);
 		List<Piece> pieces = new ArrayList<>();
 		for (Sheet sheet : flood.sheets()) {
@@ -130,6 +160,7 @@ public final class ConstructModel implements AutoCloseable {
 		}
 		for (SectionModel section : seen) {
 			if (section.mesh != null) {
+				section.ride(ours && ripple() != null, sections.size() > MOST_LOOSE);
 				pieces.add(section);
 			}
 		}
@@ -138,9 +169,35 @@ public final class ConstructModel implements AutoCloseable {
 
 	/** Показывает ли эту секцию уже сам мир. */
 	private boolean gone(Piece part) {
-		BlockPos zero = construct.zero;
-		SectionModel section = sections.get(SectionPos.asLong(zero.offset(part.x(), part.y(), part.z())));
+		SectionModel section = section(part.x(), part.y(), part.z());
 		return section != null && !seen.contains(section);
+	}
+
+	/** Секция с этим блоком, считая от нуля конструкции. */
+	private @Nullable SectionModel section(int x, int y, int z) {
+		return sections.get(SectionPos.asLong(construct.zero.offset(x, y, z)));
+	}
+
+	/** Кадр, в котором её ещё не видно. Сетки строятся сами, а свет обычно считают, только когда она на глазах. */
+	void prepare() {
+		if (construct.whole()) {
+			construct.light.refresh();
+		}
+	}
+
+	/**
+	 * Готова ли её картинка целиком: и свет, и сетка у каждой секции. По одним устаревшим секциям этого не понять: чанк приходит раньше
+	 * своего света, а до тех пор о них здесь не знают.
+	 */
+	boolean prepared() {
+		boolean[] ready = {construct.whole() && construct.light.known()};
+		if (ready[0]) {
+			construct.blocks((at, blocks) -> {
+				SectionModel section = section(at.minBlockX(), at.minBlockY(), at.minBlockZ());
+				ready[0] &= section != null && section.mesh != null;
+			});
+		}
+		return ready[0];
 	}
 
 	boolean stale() {
@@ -160,7 +217,7 @@ public final class ConstructModel implements AutoCloseable {
 				sections.remove(section.node);
 				seen.remove(section);
 			} else if (!section.busy && lit(x, z, section.mesh == null ? 0 : 1)) {
-				boolean now = distance < NEAR && (section.mesh == null || nearNow || playerNow && section.urgent) && System.nanoTime() < deadline;
+				boolean now = !hidden && distance < NEAR && (section.mesh == null || nearNow || playerNow && section.urgent) && System.nanoTime() < deadline;
 				if (!builder.ready()) {
 					break;
 				}
@@ -174,6 +231,63 @@ public final class ConstructModel implements AutoCloseable {
 			}
 		}
 		dirty.removeIf(section -> !section.dirty);
+	}
+
+	// волна
+
+	private @Nullable Ripple ripple() {
+		return construct.ripple() != null && ShipShader.waves() ? construct.ripple() : null;
+	}
+
+	/** Пока по ней идёт волна, ближним секциям нужны {@link Loose рыхлые сетки}; когда они есть, волна трогается. */
+	void loosen(MeshBuilder builder, Supplier<RenderRegionCache> cache, double now) {
+		Ripple ripple = ripple();
+		if (ripple == null || fading) {
+			return;
+		}
+		boolean ready = construct.whole() && dirty.isEmpty();
+		for (SectionModel section : near()) {
+			if (section.loosened != section.version && !section.dirty && !section.busy && builder.ready()) {
+				builder.loosen(section, cache.get().createRegion(construct.level(), section.node), yardEye, yardBox(), () -> construct.ripple() != null);
+			}
+			ready &= section.loosened == section.version && !section.busy;
+		}
+		if (hidden) {
+			ripple.postpone(now);
+		} else {
+			ripple.begin(ready, now);
+		}
+	}
+
+	private Iterable<SectionModel> near() {
+		if (sections.size() <= MOST_LOOSE) {
+			return sections.values();
+		}
+		return sections.values().stream().sorted(Comparator.comparingDouble(section -> eye.distanceToSqr(section.x + 8, section.y + 8, section.z + 8))).limit(MOST_LOOSE).toList();
+	}
+
+	/** Волна прошла: блоки снова стоят плотно. */
+	public void tighten() {
+		sections.values().forEach(SectionModel::tighten);
+		leaps.clear();
+	}
+
+	private AABB yardBox() {
+		return construct.box().move(construct.zero);
+	}
+
+	/**
+	 * Дальше рисуют то, что закреплено в этой клетке двора, — там, куда её отнесла волна.
+	 *
+	 * @param poses начало осей — нижний угол клетки
+	 */
+	void ride(PoseStack poses, BlockPos pos, double now) {
+		Ripple ripple = construct.ripple();
+		SectionModel section = ripple == null ? null : sections.get(SectionPos.asLong(pos));
+		if (section != null && section.wave == Shine.LOOSE) {
+			Leap leap = leaps.computeIfAbsent(pos.asLong(), at -> Leap.of(construct.level(), BlockPos.of(at), yardBox()));
+			ripple.move(poses, pos.subtract(construct.zero), leap.from().subtract(construct.zero), leap.way(), now);
+		}
 	}
 
 	/** Пришёл ли вместе с чанком и его соседями их свет. Соседей может и не быть: они есть только там, куда дошли блоки. */
@@ -222,5 +336,6 @@ public final class ConstructModel implements AutoCloseable {
 		dirty.clear();
 		seen.clear();
 		blockEntities.clear();
+		leaps.clear();
 	}
 }

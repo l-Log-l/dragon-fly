@@ -49,8 +49,10 @@ public final class ClientConstruct extends Construct {
 	private Vec3 velocity = Vec3.ZERO, spin = Vec3.ZERO;
 	/** Сколько её чанков обещал сервер. */
 	private final int chunks;
-	/** Есть ли её тело в движке клиента. */
-	private boolean embodied;
+	/** Есть ли её тело в движке клиента и рассказано ли ему о ней всё. */
+	private boolean embodied, whole;
+	/** Волна, которая сейчас по ней идёт. */
+	private @Nullable Ripple ripple;
 	public final ConstructModel model;
 	public final OwnLight light = new OwnLight(this);
 	public final Tint tint;
@@ -85,6 +87,7 @@ public final class ClientConstruct extends Construct {
 		from = whole.from;
 		to = whole.to;
 		took = whole.took;
+		ripple = whole.ripple;
 	}
 
 	@Override
@@ -273,6 +276,25 @@ public final class ClientConstruct extends Construct {
 		model.changed();
 	}
 
+	public @Nullable Ripple ripple() {
+		return ripple;
+	}
+
+	void wave(@Nullable Ripple next) {
+		model.tighten();
+		ripple = next;
+	}
+
+	/** Часы волны идут вместе с тиками: на паузе она замирает. */
+	void tick(double now) {
+		if (ripple != null) {
+			ripple.tick(now);
+			if (ripple.over(now)) {
+				wave(null);
+			}
+		}
+	}
+
 	/** Перебирает её секции, где есть блоки; номера — от нуля. */
 	public void blocks(BiConsumer<SectionPos, LevelChunkSection> each) {
 		for (LevelChunk chunk : home.chunksOf(plot)) {
@@ -284,13 +306,18 @@ public final class ClientConstruct extends Construct {
 		}
 	}
 
-	/** Куда она перешла в этом тике. Раз в тик: по двум позам движок судит о скорости. */
-	void move(Orders orders) {
+	/** Заводит ей тело, если его ещё нет. */
+	void embody(Orders orders, Frame at) {
 		if (!embodied) {
-			orders.body(id, false, before().pose());
+			orders.body(id, false, at.pose());
 			embodied = true;
 			moved = false;
 		}
+	}
+
+	/** Куда она перешла в этом тике. Раз в тик: по двум позам движок судит о скорости. */
+	void move(Orders orders) {
+		embody(orders, before());
 		if (moving() || moved) {
 			// остановилась — сказать и об этом: иначе движок вёз бы стоящих на ней и дальше
 			orders.move(id, frame().pose());
@@ -303,16 +330,22 @@ public final class ClientConstruct extends Construct {
 		if (embodied && hasNews()) {
 			super.tell(orders, book);
 		}
+		whole = embodied && arrived();
 	}
 
-	/** Пришла ли она целиком: на неё можно ступить. */
-	boolean whole() {
-		return embodied && home.chunksOf(plot).size() >= chunks;
+	/** Пришла ли она целиком и знает ли о ней движок: на неё можно ступить, и известно, велика ли она. */
+	public boolean whole() {
+		return whole;
+	}
+
+	/** Пришли ли все её чанки. */
+	boolean arrived() {
+		return home.chunksOf(plot).size() >= chunks;
 	}
 
 	/** Движок сменился: рассказать ему всё заново. */
 	void disembody() {
-		embodied = false;
+		embodied = whole = false;
 		forgetBlocks();
 	}
 }

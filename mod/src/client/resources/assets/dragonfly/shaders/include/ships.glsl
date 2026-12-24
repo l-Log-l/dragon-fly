@@ -9,15 +9,18 @@ struct DragonflyShip {
     ivec4 ownSize;
     ivec4 around;    // таблица света мира вокруг неё
     ivec4 aroundSize;
+    vec4 heart;      // откуда по ней идёт волна; w — сколько секунд
+    vec4 wave;       // сколько блоков до дальнего угла, за сколько секунд она туда дойдёт, посадка ли это, на клею ли
 };
 
 layout(std140) uniform DragonflyShips {
     vec4 DragonflyShade; // затенение граней мира: по x, вверх, по z, вниз
+    vec4 DragonflyHoney; // мёд в атласе блоков: два угла картинки
     DragonflyShip DragonflyFleet[64];
 };
 
 layout(std140) uniform DragonflySection {
-    ivec4 DragonflyCorner; // угол секции, у конструкции — от её нуля; w — чья она, считая с единицы
+    ivec4 DragonflyCorner; // угол секции, у конструкции — от её нуля; w — чья она, считая с единицы; ещё 256 или 512 — её движет волна
     ivec4 DragonflyNear;   // конструкции рядом, считая с единицы; 0 — больше нет
 };
 

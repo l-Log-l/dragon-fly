@@ -1,6 +1,7 @@
 package dev.dragonfly.content;
 
 import dev.dragonfly.DragonFly;
+import java.util.List;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.core.Registry;
@@ -9,8 +10,10 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -22,8 +25,11 @@ public final class Contents {
 			DataComponentType.<Corners>builder().persistent(Corners.CODEC).networkSynchronized(Corners.STREAM_CODEC).build());
 
 	public static final MalletItem MALLET = item("mallet", MalletItem::new, new Item.Properties().stacksTo(1));
+	public static final GlueItem GLUE = item("glue", GlueItem::new, new Item.Properties().stacksTo(1));
 	public static final KeelBlock KEEL = block("keel", KeelBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_BROWN).strength(2.5f, 6)
-			.sound(SoundType.WOOD).noOcclusion().lightLevel(state -> state.getValue(KeelBlock.AFLOAT) ? 9 : 0));
+			.sound(SoundType.WOOD).noOcclusion().lightLevel(state -> state.getValue(LaunchBlock.AFLOAT) ? 9 : 0));
+	public static final CradleBlock CRADLE = block("cradle", CradleBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_ORANGE).strength(2.5f, 6)
+			.sound(SoundType.WOOD).noOcclusion().lightLevel(state -> state.getValue(LaunchBlock.AFLOAT) ? 9 : 0));
 
 	private Contents() {
 	}
@@ -42,8 +48,12 @@ public final class Contents {
 
 	/** Вызов регистрирует всё, пока реестры ещё открыты. */
 	public static void register() {
-		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> entries.accept(MALLET));
-		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.FUNCTIONAL_BLOCKS).register(entries -> entries.accept(KEEL));
-		ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.REDSTONE_BLOCKS).register(entries -> entries.accept(KEEL));
+		show(CreativeModeTabs.TOOLS_AND_UTILITIES, MALLET, GLUE);
+		show(CreativeModeTabs.FUNCTIONAL_BLOCKS, KEEL, CRADLE);
+		show(CreativeModeTabs.REDSTONE_BLOCKS, KEEL, CRADLE);
+	}
+
+	private static void show(ResourceKey<CreativeModeTab> tab, ItemLike... things) {
+		ItemGroupEvents.modifyEntriesEvent(tab).register(entries -> List.of(things).forEach(entries::accept));
 	}
 }

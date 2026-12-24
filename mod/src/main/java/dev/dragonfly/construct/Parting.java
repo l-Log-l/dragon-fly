@@ -95,6 +95,7 @@ final class Parting {
 	ServerConstruct split(ServerConstruct whole, LongOpenHashSet cells) throws AssemblyException {
 		LongOpenHashSet rest = whole.cells();
 		cells.retainAll(rest);
+		Selection.leave(level, cells);
 		if (cells.isEmpty()) {
 			throw Assembly.refusal("nothing");
 		}
@@ -119,6 +120,9 @@ final class Parting {
 		piece.motion(whole.velocity(), whole.spin());
 		piece.live(whole.live());
 		piece.from = whole.id;
+		piece.wave = whole.wave;
+		piece.waved = whole.waved;
+		piece.stays = whole.stays;
 		return new Piece(whole, piece, cargo, torn);
 	}
 

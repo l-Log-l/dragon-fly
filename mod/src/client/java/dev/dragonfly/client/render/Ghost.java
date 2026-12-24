@@ -10,7 +10,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.client.renderer.ViewArea;
-import net.minecraft.client.renderer.chunk.SectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
@@ -22,34 +21,10 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Прежняя картинка конструкции, которая только что стала блоками мира. Мир пересобирает свои секции в фоне, и несколько кадров на её
- * месте была бы дыра. Поэтому каждая секция картинки стоит, пока все секции мира, куда переехали её блоки, не покажут их сами.
+ * месте была бы дыра. Поэтому каждая секция картинки стоит, пока все секции мира, куда переехали её блоки, не покажут их сами. Дорогу туда
+ * бережёт {@link Swap}.
  */
 public final class Ghost implements AutoCloseable {
-	/** Секция мира, которую надо дождаться. */
-	private static final class Wait {
-		private final SectionRenderDispatcher.RenderSection section;
-		private final long node;
-		/** Что она показывала, когда её в последний раз видели устаревшей; {@code null} — ни разу. */
-		private @Nullable SectionMesh old;
-		private boolean over;
-
-		private Wait(SectionRenderDispatcher.RenderSection section) {
-			this.section = section;
-			node = section.getSectionNode();
-		}
-
-		/** Звать, когда готовые сетки уже показаны, а новые ещё не заказаны: тогда у чистой секции другая сетка — точно новая. */
-		private void look() {
-			if (section.getSectionNode() != node) {
-				over = true; // игрок ушёл, и она занята другим местом
-			} else if (section.isDirty()) {
-				old = section.getSectionMesh();
-			} else if (section.getSectionMesh() != old) {
-				over = true;
-			}
-		}
-	}
-
 	public final ClientConstruct construct;
 	private final Placement place;
 	private final Map<SectionModel, List<Wait>> waits = new HashMap<>();
@@ -80,7 +55,7 @@ public final class Ghost implements AutoCloseable {
 			for (long node : landed(section)) {
 				SectionRenderDispatcher.RenderSection there = area.dragonfly$section(node);
 				if (there != null && there.isDirty()) {
-					its.add(found.computeIfAbsent(node, ignored -> new Wait(there)));
+					its.add(found.computeIfAbsent(node, ignored -> new Wait(there, there::getSectionMesh)));
 				}
 			}
 			waits.put(section, its);
@@ -110,12 +85,12 @@ public final class Ghost implements AutoCloseable {
 	void settle() {
 		all.forEach(Wait::look);
 		construct.model.shines &= !over();
-		construct.model.seen.removeIf(section -> waits.getOrDefault(section, List.of()).stream().noneMatch(wait -> !wait.over && frustum.isVisible(wait.section.getBoundingBox())));
+		construct.model.seen.removeIf(section -> waits.getOrDefault(section, List.of()).stream().noneMatch(wait -> !wait.over() && frustum.isVisible(wait.section.getBoundingBox())));
 	}
 
 	/** Весь ли корабль уже показывает мир. */
 	public boolean over() {
-		return all != null && all.stream().allMatch(wait -> wait.over);
+		return all != null && all.stream().allMatch(Wait::over);
 	}
 
 	@Override

@@ -7,6 +7,9 @@ import java.util.ArrayDeque;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -17,6 +20,7 @@ import net.minecraft.client.renderer.chunk.TranslucencyPointOfView;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Util;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,19 +72,44 @@ final class MeshBuilder {
 		}
 	}
 
-	/** @param eye откуда смотрят, в координатах двора */
-	void build(SectionModel section, RenderSectionRegion region, Vec3 eye) {
-		SectionBufferBuilderPack buffers = take();
+	/** Считает в фоне, а что с этим сделать, решает уже в кадре. */
+	private <T> void later(String name, SectionModel section, SectionBufferBuilderPack buffers, Supplier<T> work, Consumer<T> done) {
 		section.busy = true;
-		CompletableFuture.supplyAsync(() -> compile(section, region, eye, buffers), Util.backgroundExecutor().forName("dragonfly_section")).whenComplete((results, problem) -> finished.add(() -> {
+		CompletableFuture.supplyAsync(work, Util.backgroundExecutor().forName(name)).whenComplete((result, problem) -> finished.add(() -> {
 			section.busy = false;
 			if (problem == null) {
-				show(section, results, eye);
+				done.accept(result);
 			} else {
-				LOG.error("Секция конструкции {} не собралась", SectionPos.of(section.node), problem);
+				LOG.error("Секция конструкции {} не собралась ({})", SectionPos.of(section.node), name, problem);
 			}
 			give(buffers, problem == null);
 		}));
+	}
+
+	/** @param eye откуда смотрят, в координатах двора */
+	void build(SectionModel section, RenderSectionRegion region, Vec3 eye) {
+		SectionBufferBuilderPack buffers = take();
+		later("dragonfly_section", section, buffers, () -> compile(section, region, eye, buffers), results -> show(section, results, eye));
+	}
+
+	/**
+	 * Собирает {@link Loose рыхлую сетку}.
+	 *
+	 * @param box   коробка всей конструкции, во дворе
+	 * @param wants нужна ли она ещё, когда готова
+	 */
+	void loosen(SectionModel section, RenderSectionRegion region, Vec3 eye, AABB box, BooleanSupplier wants) {
+		SectionBufferBuilderPack buffers = take();
+		int version = section.version;
+		// не вышло — второй раз не пробует: волна пройдёт и без неё
+		section.loosened = version;
+		later("dragonfly_loose", section, buffers, () -> new Loose(region, SectionPos.of(section.node), box).compile(() -> compile(section, region, eye, buffers)), results -> {
+			if (section.gone || !wants.getAsBoolean()) {
+				results.release();
+			} else {
+				section.loosen(upload(section, results, eye));
+			}
+		});
 	}
 
 	/** То же, но сразу: кадр подождёт. */
@@ -113,14 +142,18 @@ final class MeshBuilder {
 			results.release();
 			return;
 		}
+		section.sortedFrom = BlockPos.containing(eye);
+		section.show(upload(section, results, eye));
+	}
+
+	private static CompiledSectionMesh upload(SectionModel section, SectionCompiler.Results results, Vec3 eye) {
 		CompiledSectionMesh mesh = new CompiledSectionMesh(TranslucencyPointOfView.of(eye, section.node), results);
 		results.renderedLayers.forEach((layer, data) -> {
 			try (data) {
 				mesh.uploadMeshLayer(layer, data, section.node);
 			}
 		});
-		section.sortedFrom = BlockPos.containing(eye);
-		section.show(mesh);
+		return mesh;
 	}
 
 	/** Упорядочивает прозрачные грани заново: на них смотрят уже с другой стороны. */
@@ -132,17 +165,11 @@ final class MeshBuilder {
 			return;
 		}
 		SectionBufferBuilderPack buffers = take();
-		section.busy = true;
-		CompletableFuture.supplyAsync(() -> state.buildSortedIndexBuffer(buffers.buffer(ChunkSectionLayer.TRANSLUCENT), sorting(section, eye)),
-				Util.backgroundExecutor().forName("dragonfly_sort")).whenComplete((order, problem) -> finished.add(() -> {
-			section.busy = false;
-			if (problem != null) {
-				LOG.error("Прозрачные грани секции {} не упорядочены", SectionPos.of(section.node), problem);
-			} else if (order != null) {
+		later("dragonfly_sort", section, buffers, () -> state.buildSortedIndexBuffer(buffers.buffer(ChunkSectionLayer.TRANSLUCENT), sorting(section, eye)), order -> {
+			if (order != null) {
 				show(section, mesh, order, eye);
 			}
-			give(buffers, problem == null);
-		}));
+		});
 	}
 
 	private static void show(SectionModel section, CompiledSectionMesh mesh, ByteBufferBuilder.Result order, Vec3 eye) {

@@ -6,8 +6,9 @@ import com.mojang.blaze3d.shaders.UniformType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.TextureFormat;
 import dev.dragonfly.DragonFly;
+import dev.dragonfly.client.Ripple;
 import java.util.ArrayList;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,27 +36,52 @@ public final class ShipShader {
 	private static final Identifier INSERT = DragonFly.id("core/light");
 	private static final Pattern MAIN = Pattern.compile("void\\s+main\\s*\\(\\s*(?:void)?\\s*\\)"), LINE = Pattern.compile("(?m)^//---.*$"), COMMENT = Pattern.compile("//.*");
 
-	/** Воду, водоросли и кувшинки мира эти конвейеры внутри корпуса не рисуют. */
-	private static final Map<ChunkSectionLayer, RenderPipeline> PIPELINES = new EnumMap<>(ChunkSectionLayer.class);
-	/** Для непрозрачного слоя, когда вокруг корпуса лава: остальное время проверять каждую его точку незачем. */
-	private static final RenderPipeline MOLTEN = like(ChunkSectionLayer.SOLID.pipeline(), "pipeline/molten", true);
+	/**
+	 * Каким слой рисуется в этом кадре. Каждый вид — отдельный конвейер, а не ветка в шейдере: так за волну и трюм платят только те кадры,
+	 * где они есть.
+	 *
+	 * @param hold вырезать ли мир там, где корпус: воду, водоросли, кувшинки, а непрозрачное — только пока вокруг лава
+	 * @param wave идёт ли по какой-нибудь конструкции {@link Ripple волна}
+	 */
+	private record Kind(ChunkSectionLayer layer, boolean hold, boolean wave) {
+	}
+
+	private static final Map<Kind, RenderPipeline> PIPELINES = new HashMap<>();
 
 	static {
 		for (ChunkSectionLayer layer : ChunkSectionLayer.values()) {
-			PIPELINES.put(layer, like(layer.pipeline(), "pipeline/" + layer.label(), layer == ChunkSectionLayer.CUTOUT || layer == ChunkSectionLayer.TRANSLUCENT));
+			for (boolean wave : new boolean[] {false, true}) {
+				for (boolean molten : new boolean[] {false, true}) {
+					PIPELINES.computeIfAbsent(kind(layer, molten, wave), ShipShader::pipeline);
+				}
+			}
 		}
 	}
 
 	private ShipShader() {
 	}
 
-	/** Такой же конвейер, но с нашим шейдером. {@code hold} — вырезать мир там, где корпус. */
-	private static RenderPipeline like(RenderPipeline game, String name, boolean hold) {
+	private static Kind kind(ChunkSectionLayer layer, boolean molten, boolean wave) {
+		return new Kind(layer, layer == ChunkSectionLayer.CUTOUT || layer == ChunkSectionLayer.TRANSLUCENT || molten && layer == ChunkSectionLayer.SOLID, wave);
+	}
+
+	/** Такой же конвейер, как у игры, но с нашим шейдером. */
+	private static RenderPipeline pipeline(Kind kind) {
+		RenderPipeline game = kind.layer.pipeline();
+		ShaderDefines.Builder ours = ShaderDefines.builder();
+		if (kind.hold) {
+			ours.define("DRAGONFLY_HOLD");
+		}
+		if (kind.wave) {
+			ours.define("DRAGONFLY_WAVE");
+			Ripple.numbers().forEach((name, value) -> ours.define(name, value.floatValue()));
+		}
 		List<RenderPipeline.UniformDescription> uniforms = new ArrayList<>(game.getUniforms());
 		uniforms.add(new RenderPipeline.UniformDescription(SHIPS, UniformType.UNIFORM_BUFFER));
 		uniforms.add(new RenderPipeline.UniformDescription(Shine.SECTION, UniformType.UNIFORM_BUFFER));
 		uniforms.add(new RenderPipeline.UniformDescription(LIGHT, TextureFormat.RGBA8));
-		ShaderDefines defines = hold ? game.getShaderDefines().withOverrides(ShaderDefines.builder().define("DRAGONFLY_HOLD").build()) : game.getShaderDefines();
+		ShaderDefines defines = game.getShaderDefines().withOverrides(ours.build());
+		String name = "pipeline/" + kind.layer.label() + (kind.hold ? "_hold" : "") + (kind.wave ? "_wave" : "");
 		return RenderPipeline.builder(new RenderPipeline.Snippet(Optional.of(SHADER), Optional.of(SHADER), Optional.of(defines), Optional.of(game.getSamplers()), Optional.of(uniforms),
 				game.getBlendFunction(), Optional.of(game.getDepthTestFunction()), Optional.of(game.getPolygonMode()), Optional.of(game.isCull()), Optional.of(game.isWriteColor()),
 				Optional.of(game.isWriteAlpha()), Optional.of(game.isWriteDepth()), Optional.of(game.getColorLogic()), Optional.of(game.getVertexFormat()), Optional.of(game.getVertexFormatMode())))
@@ -63,23 +89,40 @@ public final class ShipShader {
 	}
 
 	/** @param molten есть ли вокруг какого-нибудь корпуса непрозрачная жидкость */
-	static RenderPipeline of(ChunkSectionLayer layer, boolean molten) {
-		return molten && layer == ChunkSectionLayer.SOLID ? MOLTEN : PIPELINES.get(layer);
+	static RenderPipeline of(ChunkSectionLayer layer, boolean molten, boolean wave) {
+		return PIPELINES.get(kind(layer, molten, wave));
 	}
 
 	/** Собрался ли он на этой видеокарте и с этими ресурс-паками. Нет — конструкции рисуются шейдером игры, без света мира. */
 	public static boolean works() {
-		boolean good = RenderSystem.getDevice().precompilePipeline(MOLTEN).isValid();
-		for (RenderPipeline pipeline : PIPELINES.values()) {
-			good &= RenderSystem.getDevice().precompilePipeline(pipeline).isValid();
+		return compiled(false);
+	}
+
+	/** Собрался ли он и для волны. Нет — корабли появляются и садятся без неё. */
+	public static boolean waves() {
+		return compiled(true);
+	}
+
+	private static boolean compiled(boolean wave) {
+		boolean good = true;
+		for (Map.Entry<Kind, RenderPipeline> one : PIPELINES.entrySet()) {
+			good &= one.getKey().wave != wave || RenderSystem.getDevice().precompilePipeline(one.getValue()).isValid();
 		}
 		return good;
 	}
 
-	/** Текст нашего шейдера; {@code null} — спрашивают не о нём или вставить некуда. */
-	public static @Nullable String source(Identifier id, ShaderType type, BiFunction<Identifier, ShaderType, @Nullable String> sources) {
+	/**
+	 * Текст шейдера.
+	 *
+	 * @param known что нашлось в ресурсах
+	 * @return {@code null} — такого нет, или вставить наш свет некуда
+	 */
+	public static @Nullable String source(Identifier id, ShaderType type, @Nullable String known, BiFunction<Identifier, ShaderType, @Nullable String> sources) {
+		if (!id.getNamespace().equals(DragonFly.ID) || id.equals(INSERT)) {
+			return known;
+		}
 		if (!id.equals(SHADER)) {
-			return null;
+			return known == null ? null : clean(known);
 		}
 		RenderPipeline game = ChunkSectionLayer.SOLID.pipeline();
 		String world = sources.apply(type == ShaderType.VERTEX ? game.getVertexShader() : game.getFragmentShader(), type);

@@ -56,7 +56,7 @@ public final class Lit {
 		}
 		List<String> names = new ArrayList<>(uniforms);
 		names.add(Shine.SECTION);
-		pass.setPipeline(ShipShader.of(layer, shine.molten()));
+		pass.setPipeline(ShipShader.of(layer, shine.molten(), shine.waving()));
 		shine.bind(pass);
 		original.draw(all.subList(from, to), names);
 		if (to < all.size()) {

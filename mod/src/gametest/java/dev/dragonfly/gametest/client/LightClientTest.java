@@ -67,8 +67,7 @@ public class LightClientTest implements FabricClientGameTest {
 		context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
 		context.waitTicks(5);
 		Path world = shot(name + "-0-world");
-		server.runCommand("construct launch -3 -54 -3");
-		context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty());
+		deck.launch(-3, -54, -3);
 		deck.steer(Vec3.ZERO, Vec3.ZERO, 15);
 		Path ship = shot(name + "-1-ship");
 		double little = Frames.changed(world, ship, 8, 6), much = Frames.changed(world, ship, 8, 20);

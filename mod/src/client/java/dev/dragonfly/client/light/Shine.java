@@ -6,16 +6,23 @@ import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.dragonfly.client.ClientConstruct;
+import dev.dragonfly.client.ClientConstructs;
+import dev.dragonfly.client.Ripple;
+import dev.dragonfly.client.render.Piece;
 import dev.dragonfly.construct.Frame;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DynamicUniformStorage;
 import net.minecraft.client.renderer.MappableRingBuffer;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.data.AtlasIds;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -34,7 +41,14 @@ public final class Shine implements AutoCloseable {
 	/** Имя блока, в котором шейдер находит секцию, и место той, рядом с которой конструкций нет. */
 	public static final String SECTION = "DragonflySection";
 	public static final int NOTHING = 0;
-	private static final int HEAD = 16, SHIP = 128;
+	private static final int HEAD = 32, SHIP = 160;
+	/**
+	 * Как волна движет секцию: каждый блок сам по себе, по меткам {@link dev.dragonfly.client.render.Loose рыхлой сетки}, или гладкой рябью
+	 * по всей секции разом. Дописывается к номеру конструкции.
+	 */
+	public static final int LOOSE = 256, SMOOTH = 512;
+	/** Этим склеены блоки, и в швах это видно. */
+	private static final Identifier HONEY = Identifier.withDefaultNamespace("block/honey_block_side");
 	/** Дальше этого свет мира у конструкции один на всю её. */
 	private static final double FAR = 160;
 	/** Больше секций мира вокруг одной конструкции не бывает. */
@@ -65,7 +79,7 @@ public final class Shine implements AutoCloseable {
 	private final Long2IntOpenHashMap near = new Long2IntOpenHashMap();
 	private final List<Place> places = new ArrayList<>();
 	private int baseX, baseY, baseZ;
-	private boolean molten;
+	private boolean molten, waving;
 	private @Nullable GpuBuffer shown;
 
 	public static Shine get() {
@@ -106,7 +120,7 @@ public final class Shine implements AutoCloseable {
 			return false;
 		}
 		surroundings.next(buffer);
-		molten = false;
+		molten = waving = false;
 		places.add(new Place(0, 0, 0, 0, 0));
 		baseX = Mth.floor(camera.x) & ~15;
 		baseY = Mth.floor(camera.y) & ~15;
@@ -154,6 +168,11 @@ public final class Shine implements AutoCloseable {
 		return molten;
 	}
 
+	/** Движет ли волна хоть одну секцию этого кадра. */
+	boolean waving() {
+		return waving;
+	}
+
 	/** Есть ли рядом с этой секцией мира конструкции. */
 	public boolean reaches(long section) {
 		return near.get(section) != 0;
@@ -165,8 +184,9 @@ public final class Shine implements AutoCloseable {
 		return places.size() - 1;
 	}
 
-	/** Записывает секцию конструкции: её угол — от нуля. */
-	public int own(int number, int x, int y, int z) {
+	/** Записывает часть конструкции с этим номером. */
+	public int own(int number, Piece piece) {
+		int x = piece.x(), y = piece.y(), z = piece.z();
 		AABB box = ships.get(number - 1).frame.out(new AABB(x, y, z, x + 16, y + 16, z + 16));
 		int others = 0;
 		for (int i = 0; i < ships.size(); i++) {
@@ -174,7 +194,8 @@ public final class Shine implements AutoCloseable {
 				others = join(others, i + 1);
 			}
 		}
-		places.add(new Place(x, y, z, number, others));
+		waving |= piece.wave() != 0;
+		places.add(new Place(x, y, z, number | piece.wave(), others));
 		return places.size() - 1;
 	}
 
@@ -185,6 +206,8 @@ public final class Shine implements AutoCloseable {
 		try (GpuBuffer.MappedView view = RenderSystem.getDevice().createCommandEncoder().mapBuffer(fleet.currentBuffer(), false, true)) {
 			Std140Builder to = Std140Builder.intoBuffer(view.data());
 			to.putVec4(level.getShade(Direction.EAST, true), level.getShade(Direction.UP, true), level.getShade(Direction.SOUTH, true), level.getShade(Direction.DOWN, true));
+			TextureAtlasSprite honey = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(AtlasIds.BLOCKS).getSprite(HONEY);
+			to.putVec4(honey.getU0(), honey.getV0(), honey.getU1(), honey.getV1());
 			for (Ship ship : ships) {
 				write(level, ship, to);
 			}
@@ -220,6 +243,13 @@ public final class Shine implements AutoCloseable {
 			to.putIVec4(light.lowX, light.lowY, light.lowZ, table).putIVec4(light.sizeX, light.sizeY, light.sizeZ, 0);
 		}
 		around(level, frame.out(box).inflate(1.01), at.distanceToSqr(baseX, baseY, baseZ), to);
+		Ripple ripple = ship.construct.ripple();
+		if (ripple == null) {
+			to.putVec4(0, 0, 0, 0).putVec4(1, 1, 0, 0);
+		} else {
+			to.putVec4((float) ripple.heart.x, (float) ripple.heart.y, (float) ripple.heart.z, (float) ripple.time(ClientConstructs.of(level).now()));
+			to.putVec4(ripple.wave.reach(), (float) ripple.wave.spread(), ripple.wave.landing() ? 1 : 0, ripple.wave.glued() ? 1 : 0);
+		}
 	}
 
 	/** Таблица света мира вокруг этой коробки. */

@@ -316,6 +316,13 @@
 - Прыжок уносит скорость палубы: [Unreal](https://forums.unrealengine.com/t/ue5-4-character-movement-not-inheriting-velocity-when-jumping-off-of-moving-object/1838175), [Roblox](https://devforum.roblox.com/t/inheriting-velocity-of-parts-below-while-jumping/243334), [лодка](https://devforum.roblox.com/t/maintain-momentum-on-boat-when-player-jumps/3828349).
 - Между снимками — путь по кривой с ровными часами: [Gaffer on Games](https://gafferongames.com/post/snapshot_interpolation), [GameDev](https://gamedev.net/forums/topic/694555-snapshot-interpolation/5368025/), [Unity](https://docs.unity3d.com/Packages/com.unity.netcode@1.6/manual/interpolation.html),
   [дрожь на платформе](https://forums.unrealengine.com/t/players-jitters-on-moving-platform/551011). Дрожь вдали от нуля: [MC-185468](https://bugs-legacy.mojang.com/browse/MC-185468), [Дальние земли](https://minecraft.wiki/w/Far_Lands_(Java_Edition)), [Vector Render](https://modrinth.com/mod/vector-render).
+- **Когда вести опаздывают.** Лучше всего это изучено на звонках по сети: там тоже нельзя ни рвать, ни отставать зря.
+  - Запас берут по худшим из недавних опозданий, а не по среднему: [Ramjee, 1994](https://www.microsoft.com/en-us/research/?p=328670), [Moon, Kurose, Towsley, 1998](https://www.comp.nus.edu.sg/~cs5248/0405S1/l04/moon98playout.pdf), [NetEQ](https://webrtc.googlesource.com/src/+/79d8df02/modules/audio_coding/neteq/delay_manager.cc).
+    Отступают быстро, нагоняют медленно: [Theria](https://raw.githubusercontent.com/ajhahnde/Theria/main/src/net/snapshot_interpolator.gd).
+  - Запас меняют, понемногу растягивая и сжимая время, а не рывком между фразами: [Shallwani, 2003](https://www.mmsp.ece.mcgill.ca/Theses/2003/ShallwaniT2003.pdf). Самый ровный ход, при котором данных хватит, ищут и для видео: [Salehi и другие, 1996](https://web.cs.umass.edu/publication/docs/1996/UM-CS-1996-029.pdf).
+  - Дальше известного показывают недолго: [в Source](https://developer.valvesoftware.com/wiki/Source_Multiplayer_Networking) — до четверти секунды, у [Colyseus](https://docs.colyseus.io/netcode/recipes) — так же с пределом.
+  - У нас меряются не задержки, а сам известный путь: на сколько шагов он прирастал за тик. Поэтому одно правило годится и для дрожи сети, и для медленного сервера, и для запнувшейся игры. Время пакетов не сверяется, чужие формулы не взяты
+    (рядом патенты [US 10,857,459](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10857459) и [US 7,577,565](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/7577565)).
 
 ## Показ и свет
 

@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -64,6 +65,8 @@ public class SaveClientTest implements FabricClientGameTest {
 	/** Пишется в потоке сервера; {@code null} — сейчас не пишется. */
 	private static volatile @Nullable List<State> log;
 	private static volatile @Nullable AssertionError failure;
+	/** Ожил ли игрок у себя, ещё ни на чём не сидя. */
+	private static volatile boolean alone;
 
 	private static Vec3 place(Construct ship, Entity entity) {
 		return Deck.sole(ship, entity);
@@ -91,6 +94,7 @@ public class SaveClientTest implements FabricClientGameTest {
 				}
 			}
 		});
+		ClientTickEvents.END_CLIENT_TICK.register(client -> alone |= client.player != null && client.player.connection.hasClientLoaded() && !client.player.isPassenger());
 		System.out.printf("СОХРАНЕНИЕ: на палубе — %s; в лодке — %s%n", restart(context, false), restart(context, true));
 	}
 
@@ -131,6 +135,7 @@ public class SaveClientTest implements FabricClientGameTest {
 		check(left.crew.size() == (boating ? 6 : 4), "%s: до выхода на корабле только %s", name, left.crew.keySet());
 
 		log = new ArrayList<>();
+		alone = false;
 		try (TestSingleplayerContext game = save.open(); Hush ignored = new Hush(context, game.getServer())) {
 			// первый кадр после экрана загрузки
 			context.takeScreenshot("save-" + (boating ? "boat" : "deck") + "-after");
@@ -139,6 +144,7 @@ public class SaveClientTest implements FabricClientGameTest {
 				return ship == null ? null : place(ship, client.player.getRootVehicle());
 			});
 			check(entered != null, "%s: у себя игрок вошёл не на корабль", name);
+			check(alone != boating, "%s: у себя игрок ожил раньше, чем под ним оказалась лодка", name);
 			Deck deck = new Deck(context, game.getServer());
 			for (int t = 0; t < 40; t++) {
 				deck.sail(VELOCITY, SPIN);

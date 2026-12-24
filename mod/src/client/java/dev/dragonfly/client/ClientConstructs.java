@@ -47,8 +47,13 @@ import org.jspecify.annotations.Nullable;
 
 /** Конструкции, которые видит игрок. */
 public final class ClientConstructs extends Constructs<ClientConstruct> implements AutoCloseable {
+	/** Столько тиков экран загрузки ждёт того, на чём игрок сидит. Приходит оно сразу за кораблём, а не пришло — игроку его и не покажут. */
+	private static final int PATIENCE = 20;
+
 	private final ClientLevel level;
 	private final Clock clock = new Clock();
+	/** Был ли с прошлого тика кадр. */
+	private boolean drawn = true;
 	/** Сколько тиков прожил этот мир и какая доля следующего прошла к этому кадру. */
 	private long ticks;
 	private float part;
@@ -66,6 +71,9 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	private final List<Ghost> ghosts = new ArrayList<>();
 	/** Только что собранные, на чьём месте ещё видно блоки мира. */
 	private final List<Swap> swaps = new ArrayList<>();
+	/** Сидит ли игрок по словам сервера и сколько тиков он уже ждёт того, на чём сидит. */
+	private boolean seated;
+	private int waited;
 	/** Мир движка: он знает формы и позы конструкций, но сам ничего не двигает. */
 	private @Nullable EngineWorld world;
 	private @Nullable BlockBook book;
@@ -101,7 +109,6 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	// вести с сервера
 
 	void appear(AppearPayload payload) {
-		clock.heard(payload.step());
 		ClientConstruct old = get(payload.id());
 		if (old != null) {
 			drop(old);
@@ -128,11 +135,11 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	}
 
 	void motion(MotionPayload payload) {
-		clock.heard(payload.step());
+		clock.heard(payload.step(), !payload.motions().isEmpty());
 		for (MotionPayload.Motion motion : payload.motions()) {
 			ClientConstruct construct = get(motion.id());
 			if (construct != null) {
-				construct.heard(payload.step(), Frame.of(motion.pose()), motion.velocity(), motion.spin(), motion.fills());
+				construct.heard(payload.step(), motion);
 			}
 		}
 	}
@@ -214,16 +221,19 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	/** Существо едет с конструкцией. */
 	void ride(RidePayload payload) {
 		Entity entity = level.getEntity(payload.entity());
+		if (entity instanceof LocalPlayer) {
+			seated = payload.seated();
+		}
 		if (entity != null) {
 			walking.told(entity, payload.host(), payload.fresh());
 		}
 	}
 
-	/** Пора ли игроку ожить: корабль, на котором он появился, уже под ним. */
+	/** Пора ли игроку ожить: корабль, на котором он появился, уже под ним, как и лодка, в которой он сидел. Спрашивают раз в тик. */
 	public boolean ready(LocalPlayer player) {
 		long id = Ride.told(player);
 		ClientConstruct construct = get(id);
-		return id == 0 || construct != null && construct.whole();
+		return id == 0 || construct != null && construct.whole() && (!seated || player.isPassenger() || ++waited > PATIENCE);
 	}
 
 	private void drop(ClientConstruct construct) {
@@ -254,7 +264,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	void tick() {
 		ticks++;
 		part = 0;
-		clock.tick();
+		clock.tick(drawn);
+		drawn = false;
 		bury(Ghost::over);
 		if (isEmpty()) {
 			return;
@@ -262,7 +273,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		EngineWorld world = world();
 		world.follow();
 		for (ClientConstruct construct : all()) {
-			construct.advance(clock.was(), clock.now());
+			construct.advance(clock);
 			construct.move(world.orders());
 			tell(construct);
 			track(construct);
@@ -303,6 +314,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	/** Начался кадр между тиками: конструкции встают туда, где их сейчас видно. */
 	void show(float part) {
 		this.part = part;
+		drawn = true;
 		for (ClientConstruct construct : all()) {
 			if (!construct.whole() && construct.arrived()) {
 				// она вся здесь, и показать её можно, не дожидаясь тика

@@ -77,8 +77,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private static final double STEP = 1;
 	/** Столько тиков игрок может ещё присылать своё место на конструкции, которой уже нет. */
 	private static final int REMEMBERED = 100;
-	/** Сколько ждать света новой конструкции, нс. */
-	private static final long LIGHT_WAIT = 100_000_000;
+	/** Сколько ждать света новой конструкции, нс, и до какого времени от начала тика — если это обломок. */
+	private static final long LIGHT_WAIT = 100_000_000, WRECK_WAIT = 40_000_000;
 
 	private final ServerLevel level;
 	public final Storm storm;
@@ -98,6 +98,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private @Nullable Ledger ledger;
 	/** Забраны ли итоги последнего шага. */
 	private boolean settled;
+	/** Когда начался этот тик, нс. */
+	private long began;
 	/** Осмотреться в ближайший же тик. */
 	private boolean hurry;
 	/** Записать на диск, какие есть конструкции: появилась новая или пропала старая. */
@@ -462,10 +464,13 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			return;
 		}
 		settled = true;
+		began = System.nanoTime();
 		all().forEach(construct -> construct.advance(construct.frame()));
 		if (physics != null && physics.settle()) {
 			walking.carry();
 			watching.tell();
+		} else {
+			watching.still();
 		}
 	}
 
@@ -478,6 +483,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (physics != null) {
 			impacts.act();
 			parting.act(impacts);
+			impacts.settle();
 			for (ServerConstruct construct : List.copyOf(all())) {
 				if (construct.wave != null && level.getGameTime() - construct.waved >= construct.wave.ticks()) {
 					calm(construct);
@@ -606,13 +612,14 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void tellRide(Entity entity, ServerPlayer player, boolean fresh) {
 		Ride ride = Ride.of(entity);
 		if (ride != null && (ride.host() != 0 || !fresh) && ServerPlayNetworking.canSend(player, RidePayload.TYPE)) {
-			ServerPlayNetworking.send(player, new RidePayload(entity.getId(), ride.host(), fresh));
+			ServerPlayNetworking.send(player, new RidePayload(entity.getId(), ride.host(), fresh, entity.isPassenger()));
 		}
 	}
 
 	/**
 	 * Ждёт, пока игра досчитает свет новорождённых: блоки приехали во двор в этот же тик, а чанк уходит игроку вместе со светом. Считает
-	 * его отдельный поток, пока идёт тик, поэтому ждать обычно нечего. Не успел — свет придёт вдогонку.
+	 * его отдельный поток, пока идёт тик, поэтому ждать обычно нечего. Не успел — свет придёт вдогонку. При крушении, когда сервер и так
+	 * не успевает, темнота в обломке на долю секунды не видна, а лишняя задержка видна всем.
 	 */
 	private void light() {
 		if (newborn.isEmpty()) {
@@ -622,7 +629,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		List<ServerConstruct> waiting = List.copyOf(newborn);
 		CompletableFuture<Void> ready = CompletableFuture.allOf(waiting.stream().flatMap(construct -> construct.columns().longStream()
 				.mapToObj(column -> chunks.getLightEngine().waitForPendingTasks(ChunkPos.getX(column), ChunkPos.getZ(column)))).toArray(CompletableFuture[]::new));
-		long deadline = System.nanoTime() + LIGHT_WAIT;
+		boolean wreck = waiting.stream().allMatch(construct -> construct.from != 0);
+		long deadline = wreck ? began + WRECK_WAIT : System.nanoTime() + LIGHT_WAIT;
 		chunks.mainThreadProcessor.managedBlock(() -> ready.isDone() || System.nanoTime() > deadline);
 		if (!ready.isDone()) {
 			ready.thenRunAsync(() -> waiting.forEach(watching::light), level.getServer());
@@ -799,6 +807,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Сервер останавливается. Дальше чанки уйдут на диск в каком попало порядке, поэтому команда занимает свои места заранее. */
 	public void stop() {
+		impacts.spill();
 		for (ServerConstruct construct : all()) {
 			if (construct.embodied()) {
 				Crew.embark(level, construct);

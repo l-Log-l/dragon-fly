@@ -180,13 +180,14 @@ public class Walking {
 		EngineWorld engine = (ride == null || !ride.leads) && constructs.touches(Figure.room(path, box)) ? constructs.engine() : null;
 		if (engine == null) {
 			if (ride != null) {
-				ride.walked = ride.perched = false;
+				ride.unsure = ride.walked = ride.perched = false;
 				ride.footing.on = 0;
 				ride.spine.body = 0;
 			}
 			return null;
 		}
 		ride = Ride.now(entity);
+		ride.unsure = false;
 		describe(entity, ride);
 		boolean own = own(entity), touched = false;
 		double length = Math.min(motion.length(), FAR);
@@ -403,7 +404,7 @@ public class Walking {
 		if (ride != null && ride.railed && (host == null || swept(entity, host))) {
 			ride.railed = false;
 		}
-		if (!own(entity) || stuck(entity) || waits(entity) || ride != null && ride.railed) {
+		if (!own(entity) || stuck(entity) || waits(entity) || ride != null && (ride.railed || ride.unsure && host != null)) {
 			if (host != null) {
 				ride.slip(Vec3.ZERO);
 				Ride.shift(entity, host.before(), host.frame());
@@ -1108,6 +1109,7 @@ public class Walking {
 		Construct now = constructs.get(ride.told);
 		ride.leave();
 		ride.host = ride.told;
+		ride.unsure = true;
 		ride.drift = now == null ? Vec3.ZERO : now.speed(Figure.pivot(entity));
 		remember(entity, ride);
 	}

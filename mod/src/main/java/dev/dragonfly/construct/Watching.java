@@ -11,10 +11,12 @@ import dev.dragonfly.net.WavePayload;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
@@ -50,6 +52,8 @@ final class Watching {
 	private final ServerLevel level;
 	private final ServerConstructs constructs;
 	private final List<Landed> landed = new ArrayList<>();
+	/** Кому вести о движении идут каждый тик. Замолчать, не предупредив, нельзя: игрок решит, что они опаздывают. */
+	private final Set<ServerPlayer> told = new ReferenceOpenHashSet<>();
 	private int step;
 
 	Watching(ServerLevel level, ServerConstructs constructs) {
@@ -73,18 +77,36 @@ final class Watching {
 			List<MotionPayload.Motion> motions = new ArrayList<>();
 			for (ServerConstruct construct : constructs.all()) {
 				if (construct.moved && construct.watchers.containsKey(player)) {
-					motions.add(new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin(), construct.rooms().fills()));
+					motions.add(new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin(), construct.center(), construct.rooms().fills()));
 				}
 			}
-			if (!motions.isEmpty()) {
+			if (!motions.isEmpty() || told.contains(player)) {
 				ServerPlayNetworking.send(player, new MotionPayload(step, motions));
+			}
+			if (motions.isEmpty()) {
+				told.remove(player);
+			} else {
+				told.add(player);
 			}
 		}
 		constructs.all().forEach(construct -> construct.moved = false);
 	}
 
+	/** Движок шага не делал: мир замер, и никто не движется. */
+	void still() {
+		told.removeIf(player -> player.level() != level || player.isRemoved() || player.hasDisconnected());
+		told.forEach(player -> ServerPlayNetworking.send(player, new MotionPayload(step, List.of())));
+		told.clear();
+	}
+
 	/** Кто кого увидел и кто кого потерял из виду. */
 	void tick() {
+		for (ServerPlayer player : level.players()) {
+			if (player.isPassenger() && !player.connection.hasClientLoaded() && Ride.host(player) != null) {
+				// игра покажет ему лодку, только когда он пошевелится, а до тех пор он висел бы на палубе без неё
+				level.getChunkSource().move(player);
+			}
+		}
 		landed.forEach(this::farewell);
 		landed.removeIf(one -> one.left == 0);
 		for (ServerConstruct construct : constructs.all()) {

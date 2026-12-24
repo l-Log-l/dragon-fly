@@ -137,6 +137,19 @@ public final class Frame {
 		return 2 * Math.atan2(q.y() * bw + q.z() * bx - q.x() * bz, q.w() * bw - q.x() * bx - q.z() * bz);
 	}
 
+	/** Где она окажется через {@code time} секунд, если скорости не сменятся. {@code center} — центр масс, вокруг него она и вертится. */
+	public Frame onward(Vec3 velocity, Vec3 spin, Vec3 center, double time) {
+		double rate = spin.length();
+		Quaterniond next = rate == 0 ? turn : new Quaterniond().rotationAxis(rate * time, spin.x / rate, spin.y / rate, spin.z / rate).mul(turn);
+		return about(center, out(center.x, center.y, center.z).add(velocity.scale(time)), next);
+	}
+
+	/** Поза, в которой точка конструкции {@code pivot} стоит здесь. */
+	private static Frame about(Vec3 pivot, Vec3 at, Quaterniond turn) {
+		Vec3 arm = new Frame(0, 0, 0, turn).out(pivot.x, pivot.y, pivot.z);
+		return new Frame(at.x - arm.x, at.y - arm.y, at.z - arm.z, turn);
+	}
+
 	/**
 	 * Поза между двумя: поворот — по кратчайшей дуге, а по прямой едет {@code pivot}, точка конструкции. Ей быть у центра масс:
 	 * остальные точки вращаются вокруг него, и прямая между двумя их местами прошла бы сквозь дугу.
@@ -148,9 +161,6 @@ public final class Frame {
 		if (part >= 1) {
 			return next;
 		}
-		Vec3 middle = out(pivot.x, pivot.y, pivot.z).lerp(next.out(pivot.x, pivot.y, pivot.z), part);
-		Frame between = new Frame(0, 0, 0, turn.slerp(next.turn, part, new Quaterniond()));
-		Vec3 arm = between.out(pivot.x, pivot.y, pivot.z);
-		return new Frame(middle.x - arm.x, middle.y - arm.y, middle.z - arm.z, between.turn);
+		return about(pivot, out(pivot.x, pivot.y, pivot.z).lerp(next.out(pivot.x, pivot.y, pivot.z), part), turn.slerp(next.turn, part, new Quaterniond()));
 	}
 }

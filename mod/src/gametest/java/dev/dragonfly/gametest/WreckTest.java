@@ -200,6 +200,45 @@ public class WreckTest {
 		});
 	}
 
+	/** Плита рушит пол и сама не цела: ни одна вещь не пропала и не удвоилась, но лежат они стопками, а не россыпью. */
+	@GameTest(environment = "dragonfly-test:wreck", maxTicks = 200, structure = Shipyard.WIDE)
+	public void a_wreck_leaves_whole_stacks(GameTestHelper test) {
+		// вещи собираются по квадратам мира 32×32, и вся плита должна упасть в один
+		BlockPos corner = test.absolutePos(BlockPos.ZERO);
+		int x = within(corner.getX()), z = within(corner.getZ());
+		fill(test, x, 0, z, x + 7, 0, z + 7, Blocks.OBSIDIAN);
+		fill(test, x, 1, z, x + 7, 2, z + 7, Blocks.DIRT);
+		fill(test, x + 1, 4, z + 1, x + 6, 5, z + 6, Blocks.IRON_BLOCK);
+		ServerConstruct slab = assemble(test, x + 1, 4, z + 1, x + 6, 5, z + 6);
+		int[] crash = {0};
+		live(test, slab, t -> {
+			int dirt = 0;
+			for (BlockPos pos : BlockPos.betweenClosed(x, 1, z, x + 7, 2, z + 7)) {
+				dirt += test.getBlockState(pos).isAir() ? 1 : 0;
+			}
+			if (t == 3) {
+				ServerConstructs.of(test.getLevel()).launch(slab, new Vec3(0, -30, 0), Vec3.ZERO);
+			} else if (dirt > 0 && crash[0] == 0) {
+				crash[0] = t;
+				check(test, dirt > 16 && items(test, Items.DIRT) < dirt, "за тик сломано %d, выпало уже %d", dirt, items(test, Items.DIRT));
+			} else if (t == 100) {
+				int iron = count(slab, Blocks.IRON_BLOCK) + pieces(slab).stream().mapToInt(piece -> count(piece, Blocks.IRON_BLOCK)).sum();
+				check(test, items(test, Items.DIRT) == dirt, "земли выпало %d из %d", items(test, Items.DIRT), dirt);
+				check(test, iron + items(test, Items.IRON_BLOCK) == 72, "железа осталось %d, выпало %d", iron, items(test, Items.IRON_BLOCK));
+				List<ItemEntity> lying = test.getLevel().getEntitiesOfClass(ItemEntity.class, test.getBounds().inflate(4));
+				check(test, lying.size() <= 12, "земли сломано %d, железа %d, а лежит %d стопок", dirt, 72 - iron, lying.size());
+				lying.forEach(Entity::discard);
+				test.succeed();
+			}
+		});
+	}
+
+	/** С какого места площадки восемь блоков подряд лежат в одном квадрате. */
+	private static int within(int from) {
+		int left = 32 - Math.floorMod(from, 32);
+		return left >= 8 ? 0 : left;
+	}
+
 	/** Блоки под защитой чужого мода целы, а куб лежит на них. Динамит от удара загорается. */
 	@GameTest(maxTicks = 200)
 	public void a_protected_block_stands_and_tnt_lights(GameTestHelper test) {

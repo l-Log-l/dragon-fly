@@ -5,10 +5,8 @@ import dev.dragonfly.engine.protocol.Cracked;
 import dev.dragonfly.engine.protocol.Pose;
 import dev.dragonfly.engine.protocol.Smashed;
 import dev.dragonfly.engine.protocol.Struck;
-import it.unimi.dsi.fastutil.Hash;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
-import it.unimi.dsi.fastutil.objects.Object2ObjectOpenCustomHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -18,16 +16,13 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.LevelEvent;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.TntBlock;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gameevent.GameEvent;
-import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -35,8 +30,6 @@ import org.jspecify.annotations.Nullable;
 final class Impacts {
 	/** Осколки и звук — не больше чем у стольких блоков за тик: при крушении их ломаются тысячи. */
 	private static final int SHOWN = 24;
-	/** Если сломано больше, вещи складываются в полные стопки, а не по шестнадцать, как после взрыва. */
-	private static final int RUIN = 256;
 	/** Столько тиков движок помнит трещину, и столько же её показывает игра. */
 	private static final int HEAL = 400;
 	/** Слышно не больше стольких ударов за тик, а одну и ту же пару — не чаще раза в столько тиков. */
@@ -57,10 +50,6 @@ final class Impacts {
 	private record Pair(long a, long b) {
 	}
 
-	/** Пачка одинаковых вещей и где она выпадет. */
-	private record Drop(BlockPos pos, ItemStack stack) {
-	}
-
 	private static final class Crack {
 		final int id;
 		long until;
@@ -72,6 +61,7 @@ final class Impacts {
 
 	private final ServerLevel level;
 	private final ServerConstructs constructs;
+	private final Spoils spoils;
 	private final List<Broken> broken = new ArrayList<>();
 	private final List<Damaged> damaged = new ArrayList<>();
 	private final Map<Pair, Blow> blows = new HashMap<>();
@@ -85,6 +75,7 @@ final class Impacts {
 	Impacts(ServerLevel level, ServerConstructs constructs) {
 		this.level = level;
 		this.constructs = constructs;
+		spoils = new Spoils(level, constructs);
 	}
 
 	// что сказал движок
@@ -117,12 +108,10 @@ final class Impacts {
 			sound();
 		}
 		if (!broken.isEmpty()) {
-			Drops drops = new Drops(broken.size() > RUIN);
 			int every = Mth.positiveCeilDiv(broken.size(), SHOWN);
 			for (int i = 0; i < broken.size(); i++) {
-				smash(broken.get(i), i % every == 0, drops);
+				smash(broken.get(i), i % every == 0);
 			}
-			drops.fall();
 			broken.clear();
 		}
 		for (Damaged one : damaged) {
@@ -134,6 +123,16 @@ final class Impacts {
 		}
 	}
 
+	/** Всё, что могло сломаться в этом тике, сломалось: пора выпасть вещам. */
+	void settle() {
+		spoils.settle();
+	}
+
+	/** Сервер останавливается: вещи, которые ещё ждали других таких же, выпадают сейчас. */
+	void spill() {
+		spoils.spill();
+	}
+
 	/** Где этот блок в игре: у рельефа — в мире, у конструкции — во дворе. {@code null} — его уже негде искать. */
 	private @Nullable BlockPos place(long body, BlockPos block) {
 		ServerConstruct construct = body == 0 ? null : constructs.get(body);
@@ -141,7 +140,7 @@ final class Impacts {
 		return pos != null && level.isLoaded(pos) ? pos : null;
 	}
 
-	private void smash(Broken one, boolean shown, Drops drops) {
+	private void smash(Broken one, boolean shown) {
 		BlockPos pos = place(one.of, one.block);
 		BlockState state = pos == null ? null : level.getBlockState(pos);
 		if (state == null || state.isAir()) {
@@ -151,13 +150,13 @@ final class Impacts {
 		if (shown) {
 			level.levelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos, Block.getId(state));
 		}
-		remove(pos, state, drops);
+		remove(pos, state);
 	}
 
 	/** Ломает блок так, как это сделал бы взрыв: вещи из него и в нём выпадают, динамит загорается. */
-	private void remove(BlockPos pos, BlockState state, Drops drops) {
+	private void remove(BlockPos pos, BlockState state) {
 		if (!(state.getBlock() instanceof TntBlock) || !TntBlock.prime(level, pos)) {
-			drops.of(pos, state);
+			spoils.take(pos, state);
 			state.spawnAfterBreak(level, pos, ItemStack.EMPTY, false);
 		}
 		level.setBlock(pos, level.getFluidState(pos).createLegacyBlock(), Block.UPDATE_ALL);
@@ -166,65 +165,14 @@ final class Impacts {
 
 	/** Обломок мельче, чем стоит считать отдельно: он рассыпается на вещи. */
 	void crumble(LongSet cells) {
-		Drops drops = new Drops(false);
 		cells.forEach(cell -> {
 			BlockPos pos = BlockPos.of(cell);
 			BlockState state = level.getBlockState(pos);
 			if (!state.isAir()) {
 				level.levelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos, Block.getId(state));
-				remove(pos, state, drops);
+				remove(pos, state);
 			}
 		});
-		drops.fall();
-	}
-
-	private static final Hash.Strategy<ItemStack> ALIKE = new Hash.Strategy<>() {
-		@Override
-		public int hashCode(@Nullable ItemStack stack) {
-			return ItemStack.hashItemAndComponents(stack);
-		}
-
-		@Override
-		public boolean equals(@Nullable ItemStack a, @Nullable ItemStack b) {
-			return a == b || a != null && b != null && ItemStack.isSameItemSameComponents(a, b);
-		}
-	};
-
-	/** Вещи из сломанного: одинаковые выпадают пачками. */
-	private final class Drops {
-		private final Map<ItemStack, Drop> filling = new Object2ObjectOpenCustomHashMap<>(ALIKE);
-		private final List<Drop> full = new ArrayList<>();
-		private final boolean wanted = level.getGameRules().get(GameRules.BLOCK_DROPS);
-		private final int most;
-
-		Drops(boolean ruin) {
-			most = ruin ? 64 : 16;
-		}
-
-		void of(BlockPos pos, BlockState state) {
-			if (wanted) {
-				BlockEntity entity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
-				Block.getDrops(state, level, pos, entity, null, ItemStack.EMPTY).forEach(stack -> add(pos, stack));
-			}
-		}
-
-		private void add(BlockPos pos, ItemStack stack) {
-			while (!stack.isEmpty()) {
-				Drop begun = filling.remove(stack);
-				ItemStack pile = begun == null ? stack.split(Math.min(most, stack.getMaxStackSize())) : ItemEntity.merge(begun.stack, stack, most);
-				Drop now = new Drop(begun == null ? pos : begun.pos, pile);
-				if (pile.getCount() >= Math.min(most, pile.getMaxStackSize())) {
-					full.add(now);
-				} else {
-					filling.put(pile, now);
-				}
-			}
-		}
-
-		void fall() {
-			full.addAll(filling.values());
-			full.forEach(drop -> Block.popResource(level, drop.pos, drop.stack));
-		}
 	}
 
 	// трещины

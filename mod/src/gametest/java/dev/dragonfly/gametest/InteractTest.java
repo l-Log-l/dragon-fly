@@ -297,7 +297,7 @@ public class InteractTest {
 		ServerConstruct deck = assemble(test, 8, 8, 8, 14, 10, 14);
 		BlockPos[] bottom = {null};
 		Shipyard.live(test, deck, t -> {
-			steer(test, deck, Vec3.ZERO, t > 20 && t <= 40 ? new Vec3(Math.PI, 0, 0) : Vec3.ZERO);
+			steer(test, deck, Vec3.ZERO, t > 20 && deck.frame().upright() > -0.999 ? new Vec3(Math.PI, 0, 0) : Vec3.ZERO);
 			if (t == 1) {
 				bottom[0] = inYard(test, deck, 11, 7, 11);
 			} else if (t == 20) {

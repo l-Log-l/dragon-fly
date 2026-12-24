@@ -6,7 +6,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Позы и скорости в пакетах: 24 байта на позу и 12 на обе скорости.
+ * Позы и скорости в пакетах: 24 байта на позу и по шесть на скорость, вращение и центр масс.
  *
  * <p>Место — до 1/65536 блока, шесть байт на ось. Поворот — три меньшие части кватерниона по 15 бит: наибольшую находят по
  * единичной длине; ошибка на сотне блоков от нуля — пара миллиметров.
@@ -19,7 +19,7 @@ final class PoseCodec {
 	private static final double SCALE = ((1 << BITS - 1) - 1) / MOST;
 
 	static final StreamCodec<ByteBuf, Pose> POSE = StreamCodec.of(PoseCodec::write, PoseCodec::read);
-	/** Вектор тремя половинными числами: у скоростей важны три знака, а не семь. */
+	/** Вектор тремя половинными числами: у скоростей и центра масс важны три знака, а не семь. */
 	static final StreamCodec<ByteBuf, Vec3> RATE = StreamCodec.of((b, v) -> {
 		b.writeShort(Float.floatToFloat16((float) v.x));
 		b.writeShort(Float.floatToFloat16((float) v.y));

@@ -7,6 +7,7 @@ import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.Rooms;
 import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RoomsPayload;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayDeque;
@@ -19,7 +20,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
-/** Конструкция у игрока: позы приходят с сервера, а показывается она плавно, между двумя известными. */
+/** Конструкция у игрока: позы приходят с сервера, а показывается она плавно, между двумя известными. Весть опоздала — летит дальше, как летела. */
 public final class ClientConstruct extends Construct {
 	/** @param fills что было налито в её отсеки */
 	private record Moment(int step, Frame frame, List<Rooms.Fill> fills) {
@@ -46,7 +47,9 @@ public final class ClientConstruct extends Construct {
 	/** Последний её путь: из какой позы в какую и за сколько тиков сервера. */
 	private Frame from, to;
 	private double took = 1;
-	private Vec3 velocity = Vec3.ZERO, spin = Vec3.ZERO;
+	/** Показан ли её путь наугад: сервер о нём ещё не сказал. */
+	private boolean guess;
+	private Flight flight = Flight.NONE;
 	/** Сколько её чанков обещал сервер. */
 	private final int chunks;
 	/** Есть ли её тело в движке клиента и рассказано ли ему о ней всё. */
@@ -76,9 +79,11 @@ public final class ClientConstruct extends Construct {
 		whole.moments.forEach(moment -> moments.add(new Moment(moment.step, moment.frame, List.of())));
 		reached = whole.reached;
 		stood = whole.stood;
-		heard(born.step, born.frame, whole.velocity, whole.spin, List.of());
-		velocity = whole.velocity;
-		spin = whole.spin;
+		if (born.step > moments.getLast().step) {
+			moments.add(born);
+		}
+		flight = whole.flight;
+		guess = whole.guess;
 		advance(whole.before());
 		advance(whole.frame());
 		shown = whole.shown;
@@ -97,15 +102,21 @@ public final class ClientConstruct extends Construct {
 
 	/** Скорость центра масс, блоков в секунду. */
 	public Vec3 velocity() {
-		return velocity;
+		return flight.velocity();
 	}
 
 	/** Угловая скорость, радиан в секунду, в осях мира. */
 	public Vec3 spin() {
-		return spin;
+		return flight.spin();
 	}
 
-	void heard(int step, Frame frame, Vec3 velocity, Vec3 spin, List<Rooms.Fill> fills) {
+	/** Центр масс, от нуля. Пока она не двигалась, сервер о нём не говорит, и это середина коробки. */
+	public Vec3 center() {
+		Vec3 center = flight.center();
+		return center == null ? box().getCenter() : center;
+	}
+
+	void heard(int step, MotionPayload.Motion motion) {
 		Moment last = moments.getLast();
 		if (step <= last.step) {
 			return;
@@ -115,9 +126,8 @@ public final class ClientConstruct extends Construct {
 			stood = step - 1;
 			moments.add(new Moment(stood, last.frame, last.fills));
 		}
-		moments.add(new Moment(step, frame, fills));
-		this.velocity = velocity;
-		this.spin = spin;
+		moments.add(new Moment(step, Frame.of(motion.pose()), motion.fills()));
+		flight = flight.next(motion.velocity(), motion.spin(), motion.center(), step - last.step);
 	}
 
 	/** Часть её корпуса, каким он стал. Как только пришла последняя, отсеки у игрока новые. */
@@ -147,14 +157,15 @@ public final class ClientConstruct extends Construct {
 	}
 
 	/**
-	 * Новый тик: встаёт туда, где была на сервере в миг {@code now}; часы прошлого тика показывали {@code was}.
+	 * Новый тик: встаёт туда, где была на сервере в тот миг, который показывают часы.
 	 *
-	 * <p>Время её пути отсчитывается от того мига, до которого его в самом деле показали. Весть опоздала — корабль на экране замер, а
-	 * часы ушли вперёд, и по ним весь догнанный путь пришёлся бы на сотую долю шага: команда улетела бы с палубы в сто раз быстрее неё.
+	 * <p>Время её пути отсчитывается от того мига, до которого его в самом деле показали: часы идут и тогда, когда показывать нечего, и по
+	 * ним весь догнанный путь пришёлся бы на сотую долю шага — команда улетела бы с палубы в сто раз быстрее неё.
 	 */
-	void advance(double was, double now) {
-		reached = Math.max(reached, Math.min(was, stood));
-		double goal = Math.max(Math.min(now, moments.getLast().step), reached);
+	void advance(Clock clock) {
+		Moment last = moments.getLast();
+		reached = Math.max(reached, Math.min(clock.was(), stood));
+		double goal = Math.max(clock.awaits(last.step) ? clock.now() : Math.min(clock.now(), last.step), reached);
 		pace = goal - reached;
 		reached = goal;
 		Moment here = at(goal);
@@ -162,9 +173,15 @@ public final class ClientConstruct extends Construct {
 		were = are;
 		are = here.fills;
 		pour(are);
-		boolean rests = velocity.equals(Vec3.ZERO) && spin.equals(Vec3.ZERO);
-		if (pace > 0 || rests) {
-			// иначе её пакеты опоздали: на экране она замерла, но скорость у неё прежняя
+		boolean guessed = guess;
+		guess = goal > last.step;
+		if (guess || guessed) {
+			// догадка чуть разошлась с правдой, и по показанному пути о скорости не судят
+			from = last.frame;
+			to = onward(last, 1).frame;
+			took = 1;
+		} else if (pace > 0 || flight.rests()) {
+			// иначе вестей нет давно: на экране она замерла, но скорость у неё прежняя
 			from = before();
 			to = frame();
 			took = pace = pace > 0 ? pace : 1;
@@ -192,11 +209,17 @@ public final class ClientConstruct extends Construct {
 			Moment from = known.next(), to = known.next();
 			if (now < to.step) {
 				double part = (now - from.step) / (to.step - from.step);
-				return new Moment(from.step, from.frame.toward(to.frame, part, middle()), Rooms.between(from.fills, to.fills, (float) part));
+				return new Moment(from.step, from.frame.toward(to.frame, part, center()), Rooms.between(from.fills, to.fills, (float) part));
 			}
 			moments.removeFirst();
 		}
-		return moments.getFirst();
+		Moment last = moments.getFirst();
+		return now > last.step ? onward(last, now - last.step) : last;
+	}
+
+	/** Где она будет через столько шагов сервера, если ничто ей не помешает. */
+	private Moment onward(Moment last, double steps) {
+		return new Moment(last.step, flight.after(last.frame, steps, center()), last.fills);
 	}
 
 	private void pour(List<Rooms.Fill> now) {
@@ -205,15 +228,11 @@ public final class ClientConstruct extends Construct {
 		}
 	}
 
-	private Vec3 middle() {
-		return box().getCenter();
-	}
-
 	/** Начался кадр: она встаёт туда, где её видно, — между прошлым тиком и нынешним, как и существа. */
 	void show(float part) {
 		if (moving()) {
 			exact = frame();
-			place(before().toward(exact, part, middle()));
+			place(before().toward(exact, part, center()));
 		}
 		if (were != are) {
 			pour(Rooms.between(were, are, part));
@@ -237,7 +256,8 @@ public final class ClientConstruct extends Construct {
 		Moment last = moments.getLast();
 		moments.clear();
 		moments.add(new Moment(last.step, goal, last.fills));
-		velocity = spin = Vec3.ZERO;
+		flight = Flight.NONE;
+		guess = false;
 		advance(goal);
 		advance(goal);
 		shown = from = to = goal;

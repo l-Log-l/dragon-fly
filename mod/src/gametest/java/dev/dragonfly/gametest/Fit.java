@@ -47,7 +47,9 @@ public final class Fit {
 			throw new UncheckedIOException(broken);
 		}
 		AnnotationNode mark = Annotations.getInvisible(node, Mixin.class);
-		return Stream.concat(Annotations.<Type>getValue(mark, "value", true).stream().map(Type::getClassName), Annotations.<String>getValue(mark, "targets", true).stream());
+		// у готового мода имена в targets записаны через косую черту
+		return Stream.concat(Annotations.<Type>getValue(mark, "value", true).stream().map(Type::getClassName),
+				Annotations.<String>getValue(mark, "targets", true).stream().map(target -> target.replace('/', '.')));
 	}
 
 	private static boolean merged(String target, String mixin) {

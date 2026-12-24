@@ -176,6 +176,11 @@ public class ConstructTest {
 	/** {@code /dragonengine reloadbuild}: движок собирается заново и меняется под летящим кораблём, а тот этого не замечает. */
 	@GameTest(maxTicks = 100000, structure = WIDE)
 	public void the_engine_is_replaced_in_flight(GameTestHelper test) {
+		if (!Engines.canBuild()) {
+			// готовый мод: исходников рядом нет, собирать не из чего
+			test.succeed();
+			return;
+		}
 		fill(test, 10, 4, 10, 13, 4, 13, Blocks.OAK_PLANKS);
 		ServerConstruct ship = launch(test, 10, 4, 10);
 		MinecraftServer server = test.getLevel().getServer();

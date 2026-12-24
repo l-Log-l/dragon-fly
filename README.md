@@ -25,6 +25,7 @@ cargo run -q -p bridge --bin java                     # классы прото�
 cargo run --release -q -p bridge --bin replay -- ФАЙЛ # повтор записи из игры
 bash tools/gradle.sh runClient                        # игра с модом
 bash tools/check.sh                                   # проверки мода в игре
+bash tools/ready.sh                                   # проверка готового jar на Linux, см. docs/versions.md
 bash tools/rattle/prove.sh                            # доказательства ядра
 ```
 
@@ -37,4 +38,5 @@ Rattle нужен только для доказательств и живёт �
 - [Мост к Java](docs/bridge.md), [связь с Minecraft](docs/minecraft.md)
 - [Контракты](docs/contracts.md)
 - [Ограничения и упрощения](docs/limits.md)
+- [Сборки](docs/versions.md)
 - [TODO](docs/todo.md)

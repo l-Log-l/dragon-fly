@@ -70,7 +70,11 @@ tasks.named('test') {
 	systemProperty 'java.io.tmpdir', "${engine}/.cache/tmp"
 }
 
-// Библиотеки движка для этой машины. Готовые для других систем кладутся в natives/ заранее.
+// Библиотеки движка для этой машины собирает cargo. Для других систем их заранее кладёт в natives/ tools/natives.sh.
+def systems = [windows: 'windows', mac: 'macos']
+def system = systems.find { System.getProperty('os.name').toLowerCase().startsWith(it.key) }?.value ?: 'linux'
+def platform = "${system}-${System.getProperty('os.arch') in ['aarch64', 'arm64'] ? 'arm64' : 'amd64'}"
+
 def build = { Exec task, String profile, List<String> crates, List<String> libraries ->
 	task.workingDir = engine
 	task.environment 'CARGO_HOME', "${engine}/.cache/cargo"
@@ -80,7 +84,7 @@ def build = { Exec task, String profile, List<String> crates, List<String> libra
 		include 'crates/**/*.rs', '**/Cargo.toml', 'Cargo.lock'
 		exclude 'target', '.cache', 'mod'
 	}
-	task.outputs.files libraries.collect { "${engine}/target/${profile}/${it}.dll" }
+	task.outputs.files libraries.collect { "${engine}/target/${profile}/${System.mapLibraryName(it)}" }
 }
 def cargo = tasks.register('cargo', Exec) { build(it, 'release', ['bridge', 'loader'], ['dragonfly_engine', 'dragonfly_loader']) }
 // Та же сборка, что у /dragonengine reloadbuild: на ней проверяют замену движка на ходу.
@@ -97,7 +101,26 @@ tasks.named('processResources') {
 }
 
 tasks.named('jar') {
-	from(cargo) { into 'natives/windows-amd64' }
+	from("${engine}/LICENSE") { rename { "${it}_dragonfly" } }
+	from(cargo) { into "natives/${platform}" }
+	from('natives') {
+		into 'natives'
+		exclude platform
+	}
+}
+
+// Проверки для готового мода: он живёт с другими именами Minecraft, чем при разработке, и проверяется отдельно (tools/ready.sh).
+def testJar = tasks.register('gametestJar', Jar) {
+	from sourceSets.gametest.output
+	archiveClassifier = 'gametest-dev'
+	destinationDirectory = layout.buildDirectory.dir('devlibs')
+}
+tasks.register('remapGametestJar', net.fabricmc.loom.task.RemapJarTask) {
+	inputFile = testJar.flatMap { it.archiveFile }
+	classpath.from sourceSets.gametest.compileClasspath
+	addNestedDependencies = false
+	archiveClassifier = 'gametest'
+	destinationDirectory = layout.buildDirectory.dir('devlibs')
 }
 
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn cargo }

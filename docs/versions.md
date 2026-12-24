@@ -5,6 +5,7 @@
 
 Как собрать и проверить: `bash tools/natives.sh`, `bash tools/gradle.sh remapJar remapGametestJar`, `bash tools/ready.sh show light water`.
 Готовый мод живёт с другими именами Minecraft, чем при разработке, поэтому проверяется именно он и на настоящем Linux.
+Потом метка `vВЕРСИЯ` на коммит сборки, `git push origin vВЕРСИЯ` и `python tools/release.py ВЕРСИЯ ФАЙЛ.jar ЗАМЕТКИ.md`.
 
 | Версия | Когда | Для чего | Что внутри |
 |---|---|---|---|

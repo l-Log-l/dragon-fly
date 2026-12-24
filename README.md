@@ -11,7 +11,7 @@
 ## Поставить
 
 1. Minecraft 1.21.11, [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1 или новее и Fabric API.
-2. Файл `dragonfly-….jar` из [релизов](../../releases) — в папку `mods`. Движок для Windows и Linux (x86_64) уже внутри.
+2. Файл `dragonfly-….jar` из [релизов](https://github.com/l-Log-l/dragon-fly/releases) — в папку `mods`. Движок для Windows и Linux (x86_64) уже внутри.
 3. Sodium, Iris и Lithium пока придётся убрать: с ними мод не работает.
 
 ## Попробовать

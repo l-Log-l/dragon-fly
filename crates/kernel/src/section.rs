@@ -8,17 +8,15 @@
 
 use crate::fixed::UNITS;
 use crate::fluid::Fluid;
+use crate::masks::gather;
+pub use crate::masks::{Rows, ROWS};
 pub use crate::packed::{Packed, SectionError, CELLS};
 use crate::shape::{Shape, CUBE, EMPTY};
 
 pub const SIDE: usize = 16;
-pub const ROWS: usize = SIDE * SIDE;
 
 /// Состояние воздуха: в реестре Minecraft оно всегда первое.
 pub const AIR: u32 = 0;
-
-/// Клетки строками вдоль X: бит `x` строки `y * 16 + z`.
-pub type Rows = [u16; ROWS];
 
 /// Номер клетки. Порядок самого Minecraft.
 #[inline]
@@ -94,6 +92,18 @@ impl Blocks {
         (number as usize) < self.shapes.len()
     }
 
+    /// Признаки состояния для [`gather`].
+    fn mark(&self, state: u32) -> u64 {
+        let block = self.state(state);
+        let body = match block.shape {
+            EMPTY => 0,
+            CUBE => FULL,
+            _ => PARTIAL,
+        };
+        let rare = self.shape(block.shape).large || block.tight || block.sticky || block.binds;
+        body | (block.fluid.kind != 0) as u64 * WET | rare as u64 * RARE
+    }
+
     /// Все состояния по номерам.
     pub fn states(&self) -> &[Block] {
         &self.states
@@ -152,12 +162,15 @@ impl Section {
             still: 0,
             placed,
         };
-        section.classify(blocks);
+        let marks = section.marks(blocks);
+        for (row, &bits) in marks.iter().enumerate() {
+            section.full[row] = bits as u16;
+            section.partial[row] = (bits >> 16) as u16;
+            section.wet[row] = (bits >> 32) as u16;
+        }
+        section.put_placed(blocks);
+        section.find_rare(&marks, blocks);
         section.find_fluid(blocks);
-        section.tight = section.cells_with(blocks, |b| b.tight);
-        section.tight.retain(|&i| section.full[i as usize >> 4] >> (i & 15) & 1 == 0);
-        section.sticky = section.cells_with(blocks, |b| b.sticky);
-        section.binding = section.cells_with(blocks, |b| b.binds);
         section
     }
 
@@ -167,41 +180,75 @@ impl Section {
         Section::new(self.states.with(cells, AIR), placed, blocks)
     }
 
-    fn find_fluid(&mut self, blocks: &Blocks) {
-        let palette = self.states.palette();
-        let direct = palette.is_empty();
-        let mut kinds = Vec::with_capacity(palette.len());
-        let mut any = direct;
-        for &state in palette {
-            let fluid = blocks.state(state).fluid;
-            any |= fluid.kind != 0;
-            kinds.push(fluid);
+    /// Признаки всех клеток, по слову на строку.
+    fn marks(&self, blocks: &Blocks) -> [u64; ROWS] {
+        if self.states.is_single() {
+            return [blocks.mark(self.states.get(0)) * u16::MAX as u64; ROWS];
         }
-        if !any {
-            return;
-        }
-        let mut found = 0;
-        let mut even = true;
-        for i in 0..CELLS {
-            let entry = self.states.entry(i);
-            let fluid = if direct { blocks.state(entry).fluid } else { kinds[entry as usize] };
-            if fluid.kind != 0 {
-                self.wet[i >> 4] |= 1 << (i & 15);
-                even &= fluid.is_still() && (found == 0 || found == fluid.kind);
-                found = fluid.kind;
-            }
-        }
-        self.any_wet = found != 0;
-        self.still = if even { found } else { 0 };
+        // признаки блока узнаются раз на вид, а не раз на клетку
+        let (states, entries) = self.states.kinds();
+        let marks: Vec<u64> = states.iter().map(|&state| blocks.mark(state)).collect();
+        gather(&entries, &marks)
     }
 
-    /// Клетки, чьи блоки таковы, как спрошено. Если таких нет в палитре, клетки не перебираются.
-    fn cells_with(&self, blocks: &Blocks, such: impl Fn(&Block) -> bool) -> Vec<u16> {
-        let palette = self.states.palette();
-        if !palette.is_empty() && !palette.iter().any(|&state| such(&blocks.state(state))) {
-            return Vec::new();
+    /// Формы блоков, спрошенных на месте.
+    fn put_placed(&mut self, blocks: &Blocks) {
+        for i in 0..self.placed.len() {
+            let (at, shape) = (self.placed[i].0 as usize, self.placed[i].1);
+            let (row, bit) = (at >> 4, 1u16 << (at & 15));
+            self.full[row] &= !bit;
+            self.partial[row] &= !bit;
+            match shape {
+                EMPTY => {}
+                CUBE => self.full[row] |= bit,
+                _ => self.partial[row] |= bit,
+            }
+            if blocks.shape(shape).large {
+                self.large.push(at as u16);
+            }
         }
-        (0..CELLS as u16).filter(|&i| such(&blocks.state(self.states.get(i as usize)))).collect()
+    }
+
+    /// Клетки с редкими свойствами — поимённо, по возрастанию.
+    fn find_rare(&mut self, marks: &[u64; ROWS], blocks: &Blocks) {
+        let on_place = !self.large.is_empty();
+        for (row, &mark) in marks.iter().enumerate() {
+            let mut bits = mark >> 48;
+            while bits != 0 {
+                let i = row << 4 | bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let block = blocks.state(self.states.get(i));
+                if find(&self.placed, i as u16).is_none() && blocks.shape(block.shape).large {
+                    self.large.push(i as u16);
+                }
+                if block.tight && self.full[row] >> (i & 15) & 1 == 0 {
+                    self.tight.push(i as u16);
+                }
+                if block.sticky {
+                    self.sticky.push(i as u16);
+                }
+                if block.binds {
+                    self.binding.push(i as u16);
+                }
+            }
+        }
+        if on_place {
+            self.large.sort_unstable();
+        }
+    }
+
+    fn find_fluid(&mut self, blocks: &Blocks) {
+        for row in 0..ROWS {
+            let mut bits = self.wet[row];
+            while bits != 0 {
+                let i = row << 4 | bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let fluid = blocks.state(self.states.get(i)).fluid;
+                let same = fluid.is_still() && (!self.any_wet || self.still == fluid.kind);
+                self.any_wet = true;
+                self.still = if same { fluid.kind } else { 0 };
+            }
+        }
     }
 
     /// Занятые клетки строки: и целые блоки, и неполные.
@@ -237,51 +284,6 @@ impl Section {
             Fluid::default()
         } else {
             blocks.state(self.states.get(i)).fluid
-        }
-    }
-
-    fn classify(&mut self, blocks: &Blocks) {
-        // по палитре вид блока узнаётся один раз на запись, а не 4096 раз
-        let palette = self.states.palette();
-        let mut kinds = Vec::with_capacity(palette.len());
-        let mut any_large = false;
-        for &state in palette {
-            let shape = blocks.state(state).shape;
-            any_large |= blocks.shape(shape).large;
-            kinds.push(kind(shape));
-        }
-        if self.states.is_single() {
-            let row = if kinds[0] == FULL { u16::MAX } else { 0 };
-            self.full = [row; ROWS];
-            self.partial = [if kinds[0] == PARTIAL { u16::MAX } else { 0 }; ROWS];
-        } else {
-            let direct = palette.is_empty();
-            for i in 0..CELLS {
-                let entry = self.states.entry(i);
-                let k = if direct { kind(blocks.state(entry).shape) } else { kinds[entry as usize] };
-                self.full[i >> 4] |= (k & 1) << (i & 15);
-                self.partial[i >> 4] |= (k >> 1) << (i & 15);
-            }
-            any_large |= direct;
-        }
-        for i in 0..self.placed.len() {
-            let (at, shape) = (self.placed[i].0 as usize, self.placed[i].1);
-            let (row, bit) = (at >> 4, 1u16 << (at & 15));
-            self.full[row] &= !bit;
-            self.partial[row] &= !bit;
-            match kind(shape) {
-                FULL => self.full[row] |= bit,
-                PARTIAL => self.partial[row] |= bit,
-                _ => {}
-            }
-            any_large |= blocks.shape(shape).large;
-        }
-        if any_large {
-            for i in 0..CELLS {
-                if self.partial[i >> 4] >> (i & 15) & 1 == 1 && blocks.shape(self.shape(i, blocks)).large {
-                    self.large.push(i as u16);
-                }
-            }
         }
     }
 
@@ -368,17 +370,12 @@ impl Section {
     }
 }
 
-const FULL: u16 = 1;
-const PARTIAL: u16 = 2;
-
-#[inline]
-fn kind(shape: u16) -> u16 {
-    match shape {
-        EMPTY => 0,
-        CUBE => FULL,
-        _ => PARTIAL,
-    }
-}
+// признаки клетки, как их собирает `gather`
+const FULL: u64 = 1;
+const PARTIAL: u64 = 1 << 16;
+const WET: u64 = 1 << 32;
+/// Форма больше клетки, дверь, липкий блок или калитка.
+const RARE: u64 = 1 << 48;
 
 /// Двоичный поиск клетки в упорядоченном списке.
 fn find(list: &[(u16, u16)], at: u16) -> Option<u16> {

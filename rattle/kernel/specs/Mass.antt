@@ -1,0 +1,134 @@
+-- Массы тела: Σ m, Σ m·x и Σ m·x·y вокруг начала координат.
+
+from RattleGenerated.Prelude use List, [], ⊤, ℕ, ℤ, pos, ◌*ℤ◌, ◌*◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, ◌∷◌, ◌^◌, ◌≤◌
+from Rattle.kernel.specs.Numbers use IsNearest
+from RattleIntegers.Integer use magnitude
+
+-- Число не больше `most` по величине.
+abbrev pub Among : (most : ℕ) → (value : ℤ) → Type 0
+Among most value = magnitude value ≤ most
+
+abbrev pub AllAmong : (most : ℕ) → List ℤ → Type 0
+AllAmong _ [] = ⊤
+AllAmong most (x ∷ others) = Among most x × AllAmong most others
+
+-- Массы не отрицательны, всего их меньше 2⁶², и лежат они не дальше `reach` от начала.
+abbrev pub InReach : (reach : ℕ) → (mass : ℤ) → (first second : List ℤ) → Type 0
+InReach reach mass first second =
+    (pos 0 ≤ℤ mass) × (mass <ℤ pos (2 ^ 62))
+    × AllAmong (magnitude mass * reach) first
+    × AllAmong (magnitude mass * (reach * reach)) second
+
+-- Σ m·(x + d)
+abbrev pub moment_moved : (m f d : ℤ) → ℤ
+moment_moved m f d = f +ℤ m *ℤ d
+
+-- Σ m·(b + db)·(c + dc)
+abbrev pub product_moved : (m b c bc db dc : ℤ) → ℤ
+product_moved m b c bc db dc = bc +ℤ db *ℤ c +ℤ dc *ℤ b +ℤ m *ℤ db *ℤ dc
+
+-- Те же массы от точки, лежащей на `by` раньше.
+abbrev pub first_moved : (m : ℤ) → (first by : List ℤ) → List ℤ
+first_moved m (fx ∷ fy ∷ fz ∷ []) (x ∷ y ∷ z ∷ []) =
+    [ moment_moved m fx x, moment_moved m fy y, moment_moved m fz z ]
+first_moved _ _ _ = []
+
+abbrev pub second_moved : (m : ℤ) → (first second by : List ℤ) → List ℤ
+second_moved m (fx ∷ fy ∷ fz ∷ []) (xx ∷ yy ∷ zz ∷ yz ∷ zx ∷ xy ∷ []) (x ∷ y ∷ z ∷ []) =
+    [ product_moved m fx fx xx x x
+    , product_moved m fy fy yy y y
+    , product_moved m fz fz zz z z
+    , product_moved m fy fz yz y z
+    , product_moved m fz fx zx z x
+    , product_moved m fx fy xy x y ]
+second_moved _ _ _ _ = []
+
+-- Разброс масс вокруг их центра, умноженный на всю массу: Σ m · Σ m·b·c − Σ m·b · Σ m·c.
+abbrev pub spread : (m b c bc : ℤ) → ℤ
+spread m b c bc = m *ℤ bc -ℤ b *ℤ c
+
+-- Величина числа без знака.
+abbrev pub size : ℤ → ℕ
+size value = magnitude value
+
+-- Центр масс по каждой оси — ближайшая к Σ m·x / Σ m доля блока: единица формы — 2²⁴ таких долей.
+abbrev pub IsCenter : (m : ℤ) → (first center : List ℤ) → Type 0
+IsCenter m (fx ∷ fy ∷ fz ∷ []) (x ∷ y ∷ z ∷ []) =
+    IsNearest (fx *ℤ pos (2 ^ 24)) m x × IsNearest (fy *ℤ pos (2 ^ 24)) m y × IsNearest (fz *ℤ pos (2 ^ 24)) m z
+IsCenter _ _ _ = ⊥
+
+-- `value` отличается от `exact / size` не больше чем на единицу.
+abbrev pub IsClose : (exact size value : ℤ) → Type 0
+IsClose exact size value = (value *ℤ size ≤ℤ exact +ℤ size) × (exact ≤ℤ value *ℤ size +ℤ size)
+
+-- Тензор инерции вокруг центра масс: на оси x — Σ m·(y² + z²), вне диагонали — −Σ m·y·z.
+abbrev pub IsInertia : (m : ℤ) → (first second inertia : List ℤ) → Type 0
+IsInertia m (fx ∷ fy ∷ fz ∷ []) (xx ∷ yy ∷ zz ∷ yz ∷ zx ∷ xy ∷ []) (ix ∷ iy ∷ iz ∷ iyz ∷ izx ∷ ixy ∷ []) =
+    IsClose (spread m fy fy yy +ℤ spread m fz fz zz) m ix
+    × IsClose (spread m fz fz zz +ℤ spread m fx fx xx) m iy
+    × IsClose (spread m fx fx xx +ℤ spread m fy fy yy) m iz
+    × IsClose (pos 0 -ℤ spread m fy fz yz) m iyz
+    × IsClose (pos 0 -ℤ spread m fz fx zx) m izx
+    × IsClose (pos 0 -ℤ spread m fx fy xy) m ixy
+IsInertia _ _ _ _ = ⊥
+
+-- ---- Объём и моменты коробки
+
+-- Коробка не вывернута и лежит не дальше четырёх блоков от угла клетки.
+abbrev pub IsSide : (p q : ℤ) → Type 0
+IsSide p q = (p ≤ℤ q) × Among (2 ^ 10) p × Among (2 ^ 10) q
+
+abbrev pub IsBox : (low high : List ℤ) → Type 0
+IsBox (x ∷ y ∷ z ∷ []) (x' ∷ y' ∷ z' ∷ []) = IsSide x x' × IsSide y y' × IsSide z z'
+IsBox _ _ = ⊥
+
+-- Набранное ещё далеко от переполнения.
+abbrev pub IsSolid : (volume : ℤ) → (first second : List ℤ) → Type 0
+IsSolid volume first second = Among (2 ^ 124) volume × AllAmong (2 ^ 124) first × AllAmong (2 ^ 124) second
+
+-- Разность степеней: ∫1 = q − p, 2∫x = q² − p², 3∫x² = q³ − p³ по отрезку от p до q.
+abbrev pub line : (p q : ℤ) → ℤ
+line p q = q -ℤ p
+
+abbrev pub squares : (p q : ℤ) → ℤ
+squares p q = q *ℤ q -ℤ p *ℤ p
+
+abbrev pub cubes : (p q : ℤ) → ℤ
+cubes p q = q *ℤ q *ℤ q -ℤ p *ℤ p *ℤ p
+
+abbrev pub volume : (low high : List ℤ) → ℤ
+volume (x ∷ y ∷ z ∷ []) (x' ∷ y' ∷ z' ∷ []) = line x x' *ℤ line y y' *ℤ line z z'
+volume _ _ = pos 0
+
+-- 2∫x, 2∫y, 2∫z
+abbrev pub twice_first : (low high : List ℤ) → List ℤ
+twice_first (x ∷ y ∷ z ∷ []) (x' ∷ y' ∷ z' ∷ []) =
+    [ squares x x' *ℤ line y y' *ℤ line z z'
+    , line x x' *ℤ squares y y' *ℤ line z z'
+    , line x x' *ℤ line y y' *ℤ squares z z' ]
+twice_first _ _ = []
+
+-- 3∫x², 3∫y², 3∫z², 4∫yz, 4∫zx, 4∫xy
+abbrev pub scaled_second : (low high : List ℤ) → List ℤ
+scaled_second (x ∷ y ∷ z ∷ []) (x' ∷ y' ∷ z' ∷ []) =
+    [ cubes x x' *ℤ line y y' *ℤ line z z'
+    , line x x' *ℤ cubes y y' *ℤ line z z'
+    , line x x' *ℤ line y y' *ℤ cubes z z'
+    , line x x' *ℤ squares y y' *ℤ squares z z'
+    , squares x x' *ℤ line y y' *ℤ squares z z'
+    , squares x x' *ℤ squares y y' *ℤ line z z' ]
+scaled_second _ _ = []
+
+-- Масса `m` лежит в объёме поровну: каждая сумма — ближайшее целое к m · ∫ / volume. Множители 2, 3 и 4 снимаются здесь.
+abbrev pub IsShared : (m volume : ℤ) → (twice_first scaled_second first second : List ℤ) → Type 0
+IsShared m volume (tx ∷ ty ∷ tz ∷ []) (sxx ∷ syy ∷ szz ∷ syz ∷ szx ∷ sxy ∷ []) (x ∷ y ∷ z ∷ []) (xx ∷ yy ∷ zz ∷ yz ∷ zx ∷ xy ∷ []) =
+    IsNearest (m *ℤ tx) (pos 2 *ℤ volume) x
+    × IsNearest (m *ℤ ty) (pos 2 *ℤ volume) y
+    × IsNearest (m *ℤ tz) (pos 2 *ℤ volume) z
+    × IsNearest (m *ℤ sxx) (pos 3 *ℤ volume) xx
+    × IsNearest (m *ℤ syy) (pos 3 *ℤ volume) yy
+    × IsNearest (m *ℤ szz) (pos 3 *ℤ volume) zz
+    × IsNearest (m *ℤ syz) (pos 4 *ℤ volume) yz
+    × IsNearest (m *ℤ szx) (pos 4 *ℤ volume) zx
+    × IsNearest (m *ℤ sxy) (pos 4 *ℤ volume) xy
+IsShared _ _ _ _ _ _ = ⊥

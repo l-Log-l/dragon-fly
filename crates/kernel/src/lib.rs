@@ -12,12 +12,15 @@ pub mod fixed;
 pub mod fluid;
 mod guess;
 pub mod hull;
+pub mod masks;
 pub mod mass;
 pub mod packed;
 pub mod pieces;
 pub mod rot;
 pub mod section;
 pub mod shape;
+pub mod sums;
+pub mod tally;
 pub mod volume;
 
 #[doc(hidden)]

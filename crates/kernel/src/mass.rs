@@ -1,135 +1,28 @@
-//! Масса тела — точными целыми суммами.
+//! Масса блоков и секций.
 //!
-//! Поставил блок и снял — сумма вернулась к прежней до последнего бита: дробные суммы так не умеют, и у давно живущих
-//! построек центр масс уползает. Вес распределён по настоящей форме блока: у полублока центр ниже середины клетки.
+//! Вес распределён по настоящей форме блока: у полублока центр ниже середины клетки. Сама арифметика — в [`crate::sums`].
 
-use crate::fixed::{Point, UNITS, UNIT_BITS, UNIT_SHIFT};
-use crate::section::{Blocks, Section, CELLS};
-use crate::shape::{others, Shape};
+use crate::fixed::UNITS;
+use crate::section::{Blocks, Section};
+use crate::shape::Shape;
+pub use crate::sums::{Body, Solid, Sums};
+use crate::tally::{corner, weigh};
 
 /// Долей килограмма в единице массы.
 pub const PER_KILOGRAM: i64 = 4096;
 /// Блок тяжелее миллиона килограммов суммы не держат.
 pub const MAX_BLOCK: i64 = 1_000_000 * PER_KILOGRAM;
 
-/// Суммы относительно угла (клетки, секции или тела), длины — в единицах формы.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Sums {
-    pub mass: i64,
-    /// Σ m·x, Σ m·y, Σ m·z.
-    pub first: [i128; 3],
-    /// Σ m·x², y², z², затем yz, zx, xy: у оси `a` смешанный момент — двух других осей.
-    pub second: [i128; 6],
-}
-
-/// Масса, центр масс и момент инерции тела.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Body {
-    /// В 1/4096 кг.
-    pub mass: i64,
-    /// Центр масс в координатах тела.
-    pub center: Point,
-    /// Тензор вокруг центра масс: xx, yy, zz, yz, zx, xy; 1/4096 кг × (1/256 блока)².
-    pub inertia: [i128; 6],
-}
-
 impl Sums {
     /// Вклад блока массой `mass` с формой `shape`, от угла клетки. Блок без формы (факел, провод) — как целый.
-    ///
-    /// Дробь округляется здесь один раз: дальше одно и то же число и прибавляется, и вычитается.
     pub fn of_block(mass: i64, shape: &Shape) -> Sums {
-        let mut volume = 0i128;
-        let mut first = [0i128; 3];
-        let mut second = [0i128; 6];
-        shape.for_each_box(|low, high| {
-            let size = [(high[0] - low[0]) as i128, (high[1] - low[1]) as i128, (high[2] - low[2]) as i128];
-            let v = size[0] * size[1] * size[2];
-            volume += v;
-            for a in 0..3 {
-                let (p, q) = (low[a] as i128, high[a] as i128);
-                first[a] += v * (p + q); // удвоено
-                second[a] += v * (p * p + p * q + q * q); // утроено
-                let (b, c) = others(a);
-                second[a + 3] += v * (low[b] + high[b]) as i128 * (low[c] + high[c]) as i128; // учетверено
-            }
-        });
-        if volume == 0 {
-            return Sums::of_block(mass, &Shape::cube());
+        let mut solid = Solid::default();
+        shape.for_each_box(|low, high| solid.grow(low, high));
+        if solid.is_empty() {
+            solid.grow([0; 3], [UNITS as i16; 3]);
         }
-        let m = mass as i128;
-        let share = |sum: i128, times: i128| (sum * m + volume * times / 2).div_euclid(volume * times);
-        Sums {
-            mass,
-            first: [share(first[0], 2), share(first[1], 2), share(first[2], 2)],
-            second: [
-                share(second[0], 3),
-                share(second[1], 3),
-                share(second[2], 3),
-                share(second[3], 4),
-                share(second[4], 4),
-                share(second[5], 4),
-            ],
-        }
+        solid.share(mass.clamp(0, MAX_BLOCK))
     }
-
-    /// Те же массы, но расстояния считаются от точки, лежащей на `by` раньше.
-    pub fn moved(&self, by: [i64; 3]) -> Sums {
-        let m = self.mass as i128;
-        let d = [by[0] as i128, by[1] as i128, by[2] as i128];
-        let mut out = *self;
-        for a in 0..3 {
-            let (b, c) = others(a);
-            out.first[a] = self.first[a] + m * d[a];
-            out.second[a] = self.second[a] + 2 * d[a] * self.first[a] + m * d[a] * d[a];
-            out.second[a + 3] = self.second[a + 3] + d[b] * self.first[c] + d[c] * self.first[b] + m * d[b] * d[c];
-        }
-        out
-    }
-
-    pub fn add(&mut self, other: &Sums) {
-        self.mass += other.mass;
-        for a in 0..3 {
-            self.first[a] += other.first[a];
-        }
-        for a in 0..6 {
-            self.second[a] += other.second[a];
-        }
-    }
-
-    /// Масса, центр и инерция. `None`, если массы нет.
-    pub fn body(&self) -> Option<Body> {
-        if self.mass <= 0 {
-            return None;
-        }
-        let m = self.mass as i128;
-        // сначала к ближайшему к центру узлу сетки: так квадраты остаются малыми и точными
-        let near = [round(self.first[0], m), round(self.first[1], m), round(self.first[2], m)];
-        let s = self.moved([-(near[0] as i64), -(near[1] as i64), -(near[2] as i64)]);
-        let mut center = [0i64; 3];
-        let mut spread = [0i128; 6];
-        for a in 0..3 {
-            let (b, c) = others(a);
-            center[a] = ((near[a] << UNIT_SHIFT) + round(s.first[a] << UNIT_SHIFT, m)) as i64;
-            spread[a] = s.second[a] - round(s.first[a] * s.first[a], m);
-            spread[a + 3] = s.second[a + 3] - round(s.first[b] * s.first[c], m);
-        }
-        Some(Body {
-            mass: self.mass,
-            center,
-            inertia: [
-                spread[1] + spread[2],
-                spread[2] + spread[0],
-                spread[0] + spread[1],
-                -spread[3],
-                -spread[4],
-                -spread[5],
-            ],
-        })
-    }
-}
-
-fn round(a: i128, b: i128) -> i128 {
-    (a + b / 2).div_euclid(b)
 }
 
 /// Вклады состояний блоков: по номеру состояния.
@@ -152,7 +45,7 @@ impl Weights {
         while self.states.len() <= state as usize {
             self.states.push(Sums::default());
         }
-        self.states[state as usize] = if mass > 0 { Sums::of_block(mass.min(MAX_BLOCK), shape) } else { Sums::default() };
+        self.states[state as usize] = if mass > 0 { Sums::of_block(mass, shape) } else { Sums::default() };
     }
 
     /// Вклады всех состояний по номерам; [`Weights::from`] собирает таблицу из них же.
@@ -171,18 +64,18 @@ impl Weights {
 
     /// Суммы секции от её угла. `own` — блоки, чья масса зависит от содержимого (бак, копикат): клетка и масса.
     pub fn section(&self, section: &Section, own: &[(u16, i64)], blocks: &Blocks) -> Sums {
-        let mut total = Sums::default();
-        let mut next = 0;
-        for i in 0..CELLS {
-            let mut block = self.get(section.state(i));
-            if next < own.len() && own[next].0 as usize == i {
-                block = Sums::of_block(own[next].1.min(MAX_BLOCK), blocks.shape(section.shape(i, blocks)));
-                next += 1;
-            }
-            if block.mass != 0 {
-                let place = [(i & 15) as i64, (i >> 8) as i64, (i >> 4 & 15) as i64];
-                total.add(&block.moved([place[0] << UNIT_BITS, place[1] << UNIT_BITS, place[2] << UNIT_BITS]));
-            }
+        let (states, mut entries) = section.states().kinds();
+        let mut kinds: Vec<Sums> = states.iter().map(|&state| self.get(state)).collect();
+        // блоки со своей массой взвешиваются отдельно, а на их месте пока ничего
+        let nothing = kinds.len() as u32;
+        kinds.push(Sums::default());
+        for &(cell, _) in own {
+            entries[cell as usize] = nothing;
+        }
+        let mut total = weigh(&entries, &kinds);
+        for &(cell, mass) in own {
+            let i = cell as usize;
+            total.add(&Sums::of_block(mass, blocks.shape(section.shape(i, blocks))).moved(corner(i)));
         }
         total
     }
@@ -204,7 +97,8 @@ mod tests {
     use super::*;
     use crate::check::Random;
     use crate::fixed::BLOCK;
-    use crate::section::tests::{blocks, section_of, AIR, FENCE, SLAB, STAIRS, STONE};
+    use crate::section::tests::{blocks, pack, section_of, AIR, FENCE, SLAB, STAIRS, STONE};
+    use crate::section::{Packed, CELLS};
     use crate::shape::tests::{slab, stairs};
 
     const KG: i64 = PER_KILOGRAM;
@@ -249,6 +143,34 @@ mod tests {
         }
         assert_ne!(w.section(&section_of(&states, &b), &[], &b), before);
         assert_eq!(w.section(&section_of(&saved, &b), &[], &b), before);
+    }
+
+    #[test]
+    fn section_weighs_as_its_blocks_one_by_one() {
+        let b = blocks();
+        let w = weights(&b);
+        let mut r = Random::new(71);
+        for round in 0..60 {
+            let states: Vec<u32> = match round % 6 {
+                0 => vec![STAIRS; CELLS],
+                _ => (0..CELLS).map(|_| if r.chance(40) { AIR } else { r.range(1, 6) as u32 }).collect(),
+            };
+            let packed = if round % 6 == 0 { Packed::single(STAIRS) } else { pack(&states, 3 + round as u32 % 9, r.chance(30)) };
+            let section = Section::new(packed, Vec::new(), &b);
+            let mut own: Vec<(u16, i64)> = (0..r.range(0, 9)).map(|_| (r.range(0, CELLS as i64) as u16, r.range(0, 9000 * KG))).collect();
+            own.sort_unstable();
+            own.dedup_by_key(|o| o.0);
+            let mut want = Sums::default();
+            for i in 0..CELLS {
+                let block = match own.iter().find(|o| o.0 as usize == i) {
+                    Some(&(_, mass)) => Sums::of_block(mass, b.shape(section.shape(i, &b))),
+                    None => w.get(states[i]),
+                };
+                let at = [i as i64 & 15, i as i64 >> 8, i as i64 >> 4 & 15];
+                want.add(&block.moved(at.map(|c| c * UNITS as i64)));
+            }
+            assert_eq!(w.section(&section, &own, &b), want, "круг {round}");
+        }
     }
 
     #[test]

@@ -1,0 +1,92 @@
+-- Секция целиком: одни и те же блоки на разных местах.
+
+from Prim.Native.Nat use suc, zero, ◌%◌, ◌*◌, ◌/◌, ◌^◌
+from RattleGenerated.Prelude use List, [], ℕ, ℤ, pos, ◌*ℤ◌, ◌+ℤ◌, ◌≤ℤ◌, ◌∷◌
+from Rattle.kernel.specs.Mass use InReach, first_moved, second_moved
+from Rattle.kernel.specs.Numbers use plus
+from Rattle.kernel.types use sums-Sums, tally-Places
+from native.List use get_or
+
+-- ---- Определение: клетка за клеткой
+
+abbrev pub nothing : sums-Sums
+nothing = record {
+  mass = pos 0;
+  first = [ pos 0, pos 0, pos 0 ];
+  second = [ pos 0, pos 0, pos 0, pos 0, pos 0, pos 0 ];
+}
+
+abbrev pub both : (one other : sums-Sums) → sums-Sums
+both one other = record {
+  mass = one.mass +ℤ other.mass;
+  first = plus one.first other.first;
+  second = plus one.second other.second;
+}
+
+-- Тот же блок, стоящий на `by` дальше.
+abbrev pub shifted : (it : sums-Sums) (by : List ℤ) → sums-Sums
+shifted it by = record {
+  mass = it.mass;
+  first = first_moved it.mass it.first by;
+  second = second_moved it.mass it.first it.second by;
+}
+
+-- Угол клетки от угла секции, в единицах формы.
+abbrev pub corner : ℕ → List ℤ
+corner i = [ pos (i % 16 * 256), pos (i / 256 * 256), pos (i / 16 % 16 * 256) ]
+
+-- Суммы первых `n` клеток: вклад каждой — суммы её блока, сдвинутые на её угол.
+abbrev pub weighed : (kinds : List sums-Sums) (entries : List ℕ) (n : ℕ) → sums-Sums
+weighed kinds entries zero = nothing
+weighed kinds entries (suc i) = both (weighed kinds entries i) (shifted (get_or kinds (get_or entries i 0) nothing) (corner i))
+
+-- Блок не тяжелее 2²¹ кг и лежит не дальше четырёх блоков от угла своей клетки.
+abbrev pub IsBlock : sums-Sums → Type 0
+IsBlock it = InReach (2 ^ 10) it.mass it.first it.second × it.mass ≤ℤ pos (2 ^ 33)
+
+-- ---- Счёт: сколько одинаковых блоков и где они все вместе
+
+-- Квадраты координат точки и произведения разных.
+abbrev pub products : List ℤ → List ℤ
+products (x ∷ y ∷ z ∷ []) = [ x *ℤ x, y *ℤ y, z *ℤ z, y *ℤ z, z *ℤ x, x *ℤ y ]
+products _ = []
+
+-- Σ m·(b + db) по `n` местам `db`; `sb` — сумма самих мест.
+abbrev pub moment_everywhere : (n m b sb : ℤ) → ℤ
+moment_everywhere n m b sb = n *ℤ b +ℤ m *ℤ sb
+
+-- Σ m·(b + db)·(c + dc) по `n` местам; `sbc` — сумма произведений.
+abbrev pub product_everywhere : (n m b c bc sb sc sbc : ℤ) → ℤ
+product_everywhere n m b c bc sb sc sbc = n *ℤ bc +ℤ sb *ℤ c +ℤ sc *ℤ b +ℤ m *ℤ sbc
+
+abbrev pub first_everywhere : (n m : ℤ) → (first at : List ℤ) → List ℤ
+first_everywhere n m (x ∷ y ∷ z ∷ []) (sx ∷ sy ∷ sz ∷ []) =
+    [ moment_everywhere n m x sx, moment_everywhere n m y sy, moment_everywhere n m z sz ]
+first_everywhere _ _ _ _ = []
+
+abbrev pub second_everywhere : (n m : ℤ) → (first second at squares : List ℤ) → List ℤ
+second_everywhere n m (x ∷ y ∷ z ∷ []) (xx ∷ yy ∷ zz ∷ yz ∷ zx ∷ xy ∷ []) (sx ∷ sy ∷ sz ∷ [])
+    (sxx ∷ syy ∷ szz ∷ syz ∷ szx ∷ sxy ∷ []) =
+    [ product_everywhere n m x x xx sx sx sxx
+    , product_everywhere n m y y yy sy sy syy
+    , product_everywhere n m z z zz sz sz szz
+    , product_everywhere n m y z yz sy sz syz
+    , product_everywhere n m z x zx sz sx szx
+    , product_everywhere n m x y xy sx sy sxy ]
+second_everywhere _ _ _ _ _ _ = []
+
+abbrev pub everywhere : (kind : sums-Sums) (places : tally-Places) → sums-Sums
+everywhere kind places = record {
+  mass = places.count *ℤ kind.mass;
+  first = first_everywhere places.count kind.mass kind.first places.first;
+  second = second_everywhere places.count kind.mass kind.first kind.second places.first places.second;
+}
+
+-- Суммы, набранные по видам.
+abbrev pub by_kind : (kinds : List sums-Sums) (places : List tally-Places) → sums-Sums
+by_kind (kind ∷ kinds) (it ∷ places) = both (everywhere kind it) (by_kind kinds places)
+by_kind _ _ = nothing
+
+-- Мест не больше `most`, и лежат они внутри секции.
+abbrev pub ArePlaces : (most : ℕ) → tally-Places → Type 0
+ArePlaces most it = InReach (2 ^ 12) it.count it.first it.second × it.count ≤ℤ pos most

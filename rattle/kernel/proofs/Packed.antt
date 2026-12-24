@@ -10,15 +10,19 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.core.specs.Traits.Clone use all_equal, same
 from Rattle.kernel.crate.needs use
     packed-entry-returns-goal, packed-impl-Packed-with-at-returns, packed-impl-Packed-with-invariant_of-result-goal,
-    packed-impl-Packed-with-loop-n-preserved-goal, packed-impl-Packed-with-returns-goal, packed-put-at-returns-clause-here,
-    packed-put-returns-clause-here-goal, packed-put-returns-clause-others-goal
+    packed-impl-Packed-with-loop-n-preserved-goal, packed-impl-Packed-with-returns-goal, packed-impl-Packed-new-loop-i-preserved-goal,
+    packed-put-at-returns-clause-here,
+    packed-put-returns-clause-here-goal, packed-put-returns-clause-others-goal, packed-unpacked-entries-preserved-goal,
+    packed-numbered-loop-i-preserved-goal
 from Rattle.kernel.crate.proofs.Fields use field_here, field_there, written
 from Rattle.kernel.specs use Has, IsPacked, Painted, entry, entry_or_zero, field, per_word, state, through, words_for
 from native.Bits use bit_and-two-pow-sub-one
 from native.List use
     get_elem?, get_or, get_or-append, get_or-set-ne, get_or-set_same, length-append,
     length-eq-zero_iff, set, take, take_of_length-le
-from native.Nat use div-add-mod, div-mul-le_self, mod-lt, mul-le-mul_right
+from native.Nat use
+    div-add-mod, div-div-eq-div-mul, div-eq_of_lt, div-mul-le_self, mod-eq_of_lt, mod-lt, mul-add-div_right,
+    mul-add-mod_self_right, mul-le-mul_right, pow-add
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
 -- Что нашлось по номеру, то и лежит в списке.
@@ -304,3 +308,101 @@ packed-impl-Packed-with-invariant_of-result known =
             (entry known.bits_for-bits.result known.loop-n.words) known.ranges.self-invariant.valid (extended known)
             (painted known) )
     }
+
+-- ---- Распаковка целиком
+
+-- Запись, до которой в слове осталось `slot` сдвигов, — та самая.
+next_entry : (bits at slot i : ℕ) (words : List ℕ) → i ≡ at * per_word bits + slot → slot < per_word bits
+    → entry bits words i ≡ get_or words at 0 / 2 ^ (slot * bits) % 2 ^ bits
+next_entry bits at slot i words place inside =
+    let some : 0 < per_word bits = omega in
+    let which : i / per_word bits ≡ at =
+      ap (λ it. it / per_word bits) place ∙ mul-add-div_right some at slot ∙ ap (λ it. at + it) (div-eq_of_lt inside) ∙ omega in
+    let where_in : i % per_word bits ≡ slot =
+      ap (λ it. it % per_word bits) place ∙ mul-add-mod_self_right at (per_word bits) slot ∙ mod-eq_of_lt inside in
+    ap (λ n. field (get_or words n 0) (i % per_word bits * bits) bits) which
+    ∙ ap (λ n. field (get_or words at 0) (n * bits) bits) where_in
+
+-- Ещё один сдвиг слова.
+shifted_on : (word bits slot : ℕ) → word / 2 ^ (slot * bits) / 2 ^ bits ≡ word / 2 ^ (suc slot * bits)
+shifted_on word bits slot =
+    div-div-eq-div-mul word (2 ^ (slot * bits)) (2 ^ bits)
+    ∙ ap (λ it. word / it) (sym (pow-add 2 (slot * bits) bits) ∙ ap (λ n. 2 ^ n) omega)
+
+pub packed-unpacked-entries-preserved {𝓁} : packed-unpacked-entries-preserved-goal {𝓁}
+packed-unpacked-entries-preserved known =
+    let bits = known.args.bits in
+    let words = known.args.words.now in
+    let at = known.words.at in
+    let slot = known.entries.i - at * per_word bits in
+    let before = known.entries.invariant in
+    let wide : known.per_word.result ≡ per_word bits = known.per_word.is in
+    let start : known.words.i ≡ at * per_word bits = elim (known.words.invariant.1) [
+        | inl same ↦ same ∙ ap (λ n. at * n) wide
+        | inr end ↦ absurd (omega (end, known.words-test.is))
+      ] in
+    let near : known.if-i-lt4096.end ≤ known.words.i + per_word bits = grind_qf (known.if-i-lt4096.branch, wide) in
+    let turn : known.i.result ≡ suc known.entries.i = omega (known.i.is) in
+    let low : at * per_word bits ≤ known.entries.i = subst (λ n. at * n ≤ known.entries.i) wide before.0 in
+    let test = known.entries-test.is in
+    let inside : slot < per_word bits = omega in
+    let place : known.entries.i ≡ at * per_word bits + slot = omega in
+    let after : known.i.result - at * per_word bits ≡ suc slot = omega in
+    let word : known.entries.word ≡ get_or words at 0 / 2 ^ (slot * bits) =
+      subst (λ n. known.entries.word ≡ get_or words at 0 / 2 ^ ((known.entries.i - at * n) * bits)) wide before.2 in
+    let shifted : known.word.result ≡ get_or words at 0 / 2 ^ ((known.i.result - at * per_word bits) * bits) =
+      known.word.is ∙ ap (λ it. it / 2 ^ bits) word ∙ shifted_on (get_or words at 0) bits slot
+      ∙ ap (λ n. get_or words at 0 / 2 ^ (n * bits)) (sym after) in
+    let read : bit_and known.entries.word known.mask.result ≡ entry bits words known.entries.i =
+      ap (bit_and known.entries.word) known.mask.is
+      ∙ masked known.entries.word bits known.requires.1
+      ∙ ap (λ it. it % 2 ^ bits) word
+      ∙ sym (next_entry bits at slot known.entries.i words place inside) in
+    ( subst (λ n. at * n ≤ known.i.result) (sym wide) omega
+    , omega
+    , subst (λ n. known.word.result ≡ get_or words at 0 / 2 ^ ((known.i.result - at * n) * bits)) (sym wide) shifted
+    , λ k below.
+        let split : (k ≡ known.entries.i) ⊎ (k < known.entries.i) = omega in
+        elim split [
+          | inl same ↦
+              ap (λ n. get_or (set known.entries.all known.entries.i (bit_and known.entries.word known.mask.result)) n 0) same
+              ∙ get_or-set_same known.entries.all known.entries.i _ 0 (grind_qf (known.ranges-entries))
+              ∙ read ∙ ap (entry bits words) (sym same)
+          | inr less ↦
+              get_or-set-ne known.entries.all known.entries.i k _ 0 (λ equal. absurd (omega (equal, less))) ∙ before.3 k less
+        ] )
+
+-- Наибольшая из просмотренных записей.
+pub packed-impl-Packed-new-loop-i-preserved {𝓁} : packed-impl-Packed-new-loop-i-preserved-goal {𝓁}
+packed-impl-Packed-new-loop-i-preserved known =
+    let entries = known.unpacked-entries.result in
+    let (before, found) = known.loop-i.invariant in
+    let here = found_at entries known.loop-i.i 0 known.element-entries.is in
+    let larger : (known.loop-i.most ≤ known.if-entries-most.value) × (known.element-entries.value ≤ known.if-entries-most.value) =
+      grind_qf (known.if-entries-most.branch) in
+    ( (λ k below.
+        let split : (k ≡ known.loop-i.i) ⊎ (k < known.loop-i.i) = omega (below, known.i.is) in
+        elim split [
+          | inl same ↦ omega (ap (λ n. get_or entries n 0) same, here, larger.1)
+          | inr less ↦ omega (before k less, larger.0)
+        ])
+    , elim (known.if-entries-most.branch) [
+        | inl new ↦ inr (known.loop-i.i, known.loop-i-test.is, sym here ∙ sym new.value-is)
+        | inr old ↦ elim found [
+            | inl none ↦ inl (old.value-is ∙ none)
+            | inr some ↦ inr (some.0, some.1, some.2 ∙ sym old.value-is)
+          ]
+      ] )
+
+pub packed-numbered-loop-i-preserved {𝓁} : packed-numbered-loop-i-preserved-goal {𝓁}
+packed-numbered-loop-i-preserved known =
+    λ k below.
+      let all = known.loop-i.all in
+      let i = known.loop-i.i in
+      let split : (k ≡ i) ⊎ (k < i) = omega (below, known.i.is) in
+      elim split [
+        | inl same ↦
+            ap (λ n. get_or (set all i i) n 0) same
+            ∙ get_or-set_same all i i 0 (grind_qf (known.ranges-loop-i, known.loop-i-test.is)) ∙ sym same
+        | inr less ↦ get_or-set-ne all i k i 0 (λ equal. absurd (omega (equal, less))) ∙ known.loop-i.invariant k less
+      ]

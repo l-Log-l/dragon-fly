@@ -1,0 +1,311 @@
+-- Массы: границы сумм и точность центра и инерции.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Moments ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.kernel.crate.needs use
+    sums-center-cast-result-goal, sums-center-returns-goal, sums-impl-Sums-body-returns-clause-inertia-goal,
+    sums-product-overflow_add-result-2-goal, sums-side-returns-clause-small-goal,
+    sums-product-overflow_add-result-3-goal, sums-spread-overflow_mul-result-goal, sums-spread-overflow_sub-result-goal,
+    sums-spread-at-returns-clause-small,
+    sums-spread-product-requires-goal, sums-spread-returns-clause-nearest-goal, sums-spread-returns-clause-small-goal,
+    sums-spread-round-3-requires-goal
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use
+    *ℤ-+ℤ, *ℤ-neg_ℤ, *ℤ_assoc, *ℤ_comm, +ℤ-*ℤ, neg_ℤ-*ℤ
+from Rattle.kernel.specs use AllAmong, Among, InReach, IsClose, IsInertia, IsNearest, moment_moved, product_moved, size, spread
+from RattleIntegers.Integer use magnitude, neg_ℤ, negative, negsuc
+from RattleIntegers.Proofs.Integer use integers
+from native.List use get_elem?
+from native.Nat use mul-le-mul, mul-le-mul_right
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+magnitude-negative : (n : ℕ) → magnitude (negative n) ≡ n
+magnitude-negative zero = refl
+magnitude-negative (suc n) = refl
+
+magnitude-*ℤ : (a b : ℤ) → magnitude (a *ℤ b) ≡ magnitude a * magnitude b
+magnitude-*ℤ (pos a) (pos b) = refl
+magnitude-*ℤ (pos a) (negsuc b) = magnitude-negative (a * suc b)
+magnitude-*ℤ (negsuc a) (pos b) = magnitude-negative (suc a * b)
+magnitude-*ℤ (negsuc a) (negsuc b) = refl
+
+-- Сложение складывает границы, умножение — умножает.
+pub among-+ℤ : (most limit : ℕ) (a b : ℤ) → Among most a → Among limit b → Among (most + limit) (a +ℤ b)
+among-+ℤ most limit (pos a) (pos b) within inside = omega
+among-+ℤ most limit (pos a) (negsuc b) within inside = grind
+among-+ℤ most limit (negsuc a) (pos b) within inside = grind
+among-+ℤ most limit (negsuc a) (negsuc b) within inside = omega
+
+pub among-*ℤ : (most limit : ℕ) (a b : ℤ) → Among most a → Among limit b → Among (most * limit) (a *ℤ b)
+among-*ℤ most limit a b within inside = subst (λ it. it ≤ most * limit) (sym (magnitude-*ℤ a b)) (mul-le-mul within inside)
+
+-- Любое число ограниченного списка ограничено.
+pub among_at : (most : ℕ) (all : List ℤ) (i : ℕ) (x : ℤ) → AllAmong most all → get_elem? all i ≡ Some x → Among most x
+among_at most [] i x within found = grind
+among_at most (first ∷ others) zero x within found = grind
+among_at most (first ∷ others) (suc i) x within found = among_at most others i x within.1 found
+
+among_by : (x : ℤ) (most : ℕ) → pos 0 -ℤ pos most ≤ℤ x → x ≤ℤ pos most → Among most x
+among_by (pos n) most low high = omega integers
+among_by (negsuc n) most low high = omega integers
+
+pub in_long : (x : ℤ) → Among (2 ^ 62) x → (negsuc (2 ^ 63 - 1) ≤ℤ x) × (x ≤ℤ pos (2 ^ 63 - 1))
+in_long (pos n) within = (omega integers, omega integers)
+in_long (negsuc n) within = (omega integers, omega integers)
+
+among-neg_ℤ : (x : ℤ) (most : ℕ) → Among most x → Among most (neg_ℤ x)
+among-neg_ℤ (pos n) most within = subst (λ it. it ≤ most) (sym (magnitude-negative n)) within
+among-neg_ℤ (negsuc n) most within = within
+
+-- Что меньше 2¹²⁷ по величине, то помещается в `i128`.
+pub in_wide : (x : ℤ) → Among (4 * 2 ^ 124) x → (negsuc (2 ^ 127 - 1) ≤ℤ x) × (x ≤ℤ pos (2 ^ 127 - 1))
+in_wide (pos n) within = (omega integers, omega integers)
+in_wide (negsuc n) within = (omega integers, omega integers)
+
+-- Насколько велико Σ m·(b + db)·(c + dc) на каждом шаге счёта.
+product_steps : (hm hb hc hbc hdb hdc : ℕ) (m b c bc db dc : ℤ)
+    → Among hm m → Among hb b → Among hc c → Among hbc bc → Among hdb db → Among hdc dc
+    → Among (hbc + hdb * hc + hdc * hb) (bc +ℤ db *ℤ c +ℤ dc *ℤ b)
+      × Among (hbc + hdb * hc + hdc * hb + hm * hdb * hdc) (bc +ℤ db *ℤ c +ℤ dc *ℤ b +ℤ m *ℤ db *ℤ dc)
+product_steps hm hb hc hbc hdb hdc m b c bc db dc in_m in_b in_c in_bc in_db in_dc =
+    let one = among-*ℤ hdb hc db c in_db in_c in
+    let two = among-*ℤ hdc hb dc b in_dc in_b in
+    let three = among-*ℤ (hm * hdb) hdc (m *ℤ db) dc (among-*ℤ hm hdb m db in_m in_db) in_dc in
+    let sum = among-+ℤ hbc (hdb * hc) bc (db *ℤ c) in_bc one in
+    let more = among-+ℤ (hbc + hdb * hc) (hdc * hb) (bc +ℤ db *ℤ c) (dc *ℤ b) sum two in
+    (more, among-+ℤ (hbc + hdb * hc + hdc * hb) (hm * hdb * hdc) (bc +ℤ db *ℤ c +ℤ dc *ℤ b) (m *ℤ db *ℤ dc) more three)
+
+pub sums-product-overflow_add-result-2 {𝓁} : sums-product-overflow_add-result-2-goal {𝓁}
+sums-product-overflow_add-result-2 known =
+    let it = known.requires in
+    let steps = product_steps (2 ^ 62) (2 ^ 93) (2 ^ 93) (2 ^ 124) (2 ^ 31) (2 ^ 31) known.args.m known.args.b known.args.c
+          known.args.bc known.args.db known.args.dc it.0 it.1 it.2 it.3 it.4 it.5 in
+    in_wide _ (omega steps.0)
+
+pub sums-product-overflow_add-result-3 {𝓁} : sums-product-overflow_add-result-3-goal {𝓁}
+sums-product-overflow_add-result-3 known =
+    let it = known.requires in
+    let steps = product_steps (2 ^ 62) (2 ^ 93) (2 ^ 93) (2 ^ 124) (2 ^ 31) (2 ^ 31) known.args.m known.args.b known.args.c
+          known.args.bc known.args.db known.args.dc it.0 it.1 it.2 it.3 it.4 it.5 in
+    in_wide _ steps.1
+
+-- ---- Центр масс и инерция
+
+pub left_comm : (a b c : ℤ) → a *ℤ (b *ℤ c) ≡ b *ℤ (a *ℤ c)
+left_comm a b c = sym (*ℤ_assoc a b c) ∙ ap (λ it. it *ℤ c) (*ℤ_comm a b) ∙ *ℤ_assoc b a c
+
+-- Раскрывает скобки: дальше многочлен — просто сумма одинаково записанных произведений, и хватает `omega integers`.
+ruleset ring = (*ℤ-+ℤ, +ℤ-*ℤ, *ℤ-neg_ℤ, neg_ℤ-*ℤ, *ℤ_assoc, *ℤ_comm, left_comm)
+
+-- Разброс масс вокруг их центра не зависит от того, откуда считать.
+spread_stays : (m b c bc e f : ℤ) → spread m (moment_moved m b e) (moment_moved m c f) (product_moved m b c bc e f) ≡ spread m b c bc
+spread_stays m b c bc e f = simp ring (omega integers)
+
+size_less : (m : ℤ) (most : ℕ) → pos 0 <ℤ m → m <ℤ pos most → size m ≤ most
+size_less (pos m) most some less = omega integers
+size_less (negsuc m) most some less = absurd (omega integers)
+
+-- Массы лежат не дальше `reach` — и центр их не дальше.
+near_within : (m f near : ℤ) (reach : ℕ) → pos 0 <ℤ m → Among (size m * reach) f → IsNearest f m near → Among reach near
+near_within (pos m) f (pos near) reach some within nearest =
+    let split : (near ≤ reach) ⊎ (suc reach ≤ near) = omega in
+    elim split [
+      | inl good ↦ good
+      | inr far ↦ (let more = mul-le-mul_right m far in absurd (grind integers))
+    ]
+near_within (pos m) f (negsuc near) reach some within nearest =
+    let split : (suc near ≤ reach) ⊎ (suc reach ≤ suc near) = omega in
+    elim split [
+      | inl good ↦ good
+      | inr far ↦ (let more = mul-le-mul_right m far in absurd (grind integers))
+    ]
+near_within (negsuc m) f near reach some within nearest = absurd (omega integers)
+
+-- От ближайшего узла до центра — не больше половины.
+left_small : (m f near : ℤ) → pos 0 <ℤ m → m <ℤ pos (2 ^ 62) → IsNearest f m near → Among (2 ^ 61) (f -ℤ m *ℤ near)
+left_small m f near some less nearest =
+    let turn = *ℤ_comm m near in
+    among_by (f -ℤ m *ℤ near) (2 ^ 61) (omega (integers, turn, nearest.0, nearest.1, less)) (omega (integers, turn, nearest.0, nearest.1, less))
+
+left_within : (m f near : ℤ) → pos 0 <ℤ m → IsNearest f m near → Among (size m) (f -ℤ m *ℤ near)
+left_within (pos m) f near some nearest =
+    let turn = *ℤ_comm (pos m) near in
+    among_by (f -ℤ pos m *ℤ near) m (omega (integers, turn, nearest.0, nearest.1)) (omega (integers, turn, nearest.0, nearest.1))
+left_within (negsuc m) f near some nearest = absurd (omega integers)
+
+-- Округлённая доля прибавлена к узлу — получился ближайший к центру целиком.
+finer : (m f near rest grain : ℤ) → IsNearest ((f -ℤ m *ℤ near) *ℤ grain) m rest → IsNearest (f *ℤ grain) m (near *ℤ grain +ℤ rest)
+finer m f near rest grain nearest =
+    let left : (f -ℤ m *ℤ near) *ℤ grain ≡ f *ℤ grain -ℤ near *ℤ grain *ℤ m = simp ring (omega integers) in
+    let right : (near *ℤ grain +ℤ rest) *ℤ m ≡ near *ℤ grain *ℤ m +ℤ rest *ℤ m = +ℤ-*ℤ (near *ℤ grain) rest m in
+    (omega (integers, left, right, nearest.0, nearest.1), omega (integers, left, right, nearest.0, nearest.1))
+
+-- Вычесть округлённое произведение остатков — то же, что взять ближайшее к разбросу целое.
+spread_nearest : (m b c bc e f rest : ℤ)
+    → IsNearest ((b +ℤ m *ℤ e) *ℤ (c +ℤ m *ℤ f)) m rest
+    → IsNearest (spread m b c bc) m (product_moved m b c bc e f -ℤ rest)
+spread_nearest m b c bc e f rest nearest =
+    let same = spread_stays m b c bc e f in
+    let turn = *ℤ_comm m (product_moved m b c bc e f) in
+    let apart : (product_moved m b c bc e f -ℤ rest) *ℤ m ≡ product_moved m b c bc e f *ℤ m -ℤ rest *ℤ m =
+      simp ring (omega integers) in
+    (omega (integers, same, turn, apart, nearest.0, nearest.1), omega (integers, same, turn, apart, nearest.0, nearest.1))
+
+pub sums-center-cast-result {𝓁} : sums-center-cast-result-goal {𝓁}
+sums-center-cast-result known =
+    let (some, less, within) = known.requires in
+    let near = near_within known.args.m known.args.first known.round-near.result (2 ^ 30) some within known.round-near.ensures.value in
+    let left = subst (Among (size known.args.m)) (sym known.left.is)
+          (left_within known.args.m known.args.first known.round-near.result some known.round-near.ensures.value) in
+    let rest = near_within known.args.m (known.left.result *ℤ pos (2 ^ 24)) known.round.result (2 ^ 24) some
+          (among-*ℤ (size known.args.m) (2 ^ 24) known.left.result (pos (2 ^ 24)) left omega) known.round.ensures.value in
+    let whole = among-+ℤ (2 ^ 30 * 2 ^ 24) (2 ^ 24) (known.round-near.result *ℤ pos (2 ^ 24)) known.round.result
+          (among-*ℤ (2 ^ 30) (2 ^ 24) known.round-near.result (pos (2 ^ 24)) near omega) rest in
+    in_long _ (omega whole)
+
+pub sums-center-returns {𝓁} : sums-center-returns-goal {𝓁}
+sums-center-returns known =
+    finer known.args.m known.args.first known.round-near.result known.round.result (pos (2 ^ 24))
+      (subst (λ left. IsNearest (left *ℤ pos (2 ^ 24)) known.args.m known.round.result) known.left.is known.round.ensures.value)
+
+pub sums-spread-product-requires {𝓁} : sums-spread-product-requires-goal {𝓁}
+sums-spread-product-requires known =
+    let (some, less, in_b, in_c, in_bc) = known.requires in
+    let heavy : size known.args.m ≤ 2 ^ 62 = size_less known.args.m (2 ^ 62) some less in
+    let near_b = near_within known.args.m known.args.b known.round.result (2 ^ 30) some in_b known.round.ensures.value in
+    let near_c = near_within known.args.m known.args.c known.round-2.result (2 ^ 30) some in_c known.round-2.ensures.value in
+    ( heavy, omega (in_b, heavy), omega (in_c, heavy), omega (in_bc, heavy)
+    , omega (among-neg_ℤ known.round.result (2 ^ 30) near_b), omega (among-neg_ℤ known.round-2.result (2 ^ 30) near_c) )
+
+lefts_small : (m b c near_b near_c : ℤ) → pos 0 <ℤ m → m <ℤ pos (2 ^ 62) → IsNearest b m near_b → IsNearest c m near_c
+    → Among (2 ^ 122) ((b -ℤ m *ℤ near_b) *ℤ (c -ℤ m *ℤ near_c))
+lefts_small m b c near_b near_c some less at_b at_c =
+    among-*ℤ (2 ^ 61) (2 ^ 61) (b -ℤ m *ℤ near_b) (c -ℤ m *ℤ near_c) (left_small m b near_b some less at_b)
+      (left_small m c near_c some less at_c)
+
+pub sums-spread-overflow_mul-result {𝓁} : sums-spread-overflow_mul-result-goal {𝓁}
+sums-spread-overflow_mul-result known =
+    let (some, less, _, _, _) = known.requires in
+    in_wide _ (omega (lefts_small known.args.m known.args.b known.args.c known.round.result known.round-2.result some less
+      known.round.ensures.value known.round-2.ensures.value))
+
+pub sums-spread-round-3-requires {𝓁} : sums-spread-round-3-requires-goal {𝓁}
+sums-spread-round-3-requires known =
+    let (some, less, _, _, _) = known.requires in
+    (some, less, omega (lefts_small known.args.m known.args.b known.args.c known.round.result known.round-2.result some less
+      known.round.ensures.value known.round-2.ensures.value))
+
+-- Разброс мал: и произведение от ближайшего узла, и поправка к нему.
+small {𝓁} : (known : sums-spread-at-returns-clause-small {𝓁}) → Among (2 ^ 124 + 2 ^ 61) (known.product.result -ℤ known.round-3.result)
+small known =
+    let (some, less, in_b, in_c, in_bc) = known.requires in
+    let m = known.args.m in
+    let heavy : size m ≤ 2 ^ 62 = size_less m (2 ^ 62) some less in
+    let near_b = near_within m known.args.b known.round.result (2 ^ 30) some in_b known.round.ensures.value in
+    let near_c = near_within m known.args.c known.round-2.result (2 ^ 30) some in_c known.round-2.ensures.value in
+    let steps = product_steps (2 ^ 62) (2 ^ 92) (2 ^ 92) (2 ^ 122) (2 ^ 30) (2 ^ 30) m known.args.b known.args.c known.args.bc
+          (neg_ℤ known.round.result) (neg_ℤ known.round-2.result) heavy (omega (in_b, heavy)) (omega (in_c, heavy))
+          (omega (in_bc, heavy)) (among-neg_ℤ known.round.result (2 ^ 30) near_b)
+          (among-neg_ℤ known.round-2.result (2 ^ 30) near_c) in
+    let whole : Among (2 ^ 124) known.product.result = subst (Among (2 ^ 124)) (sym known.product.ensures.value) (omega steps.1) in
+    let lefts = among-*ℤ (size m) (2 ^ 61) (known.args.b -ℤ m *ℤ known.round.result) (known.args.c -ℤ m *ℤ known.round-2.result)
+          (left_within m known.args.b known.round.result some known.round.ensures.value)
+          (left_small m known.args.c known.round-2.result some less known.round-2.ensures.value) in
+    let rest = near_within m ((known.args.b -ℤ m *ℤ known.round.result) *ℤ (known.args.c -ℤ m *ℤ known.round-2.result))
+          known.round-3.result (2 ^ 61) some lefts known.round-3.ensures.value in
+    among-+ℤ (2 ^ 124) (2 ^ 61) known.product.result (neg_ℤ known.round-3.result) whole
+      (among-neg_ℤ known.round-3.result (2 ^ 61) rest)
+
+pub sums-spread-overflow_sub-result {𝓁} : sums-spread-overflow_sub-result-goal {𝓁}
+sums-spread-overflow_sub-result known = in_wide _ (omega (small known))
+
+pub sums-spread-returns-clause-nearest {𝓁} : sums-spread-returns-clause-nearest-goal {𝓁}
+sums-spread-returns-clause-nearest known =
+    let m = known.args.m in
+    let turn : (value near : ℤ) → value -ℤ m *ℤ near ≡ value +ℤ m *ℤ neg_ℤ near =
+      λ value near. ap (λ it. value +ℤ it) (sym (*ℤ-neg_ℤ m near)) in
+    let lefts : IsNearest ((known.args.b +ℤ m *ℤ neg_ℤ known.round.result) *ℤ (known.args.c +ℤ m *ℤ neg_ℤ known.round-2.result)) m
+          known.round-3.result =
+      rw (← turn known.args.b known.round.result, ← turn known.args.c known.round-2.result) known.round-3.ensures.value in
+    subst (λ it. IsNearest (spread m known.args.b known.args.c known.args.bc) m (it -ℤ known.round-3.result))
+      (sym known.product.ensures.value)
+      (spread_nearest m known.args.b known.args.c known.args.bc (neg_ℤ known.round.result) (neg_ℤ known.round-2.result)
+        known.round-3.result lefts)
+
+pub sums-spread-returns-clause-small {𝓁} : sums-spread-returns-clause-small-goal {𝓁}
+sums-spread-returns-clause-small known = omega (small known)
+
+-- ---- Тензор
+
+close_sum : (m a b u v : ℤ) → IsNearest a m u → IsNearest b m v → IsClose (a +ℤ b) m (u +ℤ v)
+close_sum m a b u v one two =
+    let apart = +ℤ-*ℤ u v m in
+    (omega (integers, apart, one.0, one.1, two.0, two.1), omega (integers, apart, one.0, one.1, two.0, two.1))
+
+close_flipped : (m a u : ℤ) → pos 0 <ℤ m → IsNearest a m u → IsClose (pos 0 -ℤ a) m (neg_ℤ u)
+close_flipped m a u some one =
+    let apart = neg_ℤ-*ℤ u m in
+    (omega (integers, apart, some, one.0, one.1), omega (integers, apart, some, one.0, one.1))
+
+three : (l : List ℤ) {x y z : ℤ} → length l ≡ 3 → get_elem? l 0 ≡ Some x → get_elem? l 1 ≡ Some y → get_elem? l 2 ≡ Some z
+    → l ≡ x ∷ y ∷ z ∷ []
+three l long at_x at_y at_z = grind
+
+six : (l : List ℤ) {a b c d e f : ℤ} → length l ≡ 6 → get_elem? l 0 ≡ Some a → get_elem? l 1 ≡ Some b → get_elem? l 2 ≡ Some c
+    → get_elem? l 3 ≡ Some d → get_elem? l 4 ≡ Some e → get_elem? l 5 ≡ Some f
+    → l ≡ a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []
+six l long at_a at_b at_c at_d at_e at_f = grind
+
+-- Шесть разбросов складываются в тензор.
+inertia_of : (m x y z xx yy zz yz zx xy sxx syy szz syz szx sxy : ℤ) → pos 0 <ℤ m
+    → IsNearest (spread m x x xx) m sxx → IsNearest (spread m y y yy) m syy → IsNearest (spread m z z zz) m szz
+    → IsNearest (spread m y z yz) m syz → IsNearest (spread m z x zx) m szx → IsNearest (spread m x y xy) m sxy
+    → IsInertia m [ x, y, z ] [ xx, yy, zz, yz, zx, xy ]
+        [ syy +ℤ szz, szz +ℤ sxx, sxx +ℤ syy, neg_ℤ syz, neg_ℤ szx, neg_ℤ sxy ]
+inertia_of m x y z xx yy zz yz zx xy sxx syy szz syz szx sxy some hx hy hz hyz hzx hxy =
+    ( close_sum m (spread m y y yy) (spread m z z zz) syy szz hy hz
+    , close_sum m (spread m z z zz) (spread m x x xx) szz sxx hz hx
+    , close_sum m (spread m x x xx) (spread m y y yy) sxx syy hx hy
+    , close_flipped m (spread m y z yz) syz some hyz
+    , close_flipped m (spread m z x zx) szx some hzx
+    , close_flipped m (spread m x y xy) sxy some hxy )
+
+pub sums-impl-Sums-body-returns-clause-inertia {𝓁} : sums-impl-Sums-body-returns-clause-inertia-goal {𝓁}
+sums-impl-Sums-body-returns-clause-inertia known it found =
+    let m = known.m.result in
+    let some : pos 0 <ℤ m = grind (integers, known.if-mass-le0.is, known.m.is) in
+    let first = three known.args.self.now.first known.ranges.self-first-length known.element-value-field-0.is known.element-value-field-0-2.is
+          known.element-value-field-0-3.is in
+    let second = six known.args.self.now.second known.ranges.self-second-length known.element-value-field-1.is known.element-value-field-1-2.is
+          known.element-value-field-1-3.is known.element-value-field-1-4.is known.element-value-field-1-5.is
+          known.element-value-field-1-6.is in
+    let made : it.inertia ≡ (known.spread-2.result +ℤ known.spread-3.result) ∷ (known.spread-3.result +ℤ known.spread.result)
+            ∷ (known.spread.result +ℤ known.spread-2.result) ∷ neg_ℤ known.spread-4.result ∷ neg_ℤ known.spread-5.result
+            ∷ neg_ℤ known.spread-6.result ∷ [] =
+      grind_qf found in
+    rw (first, second, made, ← known.m.is)
+      (inertia_of m known.element-value-field-0.value known.element-value-field-0-2.value known.element-value-field-0-3.value
+        known.element-value-field-1.value known.element-value-field-1-2.value known.element-value-field-1-3.value
+        known.element-value-field-1-4.value known.element-value-field-1-5.value known.element-value-field-1-6.value
+        known.spread.result known.spread-2.result known.spread-3.result known.spread-4.result known.spread-5.result
+        known.spread-6.result some known.spread.ensures.nearest known.spread-2.ensures.nearest known.spread-3.ensures.nearest
+        known.spread-4.ensures.nearest known.spread-5.ensures.nearest known.spread-6.ensures.nearest)
+
+-- ---- Коробки
+
+among_difference : (most limit : ℕ) (a b : ℤ) → Among most a → Among limit b → Among (most + limit) (a -ℤ b)
+among_difference most limit a b within inside = among-+ℤ most limit a (neg_ℤ b) within (among-neg_ℤ b limit inside)
+
+pub sums-side-returns-clause-small {𝓁} : sums-side-returns-clause-small-goal {𝓁}
+sums-side-returns-clause-small known =
+    let (in_p, in_q) = known.requires in
+    let p = known.args.p in
+    let q = known.args.q in
+    let square : (x : ℤ) → Among (2 ^ 10) x → Among (2 ^ 20) (x *ℤ x) = λ x within. omega (among-*ℤ (2 ^ 10) (2 ^ 10) x x within within) in
+    let cube : (x : ℤ) → Among (2 ^ 10) x → Among (2 ^ 30) (x *ℤ x *ℤ x) =
+      λ x within. omega (among-*ℤ (2 ^ 20) (2 ^ 10) (x *ℤ x) x (square x within) within) in
+    ( omega (among_difference (2 ^ 10) (2 ^ 10) q p in_q in_p)
+    , omega (among_difference (2 ^ 20) (2 ^ 20) (q *ℤ q) (p *ℤ p) (square q in_q) (square p in_p))
+    , omega (among_difference (2 ^ 30) (2 ^ 30) (q *ℤ q *ℤ q) (p *ℤ p *ℤ p) (cube q in_q) (cube p in_p)) )

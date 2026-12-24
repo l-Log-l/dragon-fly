@@ -1,0 +1,8 @@
+-- Маски секции: признаки клеток, по 16 бит на признак.
+
+from RattleGenerated.Prelude use ℕ, false, ◌%◌, ◌≡◌, ◌≢◌, ◌<◌
+from native.Bits use test_bit
+
+-- Признаки одной записи: заняты только биты 0, 16, 32 и 48.
+abbrev pub IsMark : ℕ → Type 0
+IsMark mark = (k : ℕ) → k % 16 ≢ 0 → test_bit mark k ≡ false

@@ -3,13 +3,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌*◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.kernel.crate.given use
-    fixed-isqrt-given, packed-bits_for-given, packed-impl-Packed-new-given, packed-impl-Packed-with-given,
-    packed-place_of-given, packed-repacked-given
-from Rattle.kernel.specs use Painted, entry, entry_or_zero, words_for
-from RattleGenerated.Prelude use ◌≡◌
-from native.List use length, take
+    fixed-isqrt-given, masks-gather-given, packed-bits_for-given, packed-impl-Packed-new-given, packed-impl-Packed-with-given,
+    packed-numbered-given, packed-place_of-given, packed-repacked-given, packed-unpacked-given, tally-weigh-given
+from Rattle.kernel.specs use ArePlaces, InReach, Painted, by_kind, entry, entry_or_zero, weighed, words_for
+from RattleGenerated.Prelude use List, Some, cond, false, ltb, pos, ◌≡◌, ◌≤ℤ◌, ◌⊎◌
+from native.Bits use test_bit
+from native.List use get_elem?, get_or, length, take
 
 abbrev pub fixed-isqrt {𝓁} : fixed-isqrt-given {𝓁, _}
 fixed-isqrt = record {
@@ -21,7 +22,8 @@ fixed-isqrt = record {
 
 abbrev pub packed-impl-Packed-new {𝓁} : packed-impl-Packed-new-given {𝓁, _}
 packed-impl-Packed-new = record {
-  loop-i = λ now. (k : ℕ) → k < now.i → entry now.bits now.words k < length now.palette;
+  loop-i = λ now. ((k : ℕ) → k < now.i → get_or now.entries k 0 ≤ now.most)
+      × ((now.most ≡ 0) ⊎ ((k : ℕ) × (k < 4096) × (get_or now.entries k 0 ≡ now.most)));
   loop-i-measure = λ now. 4096 - now.i;
 }
 
@@ -49,4 +51,47 @@ packed-impl-Packed-with = record {
   loop-n = λ now. (length now.words ≡ words_for now.bits) × (now.n ≤ length now.cells.now)
       × Painted (take now.n now.cells.now) now.new (entry_or_zero now.self.now.bits now.self.now.words) (entry now.bits now.words);
   loop-n-measure = λ now. length now.cells - now.n;
+}
+
+abbrev pub packed-numbered {𝓁} : packed-numbered-given {𝓁, _}
+packed-numbered = record {
+  loop-i = λ now. (k : ℕ) → k < now.i → get_or now.all k 0 ≡ k;
+  loop-i-measure = λ now. 4096 - now.i;
+}
+
+abbrev pub packed-unpacked {𝓁} : packed-unpacked-given {𝓁, _}
+packed-unpacked = record {
+  words = λ now. (now.i ≤ 4096) × ((now.i ≡ now.at * now.per_word) ⊎ (now.i ≡ 4096))
+      × ((k : ℕ) → k < now.i → get_or now.all k 0 ≡ entry now.bits now.words.now k);
+  words-measure = λ now. 4096 - now.i;
+  entries = λ now. (now.at * now.per_word ≤ now.i) × (now.i ≤ now.end)
+      × (now.word ≡ get_or now.words.now now.at 0 / 2 ^ ((now.i - now.at * now.per_word) * now.bits))
+      × ((k : ℕ) → k < now.i → get_or now.all k 0 ≡ entry now.bits now.words.now k);
+  entries-measure = λ now. now.end - now.i;
+}
+
+-- Строка собрана до клетки `x`: признаки прочитанных клеток на местах, дальше пусто.
+abbrev Gathered : (entries marks : List ℕ) → (row x bits : ℕ) → Type 0
+Gathered entries marks row x bits = (lane at : ℕ) → lane < 4 → at < 16
+    → test_bit bits (lane * 16 + at)
+      ≡ cond (ltb at x) (test_bit (get_or marks (get_or entries (row * 16 + at) 0) 0) (lane * 16)) false
+
+abbrev pub masks-gather {𝓁} : masks-gather-given {𝓁, _}
+masks-gather = record {
+  loop-row = λ now. (r : ℕ) → r < now.row → Gathered now.entries.now now.marks.now r 16 (get_or now.all r 0);
+  loop-row-measure = λ now. 256 - now.row;
+  loop-x = λ now. (now.x ≤ 16) × Gathered now.entries.now now.marks.now now.row now.x now.bits;
+  loop-x-measure = λ now. 16 - now.x;
+}
+
+abbrev pub tally-weigh {𝓁} : tally-weigh-given {𝓁, _}
+tally-weigh = record {
+  loop-i = λ now. (now.i ≤ 4096) × (length now.places ≡ length now.kinds.now)
+      × ((k : ℕ) (it : _) → get_elem? now.places k ≡ Some it → ArePlaces now.i it)
+      × (by_kind now.kinds.now now.places ≡ weighed now.kinds.now now.entries.now now.i);
+  loop-i-measure = λ now. 4096 - now.i;
+  loop-k = λ now. (now.k ≤ length now.kinds.now)
+      × (now.total ≡ by_kind (take now.k now.kinds.now) (take now.k now.places))
+      × InReach (2 ^ 13) now.total.mass now.total.first now.total.second × now.total.mass ≤ℤ pos (now.k * 2 ^ 45);
+  loop-k-measure = λ now. length now.kinds - now.k;
 }

@@ -1,0 +1,115 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Masks ⦃this_target : ThisTarget⦄ where
+
+-- Маски секции: каждая клетка попадает на своё место в каждом признаке.
+
+from Prim.Native.Nat use bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, cond, false, inl, inr, leb, length, List, ltb, ◌&&◌, ◌||◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.kernel.crate.needs use
+    masks-gather-in_bounds-marks-goal, masks-gather-loop-row-preserved-goal, masks-gather-loop-x-init-goal,
+    masks-gather-loop-x-preserved-goal
+from Rattle.kernel.crate.proofs.Packed use found_at
+from Rattle.kernel.specs use IsMark
+from native.Bits use test_bit, test_bit-bit_or, test_bit-mod-two-pow, test_bit-mul-two-pow, zero-test_bit
+from native.List use get_elem?, get_or, get_or-set-ne, get_or-set_same, set
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub masks-gather-loop-x-init {𝓁} : masks-gather-loop-x-init-goal {𝓁}
+masks-gather-loop-x-init known = (omega, λ lane at _ _. grind (zero-test_bit (lane * 16 + at)))
+
+pub masks-gather-in_bounds-marks {𝓁} : masks-gather-in_bounds-marks-goal {𝓁}
+masks-gather-in_bounds-marks known =
+    let place = known.loop-row.row * 16 + known.loop-x.x in
+    let here = found_at known.args.entries.now place 0 known.element-entries.is in
+    subst (λ n. n < length known.args.marks.now) (sym here) (known.requires.unnamed-1 place omega)
+
+-- Чужой бит признака пуст: сдвиг меньше шестнадцати не довёл бы его до этого места.
+strange : (mark x lane at : ℕ) → IsMark mark → x < 16 → at < 16 → at ≢ x → x ≤ lane * 16 + at → test_bit mark (lane * 16 + at - x) ≡ false
+strange mark x lane at clean narrow inside other reached = clean (lane * 16 + at - x) omega
+
+-- Бит строки после того, как к ней добавлена клетка `x`.
+sum_bit : (bits mark x i : ℕ)
+    → test_bit (bit_or bits (mark * 2 ^ x % 2 ^ 64)) i ≡ (test_bit bits i || (ltb i 64 && (leb x i && test_bit mark (i - x))))
+sum_bit bits mark x i =
+    test_bit-bit_or bits (mark * 2 ^ x % 2 ^ 64) i
+    ∙ ap (λ it. test_bit bits i || it) (test_bit-mod-two-pow 64 (mark * 2 ^ x) i ∙ ap (λ it. ltb i 64 && it) (test_bit-mul-two-pow x mark i))
+
+-- Одна клетка добавлена к строке: на своём месте, остальные целы.
+joined_here : (bits mark x lane : ℕ) → IsMark mark → x < 16 → lane < 4 → test_bit bits (lane * 16 + x) ≡ false
+    → test_bit (bit_or bits (mark * 2 ^ x % 2 ^ 64)) (lane * 16 + x) ≡ test_bit mark (lane * 16)
+joined_here bits mark x lane clean narrow few empty =
+    let back : test_bit mark (lane * 16 + x - x) ≡ test_bit mark (lane * 16) = ap (test_bit mark) omega in
+    grind (sum_bit bits mark x (lane * 16 + x), empty, back)
+
+joined_there : (bits mark x lane at : ℕ) → IsMark mark → x < 16 → at < 16 → lane < 4 → at ≢ x
+    → test_bit (bit_or bits (mark * 2 ^ x % 2 ^ 64)) (lane * 16 + at) ≡ test_bit bits (lane * 16 + at)
+joined_there bits mark x lane at clean narrow inside few other =
+    let split : (x ≤ lane * 16 + at) ⊎ (lane * 16 + at < x) = omega in
+    elim split [
+      | inl reached ↦ grind (sum_bit bits mark x (lane * 16 + at), strange mark x lane at clean narrow inside other reached)
+      | inr early ↦ grind (sum_bit bits mark x (lane * 16 + at))
+    ]
+
+-- Граница строки сдвинулась на клетку, других это не касается.
+further : (cell : Bool) (at x next : ℕ) → next ≡ x + 1 → at ≢ x → cond (ltb at x) cell false ≡ cond (ltb at next) cell false
+further cell at x next step other = grind
+
+passed : (cell : Bool) (at x : ℕ) → at ≡ x → cond (ltb at x) cell false ≡ false
+passed cell at x same = grind
+
+reached : (cell : Bool) (at x next : ℕ) → next ≡ x + 1 → at ≡ x → cell ≡ cond (ltb at next) cell false
+reached cell at x next step same = grind
+
+pub masks-gather-loop-x-preserved {𝓁} : masks-gather-loop-x-preserved-goal {𝓁}
+masks-gather-loop-x-preserved known =
+    let entries = known.args.entries.now in
+    let marks = known.args.marks.now in
+    let place = known.loop-row.row * 16 + known.loop-x.x in
+    let entry = found_at entries place 0 known.element-entries.is in
+    let mark : known.element-marks.value ≡ get_or marks (get_or entries place 0) 0 =
+      found_at marks known.element-entries.value 0 known.element-marks.is ∙ ap (λ n. get_or marks n 0) entry in
+    let clean : IsMark known.element-marks.value = subst IsMark (sym mark) (known.requires.unnamed-2 (get_or entries place 0)) in
+    let narrow = known.loop-x-test.is in
+    let next : known.x.result ≡ known.loop-x.x + 1 = known.x.is in
+    let bit = λ (i : ℕ). ap (λ it. test_bit it i) known.bits.is in
+    ( omega
+    , λ lane at few inside.
+        let before = known.loop-x.invariant.1 lane at few inside in
+        let cell = test_bit (get_or marks (get_or entries (known.loop-row.row * 16 + at) 0) 0) (lane * 16) in
+        let split : (at ≡ known.loop-x.x) ⊎ (at ≢ known.loop-x.x) = grind in
+        elim split [
+          | inl same ↦
+              let empty : test_bit known.loop-x.bits (lane * 16 + known.loop-x.x) ≡ false =
+                ap (λ a. test_bit known.loop-x.bits (lane * 16 + a)) (sym same) ∙ before ∙ passed cell at known.loop-x.x same in
+              bit (lane * 16 + at)
+              ∙ ap (λ a. test_bit (bit_or known.loop-x.bits (known.element-marks.value * 2 ^ known.loop-x.x % 2 ^ 64)) (lane * 16 + a)) same
+              ∙ joined_here known.loop-x.bits known.element-marks.value known.loop-x.x lane clean narrow few empty
+              ∙ ap (λ it. test_bit it (lane * 16)) mark
+              ∙ ap (λ a. test_bit (get_or marks (get_or entries (known.loop-row.row * 16 + a) 0) 0) (lane * 16)) (sym same)
+              ∙ reached cell at known.loop-x.x known.x.result next same
+          | inr other ↦
+              bit (lane * 16 + at)
+              ∙ joined_there known.loop-x.bits known.element-marks.value known.loop-x.x lane at clean narrow inside few other
+              ∙ before ∙ further cell at known.loop-x.x known.x.result next other
+        ] )
+
+pub masks-gather-loop-row-preserved {𝓁} : masks-gather-loop-row-preserved-goal {𝓁}
+masks-gather-loop-row-preserved known =
+    let entries = known.args.entries.now in
+    let marks = known.args.marks.now in
+    λ r below lane at few inside.
+      let split : (r ≡ known.loop-row.row) ⊎ (r < known.loop-row.row) = omega (below, known.row.is) in
+      let full : known.loop-x.x ≡ 16 = omega (known.loop-x.invariant.0, known.loop-x-test.is) in
+      elim split [
+        | inl same ↦
+            ap (λ it. test_bit (get_or (set known.loop-row.all known.loop-row.row known.loop-x.bits) it 0) (lane * 16 + at)) same
+            ∙ ap (λ bits. test_bit bits (lane * 16 + at))
+              (get_or-set_same known.loop-row.all known.loop-row.row _ 0 (grind_qf (known.ranges-loop-row, known.loop-row-test.is)))
+            ∙ known.loop-x.invariant.1 lane at few inside
+            ∙ ap (λ x. cond (ltb at x) (test_bit (get_or marks (get_or entries (known.loop-row.row * 16 + at) 0) 0) (lane * 16)) false) full
+            ∙ ap (λ it. cond (ltb at 16) (test_bit (get_or marks (get_or entries (it * 16 + at) 0) 0) (lane * 16)) false) (sym same)
+        | inr less ↦
+            ap (λ bits. test_bit bits (lane * 16 + at))
+              (get_or-set-ne known.loop-row.all known.loop-row.row r _ 0 (λ equal. absurd (omega (equal, less))))
+            ∙ known.loop-row.invariant r less lane at few inside
+      ]

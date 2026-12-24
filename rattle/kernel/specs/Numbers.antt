@@ -1,0 +1,29 @@
+-- Числа и координаты.
+
+from RattleGenerated.Prelude use List, [], ⊤, ℕ, ℤ, pos, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌, ◌∷◌
+from RattleIntegers.Integer use floor_div
+
+-- Целая часть от деления на `size` и остаток, 0..size. У отрицательных целая часть — вниз, как у `Mth.floor`.
+abbrev pub floor : (value : ℤ) → (size : ℕ) → ℤ
+floor value size = floor_div value size
+
+abbrev pub rest : (value : ℤ) → (size : ℕ) → ℤ
+rest value size = value -ℤ floor value size *ℤ pos size
+
+-- `whole` — ближайшее целое к `value / size`: ошибка не больше половины.
+abbrev pub IsNearest : (value size whole : ℤ) → Type 0
+IsNearest value size whole =
+    (pos 2 *ℤ (whole *ℤ size) ≤ℤ pos 2 *ℤ value +ℤ size) × (pos 2 *ℤ value ≤ℤ pos 2 *ℤ (whole *ℤ size) +ℤ size)
+
+-- Каждое число меньше `limit` по величине.
+abbrev pub Within : (limit : ℕ) → List ℤ → Type 0
+Within _ [] = ⊤
+Within limit (x ∷ others) = (pos 0 -ℤ pos limit <ℤ x) × (x <ℤ pos limit) × Within limit others
+
+abbrev pub plus : List ℤ → List ℤ → List ℤ
+plus (x ∷ xs) (y ∷ ys) = (x +ℤ y) ∷ plus xs ys
+plus _ _ = []
+
+abbrev pub minus : List ℤ → List ℤ → List ℤ
+minus (x ∷ xs) (y ∷ ys) = (x -ℤ y) ∷ minus xs ys
+minus _ _ = []

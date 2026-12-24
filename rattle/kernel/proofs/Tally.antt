@@ -1,0 +1,563 @@
+-- Секция целиком: счёт по видам блоков даёт то же, что сложение по клеткам.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tally ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use List, Some, [], inl, inr, length, pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌∷◌, ◌≡◌, ◌≤ℤ◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Numbers.Integers.Ring use
+    *ℤ-+ℤ, *ℤ-neg_ℤ, *ℤ-one, *ℤ-zero, *ℤ_assoc, *ℤ_comm, +ℤ-*ℤ, neg_ℤ-*ℤ, zero-*ℤ
+from Rattle.core.specs.Lemmas.Traits.Clone use exact_copies
+from Rattle.kernel.crate.needs use
+    tally-weigh-loop-i-init-goal, tally-weigh-loop-i-preserved-goal, tally-weigh-loop-k-init-goal, tally-weigh-loop-k-preserved-goal,
+    tally-weigh-add-requires-goal, tally-weigh-returns-goal, tally-weigh-in_bounds-value-goal, tally-weigh-in_bounds-value-2-goal,
+    tally-joined-overflow_add-result-7-goal, tally-joined-overflow_mul-result-3-goal,
+    tally-product-overflow_add-result-goal, tally-product-overflow_add-result-2-goal, tally-product-overflow_add-result-3-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, same_or_not
+from Rattle.kernel.crate.proofs.Moments use among-*ℤ, among-+ℤ, among_at, in_long, in_wide, left_comm
+from Rattle.kernel.crate.proofs.Packed use found_at
+from Rattle.kernel.specs use
+    AllAmong, Among, ArePlaces, InReach, IsBlock, both, by_kind, corner, everywhere, first_everywhere, first_moved, moment_everywhere,
+    moment_moved, nothing, plus, product_everywhere, product_moved, products, second_everywhere, second_moved, shifted, weighed
+from Rattle.kernel.types use sums-Sums, tally-Places
+from RattleIntegers.Integer use magnitude, neg_ℤ, negsuc
+from RattleIntegers.Proofs.Integer use integers
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, length-set, replicate, set, take, take_of_length-le
+from native.Nat use mul-le-mul, mul-le-mul_right
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- ---- Переполнения нет
+
+counted : (x : ℤ) (most : ℕ) → pos 0 ≤ℤ x → x ≤ℤ pos most → magnitude x ≤ most
+counted (pos n) most some few = omega integers
+counted (negsuc n) most some few = absurd (omega integers)
+
+pub tally-joined-overflow_mul-result-3 {𝓁} : tally-joined-overflow_mul-result-3-goal {𝓁}
+tally-joined-overflow_mul-result-3 known =
+    let z = known.element-value-field-0-3.value in
+    let small = among_at (2 ^ 12) known.args.at 2 z known.requires.2 known.element-value-field-0-3.is in
+    in_long (z *ℤ z) (omega (among-*ℤ (2 ^ 12) (2 ^ 12) z z small small))
+
+pub tally-joined-overflow_add-result-7 {𝓁} : tally-joined-overflow_add-result-7-goal {𝓁}
+tally-joined-overflow_add-result-7 known =
+    let (reach, few, at) = known.requires in
+    let z = known.element-value-field-0-3.value in
+    let zz = known.element-value-field-2-3.value in
+    let small = among_at (2 ^ 12) known.args.at 2 z at known.element-value-field-0-3.is in
+    let before = among_at (magnitude known.args.places.count * (2 ^ 12 * 2 ^ 12)) known.args.places.second 2 zz reach.3 known.element-value-field-2-3.is in
+    let count : magnitude known.args.places.count ≤ 2 ^ 12 = counted known.args.places.count (2 ^ 12) reach.0 (omega (integers, few)) in
+    let sum = among-+ℤ (magnitude known.args.places.count * (2 ^ 12 * 2 ^ 12)) (2 ^ 12 * 2 ^ 12) zz (z *ℤ z) before (among-*ℤ (2 ^ 12) (2 ^ 12) z z small small) in
+    in_long (zz +ℤ z *ℤ z) (omega (sum, count))
+
+-- Насколько велико Σ m·(b + db)·(c + dc) на каждом шаге счёта.
+steps : (hn hm hb hc hbc hsb hsc hsbc : ℕ) (n m b c bc sb sc sbc : ℤ)
+    → Among hn n → Among hm m → Among hb b → Among hc c → Among hbc bc → Among hsb sb → Among hsc sc → Among hsbc sbc
+    → Among (hn * hbc + hsb * hc) (n *ℤ bc +ℤ sb *ℤ c)
+      × Among (hn * hbc + hsb * hc + hsc * hb) (n *ℤ bc +ℤ sb *ℤ c +ℤ sc *ℤ b)
+      × Among (hn * hbc + hsb * hc + hsc * hb + hm * hsbc) (product_everywhere n m b c bc sb sc sbc)
+steps hn hm hb hc hbc hsb hsc hsbc n m b c bc sb sc sbc in_n in_m in_b in_c in_bc in_sb in_sc in_sbc =
+    let one = among-+ℤ (hn * hbc) (hsb * hc) (n *ℤ bc) (sb *ℤ c) (among-*ℤ hn hbc n bc in_n in_bc) (among-*ℤ hsb hc sb c in_sb in_c) in
+    let two = among-+ℤ (hn * hbc + hsb * hc) (hsc * hb) (n *ℤ bc +ℤ sb *ℤ c) (sc *ℤ b) one (among-*ℤ hsc hb sc b in_sc in_b) in
+    (one, two, among-+ℤ (hn * hbc + hsb * hc + hsc * hb) (hm * hsbc) (n *ℤ bc +ℤ sb *ℤ c +ℤ sc *ℤ b) (m *ℤ sbc) two (among-*ℤ hm hsbc m sbc in_m in_sbc))
+
+pub tally-product-overflow_add-result {𝓁} : tally-product-overflow_add-result-goal {𝓁}
+tally-product-overflow_add-result known =
+    let it = known.requires in
+    let args = known.args in
+    in_wide _ (omega (steps (2 ^ 12) (2 ^ 33) (2 ^ 43) (2 ^ 43) (2 ^ 53) (2 ^ 24) (2 ^ 24) (2 ^ 36) args.n args.m args.b args.c args.bc args.sb
+      args.sc args.sbc it.0 it.1 it.2 it.3 it.4 it.5 it.6 it.7).0)
+
+pub tally-product-overflow_add-result-2 {𝓁} : tally-product-overflow_add-result-2-goal {𝓁}
+tally-product-overflow_add-result-2 known =
+    let it = known.requires in
+    let args = known.args in
+    in_wide _ (omega (steps (2 ^ 12) (2 ^ 33) (2 ^ 43) (2 ^ 43) (2 ^ 53) (2 ^ 24) (2 ^ 24) (2 ^ 36) args.n args.m args.b args.c args.bc args.sb
+      args.sc args.sbc it.0 it.1 it.2 it.3 it.4 it.5 it.6 it.7).1)
+
+pub tally-product-overflow_add-result-3 {𝓁} : tally-product-overflow_add-result-3-goal {𝓁}
+tally-product-overflow_add-result-3 known =
+    let it = known.requires in
+    let args = known.args in
+    in_wide _ (omega (steps (2 ^ 12) (2 ^ 33) (2 ^ 43) (2 ^ 43) (2 ^ 53) (2 ^ 24) (2 ^ 24) (2 ^ 36) args.n args.m args.b args.c args.bc args.sb
+      args.sc args.sbc it.0 it.1 it.2 it.3 it.4 it.5 it.6 it.7).2)
+
+-- ---- Суммы складываются в любом порядке
+
+head_tail : {x y : ℤ} {xs ys : List ℤ} → x ≡ y → xs ≡ ys → x ∷ xs ≡ y ∷ ys
+head_tail first others = grind_qf
+
+plus_comm : (xs ys : List ℤ) → plus xs ys ≡ plus ys xs
+plus_comm [] [] = refl
+plus_comm [] (y ∷ ys) = refl
+plus_comm (x ∷ xs) [] = refl
+plus_comm (x ∷ xs) (y ∷ ys) = head_tail (omega integers) (plus_comm xs ys)
+
+plus_assoc : (xs ys zs : List ℤ) → plus (plus xs ys) zs ≡ plus xs (plus ys zs)
+plus_assoc [] ys zs = refl
+plus_assoc (x ∷ xs) [] zs = refl
+plus_assoc (x ∷ xs) (y ∷ ys) [] = refl
+plus_assoc (x ∷ xs) (y ∷ ys) (z ∷ zs) = head_tail (omega integers) (plus_assoc xs ys zs)
+
+same_sums : (a b : sums-Sums) → a.mass ≡ b.mass → a.first ≡ b.first → a.second ≡ b.second → a ≡ b
+same_sums a b mass first second = grind_qf
+
+both_comm : (a b : sums-Sums) → both a b ≡ both b a
+both_comm a b = same_sums (both a b) (both b a) (omega integers) (plus_comm a.first b.first) (plus_comm a.second b.second)
+
+both_assoc : (a b c : sums-Sums) → both (both a b) c ≡ both a (both b c)
+both_assoc a b c =
+    same_sums (both (both a b) c) (both a (both b c)) (omega integers) (plus_assoc a.first b.first c.first)
+      (plus_assoc a.second b.second c.second)
+
+-- ---- Ещё один блок
+
+ruleset ring = (*ℤ-+ℤ, +ℤ-*ℤ, *ℤ-neg_ℤ, neg_ℤ-*ℤ, *ℤ-one, *ℤ_assoc, *ℤ_comm, left_comm)
+
+moment_joined : (n m b sb db : ℤ) → moment_everywhere (n +ℤ pos 1) m b (sb +ℤ db) ≡ moment_everywhere n m b sb +ℤ moment_moved m b db
+moment_joined n m b sb db = simp ring (omega integers)
+
+sum_of_four : (a a' b b' c c' d d' : ℤ) → (a +ℤ a') +ℤ (b +ℤ b') +ℤ (c +ℤ c') +ℤ (d +ℤ d') ≡ (a +ℤ b +ℤ c +ℤ d) +ℤ (a' +ℤ b' +ℤ c' +ℤ d')
+sum_of_four a a' b b' c c' d d' =
+    let two : (x y z w : ℤ) → (x +ℤ y) +ℤ (z +ℤ w) ≡ (x +ℤ z) +ℤ (y +ℤ w) = λ x y z w. omega integers in
+    ap (λ it. it +ℤ (c +ℤ c') +ℤ (d +ℤ d')) (two a a' b b')
+    ∙ ap (λ it. it +ℤ (d +ℤ d')) (two (a +ℤ b) (a' +ℤ b') c c')
+    ∙ two (a +ℤ b +ℤ c) (a' +ℤ b' +ℤ c') d d'
+
+product_joined : (n m b c bc sb sc sbc db dc : ℤ)
+    → product_everywhere (n +ℤ pos 1) m b c bc (sb +ℤ db) (sc +ℤ dc) (sbc +ℤ db *ℤ dc)
+      ≡ product_everywhere n m b c bc sb sc sbc +ℤ product_moved m b c bc db dc
+product_joined n m b c bc sb sc sbc db dc =
+    let one : (n +ℤ pos 1) *ℤ bc ≡ n *ℤ bc +ℤ bc = simp ring (omega integers) in
+    let two : (sb +ℤ db) *ℤ c ≡ sb *ℤ c +ℤ db *ℤ c = +ℤ-*ℤ sb db c in
+    let three : (sc +ℤ dc) *ℤ b ≡ sc *ℤ b +ℤ dc *ℤ b = +ℤ-*ℤ sc dc b in
+    let four : m *ℤ (sbc +ℤ db *ℤ dc) ≡ m *ℤ sbc +ℤ m *ℤ db *ℤ dc = simp ring (omega integers) in
+    rw (one, two, three, four)
+      (sum_of_four (n *ℤ bc) bc (sb *ℤ c) (db *ℤ c) (sc *ℤ b) (dc *ℤ b) (m *ℤ sbc) (m *ℤ db *ℤ dc))
+
+-- Список из трёх чисел и список из шести.
+abbrev IsThree : List ℤ → Type 0
+IsThree l = (x y z : ℤ) × (l ≡ [ x, y, z ])
+
+abbrev IsSix : List ℤ → Type 0
+IsSix l = (a b c d e f : ℤ) × (l ≡ [ a, b, c, d, e, f ])
+
+threes : (l : List ℤ) → length l ≡ 3 → IsThree l
+threes (x ∷ y ∷ z ∷ []) long = (x, y, z, refl)
+threes [] long = absurd omega
+threes (x ∷ []) long = absurd omega
+threes (x ∷ y ∷ []) long = absurd omega
+threes (x ∷ y ∷ z ∷ w ∷ l) long = absurd omega
+
+sixes : (l : List ℤ) → length l ≡ 6 → IsSix l
+sixes (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ []) long = (a, b, c, d, e, f, refl)
+sixes [] long = absurd omega
+sixes (a ∷ []) long = absurd omega
+sixes (a ∷ b ∷ []) long = absurd omega
+sixes (a ∷ b ∷ c ∷ []) long = absurd omega
+sixes (a ∷ b ∷ c ∷ d ∷ []) long = absurd omega
+sixes (a ∷ b ∷ c ∷ d ∷ e ∷ []) long = absurd omega
+sixes (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ l) long = absurd omega
+
+first_joined : (n m : ℤ) (first sums at : List ℤ) → IsThree first → IsThree sums → IsThree at
+    → first_everywhere (n +ℤ pos 1) m first (plus sums at) ≡ plus (first_everywhere n m first sums) (first_moved m first at)
+first_joined n m first sums at (x, y, z, is) (sx, sy, sz, is_sums) (dx, dy, dz, is_at) =
+    rw (is, is_sums, is_at)
+      (head_tail (moment_joined n m x sx dx) (head_tail (moment_joined n m y sy dy) (head_tail (moment_joined n m z sz dz) refl)))
+
+second_joined : (n m : ℤ) (first second sums squares at : List ℤ) → IsThree first → IsSix second → IsThree sums → IsSix squares → IsThree at
+    → second_everywhere (n +ℤ pos 1) m first second (plus sums at) (plus squares (products at))
+      ≡ plus (second_everywhere n m first second sums squares) (second_moved m first second at)
+second_joined n m first second sums squares at (x, y, z, is) (xx, yy, zz, yz, zx, xy, is_second) (sx, sy, sz, is_sums)
+    (sxx, syy, szz, syz, szx, sxy, is_squares) (dx, dy, dz, is_at) =
+    rw (is, is_second, is_sums, is_squares, is_at)
+      (head_tail (product_joined n m x x xx sx sx sxx dx dx)
+        (head_tail (product_joined n m y y yy sy sy syy dy dy)
+          (head_tail (product_joined n m z z zz sz sz szz dz dz)
+            (head_tail (product_joined n m y z yz sy sz syz dy dz)
+              (head_tail (product_joined n m z x zx sz sx szx dz dx) (head_tail (product_joined n m x y xy sx sy sxy dx dy) refl))))))
+
+-- Новое место прибавляет к виду ровно один сдвинутый блок.
+everywhere_joined : (kind : sums-Sums) (it new : tally-Places) (at : List ℤ)
+    → length kind.first ≡ 3 → length kind.second ≡ 6 → length it.first ≡ 3 → length it.second ≡ 6 → length at ≡ 3
+    → new.count ≡ it.count +ℤ pos 1 → new.first ≡ plus it.first at → new.second ≡ plus it.second (products at)
+    → everywhere kind new ≡ both (everywhere kind it) (shifted kind at)
+everywhere_joined kind it new at first_long second_long sums_long squares_long at_long count first second =
+    let mass : (it.count +ℤ pos 1) *ℤ kind.mass ≡ it.count *ℤ kind.mass +ℤ kind.mass = simp ring (omega integers) in
+    same_sums (everywhere kind new) (both (everywhere kind it) (shifted kind at))
+      (ap (λ n. n *ℤ kind.mass) count ∙ mass)
+      (rw (count, first)
+        (first_joined it.count kind.mass kind.first it.first at (threes kind.first first_long) (threes it.first sums_long) (threes at at_long)))
+      (rw (count, first, second)
+        (second_joined it.count kind.mass kind.first kind.second it.first it.second at (threes kind.first first_long)
+          (sixes kind.second second_long) (threes it.first sums_long) (sixes it.second squares_long) (threes at at_long)))
+
+swapped : (a b c : sums-Sums) → both (both a b) c ≡ both (both a c) b
+swapped a b c = both_assoc a b c ∙ ap (both a) (both_comm b c) ∙ sym (both_assoc a c b)
+
+-- Место прибавилось у одного вида — у всех вместе прибавилось то же.
+by_kind_set : (kinds : List sums-Sums) (places : List tally-Places) (k : ℕ) {kind : sums-Sums} {it : tally-Places} (new : tally-Places) (one : sums-Sums)
+    → get_elem? kinds k ≡ Some kind → get_elem? places k ≡ Some it → everywhere kind new ≡ both (everywhere kind it) one
+    → by_kind kinds (set places k new) ≡ both (by_kind kinds places) one
+by_kind_set [] places k new one found there more = absurd grind
+by_kind_set (kind ∷ kinds) [] k new one found there more = absurd grind
+by_kind_set (kind' ∷ kinds) (it' ∷ places) zero {kind} {it} new one found there more =
+    let same_kind : kind' ≡ kind = grind_qf in
+    let same_place : it' ≡ it = grind_qf in
+    let step : everywhere kind' new ≡ both (everywhere kind' it') one = rw (same_kind, same_place) more in
+    ap (λ a. both a (by_kind kinds places)) step ∙ swapped (everywhere kind' it') one (by_kind kinds places)
+by_kind_set (kind' ∷ kinds) (it' ∷ places) (suc k) new one found there more =
+    ap (both (everywhere kind' it')) (by_kind_set kinds places k new one found there more)
+    ∙ sym (both_assoc (everywhere kind' it') (by_kind kinds places) one)
+
+-- К набранным видам прибавился ещё один.
+by_kind_next : (kinds : List sums-Sums) (places : List tally-Places) (k : ℕ) {kind : sums-Sums} {it : tally-Places}
+    → get_elem? kinds k ≡ Some kind → get_elem? places k ≡ Some it
+    → by_kind (take (suc k) kinds) (take (suc k) places) ≡ both (by_kind (take k kinds) (take k places)) (everywhere kind it)
+by_kind_next [] places k found there = absurd grind
+by_kind_next (kind ∷ kinds) [] k found there = absurd grind
+by_kind_next (kind' ∷ kinds) (it' ∷ places) zero {kind} {it} found there =
+    let same_kind : kind' ≡ kind = grind_qf in
+    let same_place : it' ≡ it = grind_qf in
+    rw (same_kind, same_place) (both_comm (everywhere kind it) nothing)
+by_kind_next (kind' ∷ kinds) (it' ∷ places) (suc k) {kind} {it} found there =
+    ap (both (everywhere kind' it')) (by_kind_next kinds places k found there)
+    ∙ sym (both_assoc (everywhere kind' it') (by_kind (take k kinds) (take k places)) (everywhere kind it))
+
+-- ---- Начало: мест ещё нет
+
+abbrev empty : tally-Places
+empty = record {
+  count = pos 0;
+  first = [ pos 0, pos 0, pos 0 ];
+  second = [ pos 0, pos 0, pos 0, pos 0, pos 0, pos 0 ];
+}
+
+moment_nowhere : (m b : ℤ) → moment_everywhere (pos 0) m b (pos 0) ≡ pos 0
+moment_nowhere m b = simp (zero-*ℤ, *ℤ-zero) (omega integers)
+
+product_nowhere : (m b c bc : ℤ) → product_everywhere (pos 0) m b c bc (pos 0) (pos 0) (pos 0) ≡ pos 0
+product_nowhere m b c bc = simp (zero-*ℤ, *ℤ-zero) (omega integers)
+
+first_nowhere : (m : ℤ) (first : List ℤ) → IsThree first → first_everywhere (pos 0) m first empty.first ≡ nothing.first
+first_nowhere m first (x, y, z, is) =
+    rw is (head_tail (moment_nowhere m x) (head_tail (moment_nowhere m y) (head_tail (moment_nowhere m z) refl)))
+
+second_nowhere : (m : ℤ) (first second : List ℤ) → IsThree first → IsSix second
+    → second_everywhere (pos 0) m first second empty.first empty.second ≡ nothing.second
+second_nowhere m first second (x, y, z, is) (xx, yy, zz, yz, zx, xy, is_second) =
+    rw (is, is_second)
+      (head_tail (product_nowhere m x x xx) (head_tail (product_nowhere m y y yy) (head_tail (product_nowhere m z z zz)
+        (head_tail (product_nowhere m y z yz) (head_tail (product_nowhere m z x zx) (head_tail (product_nowhere m x y xy) refl))))))
+
+-- У каждого вида три первых момента и шесть вторых.
+abbrev Shaped : List sums-Sums → Type 0
+Shaped kinds = (k : ℕ) (kind : sums-Sums) → get_elem? kinds k ≡ Some kind → (length kind.first ≡ 3) × (length kind.second ≡ 6)
+
+by_kind_nowhere : (kinds : List sums-Sums) → Shaped kinds → (n : ℕ) → by_kind kinds (replicate n empty) ≡ nothing
+unfolding replicate
+by_kind_nowhere [] shaped n = refl
+by_kind_nowhere (kind ∷ kinds) shaped zero = refl
+by_kind_nowhere (kind ∷ kinds) shaped (suc n) =
+    let (three, six) = shaped 0 kind refl in
+    let here : everywhere kind empty ≡ nothing =
+      same_sums (everywhere kind empty) nothing (zero-*ℤ kind.mass) (first_nowhere kind.mass kind.first (threes kind.first three))
+        (second_nowhere kind.mass kind.first kind.second (threes kind.first three) (sixes kind.second six)) in
+    ap (λ it. both it (by_kind kinds (replicate n empty))) here
+    ∙ ap (both nothing) (by_kind_nowhere kinds (λ k. shaped (suc k)) n)
+
+only_empty : (n k : ℕ) (it : tally-Places) → get_elem? (replicate n empty) k ≡ Some it → it ≡ empty
+unfolding replicate
+only_empty zero k it found = absurd grind
+only_empty (suc n) zero it found = grind_qf
+only_empty (suc n) (suc k) it found = only_empty n k it found
+
+nowhere_is_fine : ArePlaces 0 empty
+nowhere_is_fine =
+    ( (omega integers, omega integers, (omega, (omega, (omega, tt))), (omega, (omega, (omega, (omega, (omega, (omega, tt)))))))
+    , omega integers )
+
+pub tally-weigh-loop-i-init {𝓁} : tally-weigh-loop-i-init-goal {𝓁}
+unfolding replicate
+tally-weigh-loop-i-init known =
+    let made : known.vec!from_elem-places.result ≡ replicate known.vec!len.result empty =
+      exact_copies _ _ _ known.vec!from_elem-places.ensures.elements (λ original clone path. path) in
+    let long : length known.vec!from_elem-places.result ≡ length known.args.kinds.now =
+      known.vec!from_elem-places.ensures.len ∙ known.vec!len.ensures.value in
+    let shaped : Shaped known.args.kinds.now =
+      λ k kind found. (known.ranges.kinds-items-first-length k kind found, known.ranges.kinds-items-second-length k kind found) in
+    ( omega, long
+    , λ k it found. subst (ArePlaces 0) (sym (only_empty known.vec!len.result k it (ap (λ all. get_elem? all k) (sym made) ∙ found))) nowhere_is_fine
+    , ap (by_kind known.args.kinds.now) made ∙ by_kind_nowhere known.args.kinds.now shaped known.vec!len.result )
+
+-- ---- Клетка за клеткой
+
+abbrev Joined : (it new : tally-Places) (at : List ℤ) → Type 0
+Joined it new at = (new.count ≡ it.count +ℤ pos 1) × (new.first ≡ plus it.first at) × (new.second ≡ plus it.second (products at))
+
+all_among_plus : (most limit : ℕ) (xs ys : List ℤ) → AllAmong most xs → AllAmong limit ys → AllAmong (most + limit) (plus xs ys)
+all_among_plus most limit [] ys within inside = tt
+all_among_plus most limit (x ∷ xs) [] within inside = tt
+all_among_plus most limit (x ∷ xs) (y ∷ ys) within inside =
+    (among-+ℤ most limit x y within.0 inside.0, all_among_plus most limit xs ys within.1 inside.1)
+
+all_among_less : (most limit : ℕ) (xs : List ℤ) → most ≤ limit → AllAmong most xs → AllAmong limit xs
+all_among_less most limit [] less within = tt
+all_among_less most limit (x ∷ xs) less within = (omega (less, within.0), all_among_less most limit xs less within.1)
+
+-- Угол клетки — внутри секции.
+corner_within : (i : ℕ) → i < 4096 → AllAmong (2 ^ 12) (corner i) × AllAmong (2 ^ 12 * 2 ^ 12) (products (corner i))
+corner_within i small =
+    let x = pos (i % 16 * 256) in
+    let y = pos (i / 256 * 256) in
+    let z = pos (i / 16 % 16 * 256) in
+    let at_x : Among (2 ^ 12) x = omega in
+    let at_y : Among (2 ^ 12) y = omega in
+    let at_z : Among (2 ^ 12) z = omega in
+    let two = among-*ℤ (2 ^ 12) (2 ^ 12) in
+    ( (at_x, (at_y, (at_z, tt)))
+    , (two x x at_x at_x, (two y y at_y at_y, (two z z at_z at_z, (two y z at_y at_z, (two z x at_z at_x, (two x y at_x at_y, tt)))))) )
+
+one_more : (n : ℤ) → pos 0 ≤ℤ n → magnitude (n +ℤ pos 1) ≡ magnitude n + 1
+one_more (pos n) some = refl
+one_more (negsuc n) some = absurd (omega integers)
+
+places_joined : (i : ℕ) (it new : tally-Places) (at : List ℤ) → i < 4096 → ArePlaces i it → Joined it new at
+    → AllAmong (2 ^ 12) at → AllAmong (2 ^ 12 * 2 ^ 12) (products at) → ArePlaces (suc i) new
+places_joined i it new at small ((some, less, first, second), few) (count, is_first, is_second) here squares =
+    let more : magnitude new.count ≡ magnitude it.count + 1 = ap magnitude count ∙ one_more it.count some in
+    ( ( omega (integers, count, some), omega (integers, count, few)
+      , subst (AllAmong (magnitude new.count * 2 ^ 12)) (sym is_first)
+          (all_among_less (magnitude it.count * 2 ^ 12 + 2 ^ 12) (magnitude new.count * 2 ^ 12) (plus it.first at) (omega more)
+            (all_among_plus (magnitude it.count * 2 ^ 12) (2 ^ 12) it.first at first here))
+      , subst (AllAmong (magnitude new.count * (2 ^ 12 * 2 ^ 12))) (sym is_second)
+          (all_among_less (magnitude it.count * (2 ^ 12 * 2 ^ 12) + 2 ^ 12 * 2 ^ 12) (magnitude new.count * (2 ^ 12 * 2 ^ 12))
+            (plus it.second (products at)) (omega more)
+            (all_among_plus (magnitude it.count * (2 ^ 12 * 2 ^ 12)) (2 ^ 12 * 2 ^ 12) it.second (products at) second squares)) )
+    , omega (integers, count, few) )
+
+one_answer : {A : Type 0} {a b : A} → Some a ≡ Some b → a ≡ b
+one_answer same = grind_qf
+
+pub tally-weigh-loop-i-preserved {𝓁} : tally-weigh-loop-i-preserved-goal {𝓁}
+tally-weigh-loop-i-preserved known =
+    let (_, long, each, sum) = known.loop-i.invariant in
+    let small = known.loop-i-test.is in
+    let i = known.loop-i.i in
+    let entries = known.args.entries.now in
+    let kinds = known.args.kinds.now in
+    let new = known.joined-deref_mut.result in
+    let it = known.element-value.value in
+    let here : known.kind.result ≡ get_or entries i 0 = known.kind.is ∙ found_at entries i 0 known.element-entries.is in
+    let after : known.borrow-deref_mut.new ≡ set known.loop-i.places known.kind.result new =
+      grind_qf (known.deref_mut.ensures.before, known.deref_mut.ensures.after, known.end-value) in
+    let was : get_elem? known.loop-i.places known.kind.result ≡ Some it = grind_qf (known.deref.ensures.value, known.element-value.is) in
+    let next : known.i.result ≡ suc i = omega (known.i.is) in
+    let inside : known.kind.result < length kinds = subst (λ k. k < length kinds) (sym here) (known.requires.entries i small) in
+    let kind = get_or kinds known.kind.result nothing in
+    let there : get_elem? kinds known.kind.result ≡ Some kind = get_elem?-eq-get_or kinds nothing inside in
+    let made : Joined it new (corner i) =
+      subst (Joined it new) known.corner.ensures.value
+        (known.joined-deref_mut.ensures.count, known.joined-deref_mut.ensures.first, known.joined-deref_mut.ensures.second) in
+    let (at, squares) = corner_within i small in
+    let fine : ArePlaces (suc i) new = places_joined i it new (corner i) small (each known.kind.result it was) made at squares in
+    let step : everywhere kind new ≡ both (everywhere kind it) (shifted kind (corner i)) =
+      everywhere_joined kind it new (corner i) (known.ranges.kinds-items-first-length known.kind.result kind there)
+        (known.ranges.kinds-items-second-length known.kind.result kind there) known.ranges-value.value-first-length
+        known.ranges-value.value-second-length refl made.0 made.1 made.2 in
+    ( omega (next, small)
+    , ap length after ∙ length-set known.loop-i.places known.kind.result new ∙ long
+    , λ k other found.
+        let found' : get_elem? (set known.loop-i.places known.kind.result new) k ≡ Some other =
+          ap (λ all. get_elem? all k) (sym after) ∙ found in
+        elim (same_or_not k known.kind.result) [
+          | inl same ↦
+              let set_here = at_set_same known.loop-i.places known.kind.result new (at_bound known.loop-i.places known.kind.result was) in
+              let is : other ≡ new = one_answer (sym found' ∙ ap (get_elem? (set known.loop-i.places known.kind.result new)) same ∙ set_here) in
+              subst (λ n. ArePlaces n other) (sym next) (subst (ArePlaces (suc i)) (sym is) fine)
+          | inr differs ↦
+              let (reach, few) = each k other (sym (at_set_other known.loop-i.places known.kind.result k new differs) ∙ found') in
+              (reach, omega (integers, few, next))
+        ]
+    , ap (by_kind kinds) after
+      ∙ by_kind_set kinds known.loop-i.places known.kind.result new (shifted kind (corner i)) there was step
+      ∙ ap (λ it. both it (shifted kind (corner i))) sum
+      ∙ ap (λ k. both (weighed kinds entries i) (shifted (get_or kinds k nothing) (corner i))) here
+      ∙ ap (weighed kinds entries) (sym next) )
+
+-- ---- Вид за видом
+
+first_room : (n m : ℕ) → n * (m * 2 ^ 10) + m * (n * 2 ^ 12) ≤ n * m * 2 ^ 13
+first_room n m = omega
+
+second_room : (n m : ℕ)
+    → n * (m * (2 ^ 10 * 2 ^ 10)) + n * 2 ^ 12 * (m * 2 ^ 10) + n * 2 ^ 12 * (m * 2 ^ 10) + m * (n * (2 ^ 12 * 2 ^ 12))
+      ≤ n * m * (2 ^ 13 * 2 ^ 13)
+second_room n m = omega
+
+first_reach : (count mass : ℤ) (first sums : List ℤ) → IsThree first → IsThree sums
+    → AllAmong (magnitude mass * 2 ^ 10) first → AllAmong (magnitude count * 2 ^ 12) sums
+    → AllAmong (magnitude count * magnitude mass * 2 ^ 13) (first_everywhere count mass first sums)
+first_reach count mass first sums (x, y, z, is) (sx, sy, sz, is_sums) small inside =
+    let n = magnitude count in
+    let m = magnitude mass in
+    let (at_x, (at_y, (at_z, _))) = subst (AllAmong (m * 2 ^ 10)) is small in
+    let (at_sx, (at_sy, (at_sz, _))) = subst (AllAmong (n * 2 ^ 12)) is_sums inside in
+    let one : (b sb : ℤ) → Among (m * 2 ^ 10) b → Among (n * 2 ^ 12) sb → Among (n * m * 2 ^ 13) (moment_everywhere count mass b sb) =
+      λ b sb in_b in_sb.
+        omega (first_room n m, among-+ℤ (n * (m * 2 ^ 10)) (m * (n * 2 ^ 12)) (count *ℤ b) (mass *ℤ sb)
+          (among-*ℤ n (m * 2 ^ 10) count b omega in_b) (among-*ℤ m (n * 2 ^ 12) mass sb omega in_sb)) in
+    rw (is, is_sums) (one x sx at_x at_sx, (one y sy at_y at_sy, (one z sz at_z at_sz, tt)))
+
+second_reach : (count mass : ℤ) (first second sums squares : List ℤ) → IsThree first → IsSix second → IsThree sums → IsSix squares
+    → AllAmong (magnitude mass * 2 ^ 10) first → AllAmong (magnitude mass * (2 ^ 10 * 2 ^ 10)) second
+    → AllAmong (magnitude count * 2 ^ 12) sums → AllAmong (magnitude count * (2 ^ 12 * 2 ^ 12)) squares
+    → AllAmong (magnitude count * magnitude mass * (2 ^ 13 * 2 ^ 13)) (second_everywhere count mass first second sums squares)
+second_reach count mass first second sums squares (x, y, z, is) (xx, yy, zz, yz, zx, xy, is_second) (sx, sy, sz, is_sums)
+    (sxx, syy, szz, syz, szx, sxy, is_squares) small small_second inside inside_squares =
+    let n = magnitude count in
+    let m = magnitude mass in
+    let (at_x, (at_y, (at_z, _))) = subst (AllAmong (m * 2 ^ 10)) is small in
+    let (at_sx, (at_sy, (at_sz, _))) = subst (AllAmong (n * 2 ^ 12)) is_sums inside in
+    let (at_xx, (at_yy, (at_zz, (at_yz, (at_zx, (at_xy, _)))))) = subst (AllAmong (m * (2 ^ 10 * 2 ^ 10))) is_second small_second in
+    let (at_sxx, (at_syy, (at_szz, (at_syz, (at_szx, (at_sxy, _)))))) = subst (AllAmong (n * (2 ^ 12 * 2 ^ 12))) is_squares inside_squares in
+    let one : (b c bc sb sc sbc : ℤ) → Among (m * 2 ^ 10) b → Among (m * 2 ^ 10) c → Among (m * (2 ^ 10 * 2 ^ 10)) bc
+          → Among (n * 2 ^ 12) sb → Among (n * 2 ^ 12) sc → Among (n * (2 ^ 12 * 2 ^ 12)) sbc
+          → Among (n * m * (2 ^ 13 * 2 ^ 13)) (product_everywhere count mass b c bc sb sc sbc) =
+      λ b c bc sb sc sbc in_b in_c in_bc in_sb in_sc in_sbc.
+        omega (second_room n m, (steps n m (m * 2 ^ 10) (m * 2 ^ 10) (m * (2 ^ 10 * 2 ^ 10)) (n * 2 ^ 12) (n * 2 ^ 12) (n * (2 ^ 12 * 2 ^ 12))
+          count mass b c bc sb sc sbc omega omega in_b in_c in_bc in_sb in_sc in_sbc).2) in
+    rw (is, is_second, is_sums, is_squares)
+      ( one x x xx sx sx sxx at_x at_x at_xx at_sx at_sx at_sxx, (one y y yy sy sy syy at_y at_y at_yy at_sy at_sy at_syy
+      , (one z z zz sz sz szz at_z at_z at_zz at_sz at_sz at_szz, (one y z yz sy sz syz at_y at_z at_yz at_sy at_sz at_syz
+      , (one z x zx sz sx szx at_z at_x at_zx at_sz at_sx at_szx, (one x y xy sx sy sxy at_x at_y at_xy at_sx at_sy at_sxy, tt))))) )
+
+-- Блоки одного вида весят не больше, чем весила бы ими целая секция, и лежат внутри неё.
+abbrev IsPart : (count : ℕ) → sums-Sums → Type 0
+IsPart count it = InReach (2 ^ 13) it.mass it.first it.second × it.mass ≤ℤ pos (count * 2 ^ 45)
+
+times : (n m : ℤ) → pos 0 ≤ℤ n → pos 0 ≤ℤ m → n ≤ℤ pos (2 ^ 12) → m ≤ℤ pos (2 ^ 33)
+    → (pos 0 ≤ℤ n *ℤ m) × (n *ℤ m ≤ℤ pos (2 ^ 45)) × (magnitude (n *ℤ m) ≡ magnitude n * magnitude m)
+times (pos n) (pos m) _ _ few light =
+    let small : n ≤ 2 ^ 12 = omega (integers, few) in
+    let less : m ≤ 2 ^ 33 = omega (integers, light) in
+    let most : n * m ≤ 2 ^ 12 * 2 ^ 33 = mul-le-mul small less in
+    (omega integers, omega (integers, most), refl)
+times (negsuc n) m some _ _ _ = absurd (omega (integers, some))
+times (pos n) (negsuc m) _ some _ _ = absurd (omega (integers, some))
+
+part_of : (kind : sums-Sums) (it : tally-Places) → IsBlock kind → ArePlaces 4096 it
+    → length kind.first ≡ 3 → length kind.second ≡ 6 → length it.first ≡ 3 → length it.second ≡ 6 → IsPart 1 (everywhere kind it)
+part_of kind it ((some, less, first, second), light) ((any, fewer, sums, squares), few) three six sums_three squares_six =
+    let (positive, most, size) = times it.count kind.mass any some few light in
+    ( ( positive, omega (integers, most)
+      , subst (λ all. AllAmong (all * 2 ^ 13) (first_everywhere it.count kind.mass kind.first it.first)) (sym size)
+          (first_reach it.count kind.mass kind.first it.first (threes kind.first three) (threes it.first sums_three) first sums)
+      , subst (λ all. AllAmong (all * (2 ^ 13 * 2 ^ 13)) (second_everywhere it.count kind.mass kind.first kind.second it.first it.second))
+          (sym size)
+          (second_reach it.count kind.mass kind.first kind.second it.first it.second (threes kind.first three) (sixes kind.second six)
+            (threes it.first sums_three) (sixes it.second squares_six) first second sums squares) )
+    , omega (integers, most) )
+
+added : (a b : ℤ) → pos 0 ≤ℤ a → pos 0 ≤ℤ b → magnitude (a +ℤ b) ≡ magnitude a + magnitude b
+added (pos a) (pos b) _ _ = refl
+added (negsuc a) b some _ = absurd (omega (integers, some))
+added (pos a) (negsuc b) _ some = absurd (omega (integers, some))
+
+part_and_part : (k : ℕ) (one other : sums-Sums) → k < 2 ^ 16 → IsPart k one → IsPart 1 other → IsPart (suc k) (both one other)
+part_and_part k one other few ((some, _, first, second), light) ((any, _, first', second'), light') =
+    let size = added one.mass other.mass some any in
+    ( ( omega (integers, some, any), omega (integers, few, light, light')
+      , all_among_less (magnitude one.mass * 2 ^ 13 + magnitude other.mass * 2 ^ 13) (magnitude (one.mass +ℤ other.mass) * 2 ^ 13)
+          (plus one.first other.first) (omega size)
+          (all_among_plus (magnitude one.mass * 2 ^ 13) (magnitude other.mass * 2 ^ 13) one.first other.first first first')
+      , all_among_less (magnitude one.mass * (2 ^ 13 * 2 ^ 13) + magnitude other.mass * (2 ^ 13 * 2 ^ 13))
+          (magnitude (one.mass +ℤ other.mass) * (2 ^ 13 * 2 ^ 13)) (plus one.second other.second) (omega size)
+          (all_among_plus (magnitude one.mass * (2 ^ 13 * 2 ^ 13)) (magnitude other.mass * (2 ^ 13 * 2 ^ 13)) one.second other.second second second') )
+    , omega (integers, light, light') )
+
+-- Что лежит в секции, то лежит и в теле.
+wider : (it : sums-Sums) → InReach (2 ^ 13) it.mass it.first it.second → InReach (2 ^ 31) it.mass it.first it.second
+wider it (some, less, first, second) =
+    ( some, less, all_among_less (magnitude it.mass * 2 ^ 13) (magnitude it.mass * 2 ^ 31) it.first omega first
+    , all_among_less (magnitude it.mass * (2 ^ 13 * 2 ^ 13)) (magnitude it.mass * (2 ^ 31 * 2 ^ 31)) it.second omega second )
+
+pub tally-weigh-loop-k-init {𝓁} : tally-weigh-loop-k-init-goal {𝓁}
+unfolding replicate
+tally-weigh-loop-k-init known =
+    (omega, refl, (omega integers, omega integers, (omega, (omega, (omega, tt))), (omega, (omega, (omega, (omega, (omega, (omega, tt)))))) ), omega integers)
+
+pub tally-weigh-add-requires {𝓁} : tally-weigh-add-requires-goal {𝓁}
+tally-weigh-add-requires known =
+    let k = known.loop-k.k in
+    let kind = known.element-kinds.value in
+    let it = known.element-value.value in
+    let there : get_elem? known.loop-i.places k ≡ Some it = grind_qf (known.deref-2.ensures.value, known.element-value.is) in
+    let made : known.repeated.result ≡ everywhere kind it =
+      same_sums known.repeated.result (everywhere kind it) known.repeated.ensures.mass known.repeated.ensures.first known.repeated.ensures.second in
+    let (reach, few) = known.loop-i.invariant.2 k it there in
+    let part = part_of kind it (known.requires.kinds.1 k kind known.element-kinds.is) (reach, omega (integers, few, known.loop-i.invariant.0))
+          known.ranges-kinds.value-first-length known.ranges-kinds.value-second-length known.ranges-value.value-first-length
+          known.ranges-value.value-second-length in
+    ( wider known.loop-k.total known.loop-k.invariant.2
+    , wider known.repeated.result (subst (λ it'. InReach (2 ^ 13) it'.mass it'.first it'.second) (sym made) part.0) )
+
+pub tally-weigh-loop-k-preserved {𝓁} : tally-weigh-loop-k-preserved-goal {𝓁}
+tally-weigh-loop-k-preserved known =
+    let k = known.loop-k.k in
+    let kinds = known.args.kinds.now in
+    let places = known.loop-i.places in
+    let kind = known.element-kinds.value in
+    let it = known.element-value.value in
+    let found = known.element-kinds.is in
+    let there : get_elem? places k ≡ Some it = grind_qf (known.deref-2.ensures.value, known.element-value.is) in
+    let made : known.repeated.result ≡ everywhere kind it =
+      same_sums known.repeated.result (everywhere kind it) known.repeated.ensures.mass known.repeated.ensures.first known.repeated.ensures.second in
+    let (reach, few) = known.loop-i.invariant.2 k it there in
+    let part = part_of kind it (known.requires.kinds.1 k kind found) (reach, omega (integers, few, known.loop-i.invariant.0))
+          known.ranges-kinds.value-first-length known.ranges-kinds.value-second-length known.ranges-value.value-first-length
+          known.ranges-value.value-second-length in
+    let (inside, sum, before, light) = known.loop-k.invariant in
+    let next : known.k.result ≡ suc k = omega (known.k.is) in
+    let total : known.borrow-add.new ≡ both known.loop-k.total (everywhere kind it) =
+      same_sums known.borrow-add.new (both known.loop-k.total known.repeated.result) known.add.ensures.mass known.add.ensures.first
+        known.add.ensures.second
+      ∙ ap (both known.loop-k.total) made in
+    let below : k < length kinds = at_bound kinds k found in
+    let (fine, small) = part_and_part k known.loop-k.total (everywhere kind it) (omega (below, known.requires.kinds.0)) (before, light) part in
+    ( omega (next, below)
+    , total ∙ ap (λ it'. both it' (everywhere kind it)) sum ∙ sym (by_kind_next kinds places k found there)
+      ∙ ap (λ n. by_kind (take n kinds) (take n places)) (sym next)
+    , subst (λ it'. InReach (2 ^ 13) it'.mass it'.first it'.second) (sym total) fine
+    , subst (λ it'. it'.mass ≤ℤ pos (known.k.result * 2 ^ 45)) (sym total)
+        (subst (λ n. known.loop-k.total.mass +ℤ it.count *ℤ kind.mass ≤ℤ pos (n * 2 ^ 45)) (sym next) small) )
+
+pub tally-weigh-returns {𝓁} : tally-weigh-returns-goal {𝓁}
+tally-weigh-returns known =
+    let kinds = known.args.kinds.now in
+    let places = known.loop-i.places in
+    let (_, sum, _, _) = known.loop-k.invariant in
+    let (few, long, _, whole) = known.loop-i.invariant in
+    let last : length kinds ≤ known.loop-k.k = omega (known.loop-k-test.is, known.len.ensures.value) in
+    let all : known.loop-i.i ≡ 4096 = omega (few, known.loop-i-test.is) in
+    sum
+    ∙ ap (λ it. by_kind it (take known.loop-k.k places)) (take_of_length-le kinds last)
+    ∙ ap (by_kind kinds) (take_of_length-le places (omega (long, last)))
+    ∙ whole ∙ ap (weighed kinds known.args.entries.now) all
+
+-- ---- Мест столько же, сколько видов, а вид клетки есть в таблице
+
+listed : (entries : List ℕ) (i kinds places : ℕ) {entry kind : ℕ} → get_elem? entries i ≡ Some entry → kind ≡ entry
+    → get_or entries i 0 < kinds → places ≡ kinds → kind < places
+listed entries i kinds places found same below long = omega (found_at entries i 0 found, same, below, long)
+
+pub tally-weigh-in_bounds-value {𝓁} : tally-weigh-in_bounds-value-goal {𝓁}
+tally-weigh-in_bounds-value known =
+    let same : length known.deref.result.now ≡ length known.loop-i.places = grind_qf (known.deref.ensures.value) in
+    listed known.args.entries.now known.loop-i.i (length known.args.kinds.now) (length known.deref.result.now) known.element-entries.is
+      known.kind.is (known.requires.entries known.loop-i.i known.loop-i-test.is) (same ∙ known.loop-i.invariant.1)
+
+pub tally-weigh-in_bounds-value-2 {𝓁} : tally-weigh-in_bounds-value-2-goal {𝓁}
+tally-weigh-in_bounds-value-2 known =
+    let same : length known.deref_mut.result.old ≡ length known.loop-i.places = grind_qf (known.deref_mut.ensures.before) in
+    listed known.args.entries.now known.loop-i.i (length known.args.kinds.now) (length known.deref_mut.result.old) known.element-entries.is
+      known.kind.is (known.requires.entries known.loop-i.i known.loop-i-test.is) (same ∙ known.loop-i.invariant.1)

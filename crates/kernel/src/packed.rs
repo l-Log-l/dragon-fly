@@ -3,7 +3,7 @@
 //! Записи лежат в словах по 64 бита одна за другой, из слова в слово запись не переходит (`SimpleBitStorage`). Присланное
 //! проверяется один раз, целиком: дальше ни одно чтение не промахнётся ни мимо слов, ни мимо палитры — это доказано.
 
-//@ ghost { from native.List use get_elem? };
+//@ ghost { from native.List use get_elem?, get_or };
 
 /// Клеток в секции 16³.
 pub const CELLS: usize = 4096;
@@ -47,12 +47,15 @@ impl Packed {
             return Err(SectionError::Words);
         }
         if palette.len() > 0 {
+            let entries = unpacked(bits, &words);
+            let mut most = 0;
             let mut i = 0;
             while i < CELLS {
-                if entry(bits, &words, i) as usize >= palette.len() {
-                    return Err(SectionError::Palette);
-                }
+                most = if entries[i] > most { entries[i] } else { most };
                 i += 1;
+            }
+            if most as usize >= palette.len() {
+                return Err(SectionError::Palette);
             }
         }
         Ok(Packed { bits, palette, words })
@@ -107,6 +110,29 @@ impl Packed {
         &self.palette
     }
 
+    /// Записи всех клеток подряд. Когда нужны все, так впятеро быстрее, чем спрашивать по одной.
+    pub fn entries(&self) -> [u32; CELLS]
+//@     ensures is { (k : ℕ) → k < 4096 → get_or result k 0 ≡ specs.entry_or_zero self.now.bits self.now.words k }
+//@     ensures within { 0 < length self.now.palette → (k : ℕ) → k < 4096 → get_or result k 0 < length self.now.palette }
+    {
+        if self.bits == 0 {
+            return [0; CELLS];
+        }
+        unpacked(self.bits, &self.words)
+    }
+
+    /// Какие в секции есть состояния и которое из них в каждой клетке. Без палитры своё — у каждой клетки.
+    pub fn kinds(&self) -> (Vec<u32>, [u32; CELLS])
+//@     ensures within { (k : ℕ) → k < 4096 → get_or result.1 k 0 < length result.0 }
+//@     ensures states { (k : ℕ) → k < 4096 → get_or result.0 (get_or result.1 k 0) 0 ≡ specs.state self.now.bits self.now.palette self.now.words k }
+    {
+        let entries = self.entries();
+        if self.palette.len() > 0 {
+            return (self.palette.clone(), entries);
+        }
+        (entries.to_vec(), numbered())
+    }
+
     /// Запись клетки: место её состояния в палитре. Мимо палитры не указывает.
     #[inline]
     pub fn entry(&self, i: usize) -> u32
@@ -157,6 +183,43 @@ fn entry(bits: u32, words: &[u64], i: usize) -> u32
     let i = i as u32;
     let shift = i % per_word * bits;
     (words[(i / per_word) as usize] >> shift & ((1u64 << bits) - 1)) as u32
+}
+
+/// Каждой клетке — её номер.
+fn numbered() -> [u32; CELLS]
+//@     ensures { (k : ℕ) → k < 4096 → get_or result k 0 ≡ k }
+{
+    let mut all = [0; CELLS];
+    let mut i = 0;
+    while i < CELLS {
+        all[i] = i as u32;
+        i += 1;
+    }
+    all
+}
+
+/// Все записи подряд. Слово читается один раз, поэтому так впятеро быстрее, чем по одной.
+#[allow(unused_labels)]
+fn unpacked(bits: u32, words: &[u64]) -> [u32; CELLS]
+//@     requires { 1 ≤ bits × bits ≤ 32 × length words.now ≡ specs.words_for bits }
+//@     ensures { (k : ℕ) → k < 4096 → get_or result k 0 ≡ specs.entry bits words.now k }
+{
+    let per_word = 64 / bits as usize;
+    let mask = (1u64 << bits) - 1;
+    let mut all = [0; CELLS];
+    let mut at = 0;
+    let mut i = 0;
+    'words: while i < CELLS {
+        let mut word = words[at];
+        let end = if i + per_word < CELLS { i + per_word } else { CELLS };
+        'entries: while i < end {
+            all[i] = (word & mask) as u32;
+            word >>= bits;
+            i += 1;
+        }
+        at += 1;
+    }
+    all
 }
 
 /// Кладёт запись номер `i`; остальные не меняются.

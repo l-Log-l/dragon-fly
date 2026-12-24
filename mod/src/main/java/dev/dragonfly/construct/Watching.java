@@ -78,7 +78,7 @@ final class Watching {
 			List<MotionPayload.Motion> motions = new ArrayList<>();
 			for (ServerConstruct construct : constructs.all()) {
 				if (construct.moved && construct.watchers.containsKey(player)) {
-					motions.add(new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin(), construct.center(), construct.rooms().fills()));
+					motions.add(motion(construct));
 				}
 			}
 			if (!motions.isEmpty() || told.contains(player)) {
@@ -91,6 +91,10 @@ final class Watching {
 			}
 		}
 		constructs.all().forEach(construct -> construct.moved = false);
+	}
+
+	private static MotionPayload.Motion motion(ServerConstruct construct) {
+		return new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin(), construct.center(), construct.rooms().fills());
 	}
 
 	/** Движок шага не делал: мир замер, и никто не движется. */
@@ -177,7 +181,7 @@ final class Watching {
 	private LongOpenHashSet greet(ServerConstruct construct, ServerPlayer player) {
 		LongOpenHashSet given = new LongOpenHashSet();
 		construct.watchers.put(player, given);
-		ServerPlayNetworking.send(player, new AppearPayload(construct.id, construct.plot, step, construct.columns().size(), construct.frame().pose(), construct.from));
+		ServerPlayNetworking.send(player, new AppearPayload(construct.plot, step, construct.columns().size(), motion(construct), construct.from));
 		if (!construct.rooms().cells().isEmpty()) {
 			RoomsPayload.of(construct, construct.rooms().cells().keySet(), true).forEach(part -> ServerPlayNetworking.send(player, part));
 		}

@@ -4,5 +4,6 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 800,
+	"debris": "stone",
 	"blocks": ["minecraft:bricks", "minecraft:brick_slab", "minecraft:brick_stairs", "minecraft:brick_wall"]
 }

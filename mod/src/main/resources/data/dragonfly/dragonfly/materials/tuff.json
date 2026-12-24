@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 500,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:chiseled_tuff", "minecraft:chiseled_tuff_bricks", "minecraft:tuff", "minecraft:tuff_slab", "minecraft:tuff_stairs", "minecraft:tuff_wall",
 		"minecraft:polished_tuff", "minecraft:polished_tuff_slab", "minecraft:polished_tuff_stairs", "minecraft:polished_tuff_wall", "minecraft:tuff_bricks",

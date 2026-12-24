@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1700,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:deepslate", "minecraft:infested_deepslate", "minecraft:chiseled_deepslate", "minecraft:cracked_deepslate_bricks",
 		"minecraft:cracked_deepslate_tiles", "minecraft:cobbled_deepslate", "minecraft:cobbled_deepslate_slab", "minecraft:cobbled_deepslate_stairs",

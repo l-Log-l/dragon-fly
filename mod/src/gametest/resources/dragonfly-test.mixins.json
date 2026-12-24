@@ -11,9 +11,11 @@
 	],
 	"client": [
 		"ClientConstructsMixin",
+		"ConnectionMixin",
 		"NetworkSynchronizerMixin",
 		"ParticleAccessor",
 		"ParticleEngineAccessor",
+		"SoundBufferAccessor",
 		"WindowMixin"
 	],
 	"injectors": {

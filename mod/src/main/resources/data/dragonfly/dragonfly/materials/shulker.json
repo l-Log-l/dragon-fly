@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 400,
+	"debris": "stone",
 	"fill": 0.2,
 	"blocks": [
 		"minecraft:shulker_box", "minecraft:white_shulker_box", "minecraft:orange_shulker_box", "minecraft:magenta_shulker_box",

@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 90,
+	"debris": "sand",
 	"blocks": ["minecraft:soul_sand", "minecraft:soul_soil"],
 	"sounds": ["minecraft:block.soul_sand.step", "minecraft:block.soul_soil.step"],
 	"instruments": ["cow_bell"]

@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1800,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:deepslate_gold_ore", "minecraft:deepslate_iron_ore", "minecraft:deepslate_coal_ore", "minecraft:deepslate_lapis_ore",
 		"minecraft:deepslate_diamond_ore", "minecraft:deepslate_redstone_ore", "minecraft:deepslate_emerald_ore", "minecraft:deepslate_copper_ore"

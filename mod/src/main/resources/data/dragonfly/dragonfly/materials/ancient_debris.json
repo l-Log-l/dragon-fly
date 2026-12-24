@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 30000,
+	"debris": "stone",
 	"blocks": ["minecraft:ancient_debris"],
 	"sounds": ["minecraft:block.ancient_debris.step"]
 }

@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 2,
 	"strength": 80,
+	"debris": "soil",
 	"blocks": ["minecraft:mud", "minecraft:muddy_mangrove_roots"],
 	"sounds": ["minecraft:block.mud.step", "minecraft:block.muddy_mangrove_roots.step"]
 }

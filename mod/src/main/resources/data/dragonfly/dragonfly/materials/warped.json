@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 300,
+	"debris": "wood",
 	"blocks": [
 		"minecraft:warped_stem", "minecraft:stripped_warped_stem", "minecraft:warped_hyphae", "minecraft:stripped_warped_hyphae", "minecraft:warped_planks",
 		"minecraft:warped_slab", "minecraft:warped_stairs", "minecraft:warped_fence", "minecraft:warped_fence_gate", "minecraft:warped_pressure_plate",

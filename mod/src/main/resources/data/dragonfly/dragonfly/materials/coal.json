@@ -4,5 +4,6 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 250,
+	"debris": "stone",
 	"blocks": ["minecraft:coal_block"]
 }

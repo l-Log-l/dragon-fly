@@ -7,6 +7,7 @@ import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.Rooms;
 import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RoomsPayload;
@@ -15,7 +16,10 @@ import java.util.ArrayDeque;
 import java.util.Iterator;
 import java.util.List;
 import java.util.function.BiConsumer;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.SectionPos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
@@ -23,8 +27,13 @@ import org.jspecify.annotations.Nullable;
 
 /** Конструкция у игрока: позы приходят с сервера, а показывается она плавно, между двумя известными. Весть опоздала — летит дальше, как летела. */
 public final class ClientConstruct extends Construct {
-	/** @param fills что было налито в её отсеки */
-	private record Moment(int step, Frame frame, List<Rooms.Fill> fills) {
+	/**
+	 * @param fills что было налито в её отсеки
+	 * @param flies была ли у неё скорость
+	 * @param lived сколько шагов она к этому мигу прожила. Летела и не сдвинулась — значит, ждала, пока загрузится мир вокруг: её
+	 *              время стояло, и для тех, кто на ней, тоже
+	 */
+	private record Moment(int step, Frame frame, List<Rooms.Fill> fills, boolean flies, double lived) {
 	}
 
 	private final ClientConstructs home;
@@ -63,13 +72,16 @@ public final class ClientConstruct extends Construct {
 	public final OwnLight light = new OwnLight(this);
 	public final Tint tint;
 
-	ClientConstruct(ClientConstructs home, long id, int plot, int step, int chunks, Frame frame) {
-		super(home.level(), id, plot, frame);
+	ClientConstruct(ClientConstructs home, AppearPayload payload) {
+		super(home.level(), payload.motion().id(), payload.plot(), Frame.of(payload.motion().pose()));
 		this.home = home;
-		this.chunks = chunks;
-		moments.add(new Moment(step, frame, List.of()));
-		reached = stood = step;
-		from = to = shown = frame;
+		chunks = payload.chunks();
+		flight = Flight.NONE.next(payload.motion().velocity(), payload.motion().spin(), payload.motion().center(), 0);
+		moments.add(new Moment(payload.step(), frame(), List.of(), !flight.rests(), 0));
+		reached = stood = payload.step();
+		shown = to = frame();
+		// летела она и до того, как её увидели: стоящих на ней первый показанный шаг не сорвёт
+		from = flight.rests() ? to : flight.after(to, -1, center());
 		model = new ConstructModel(this);
 		tint = new Tint(this);
 	}
@@ -79,11 +91,12 @@ public final class ClientConstruct extends Construct {
 		Moment born = moments.getFirst();
 		moments.clear();
 		// отсеки у куска свои, и о них сервер скажет отдельно
-		whole.moments.forEach(moment -> moments.add(new Moment(moment.step, moment.frame, List.of())));
+		whole.moments.forEach(moment -> moments.add(new Moment(moment.step, moment.frame, List.of(), moment.flies, moment.lived)));
 		reached = whole.reached;
 		stood = whole.stood;
-		if (born.step > moments.getLast().step) {
-			moments.add(born);
+		Moment last = moments.getLast();
+		if (born.step > last.step) {
+			moments.add(new Moment(born.step, born.frame, born.fills, born.flies, last.lived + born.step - last.step));
 		}
 		flight = whole.flight;
 		guess = whole.guess;
@@ -113,10 +126,9 @@ public final class ClientConstruct extends Construct {
 		return flight.spin();
 	}
 
-	/** Центр масс, от нуля. Пока она не двигалась, сервер о нём не говорит, и это середина коробки. */
+	/** Центр масс, от нуля. */
 	public Vec3 center() {
-		Vec3 center = flight.center();
-		return center == null ? box().getCenter() : center;
+		return flight.center();
 	}
 
 	void heard(int step, MotionPayload.Motion motion) {
@@ -127,10 +139,10 @@ public final class ClientConstruct extends Construct {
 		if (step > last.step + 1) {
 			// между ними она стояла: о тех, кто не двигался, сервер молчит
 			stood = step - 1;
-			moments.add(new Moment(stood, last.frame, last.fills));
+			moments.add(new Moment(stood, last.frame, last.fills, last.flies, last.lived + (last.flies ? 0 : stood - last.step)));
 		}
-		moments.add(new Moment(step, Frame.of(motion.pose()), motion.fills()));
 		flight = flight.next(motion.velocity(), motion.spin(), motion.center(), step - last.step);
+		moments.add(new Moment(step, Frame.of(motion.pose()), motion.fills(), !flight.rests(), moments.getLast().lived + 1));
 	}
 
 	/** Часть её корпуса, каким он стал. Как только пришла последняя, отсеки у игрока новые. */
@@ -154,7 +166,7 @@ public final class ClientConstruct extends Construct {
 		// у нового корпуса и номера отсеков другие: прежнее налитое к ним не относится
 		List<Moment> known = List.copyOf(moments);
 		moments.clear();
-		known.forEach(moment -> moments.add(new Moment(moment.step, moment.frame, payload.fills())));
+		known.forEach(moment -> moments.add(new Moment(moment.step, moment.frame, payload.fills(), moment.flies, moment.lived)));
 		were = are = payload.fills();
 		rooms().fill(are);
 	}
@@ -168,10 +180,10 @@ public final class ClientConstruct extends Construct {
 	void advance(Clock clock) {
 		Moment last = moments.getLast();
 		reached = Math.max(reached, Math.min(clock.was(), stood));
-		double goal = Math.max(clock.awaits(last.step) ? clock.now() : Math.min(clock.now(), last.step), reached);
-		pace = goal - reached;
+		double goal = Math.max(clock.awaits(last.step) ? clock.now() : Math.min(clock.now(), last.step), reached), lived = at(reached).lived;
 		reached = goal;
 		Moment here = at(goal);
+		pace = here.lived - lived;
 		advance(here.frame);
 		were = are;
 		are = here.fills;
@@ -183,8 +195,8 @@ public final class ClientConstruct extends Construct {
 			from = last.frame;
 			to = onward(last, 1).frame;
 			took = 1;
-		} else if (pace > 0 || flight.rests()) {
-			// иначе вестей нет давно: на экране она замерла, но скорость у неё прежняя
+		} else if (moving() || !here.flies) {
+			// иначе она лишь замерла — мир вокруг стоит, ещё не загружен или вестей нет давно, — а скорость у неё прежняя, и с ней она тронется дальше
 			from = before();
 			to = frame();
 			took = pace = pace > 0 ? pace : 1;
@@ -212,7 +224,7 @@ public final class ClientConstruct extends Construct {
 			Moment from = known.next(), to = known.next();
 			if (now < to.step) {
 				double part = (now - from.step) / (to.step - from.step);
-				return new Moment(from.step, from.frame.toward(to.frame, part, center()), Rooms.between(from.fills, to.fills, (float) part));
+				return new Moment(from.step, from.frame.toward(to.frame, part, center()), Rooms.between(from.fills, to.fills, (float) part), from.flies, Mth.lerp(part, from.lived, to.lived));
 			}
 			moments.removeFirst();
 		}
@@ -222,7 +234,7 @@ public final class ClientConstruct extends Construct {
 
 	/** Где она будет через столько шагов сервера, если ничто ей не помешает. */
 	private Moment onward(Moment last, double steps) {
-		return new Moment(last.step, flight.after(last.frame, steps, center()), last.fills);
+		return new Moment(last.step, flight.after(last.frame, steps, center()), last.fills, last.flies, last.lived + steps);
 	}
 
 	private void pour(List<Rooms.Fill> now) {
@@ -258,8 +270,8 @@ public final class ClientConstruct extends Construct {
 	void settle(Frame goal) {
 		Moment last = moments.getLast();
 		moments.clear();
-		moments.add(new Moment(last.step, goal, last.fills));
-		flight = Flight.NONE;
+		moments.add(new Moment(last.step, goal, last.fills, false, last.lived));
+		flight = flight.still();
 		guess = false;
 		advance(goal);
 		advance(goal);
@@ -311,6 +323,11 @@ public final class ClientConstruct extends Construct {
 	@Override
 	public boolean carried() {
 		return grip != null && grip.holder() != GripPayload.NOBODY;
+	}
+
+	@Override
+	public boolean carriedBy(Entity entity) {
+		return grip != null && grip.holder() == entity.getId() || entity == Minecraft.getInstance().player && GunView.get().held() == this;
 	}
 
 	public @Nullable GripPayload grip() {

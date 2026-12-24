@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 150,
+	"debris": "soil",
 	"blocks": [
 		"minecraft:dirt", "minecraft:coarse_dirt", "minecraft:rooted_dirt", "minecraft:grass_block", "minecraft:podzol", "minecraft:mycelium",
 		"minecraft:farmland", "minecraft:dirt_path"

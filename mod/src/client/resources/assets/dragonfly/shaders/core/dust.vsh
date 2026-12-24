@@ -1,0 +1,51 @@
+#version 330
+
+// Пыль, куски стекла и искры от ударов.
+
+#moj_import <minecraft:dynamictransforms.glsl>
+#moj_import <minecraft:projection.glsl>
+
+uniform sampler2D Sampler2;
+
+in vec3 Position; // от глаза
+in vec4 Color;
+in vec2 UV0;      // поперёк кадра — от 0 до 1, вниз — по всей картинке
+in ivec2 UV1;     // который кадр, в 1/256, и пометки
+in ivec2 UV2;     // сколько здесь света
+in vec3 Normal;   // куда в мире смотрит правый край картинки
+
+out vec3 place;
+out vec4 spot;
+flat out float between;
+flat out vec4 ink;
+flat out vec3 lamp;
+flat out float open;
+flat out vec3 above;
+flat out vec3 sunny;
+flat out vec4 marks; // сколько растаяло, мягкость края, без картинки ли, светится ли само
+
+// направление мира — от самой картинки: вправо, вверх, к глазу
+vec3 turned(vec3 way, vec3 side, vec3 top, vec3 face) {
+    return vec3(dot(way, side), dot(way, top), dot(way, face));
+}
+
+void main() {
+    gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
+    place = Position;
+
+    marks = vec4(float(UV1.y & 255) / 255.0, float(UV1.y >> 11 & 15) / 8.0, float(UV1.y >> 9 & 1), float(UV1.y >> 10 & 1));
+    float frame = float(UV1.x) / 256.0, now = min(floor(frame), float(DRAGONFLY_FRAMES - 2));
+    spot = vec4((UV0.x + now) / float(DRAGONFLY_FRAMES), UV0.y, (UV0.x + now + 1.0) / float(DRAGONFLY_FRAMES), UV0.y);
+    between = frame - now;
+    if (marks.z > 0.5) {
+        spot = UV0.xyxy;
+    }
+
+    ink = Color;
+    lamp = texelFetch(Sampler2, UV2 / 16, 0).rgb;
+    open = float(UV2.y) / 240.0;
+
+    vec3 face = TextureMat[2].xyz, side = normalize(Normal), top = cross(face, side) * ((UV1.y & 256) != 0 ? -1.0 : 1.0);
+    above = turned(vec3(0.0, 1.0, 0.0), side, top, face);
+    sunny = turned(TextureMat[0].xyz, side, top, face);
+}

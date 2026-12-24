@@ -4,5 +4,6 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 40,
+	"debris": "ice",
 	"blocks": ["minecraft:ice", "minecraft:frosted_ice"]
 }

@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1000,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:prismarine", "minecraft:prismarine_slab", "minecraft:prismarine_stairs", "minecraft:prismarine_wall", "minecraft:prismarine_bricks",
 		"minecraft:prismarine_brick_slab", "minecraft:prismarine_brick_stairs", "minecraft:dark_prismarine", "minecraft:dark_prismarine_slab",

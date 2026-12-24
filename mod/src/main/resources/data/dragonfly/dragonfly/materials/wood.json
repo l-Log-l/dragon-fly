@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 250,
+	"debris": "wood",
 	"blocks": ["minecraft:composter", "minecraft:creaking_heart"],
 	"hollow": [
 		{"fill": 0.7, "blocks": ["minecraft:bookshelf"]},

@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 40,
+	"debris": "leaves",
 	"blocks": ["minecraft:nether_wart_block", "minecraft:warped_wart_block", "minecraft:shroomlight"],
 	"sounds": ["minecraft:block.wart_block.step", "minecraft:block.shroomlight.step"]
 }

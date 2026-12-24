@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1500,
+	"debris": "stone",
 	"blocks": ["minecraft:basalt", "minecraft:polished_basalt", "minecraft:smooth_basalt"],
 	"sounds": ["minecraft:block.basalt.step"]
 }

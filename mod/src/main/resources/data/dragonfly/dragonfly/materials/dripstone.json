@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 450,
+	"debris": "stone",
 	"blocks": ["minecraft:dripstone_block", "minecraft:pointed_dripstone"],
 	"sounds": ["minecraft:block.dripstone_block.step", "minecraft:block.pointed_dripstone.step"]
 }

@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 300,
+	"debris": "wood",
 	"blocks": [
 		"minecraft:oak_log", "minecraft:stripped_oak_log", "minecraft:oak_wood", "minecraft:stripped_oak_wood", "minecraft:oak_planks", "minecraft:oak_slab",
 		"minecraft:oak_stairs", "minecraft:oak_fence", "minecraft:oak_fence_gate", "minecraft:oak_pressure_plate", "minecraft:oak_button"

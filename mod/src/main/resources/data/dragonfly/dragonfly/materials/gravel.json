@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 120,
+	"debris": "gravel",
 	"blocks": ["minecraft:gravel", "minecraft:suspicious_gravel"],
 	"sounds": ["minecraft:block.gravel.step", "minecraft:block.suspicious_gravel.step"]
 }

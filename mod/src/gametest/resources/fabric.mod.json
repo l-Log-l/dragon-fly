@@ -11,6 +11,8 @@
 			"dev.dragonfly.gametest.SaveTest",
 			"dev.dragonfly.gametest.DockTest",
 			"dev.dragonfly.gametest.GlueTest",
+			"dev.dragonfly.gametest.StowawayTest",
+			"dev.dragonfly.gametest.ShoreTest",
 			"dev.dragonfly.gametest.WaterTest",
 			"dev.dragonfly.gametest.SkyTest",
 			"dev.dragonfly.gametest.MobTest",
@@ -32,7 +34,10 @@
 			"dev.dragonfly.gametest.client.HomeClientTest",
 			"dev.dragonfly.gametest.client.RailClientTest",
 			"dev.dragonfly.gametest.client.CrashClientTest",
-			"dev.dragonfly.gametest.client.LateClientTest"]
+			"dev.dragonfly.gametest.client.QuakeClientTest",
+			"dev.dragonfly.gametest.client.DustClientTest",
+			"dev.dragonfly.gametest.client.LateClientTest",
+			"dev.dragonfly.gametest.client.NetClientTest"]
 	},
 	"mixins": ["dragonfly-test.mixins.json"],
 	"depends": {

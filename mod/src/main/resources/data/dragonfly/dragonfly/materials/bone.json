@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 500,
+	"debris": "stone",
 	"blocks": ["minecraft:bone_block"],
 	"hollow": [
 		{"fill": 0.06, "blocks": [

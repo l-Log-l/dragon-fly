@@ -4,5 +4,6 @@
 	"bounce": 0.1,
 	"stick": 0,
 	"strength": 12000,
+	"debris": "metal",
 	"blocks": ["minecraft:diamond_block"]
 }

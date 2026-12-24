@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 270,
+	"debris": "wood",
 	"blocks": [
 		"minecraft:jungle_log", "minecraft:stripped_jungle_log", "minecraft:jungle_wood", "minecraft:stripped_jungle_wood", "minecraft:jungle_planks",
 		"minecraft:jungle_slab", "minecraft:jungle_stairs", "minecraft:jungle_fence", "minecraft:jungle_fence_gate", "minecraft:jungle_pressure_plate",

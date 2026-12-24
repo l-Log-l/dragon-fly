@@ -36,6 +36,11 @@ public final class Frame {
 		return new Frame(Pose.blocks(pose.x()), Pose.blocks(pose.y()), Pose.blocks(pose.z()), turn.normalize());
 	}
 
+	/** Та же ли это поза, до последнего знака. */
+	boolean same(Frame other) {
+		return x == other.x && y == other.y && z == other.z && turn.equals(other.turn);
+	}
+
 	public Pose pose() {
 		return Pose.of(x, y, z, turn);
 	}

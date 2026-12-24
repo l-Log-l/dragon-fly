@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 60000,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:obsidian", "minecraft:crying_obsidian", "minecraft:respawn_anchor", "minecraft:enchanting_table", "minecraft:dragon_egg"
 	],

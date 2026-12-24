@@ -77,7 +77,7 @@ public final class GunView {
 	 *
 	 * @param at     за какую точку его возьмут, от нуля конструкции
 	 * @param far    как далеко она от глаз
-	 * @param aboard на этой конструкции стоит сам игрок, и её ему не поднять
+	 * @param aboard на этой конструкции стоит сам игрок: щелчок сначала достаётся её сундукам и рычагам
 	 */
 	private record Aim(ClientConstruct ship, BlockPos cell, Vec3 at, double far, boolean aboard) {
 	}
@@ -113,7 +113,10 @@ public final class GunView {
 	/** За какую точку, от нуля ноши, и как далеко её держит. */
 	private Vec3 at = Vec3.ZERO;
 	private double reach;
-	/** Палуба, на которой он стоит, и как ноша повёрнута от её поворота; на земле — от осей мира. Корабль качнётся — качнётся и она. */
+	/**
+	 * Палуба, на которой он стоит, и как ноша повёрнута от её поворота; на земле — от осей мира. Корабль качнётся — качнётся и она. А если
+	 * он несёт саму эту палубу, отсчитывать приходится от мира.
+	 */
 	private @Nullable ClientConstruct deck;
 	private final Quaterniond turn = new Quaterniond();
 	/** Велел ли он с прошлого тика что-нибудь новое. */
@@ -154,14 +157,7 @@ public final class GunView {
 			return;
 		}
 		ticks++;
-		ClientConstruct under = Ride.host(player) instanceof ClientConstruct ship ? ship : null;
-		if (under != deck) {
-			// перешёл с палубы на землю или обратно: ноша при этом стоит, как стояла
-			Quaterniond stood = stance();
-			deck = under;
-			stance(stood);
-			changed = true;
-		}
+		changed |= from(Ride.host(player) instanceof ClientConstruct ship && ship != held ? ship : null);
 		armed = player.getMainHandItem().is(Contents.GRAVITY_GUN) && player.mayBuild() && !player.isSpectator() && player.isAlive();
 		if (pressed && !client.options.keyUse.isDown()) {
 			pressed = false;
@@ -197,6 +193,22 @@ public final class GunView {
 		return deck == null ? 0 : deck.id;
 	}
 
+	/** Перешёл с палубы на землю или обратно: ноша при этом стоит, как стояла. */
+	private boolean from(@Nullable ClientConstruct under) {
+		if (under == deck) {
+			return false;
+		}
+		Quaterniond stood = stance();
+		deck = under;
+		stance(stood);
+		return true;
+	}
+
+	/** Едет ли он сам на том, что несёт. */
+	private boolean rides(LocalPlayer player) {
+		return held != null && Ride.host(player) == held;
+	}
+
 	/** Как ноше стоять в мире. */
 	private Quaterniond stance() {
 		return deck == null ? new Quaterniond(turn) : deck.frame().turn().mul(turn, new Quaterniond());
@@ -214,7 +226,10 @@ public final class GunView {
 	private void take(Aim what) {
 		held = what.ship;
 		at = what.at;
-		reach = Mth.clamp(what.far, Grips.NEAREST, Grips.FARTHEST);
+		reach = Mth.clamp(what.far, Grips.nearest(what.aboard), Grips.FARTHEST);
+		if (deck == held) {
+			from(null);
+		}
 		stance(held.frame().turn());
 		agreed = false;
 		since = ticks;
@@ -268,12 +283,14 @@ public final class GunView {
 		return ours;
 	}
 
-	/** Игра не нашла щелчку дела. Если он пришёлся по кораблю под ногами — вот почему тот не поднялся. */
+	/** Игра не нашла щелчку дела: пришёлся он по кораблю под ногами, но не по сундуку и не по рычагу. Тогда поднимется сам корабль. */
 	InteractionResult wonder(Player player, InteractionHand hand) {
-		if (player == Minecraft.getInstance().player && armed && hand == InteractionHand.MAIN_HAND && aim != null && aim.aboard) {
-			Caption.say(Component.translatable("construct.dragonfly.refusal.aboard"));
+		if (player != Minecraft.getInstance().player || hand != InteractionHand.MAIN_HAND || !armed || !pressed || ours || held != null || aim == null || !aim.aboard || !there(aim)) {
+			return InteractionResult.PASS;
 		}
-		return InteractionResult.PASS;
+		ours = true;
+		take(aim);
+		return InteractionResult.CONSUME;
 	}
 
 	/** Левая: бросить, а без ноши — толкнуть. Блоки пушкой не ломают. */
@@ -288,7 +305,7 @@ public final class GunView {
 				client.gameRenderer.itemInHandRenderer.itemUsed(InteractionHand.MAIN_HAND);
 			} else if (aim != null && there(aim)) {
 				send(GunPayload.aimed(GunPayload.Act.PUSH, aim.ship.id, aim.at));
-				if (!aim.aboard && !aim.ship.pinned()) {
+				if (!aim.ship.pinned()) {
 					client.gameRenderer.itemInHandRenderer.itemUsed(InteractionHand.MAIN_HAND);
 				}
 			}
@@ -319,7 +336,7 @@ public final class GunView {
 		if (TURN.isDown()) {
 			turn(player.getLookAngle(), Math.signum(by) * TILT);
 		} else {
-			reach = Mth.clamp(reach * Math.pow(player.isShiftKeyDown() ? FINE : STEP, by), Grips.NEAREST, Grips.FARTHEST);
+			reach = Mth.clamp(reach * Math.pow(player.isShiftKeyDown() ? FINE : STEP, by), Grips.nearest(rides(player)), Grips.FARTHEST);
 		}
 		changed = true;
 		return true;
@@ -507,7 +524,7 @@ public final class GunView {
 				};
 				coats.add(new GlueFilm.Coat(all(held), stands, AMETHYST, 0.6f, false, false));
 			}
-		} else if (aim != null && !aim.aboard) {
+		} else if (aim != null) {
 			coats.add(new GlueFilm.Coat(new Patch(aim.cell, aim.cell), aim.ship::toWorld, AMETHYST, 1.4f, false, false));
 		}
 		return coats;

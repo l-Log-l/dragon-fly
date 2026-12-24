@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 400,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:chiseled_sandstone", "minecraft:cut_sandstone", "minecraft:chiseled_red_sandstone", "minecraft:cut_red_sandstone",
 		"minecraft:smooth_sandstone", "minecraft:smooth_red_sandstone", "minecraft:sandstone", "minecraft:sandstone_slab", "minecraft:sandstone_stairs",

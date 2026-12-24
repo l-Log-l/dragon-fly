@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 120,
+	"debris": "jelly",
 	"blocks": [
 		"minecraft:sculk", "minecraft:sculk_catalyst", "minecraft:sculk_shrieker", "minecraft:sculk_sensor", "minecraft:calibrated_sculk_sensor"
 	],

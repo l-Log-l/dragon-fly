@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 300,
+	"debris": "stone",
 	"blocks": ["minecraft:nether_gold_ore", "minecraft:nether_quartz_ore"],
 	"sounds": ["minecraft:block.nether_gold_ore.step", "minecraft:block.nether_ore.step"]
 }

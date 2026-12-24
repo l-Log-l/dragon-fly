@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 700,
+	"debris": "metal",
 	"blocks": ["minecraft:redstone_block"],
 	"hollow": [
 		{"fill": 0.05, "blocks": ["minecraft:redstone_wire"]}

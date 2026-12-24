@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 300,
+	"debris": "wood",
 	"blocks": [
 		"minecraft:crimson_stem", "minecraft:stripped_crimson_stem", "minecraft:crimson_hyphae", "minecraft:stripped_crimson_hyphae",
 		"minecraft:crimson_planks", "minecraft:crimson_slab", "minecraft:crimson_stairs", "minecraft:crimson_fence", "minecraft:crimson_fence_gate",

@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 60,
+	"debris": "jelly",
 	"blocks": ["minecraft:wet_sponge"],
 	"sounds": ["minecraft:block.wet_sponge.step"]
 }

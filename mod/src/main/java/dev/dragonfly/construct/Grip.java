@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * Конструкция в грави-пушке. Точка, за которую игрок взялся, идёт туда, куда он смотрит, и вокруг неё же конструкция поворачивается, как
  * он велел. Ведут её {@link Tow моторы}, а с какой скоростью — решает {@link Grasp её вес}. Стоит игрок на палубе — она ему вместо земли:
- * ноша плывёт, поворачивается и качается с ней вместе.
+ * ноша плывёт, поворачивается и качается с ней вместе. А взялся за ту палубу, на которой стоит, — летит на ней туда, куда отвёл взгляд.
  */
 final class Grip {
 	/** На столько дальше она может отстать или отлететь, пока не вырвалась, блоков. */
@@ -24,6 +24,11 @@ final class Grip {
 	private static final double GRAVITY = 9.81;
 	/** Такими шагами цель подтягивается к игроку, если дальше мир уже не живёт, блоков. */
 	private static final double STEP = 4;
+	/** Пока взгляд отведён от взятой точки меньше этого, палуба под ногами висит на месте: точнее рука его не удержит. Блоков. */
+	private static final double STEADY = 0.5;
+	/** Быстрее этого палуба не уходит у него из-под ног, блоков/с²: тяготение у существ — 32. */
+	private static final double SINK = 20;
+	private static final double TICK = 0.05;
 
 	final ServerPlayer player;
 	final ServerConstruct construct;
@@ -70,16 +75,9 @@ final class Grip {
 		}
 	}
 
-	/** Не стоит ли он на ней сам: поднять себя за палубу нельзя. */
-	static void apart(ServerPlayer player, ServerConstruct construct) throws AssemblyException {
-		if (Ride.host(player) == construct) {
-			throw Assembly.refusal("aboard");
-		}
-	}
-
 	/** Где она должна быть теперь. */
 	void lead(GunPayload to) {
-		reach = Mth.clamp(to.reach(), Grips.NEAREST, Grips.FARTHEST);
+		reach = Mth.clamp(to.reach(), Grips.nearest(Ride.host(player) == construct), Grips.FARTHEST);
 		deck = to.deck() == construct.id ? null : constructs.get(to.deck());
 		turn = new Quaterniond(to.turn()).normalize();
 	}
@@ -107,7 +105,6 @@ final class Grip {
 		if (!armed(player) || player.level() != construct.level()) {
 			return false;
 		}
-		apart(player, construct);
 		reachable(player, construct, at);
 		return true;
 	}
@@ -130,18 +127,26 @@ final class Grip {
 			spin = spin.add(deck.spin());
 		}
 		// вокруг точки в руке, а не вокруг центра масс: что игрок взял, то на прицеле и остаётся
-		Vec3 target = target(), go = grasp.along(target.subtract(held)).add(carried(target)).subtract(construct.spin().cross(arm));
-		tow.pull(go, spin, GRAVITY + grasp.push());
+		Vec3 target = target(), way = target.subtract(held), whirl = construct.spin().cross(arm);
+		Vec3 go = Ride.host(player) == construct ? ridden(grasp, way, construct.velocity().add(whirl)) : grasp.along(way).add(carried(target));
+		tow.pull(go.subtract(whirl), spin, GRAVITY + grasp.push());
+	}
+
+	/** Он сам стоит на ней, и цель от неё не отстаёт: насколько отведён взгляд, с такой скоростью она и летит. */
+	private static Vec3 ridden(Grasp grasp, Vec3 way, Vec3 now) {
+		double far = way.length();
+		Vec3 go = far <= STEADY ? Vec3.ZERO : grasp.along(way.scale(1 - STEADY / far));
+		return new Vec3(go.x, Math.max(go.y, now.y - SINK * TICK), go.z);
 	}
 
 	/** Куда смотрит игрок — но не дальше мест, где мир ещё живёт: там она замерла бы, и назад её было бы не позвать. */
 	private Vec3 target() {
 		Vec3 eyes = player.getEyePosition(), look = player.getLookAngle();
-		double far = reach;
-		while (far > Grips.NEAREST && !construct.level().isPositionEntityTicking(BlockPos.containing(eyes.add(look.scale(far))))) {
+		double far = reach, least = Math.min(reach, Grips.NEAREST);
+		while (far > least && !construct.level().isPositionEntityTicking(BlockPos.containing(eyes.add(look.scale(far))))) {
 			far -= STEP;
 		}
-		return eyes.add(look.scale(Math.max(far, Grips.NEAREST)));
+		return eyes.add(look.scale(Math.max(far, least)));
 	}
 
 	/** С какой скоростью прицел несёт корабль, на котором стоит сам игрок: без неё ноша отставала бы тем сильнее, чем быстрее он плывёт. */

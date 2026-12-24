@@ -1,4 +1,5 @@
 {
+	"itemGroup.dragonfly": "Dragon Fly",
 	"gamerule.category.dragonfly.constructs": "Constructs",
 	"gamerule.dragonfly.impacts_break_blocks": "Impacts break blocks",
 	"gamerule.dragonfly.impacts_break_blocks.description": "Whether construct impacts break blocks of the world and of the constructs themselves.",
@@ -29,6 +30,8 @@
 	"item.dragonfly.mallet": "Shipwright's Mallet",
 	"item.dragonfly.mallet.second": "Mark the second corner of the box: sneak and use on a block. Sneak and use in the air to forget",
 	"block.dragonfly.keel": "Keel",
+	"gamerule.dragonfly.mobs_spawn_aboard": "Mobs spawn aboard",
+	"gamerule.dragonfly.mobs_spawn_aboard.description": "Whether mobs spawn on constructs naturally, as on the ground: monsters in dark holds, animals on grass.",
 	"gamerule.dragonfly.construct_blocks": "Blocks in a build",
 	"gamerule.dragonfly.construct_blocks.description": "The most blocks a mallet, a keel or a cradle can launch at once.",
 	"construct.dragonfly.launched": "Launched, blocks: %s",
@@ -77,10 +80,11 @@
 	"key.category.dragonfly.main": "Dragon Fly",
 	"construct.dragonfly.pinned": "Pinned in the air",
 	"construct.dragonfly.unpinned": "No longer pinned",
-	"construct.dragonfly.refusal.aboard": "You cannot lift what you stand on",
 	"construct.dragonfly.refusal.lost": "Too far: the beam does not reach it",
 	"construct.dragonfly.refusal.taken": "%s is already holding it",
 	"construct.dragonfly.refusal.frozen": "The world around it is not loaded yet",
 	"construct.dragonfly.refusal.forbidden": "You may not touch this construct",
-	"construct.dragonfly.refusal.pinned": "It is pinned: unpin it first"
+	"construct.dragonfly.refusal.pinned": "It is pinned: unpin it first",
+	"subtitles.dragonfly.debris": "Debris rattles down",
+	"subtitles.dragonfly.impact": "Heavy impact"
 }

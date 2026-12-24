@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 1e9,
+	"debris": "nothing",
 	"blocks": [
 		"minecraft:barrier", "minecraft:light", "minecraft:structure_void", "minecraft:nether_portal", "minecraft:end_portal", "minecraft:end_gateway",
 		"minecraft:fire", "minecraft:soul_fire"

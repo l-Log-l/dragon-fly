@@ -780,7 +780,8 @@ public class Walking {
 			return;
 		}
 		Vec3 at = Figure.pivot(entity);
-		if (host != null && !host.box().inflate(REACH).contains(host.before().in(at.x, at.y, at.z))) {
+		if (host != null && (host.carriedBy(entity) && !held(entity) || !host.box().inflate(REACH).contains(host.before().in(at.x, at.y, at.z)))) {
+			// того, кто сам её ведёт, она за собой не тянет: иначе оба улетели бы вслед за его взглядом
 			host = null;
 		}
 		if (host == null) {

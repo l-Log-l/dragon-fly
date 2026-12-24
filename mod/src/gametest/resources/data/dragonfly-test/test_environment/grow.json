@@ -1,0 +1,18 @@
+{
+	"type": "minecraft:all_of",
+	"definitions": [
+		{
+			"type": "minecraft:game_rules",
+			"rules": {
+				"minecraft:advance_time": false,
+				"minecraft:spawn_mobs": false,
+				"minecraft:random_tick_speed": 300,
+				"minecraft:fire_spread_radius_around_player": -1
+			}
+		},
+		{
+			"type": "minecraft:time_of_day",
+			"time": 6000
+		}
+	]
+}

@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 3,
+	"debris": "cloth",
 	"blocks": [
 		"minecraft:cake", "minecraft:candle_cake", "minecraft:white_candle_cake", "minecraft:orange_candle_cake", "minecraft:magenta_candle_cake",
 		"minecraft:light_blue_candle_cake", "minecraft:yellow_candle_cake", "minecraft:lime_candle_cake", "minecraft:pink_candle_cake",

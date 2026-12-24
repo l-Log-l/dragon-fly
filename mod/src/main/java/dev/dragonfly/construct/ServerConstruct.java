@@ -22,6 +22,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.BrushableBlock;
 import net.minecraft.world.level.block.FallingBlock;
@@ -53,6 +54,8 @@ public final class ServerConstruct extends Construct {
 	private float mass;
 	private Vec3 center = Vec3.ZERO;
 	private boolean asleep;
+	/** Летела и не сдвинулась: ждёт, пока загрузится мир вокруг. Скорость при ней, а время её стоит, и для тех, кто на ней, тоже. */
+	private boolean waits;
 	/** Какой стороной вверх она была в прошлом тике. */
 	private @Nullable Direction up;
 	/** Самая большая скорость её края за последние {@link #MEMORY} тиков, блоков за тик, и когда это было. */
@@ -156,9 +159,34 @@ public final class ServerConstruct extends Construct {
 		return grip != null;
 	}
 
+	@Override
+	public boolean carriedBy(Entity entity) {
+		return grip != null && grip.player == entity;
+	}
+
 	/** Центр масс в осях конструкции, от её нуля. */
 	public Vec3 center() {
 		return center;
+	}
+
+	/** Новый тик: где она теперь, скажет движок. Промолчит — она не сдвинулась. */
+	void pause() {
+		waits = flies();
+		advance(frame());
+	}
+
+	private boolean flies() {
+		return !asleep && !(velocity.equals(Vec3.ZERO) && spin.equals(Vec3.ZERO));
+	}
+
+	@Override
+	public double pace() {
+		return waits ? 0 : 1;
+	}
+
+	@Override
+	public Vec3 speed(Vec3 at) {
+		return waits ? speedNow(at) : super.speed(at);
 	}
 
 	@Override
@@ -438,7 +466,11 @@ public final class ServerConstruct extends Construct {
 		center = new Vec3(Pose.blocks(now.centerX), Pose.blocks(now.centerY), Pose.blocks(now.centerZ));
 		asleep = now.asleep;
 		moved = true;
-		advance(Frame.of(now.pose));
+		Frame next = Frame.of(now.pose);
+		waits = flies() && next.same(frame());
+		if (!next.same(frame())) {
+			advance(next);
+		}
 		Direction above = Figure.up(this);
 		if (up != null && up != above) {
 			spill();

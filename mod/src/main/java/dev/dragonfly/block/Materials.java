@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -36,7 +37,7 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 	/** Во сколько раз легче своего контура неизвестный блок, сквозь который можно пройти. */
 	private static final float THIN = 0.1f;
 	/** Блок, о котором ничего не понять. */
-	private static final Made UNKNOWN = new Made(new Material(1000, 0.6f, 0, 0, 300), 1, false);
+	private static final Made UNKNOWN = new Made(new Material(1000, 0.6f, 0, 0, 300, Optional.empty()), 1, false);
 
 	private static volatile List<Sheet> sheets = List.of();
 	private static volatile Known known = new Known(Map.of(), new Signs(), new Signs());
@@ -49,14 +50,16 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 	 * @param bounce   доля скорости, которую возвращает удар; у пары — большая
 	 * @param stick    кПа, с которыми держит то, что коснулось; у пары — большее
 	 * @param strength кДж, которые поглощает целый блок, разрушаясь
+	 * @param debris   на что он при этом рассыпается; не сказано — видно по самому блоку
 	 */
-	public record Material(float density, float friction, float bounce, float stick, float strength) {
+	public record Material(float density, float friction, float bounce, float stick, float strength, Optional<Debris> debris) {
 		static final MapCodec<Material> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
 				ExtraCodecs.NON_NEGATIVE_FLOAT.fieldOf("density").forGetter(Material::density),
 				ExtraCodecs.NON_NEGATIVE_FLOAT.fieldOf("friction").forGetter(Material::friction),
 				Codec.floatRange(0, 1).optionalFieldOf("bounce", 0f).forGetter(Material::bounce),
 				ExtraCodecs.NON_NEGATIVE_FLOAT.optionalFieldOf("stick", 0f).forGetter(Material::stick),
-				ExtraCodecs.NON_NEGATIVE_FLOAT.fieldOf("strength").forGetter(Material::strength)
+				ExtraCodecs.NON_NEGATIVE_FLOAT.fieldOf("strength").forGetter(Material::strength),
+				Debris.CODEC.optionalFieldOf("debris").forGetter(Material::debris)
 		).apply(i, Material::new));
 	}
 
@@ -88,7 +91,7 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 	 */
 	public record Sheet(Material material, float fill, List<String> blocks, List<Hollow> hollow, boolean passable, List<Identifier> sounds,
 			List<NoteBlockInstrument> instruments, List<TagKey<Block>> tools) {
-		static final Codec<Sheet> CODEC = RecordCodecBuilder.create(i -> i.group(
+		public static final Codec<Sheet> CODEC = RecordCodecBuilder.create(i -> i.group(
 				Material.CODEC.forGetter(Sheet::material),
 				Codec.floatRange(0, 1).optionalFieldOf("fill", 1f).forGetter(Sheet::fill),
 				Codec.STRING.listOf().optionalFieldOf("blocks", List.of()).forGetter(Sheet::blocks),
@@ -136,6 +139,18 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 				.map(Map.Entry::getValue).toList();
 	}
 
+	/** То, что прочитано из датапаков: это и уходит игрокам. */
+	public static List<Sheet> sheets() {
+		return sheets;
+	}
+
+	/** Игрок зашёл на сервер, и блоки там сделаны из этого. */
+	public static void accept(List<Sheet> theirs) {
+		sheets = List.copyOf(theirs);
+		resolve();
+		BlockTraits.forget();
+	}
+
 	/** Раскладывает материалы по блокам. Звать, когда теги уже на месте. */
 	public static void resolve() {
 		Known fresh = new Known(new Reference2ObjectOpenHashMap<>(), new Signs(), new Signs());
@@ -176,6 +191,11 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 				BuiltInRegistries.BLOCK.getOptional(id).ifPresent(block -> blocks.put(block, made));
 			}
 		}
+	}
+
+	/** На что рассыпается этот блок. */
+	public static Debris debris(BlockState state) {
+		return state.isAir() || state.liquid() ? Debris.NOTHING : of(state, !state.blocksMotion()).material.debris.orElseGet(() -> Debris.guess(state));
 	}
 
 	/** @param passable сквозь блок можно пройти */

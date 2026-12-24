@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 40,
+	"debris": "soil",
 	"blocks": ["minecraft:moss_block", "minecraft:moss_carpet", "minecraft:pale_moss_block", "minecraft:pale_moss_carpet"],
 	"hollow": [
 		{"fill": 0.2, "blocks": ["minecraft:azalea", "minecraft:flowering_azalea"]}

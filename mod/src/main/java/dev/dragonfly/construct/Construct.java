@@ -11,6 +11,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -126,6 +127,11 @@ public abstract class Construct {
 
 	/** Несут ли её грави-пушкой: такая ничего не ломает и никого не ранит. */
 	public boolean carried() {
+		return false;
+	}
+
+	/** Несёт ли её он. */
+	public boolean carriedBy(Entity entity) {
 		return false;
 	}
 

@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 2000,
+	"debris": "metal",
 	"blocks": ["minecraft:gold_block"],
 	"hollow": [
 		{"fill": 0.1, "blocks": ["minecraft:light_weighted_pressure_plate"]}

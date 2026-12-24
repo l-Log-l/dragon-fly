@@ -21,7 +21,12 @@ import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Sight;
 import dev.dragonfly.entity.Ride;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -427,6 +432,50 @@ public class WaterTest {
 		});
 	}
 
+	/** Плот из брёвен в озере лавы загорается сам, без пробоин и трюма: как такие же брёвна, поставленные в лаву. */
+	@GameTest(structure = WIDE, maxTicks = 700)
+	public void a_raft_in_a_lava_lake_catches_fire(GameTestHelper test) {
+		open(test);
+		ServerLevel level = test.getLevel();
+		fill(test, 2, 0, 2, 21, 2, 21, Blocks.STONE);
+		fill(test, 3, 1, 3, 20, 2, 20, Blocks.LAVA);
+		ServerPlayer player = guest(test, GameType.CREATIVE);
+		put(player, test.absoluteVec(new Vec3(1.5, 4, 1.5)));
+		List<ServerConstruct> rafts = new ArrayList<>();
+		for (int x = 4; x < 20; x += 4) {
+			for (int z = 4; z < 20; z += 5) {
+				fill(test, x, 4, z, x + 1, 5, z + 2, Blocks.OAK_LOG);
+				rafts.add(launch(test, x, 4, z));
+			}
+		}
+		long[] burnt = new long[rafts.size()];
+		Map<BlockPos, Integer> under = new HashMap<>();
+		live(test, rafts.getFirst(), t -> {
+			player.connection.tick();
+			for (int i = 0; i < burnt.length; i++) {
+				ServerConstruct raft = rafts.get(i);
+				if (burnt[i] == 0 && BlockPos.betweenClosedStream(raft.zero.offset(-3, -3, -3), raft.zero.offset(6, 6, 6)).anyMatch(pos -> level.getBlockState(pos).is(Blocks.FIRE))) {
+					burnt[i] = t;
+				}
+			}
+			for (ServerConstruct raft : rafts) {
+				// плот качнуло, и лава накрыла огонь: через миг он гаснет
+				BlockPos.betweenClosedStream(raft.zero.offset(-3, -3, -3), raft.zero.offset(6, 6, 6))
+						.forEach(pos -> {
+							Vec3 at = raft.toWorld(Vec3.atCenterOf(pos));
+							under.merge(pos.immutable(), level.getBlockState(pos).is(Blocks.FIRE) && fluid(level, at.x, at.y, at.z) ? 1 : -99, (was, one) -> one < 0 ? 0 : was + 1);
+						});
+				check(test, Collections.max(under.values()) < 6, "огонь горит под лавой, тик %d", t);
+			}
+			// в игре на это уходит в среднем шесть секунд
+			check(test, t < 690, "загорелись %s", Arrays.toString(burnt));
+			if (Arrays.stream(burnt).filter(at -> at > 0).count() >= 12) {
+				leave(player);
+				test.succeed();
+			}
+		});
+	}
+
 	/** Лава в трюме жжёт, и трюм на ходу её не расплёскивает. */
 	@GameTest(structure = WIDE, maxTicks = 100)
 	public void lava_in_the_hold_burns(GameTestHelper test) {
@@ -534,6 +583,66 @@ public class WaterTest {
 					test.succeed();
 				}
 				default -> {
+				}
+			}
+		});
+	}
+
+	/**
+	 * Губка на плоту коснулась моря и вобрала его, как вобрала бы, поставь её туда рукой: разом до 64 блоков. Плот повёрнут на восьмую
+	 * оборота и накренён: касается она воды углом, а не гранью.
+	 */
+	@GameTest(structure = WIDE, maxTicks = 120)
+	public void a_sponge_drinks_the_sea(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		fill(test, 3, 0, 3, 20, 7, 20, Blocks.GLASS);
+		fill(test, 4, 1, 4, 19, 3, 19, Blocks.WATER);
+		fill(test, 4, 4, 4, 19, 7, 19, Blocks.AIR);
+		fill(test, 11, 6, 11, 13, 6, 13, Blocks.OAK_PLANKS);
+		test.setBlock(12, 5, 12, Blocks.SPONGE);
+		ServerConstruct raft = launch(test, 12, 6, 12);
+		BlockPos sponge = inYard(test, raft, 12, 5, 12);
+		int full = sources(test);
+		live(test, raft, t -> {
+			boolean wet = level.getBlockState(sponge).is(Blocks.WET_SPONGE);
+			// 16 тиков поворота, а потом вниз
+			steer(test, raft, new Vec3(0, t <= 16 || wet ? 0 : -1, 0), t <= 16 ? new Vec3(0.6, 0.98, 0) : Vec3.ZERO);
+			if (t == 16) {
+				check(test, full == 16 * 16 * 3 && sources(test) == full && level.getBlockState(sponge).is(Blocks.SPONGE), "намокла над водой: источников %d", sources(test));
+			} else if (wet) {
+				int left = sources(test);
+				check(test, full - left >= 60 && full - left <= 65, "вобрала %d блоков", full - left);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Сколько в бассейне проверки источников. */
+	private static int sources(GameTestHelper test) {
+		int count = 0;
+		for (BlockPos pos : BlockPos.betweenClosed(4, 1, 4, 19, 3, 19)) {
+			count += test.getLevel().getFluidState(test.absolutePos(pos)).isSource() ? 1 : 0;
+		}
+		return count;
+	}
+
+	/** Губка упала с палубы в залитый трюм того же корабля: сама она теперь конструкция, а вода — чужая, и блоков у неё нет. */
+	@GameTest(structure = WIDE, maxTicks = 160)
+	public void a_sponge_drinks_a_flooded_hold(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		sea(test);
+		ServerConstruct ship = hull(test, Blocks.STONE_BRICKS);
+		test.setBlock(12, 7, 12, Blocks.SPONGE);
+		ServerConstruct[] sponge = {null};
+		live(test, ship, t -> {
+			if (t == 20) {
+				pour(ship, inside(ship), Fluids.WATER, 90);
+				sponge[0] = launch(test, 12, 7, 12);
+			} else if (t > 20) {
+				if (level.getBlockState(BlockPos.of(sponge[0].cells().iterator().nextLong())).is(Blocks.WET_SPONGE)) {
+					check(test, sponge[0].bounds().minY < surface(ship) + 1, "намокла в воздухе");
+					near(test, "воды в трюме", 90 - 64, water(ship), 1);
+					test.succeed();
 				}
 			}
 		});

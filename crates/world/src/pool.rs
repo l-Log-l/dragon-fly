@@ -163,7 +163,7 @@ mod tests {
                     let mut group = Group { substeps: i as u32 + 1, time: 0.05, ..Group::default() };
                     if i % 13 == 5 {
                         // такого тела в группе нет
-                        group.pairs.push(Pair { a: 7, b: None, memory: Default::default() });
+                        group.pairs.push(Pair { a: 7, b: None, memory: Default::default(), hits: [None; 2] });
                     }
                     group
                 })

@@ -4,6 +4,7 @@
 	"bounce": 0.1,
 	"stick": 0,
 	"strength": 3500,
+	"debris": "metal",
 	"blocks": [
 		"minecraft:exposed_copper", "minecraft:weathered_copper", "minecraft:oxidized_copper", "minecraft:oxidized_chiseled_copper",
 		"minecraft:weathered_chiseled_copper", "minecraft:exposed_chiseled_copper", "minecraft:chiseled_copper", "minecraft:waxed_oxidized_chiseled_copper",

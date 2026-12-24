@@ -8,6 +8,9 @@ import dev.dragonfly.block.BlockTraits;
 import dev.dragonfly.block.Materials;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.net.MaterialsPayload;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.file.Files;
@@ -24,6 +27,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -56,6 +61,18 @@ public final class MaterialsTest {
 			}
 		}
 		test.assertTrue(wrong.isEmpty(), "Свойства блоков: " + wrong);
+		test.succeed();
+	}
+
+	/** Игроку материалы сервера доходят слово в слово, и пакет невелик. */
+	@GameTest
+	public void a_player_learns_the_same_materials(GameTestHelper test) {
+		MaterialsPayload told = new MaterialsPayload(Materials.sheets());
+		ByteBuf wire = Unpooled.buffer();
+		MaterialsPayload.CODEC.encode(wire, told);
+		int size = wire.readableBytes();
+		test.assertTrue(told.sheets().size() > 90 && size < 1 << 17, "Материалов " + told.sheets().size() + ", байт " + size);
+		test.assertTrue(MaterialsPayload.CODEC.decode(wire).equals(told), "Дошло не то, что послано");
 		test.succeed();
 	}
 
@@ -201,5 +218,16 @@ public final class MaterialsTest {
 
 	private static BlockTraits traits(Block block) {
 		return BlockTraits.of(Block.getId(block.defaultBlockState()));
+	}
+
+	/** Всё, что есть в моде, лежит и в его вкладке. */
+	@GameTest
+	public void everything_is_on_the_tab(GameTestHelper test) {
+		CreativeModeTab tab = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(DragonFly.id("tab"));
+		tab.buildContents(new CreativeModeTab.ItemDisplayParameters(test.getLevel().enabledFeatures(), true, test.getLevel().registryAccess()));
+		List<Identifier> forgotten = BuiltInRegistries.ITEM.keySet().stream().filter(id -> id.getNamespace().equals(DragonFly.ID)
+				&& !tab.contains(new ItemStack(BuiltInRegistries.ITEM.getValue(id)))).toList();
+		Shipyard.check(test, forgotten.isEmpty(), "нет во вкладке: %s", forgotten);
+		test.succeed();
 	}
 }

@@ -4,6 +4,7 @@
 	"bounce": 0.1,
 	"stick": 0,
 	"strength": 6000,
+	"debris": "metal",
 	"blocks": ["minecraft:iron_block", "minecraft:anvil", "minecraft:chipped_anvil", "minecraft:damaged_anvil"],
 	"hollow": [
 		{"fill": 0.43, "blocks": ["minecraft:lava_cauldron"]},

@@ -508,7 +508,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		}
 		settled = true;
 		began = System.nanoTime();
-		all().forEach(construct -> construct.advance(construct.frame()));
+		all().forEach(ServerConstruct::pause);
 		if (physics != null && physics.settle()) {
 			walking.carry();
 			watching.tell();

@@ -4,5 +4,6 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 200,
+	"debris": "stone",
 	"blocks": ["minecraft:magma_block"]
 }

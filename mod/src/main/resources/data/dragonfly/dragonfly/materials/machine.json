@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 900,
+	"debris": "stone",
 	"blocks": [],
 	"hollow": [
 		{"fill": 0.6, "blocks": ["minecraft:blast_furnace", "minecraft:observer"]},

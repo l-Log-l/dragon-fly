@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 360,
+	"debris": "wood",
 	"blocks": [
 		"minecraft:acacia_log", "minecraft:stripped_acacia_log", "minecraft:acacia_wood", "minecraft:stripped_acacia_wood", "minecraft:acacia_planks",
 		"minecraft:acacia_slab", "minecraft:acacia_stairs", "minecraft:acacia_fence", "minecraft:acacia_fence_gate", "minecraft:acacia_pressure_plate",

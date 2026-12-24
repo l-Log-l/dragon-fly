@@ -4,5 +4,6 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1100,
+	"debris": "stone",
 	"blocks": ["minecraft:raw_iron_block", "minecraft:raw_copper_block"]
 }

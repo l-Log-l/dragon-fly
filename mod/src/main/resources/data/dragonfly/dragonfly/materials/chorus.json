@@ -4,5 +4,6 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 10,
+	"debris": "leaves",
 	"blocks": ["minecraft:chorus_plant", "minecraft:chorus_flower"]
 }

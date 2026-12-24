@@ -323,6 +323,37 @@
   [Blender](https://developer.blender.org/T53297), [Houdini](https://www.sidefx.com/ja/forum/post/387302/), [дым поезда](https://blenderartists.org/t/smoke-out-of-a-moving-train/498927).
 - Эффект Доплера игре не нужен, источник звука просто едет с кораблём: [OpenAL](https://hackage.haskell.org/package/OpenAL-1.3/docs/Sound-OpenAL-AL-Doppler.html), [LWJGL](https://legacy.lwjgl.org/documentation_openal_07.php.html), [лекции](https://wiki.eecs.yorku.ca/course_archive/2020-21/F/4462/_media/module10-openal.pdf).
 
+## Дрожь и сила удара
+
+- Скорость земли падает как расстояние в степени −1,7: замеры при уплотнении грунта падающим грузом, [Mayne 1984](https://www.academia.edu/58394928/Ground_Response_to_Dynamic_Compaction),
+  [ISSMGE](https://www.issmge.org/uploads/publications/84/52/GEO11Paper581.pdf). Что из этого замечает человек: [IOA](https://www.ioa.org.uk/system/files/proceedings/jm_nelson_human_response_to_blast_induced_ground_vibration_-_the_experiences_of_loacal_authority_environment.pdf),
+  [вертикаль чувствуют сильнее](https://www.ioa.org.uk/system/files/proceedings/ra_carman_experience_with_community_response_to_the_groundborne_vibration_from_construction_activity_when_eva.pdf),
+  [шкала Calgary](https://www.calgary.ca/Transportation/Roads/Documents/Truck-and-dangerous-goods/Human-Response-to-Traffic-Vibrations-Scale.pdf).
+- Тряска камеры — квадрат силы, поворот, а не сдвиг: [GDC](https://gdcvault.com/play/1023146/Math-for-Game-Programmers-Juicing), [Bevy](https://bevy.org/examples/camera/2d-screen-shake/);
+  её должно быть можно выключить: [Xbox XAG 117](https://learn.microsoft.com/en-us/gaming/accessibility/xbox-accessibility-guidelines/117).
+- Кратер и выброс из него: [кратеры](https://arxiv.org/abs/cond-mat/0301549), [выброс](https://www.osti.gov/biblio/6268093), [медленный удар о сыпучее](https://arxiv.org/pdf/2207.02897).
+
+## Пыль и осколки
+
+- Клуб — готовая картинка объёма со светом с шести сторон: [Unity](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/six-way-lighting.html),
+  [там же о дыме](https://unity.com/blog/engine-platform/realistic-smoke-with-6-way-lighting-in-vfx-graph). Мягкий край у земли: [NVIDIA](https://developer.download.nvidia.com/whitepapers/2007/SDK10/SoftParticles_hi.pdf),
+  цена большой прозрачности: [GPU Gems 3](https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-23-high-speed-screen-particles), [PowerVR](https://docs.imgtec.com/performance-guides/graphics-recommendations/html/topics/optimal-particle-rendering-on-powervr.html).
+- Клубится в вихревом поле без сгущений: [Bridson](https://www.dneg.com/wp-content/uploads/2022/11/2007.pdf), [Schechter, Bridson](https://www.cs.ubc.ca/~rbridson/docs/schechter-sca08-turbulence.pdf).
+- Расходится низким кольцом, как базисная волна: [OSTI](https://www.osti.gov/biblio/4180701), [USGS](https://www.usgs.gov/publications/base-surge-recent-volcanic-eruptions), [тяжёлый газ](https://arxiv.org/pdf/2101.04384).
+- Приёмы художников: [80.lv](https://80.lv/articles/powerful-impact-vfx-with-destruction-in-unreal-engine-5), [стилизованные взрывы](https://quirkbit.itch.io/adrift-arena/devlog/122433/creating-stylised-explosions).
+
+## Звук удара
+
+- Полный синтез пробовали и выбросили: стекло в нём звенело нотами втрое чище, чем в записях самой игры. Поэтому звук собирается из зёрен
+  записей: [Square Enix](https://www.ntnu.edu/documents/1001201110/1266017954/DAFx-15_submission_7.pdf/e66b153c-1b7b-4c29-b13c-83197d5c7c92), [Picard, Tsingos, Faure](https://inria.hal.science/inria-00394469),
+  [Crackdown 2](https://www.microsoft.com/en-us/research/?p=186041), вариации из одной записи — [Аалто](https://acris.aalto.fi/ws/portalfiles/portal/67780224/DAFx20in21_paper_22.pdf).
+- Слои «удар, толчок, хруст, осколки» и вещество в каждом: [Red Faction](https://designingsound.org/2010/04/01/audio-implementation-greats-6-physics-audio-part-1/), [Force Unleashed](https://designingsound.org/2010/04/audio-implementation-greats-7-physics-audio-part-2/),
+  [стекло The Last of Us Part II](https://www.gamespot.com/articles/the-complex-system-behind-breaking-glass-in-the-la/1100-6480713/), [слои взрыва](https://pixflow.net/blog/explosion-sound-effects-a-complete-guide).
+- Что слышно в ударе: материал — по затуханию, [Klatzky, Pai, Krotkov](https://www.cs.ubc.ca/labs/lci/papers/docs2000/pai-KlaPai00.pdf); размер — по низу и силе, [Grassi](https://dpss.psy.unipd.it/~massimiliano.pastore/papers/Grassi&al_2013.pdf);
+  шорох сыпучего — из песчинок, [PhISM](https://caml.music.mcgill.ca/~gary/618/week12/phism.html), [Cook](https://soundlab.cs.princeton.edu/publications/billsgait.pdf); осколки — [Zheng, James](https://research.cs.cornell.edu/FractureSound),
+  [шум ускорения](https://research.cs.cornell.edu/Sound/proxy/FasterAccelerationNoise_SCA2012.pdf).
+- Отзвук — шум, который спадает по формуле Эйринга: [линии задержки](https://www.dsprelated.com/freebooks/pasp/FDN_Reverberation.html), [Acoustic Texture](https://research.cs.cornell.edu/ambientsound/acoustictexture).
+
 ## Блоки и руки на движущемся корабле
 
 Луч переводится в оси корабля, а не блоки — в мир. На время действия игрок «в гостях» во дворе (`entity/Visit`): чужой мод видит

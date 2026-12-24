@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1e9,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:bedrock", "minecraft:reinforced_deepslate", "minecraft:end_portal_frame", "minecraft:command_block", "minecraft:repeating_command_block",
 		"minecraft:chain_command_block", "minecraft:structure_block", "minecraft:jigsaw", "minecraft:test_block", "minecraft:test_instance_block"

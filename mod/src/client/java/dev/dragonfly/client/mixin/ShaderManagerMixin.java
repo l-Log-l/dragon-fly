@@ -5,6 +5,7 @@ import com.mojang.blaze3d.shaders.ShaderType;
 import dev.dragonfly.client.light.ShipShader;
 import dev.dragonfly.client.render.Beam;
 import dev.dragonfly.client.render.GlueFilm;
+import dev.dragonfly.client.rubble.RubbleView;
 import net.minecraft.client.renderer.ShaderManager;
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
@@ -31,5 +32,6 @@ abstract class ShaderManagerMixin {
 		ShipShader.waves();
 		GlueFilm.prepare();
 		Beam.prepare();
+		RubbleView.prepare();
 	}
 }

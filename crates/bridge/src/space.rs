@@ -498,6 +498,7 @@ impl Space {
                 normal: hit.normal,
                 impulse: hit.impulse,
                 speed: hit.speed,
+                energy: hit.energy,
             }
             .write(out);
         }

@@ -4,6 +4,7 @@
 	"bounce": 0.1,
 	"stick": 0,
 	"strength": 60000,
+	"debris": "metal",
 	"blocks": ["minecraft:netherite_block", "minecraft:heavy_core"],
 	"sounds": ["minecraft:block.netherite_block.step", "minecraft:block.heavy_core.step"]
 }

@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 15,
+	"debris": "wood",
 	"blocks": ["minecraft:melon"],
 	"hollow": [
 		{"fill": 0.5, "blocks": ["minecraft:pumpkin"]},

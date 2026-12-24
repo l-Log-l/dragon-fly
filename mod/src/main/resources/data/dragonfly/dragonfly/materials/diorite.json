@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1300,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:diorite", "minecraft:diorite_slab", "minecraft:diorite_stairs", "minecraft:diorite_wall", "minecraft:polished_diorite",
 		"minecraft:polished_diorite_slab", "minecraft:polished_diorite_stairs"

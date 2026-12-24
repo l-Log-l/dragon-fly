@@ -22,6 +22,9 @@ public final class Rules {
 	/** Ранят ли удары конструкций. */
 	public static final GameRule<Boolean> HURT = GameRuleBuilder.forBoolean(true).category(OURS).buildAndRegister(DragonFly.id("impacts_hurt"));
 
+	/** Заводятся ли на конструкциях мобы сами, как на земле. */
+	public static final GameRule<Boolean> MOBS_ABOARD = GameRuleBuilder.forBoolean(true).category(OURS).buildAndRegister(DragonFly.id("mobs_spawn_aboard"));
+
 	/** Сколько блоков самое большее спустит киянка. */
 	public static final GameRule<Integer> MOST_BLOCKS = GameRuleBuilder.forInteger(32_768).range(1, 1 << 20).category(OURS).buildAndRegister(DragonFly.id("construct_blocks"));
 

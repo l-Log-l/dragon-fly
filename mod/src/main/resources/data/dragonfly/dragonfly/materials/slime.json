@@ -4,6 +4,7 @@
 	"bounce": 0.8,
 	"stick": 0,
 	"strength": 1500,
+	"debris": "jelly",
 	"blocks": ["minecraft:slime_block"],
 	"sounds": ["minecraft:block.slime_block.step"]
 }

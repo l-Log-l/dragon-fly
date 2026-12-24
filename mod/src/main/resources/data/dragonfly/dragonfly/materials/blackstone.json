@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1100,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:gilded_blackstone", "minecraft:chiseled_polished_blackstone", "minecraft:cracked_polished_blackstone_bricks",
 		"minecraft:polished_blackstone_pressure_plate", "minecraft:polished_blackstone_button", "minecraft:blackstone", "minecraft:blackstone_slab",

@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 2,
+	"debris": "stone",
 	"blocks": ["minecraft:turtle_egg", "minecraft:sniffer_egg"],
 	"hollow": [
 		{"fill": 0.3, "blocks": ["minecraft:dried_ghast"]},

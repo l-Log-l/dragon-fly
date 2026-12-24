@@ -1,11 +1,15 @@
 package dev.dragonfly.construct;
 
 import dev.dragonfly.yard.Yard;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BucketPickup;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluid;
@@ -80,15 +84,39 @@ public final class Bilge {
 				&& !level.getBlockState(BlockPos.containing(construct.toWorld(Vec3.atCenterOf(yard)))).blocksMotion();
 	}
 
-	/** Губка вбирает воду из отсека, в котором стоит. */
-	public static boolean soak(Level level, BlockPos yard) {
+	/**
+	 * Губка на корабле вбирает воду, которой коснулась: из отсека, где стоит, или из моря за бортом.
+	 *
+	 * @param around как она вбирает блоки воды вокруг клетки: это правило самой игры
+	 */
+	public static boolean soak(Level level, BlockPos yard, Predicate<BlockPos> around) {
 		BlockPos cell = Depths.beside(level, yard, FluidTags.WATER);
-		Rooms.Fill fill = cell == null ? null : Depths.reach(level, cell);
-		if (fill == null) {
+		if (cell == null) {
 			return false;
+		}
+		Rooms.Fill fill = Depths.reach(level, cell);
+		if (fill == null) {
+			BlockPos sea = Depths.source(level, cell);
+			return sea != null && (dry(level, sea) | around.test(sea));
 		}
 		pour(level, cell, fill.fluid(), -SPONGE);
 		return true;
+	}
+
+	/** Забирает воду из одной клетки. Игра ищет её только вокруг губки: в клетке самой губки у неё воды быть не может. */
+	private static boolean dry(Level level, BlockPos pos) {
+		BlockState state = level.getBlockState(pos);
+		if (!state.getFluidState().is(FluidTags.WATER)) {
+			return false;
+		}
+		if (state.getBlock() instanceof BucketPickup pickup && !pickup.pickupBlock(null, level, pos, state).isEmpty()) {
+			return true;
+		}
+		if (!state.liquid() && !state.is(Blocks.KELP) && !state.is(Blocks.KELP_PLANT) && !state.is(Blocks.SEAGRASS) && !state.is(Blocks.TALL_SEAGRASS)) {
+			return false;
+		}
+		Block.dropResources(state, level, pos);
+		return level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
 	}
 
 	private static void pour(Level level, BlockPos yard, Fluid fluid, float blocks) {

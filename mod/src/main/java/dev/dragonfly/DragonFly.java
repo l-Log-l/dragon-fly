@@ -21,9 +21,12 @@ import dev.dragonfly.entity.Standing;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.LimitPayload;
+import dev.dragonfly.net.MaterialsPayload;
 import dev.dragonfly.net.MotionPayload;
+import dev.dragonfly.net.QuakePayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.RoomsPayload;
+import dev.dragonfly.net.RubblePayload;
 import dev.dragonfly.net.StandPayload;
 import dev.dragonfly.net.UngluePayload;
 import dev.dragonfly.net.VanishPayload;
@@ -69,7 +72,10 @@ public final class DragonFly implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(LandPayload.TYPE, LandPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LiftPayload.TYPE, LiftPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LimitPayload.TYPE, LimitPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(MaterialsPayload.TYPE, MaterialsPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(MotionPayload.TYPE, MotionPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(QuakePayload.TYPE, QuakePayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(RubblePayload.TYPE, RubblePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RidePayload.TYPE, RidePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RoomsPayload.TYPE, RoomsPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(WavePayload.TYPE, WavePayload.CODEC);
@@ -85,11 +91,10 @@ public final class DragonFly implements ModInitializer {
 
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("materials"), new Materials());
 		CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> {
-			if (!client) {
-				Materials.resolve();
-			}
+			Materials.resolve();
 			BlockTraits.forget();
 		});
+		ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> ServerPlayNetworking.send(player, new MaterialsPayload(Materials.sheets())));
 		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).refresh()));
 
 		ServerTickEvents.START_WORLD_TICK.register(level -> ServerConstructs.of(level).begin());

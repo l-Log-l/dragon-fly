@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 250,
+	"debris": "glass",
 	"blocks": ["minecraft:amethyst_block", "minecraft:budding_amethyst"],
 	"hollow": [
 		{"fill": 0.3, "blocks": ["minecraft:amethyst_cluster", "minecraft:large_amethyst_bud", "minecraft:medium_amethyst_bud", "minecraft:small_amethyst_bud"]}

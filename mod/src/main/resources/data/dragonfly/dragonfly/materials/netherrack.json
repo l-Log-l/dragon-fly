@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 150,
+	"debris": "stone",
 	"blocks": ["minecraft:netherrack", "minecraft:crimson_nylium", "minecraft:warped_nylium"],
 	"sounds": ["minecraft:block.netherrack.step", "minecraft:block.nylium.step"]
 }

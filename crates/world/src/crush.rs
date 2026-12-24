@@ -116,9 +116,9 @@ pub(crate) fn time_for(need: f32, load: &Load, passed: f32) -> Option<f32> {
 /// Ломает блоки пятна, пока есть что ломать: `loads` — силы в крайних точках, `crumble` — импульс на джоуль прочности, от которого блок
 /// крошится, `hold` считает толщу. У сломанных `broken`, у остальных `done` — сколько в них вложено, а `load` — что на них легло в конце.
 ///
-/// Возвращает, какая доля удара прошла, пока всё это ломалось, и работу всего пятна, пока удар не начал слабеть.
-pub(crate) fn collapse(loads: &[([f32; 2], f32)], spots: &mut Vec<Spot>, cells: &mut [Cell], crumble: f32, hold: impl Fn(&Cell) -> f32) -> (f32, f32) {
-    let (mut passed, mut rate) = (0.0f32, 0.0f32);
+/// Возвращает, какая доля удара прошла, пока всё это ломалось, и что легло на всё пятно, пока удар не начал слабеть.
+pub(crate) fn collapse(loads: &[([f32; 2], f32)], spots: &mut Vec<Spot>, cells: &mut [Cell], crumble: f32, hold: impl Fn(&Cell) -> f32) -> (f32, Load) {
+    let (mut passed, mut whole) = (0.0f32, Load::default());
     for step in 0.. {
         spread(loads.iter().copied(), spots);
         cells.iter_mut().filter(|c| !c.broken).for_each(|c| c.load = Load::default());
@@ -130,7 +130,8 @@ pub(crate) fn collapse(loads: &[([f32; 2], f32)], spots: &mut Vec<Spot>, cells: 
             }
         }
         if step == 0 {
-            rate = spots.iter().map(|s| s.push * s.rush[0]).sum();
+            spots.iter().for_each(|s| whole.add(s, 1.0));
+            whole.rush = whole.first;
         }
         let sure = if step == 0 { 1.0 } else { SURE };
         let (mut all, mut need, mut any) = (Load::default(), 0.0f32, false);
@@ -172,7 +173,7 @@ pub(crate) fn collapse(loads: &[([f32; 2], f32)], spots: &mut Vec<Spot>, cells: 
         passed = until;
         spots.retain(|s| s.cells.iter().all(|&c| !cells[c as usize].broken));
     }
-    (passed, rate)
+    (passed, whole)
 }
 
 /// Давление в точках пятна: меняется по нему линейно, а сумма и момент — те же, что у сил `loads`. Так давит жёсткая плита.
@@ -304,8 +305,8 @@ mod tests {
         }
         let (w, h) = (size[0] as f32, size[1] as f32);
         let loads = [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]].map(|at| (at, mass * speed / 4.0));
-        let (passed, rate) = collapse(&loads, &mut spots, &mut cells, f32::INFINITY, |_| 1.0);
-        (passed, rate, cells)
+        let (passed, whole) = collapse(&loads, &mut spots, &mut cells, f32::INFINITY, |_| 1.0);
+        (passed, whole.first, cells)
     }
 
     /// Сломанное за каскад забрало ровно столько энергии, сколько выдерживало, а уцелевшее — не больше.

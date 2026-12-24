@@ -4,5 +4,6 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 160,
+	"debris": "ice",
 	"blocks": ["minecraft:blue_ice"]
 }

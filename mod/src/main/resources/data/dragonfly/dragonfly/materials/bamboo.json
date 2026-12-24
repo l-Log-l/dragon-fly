@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 220,
+	"debris": "wood",
 	"blocks": [
 		"minecraft:bamboo_block", "minecraft:stripped_bamboo_block", "minecraft:bamboo_planks", "minecraft:bamboo_mosaic", "minecraft:bamboo_mosaic_slab",
 		"minecraft:bamboo_mosaic_stairs", "minecraft:bamboo_slab", "minecraft:bamboo_stairs", "minecraft:bamboo_fence", "minecraft:bamboo_fence_gate",

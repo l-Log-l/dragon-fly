@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 1,
+	"debris": "leaves",
 	"fill": 0.02,
 	"passable": true,
 	"blocks": [

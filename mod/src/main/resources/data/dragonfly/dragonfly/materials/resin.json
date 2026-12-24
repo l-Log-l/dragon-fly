@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 10,
 	"strength": 120,
+	"debris": "stone",
 	"blocks": ["minecraft:resin_block", "minecraft:resin_clump"],
 	"sounds": ["minecraft:block.resin.step"]
 }

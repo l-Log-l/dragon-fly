@@ -734,7 +734,7 @@ impl World {
             }
             if solid {
                 let memory = self.memory.remove(&(id, 0)).unwrap_or_default();
-                group.pairs.push(Pair { a: group.members.len(), b: None, memory });
+                group.pairs.push(Pair { a: group.members.len(), b: None, memory, hits: [None; 2] });
             }
             let group = &mut groups[g];
             // подшаг не длиннее, чем позволяет самое быстрое тело группы
@@ -751,7 +751,7 @@ impl World {
             let (len_a, len_b) = (group.members[a].body.volume.len(), group.members[b].body.volume.len());
             let (a, b) = if len_b < len_a { (b, a) } else { (a, b) };
             let memory = self.memory.remove(&(group.members[a].id, group.members[b].id)).unwrap_or_default();
-            group.pairs.push(Pair { a, b: Some(b), memory });
+            group.pairs.push(Pair { a, b: Some(b), memory, hits: [None; 2] });
             let count = routes[i].strides(STRIDE).max(routes[k].strides(STRIDE)).min(MOST as f32) as u32;
             group.substeps = group.substeps.max(count).max(LEAST);
             group.members[a].meets = true;

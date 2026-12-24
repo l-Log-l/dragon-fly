@@ -263,8 +263,8 @@ public final class Depths {
 		if (place != Rooms.OUT && fill == null) {
 			return null;
 		}
-		Vec3 up = construct.frame().turnIn(new Vec3(0, 1, 0)), at = construct.toWorld(yard.getX() + 0.5, yard.getY() + 0.5, yard.getZ() + 0.5);
-		double low = at.y - (Math.abs(up.x) + Math.abs(up.y) + Math.abs(up.z)) / 2, y = low + deep;
+		Vec3 at = keel(construct, yard);
+		double low = at.y, y = low + deep;
 		if (fill != null) {
 			double surface = construct.surface(fill);
 			return surface > y ? new Felt(fill.fluid().defaultFluidState(), construct, Math.min(surface - low, 1), surface, Vec3.ZERO) : null;
@@ -275,6 +275,27 @@ public final class Depths {
 		FluidState sea = find(level, cell, at.x, y, at.z, false, level.getFluidState(cell), construct);
 		double surface = sea.isEmpty() ? y : cell.getY() + sea.getHeight(level, cell);
 		return surface > y ? new Felt(sea, owner(sea), Math.min(surface - low, 1), surface, construct.frame().turnIn(sea.getFlow(level, cell))) : null;
+	}
+
+	/** Под серединой клетки двора, на высоте самой нижней её точки. */
+	private static Vec3 keel(Construct construct, BlockPos yard) {
+		Vec3 up = construct.frame().turnIn(new Vec3(0, 1, 0));
+		return construct.toWorld(yard.getX() + 0.5, yard.getY() + 0.5, yard.getZ() + 0.5).subtract(0, (Math.abs(up.x) + Math.abs(up.y) + Math.abs(up.z)) / 2, 0);
+	}
+
+	/**
+	 * Где на самом деле лежит жидкость, что зашла в эту клетку двора снаружи: клетка моря, а если корабль стоит в залитом трюме другого —
+	 * клетка того, другого. {@code null} — снаружи сюда ничего не зашло.
+	 */
+	static @Nullable BlockPos source(Level level, BlockPos yard) {
+		Construct construct = Constructs.at(level, yard);
+		FluidState here = construct == null ? DRY : within(level, yard);
+		Construct owner = owner(here);
+		if (!lent(here) || owner == construct) {
+			return null;
+		}
+		Vec3 at = keel(construct, yard).add(0, SHALLOW, 0);
+		return BlockPos.containing(owner == null ? at : owner.toYard(at));
 	}
 
 	/** Налитое в отсек, если оно достаёт до этой клетки двора. */
@@ -327,6 +348,22 @@ public final class Depths {
 			}
 		}
 		return world;
+	}
+
+	/** Везёт ли кто-нибудь такую жидкость через эти клетки мира. */
+	public static boolean aboard(Level level, BlockPos low, BlockPos high, TagKey<Fluid> type) {
+		boolean any = false;
+		for (Construct construct : Constructs.of(level).near(AABB.encapsulatingFullBlocks(low, high))) {
+			any |= construct.wet();
+		}
+		if (any) {
+			for (BlockPos cell : BlockPos.betweenClosed(low, high)) {
+				if (at(level, cell, cell.getX() + 0.5, cell.getY() + 0.5, cell.getZ() + 0.5, DRY).is(type)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/** Задевает ли эта коробка мира хоть какую-нибудь жидкость. */

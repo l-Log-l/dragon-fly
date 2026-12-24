@@ -43,8 +43,10 @@ final class Tide {
 	private static final int AGAIN = 4, MOST = 4096;
 	/** Вода дошла до клетки, если поднялась в ней на столько, блоков, — как самый мелкий поток у игры, — и ушла, если осталось столько. */
 	private static final double CAME = 1 / 9.0, GONE = 1 / 64.0;
-	/** Больше мест за раз лава не пробует поджечь. */
-	private static final int SPARKS = 64;
+	/** Больше клеток лавы за раз не искрит: очень большой корабль займётся чуть позже. */
+	private static final int SPARKS = 512;
+	/** Лава поджигает то, что не дальше стольких клеток в стороне от неё и над ней. */
+	private static final int LEAP = 3;
 	private static final int RECURSION = 512;
 	private static final Direction[] SIDES = Direction.values();
 
@@ -54,8 +56,8 @@ final class Tide {
 	private final Long2ObjectLinkedOpenHashMap<Long2ByteOpenHashMap> blocks = new Long2ObjectLinkedOpenHashMap<>();
 	/** Секции двора, где блоки сменились. */
 	private final LongOpenHashSet changed = new LongOpenHashSet();
-	/** Была ли рядом вода в прошлый раз. */
-	private boolean wet;
+	/** Была ли рядом жидкость в прошлый раз и была ли такая, от которой летят искры. */
+	private boolean wet, hot;
 
 	Tide(ServerConstruct construct) {
 		this.construct = construct;
@@ -72,7 +74,7 @@ final class Tide {
 			return;
 		}
 		boolean lately = wet;
-		wet = construct.rooms().wet() || afloat();
+		look();
 		if (!wet && !lately) {
 			return;
 		}
@@ -90,26 +92,32 @@ final class Tide {
 				entry.setValue(visit(BlockPos.of(entry.getLongKey()), entry.getByteValue()));
 			}
 		}
-		if (wet) {
+		if (hot) {
 			smoulder();
 		}
 	}
 
-	/** Есть ли жидкость в секциях мира вокруг неё. */
-	private boolean afloat() {
+	/** Какая жидкость рядом: натёкшая в неё саму, чужая — она стоит в трюме или в бассейне другой — и та, что в секциях мира вокруг. */
+	private void look() {
 		AABB bounds = construct.bounds();
+		wet = hot = false;
+		for (Construct near : Constructs.of(level).near(bounds)) {
+			wet |= near == construct ? near.rooms().wet() : near.wet();
+			for (Rooms.Fill fill : near.rooms().fills()) {
+				hot |= fill.fluid().defaultFluidState().isRandomlyTicking();
+			}
+		}
 		int lowY = Math.max(Mth.floor(bounds.minY) >> 4, level.getMinSectionY()), highY = Math.min(Mth.floor(bounds.maxY) >> 4, level.getMaxSectionY());
 		for (int x = Mth.floor(bounds.minX) >> 4; x <= Mth.floor(bounds.maxX) >> 4; x++) {
 			for (int z = Mth.floor(bounds.minZ) >> 4; z <= Mth.floor(bounds.maxZ) >> 4; z++) {
 				LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
 				for (int y = lowY; chunk != null && y <= highY; y++) {
-					if (chunk.getSection(chunk.getSectionIndexFromSectionY(y)).maybeHas(state -> !state.getFluidState().isEmpty())) {
-						return true;
-					}
+					LevelChunkSection section = chunk.getSection(chunk.getSectionIndexFromSectionY(y));
+					hot |= section.isRandomlyTickingFluids();
+					wet = wet || hot || section.maybeHas(state -> !state.getFluidState().isEmpty());
 				}
 			}
 		}
-		return false;
 	}
 
 	// кому не всё равно
@@ -240,19 +248,19 @@ final class Tide {
 	}
 
 	/**
-	 * Лава, в которой корабль стоит или которая в него натекла, поджигает его, как любую постройку рядом. Игра выбирает для этого
-	 * случайные клетки каждой секции; здесь — столько же, но не больше {@link #SPARKS}.
+	 * Лава, в которой корабль стоит или которая в него натекла, поджигает его, как любую постройку рядом: так же часто и дальше по правилам
+	 * самой игры. Она искрит из случайных клеток секций мира, а здесь — из клеток двора, где эта лава сейчас стоит.
 	 */
 	private void smoulder() {
 		AABB box = construct.box();
 		RandomSource random = level.getRandom();
-		int sizeX = (int) box.getXsize() + 2, sizeY = (int) box.getYsize() + 2, sizeZ = (int) box.getZsize() + 2;
+		// корабль мог лечь на борт, и верх у него теперь где угодно
+		int sizeX = (int) box.getXsize() + 2 * LEAP, sizeY = (int) box.getYsize() + 2 * LEAP, sizeZ = (int) box.getZsize() + 2 * LEAP;
 		double tries = Math.min((double) sizeX * sizeY * sizeZ * level.getGameRules().get(GameRules.RANDOM_TICK_SPEED) * AGAIN / 4096, SPARKS);
 		for (; tries > 0 && random.nextDouble() < tries; tries--) {
-			BlockPos pos = construct.zero.offset((int) box.minX - 1 + random.nextInt(sizeX), (int) box.minY - 1 + random.nextInt(sizeY), (int) box.minZ - 1 + random.nextInt(sizeZ));
+			BlockPos pos = construct.zero.offset((int) box.minX - LEAP + random.nextInt(sizeX), (int) box.minY - LEAP + random.nextInt(sizeY), (int) box.minZ - LEAP + random.nextInt(sizeZ));
 			FluidState fluid = Depths.lent(construct, pos, CAME);
-			// под самой поверхностью: глубже огню взяться неоткуда
-			if (fluid != null && fluid.isRandomlyTicking() && Depths.lent(construct, pos.above(), CAME) == null) {
+			if (fluid != null && fluid.isRandomlyTicking()) {
 				Fluids.source(fluid.getType()).defaultFluidState().randomTick(level, pos, random);
 			}
 		}

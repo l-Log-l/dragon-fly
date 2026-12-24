@@ -18,6 +18,7 @@ accessible field net/minecraft/world/entity/ai/navigation/WallClimberNavigation 
 accessible field net/minecraft/world/level/pathfinder/Path target Lnet/minecraft/core/BlockPos;
 mutable field net/minecraft/world/level/pathfinder/Path target Lnet/minecraft/core/BlockPos;
 
+accessible field net/minecraft/client/renderer/texture/SpriteContents originalImage Lcom/mojang/blaze3d/platform/NativeImage;
 accessible method net/minecraft/client/renderer/rendertype/RenderType create (Ljava/lang/String;Lnet/minecraft/client/renderer/rendertype/RenderSetup;)Lnet/minecraft/client/renderer/rendertype/RenderType;
 
 accessible class net/minecraft/world/entity/InterpolationHandler$InterpolationData
@@ -49,6 +50,7 @@ accessible field net/minecraft/world/entity/decoration/BlockAttachedEntity pos L
 accessible class net/minecraft/server/level/ChunkMap$TrackedEntity
 accessible method net/minecraft/server/network/PlayerChunkSender sendChunk (Lnet/minecraft/server/network/ServerGamePacketListenerImpl;Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/level/chunk/LevelChunk;)V
 accessible field net/minecraft/server/level/ChunkMap entityMap Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;
+accessible field net/minecraft/server/level/ChunkMap level Lnet/minecraft/server/level/ServerLevel;
 accessible field net/minecraft/world/level/chunk/storage/EntityStorage level Lnet/minecraft/server/level/ServerLevel;
 
 accessible field net/minecraft/server/level/ServerLevel entityManager Lnet/minecraft/world/level/entity/PersistentEntitySectionManager;

@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 40,
 	"strength": 400,
+	"debris": "jelly",
 	"blocks": ["minecraft:honey_block"],
 	"sounds": ["minecraft:block.honey_block.step"]
 }

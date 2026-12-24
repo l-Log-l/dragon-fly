@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 330,
+	"debris": "wood",
 	"blocks": [
 		"minecraft:dark_oak_log", "minecraft:stripped_dark_oak_log", "minecraft:dark_oak_wood", "minecraft:stripped_dark_oak_wood",
 		"minecraft:dark_oak_planks", "minecraft:dark_oak_slab", "minecraft:dark_oak_stairs", "minecraft:dark_oak_fence", "minecraft:dark_oak_fence_gate",

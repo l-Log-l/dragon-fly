@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 15,
+	"debris": "glass",
 	"blocks": ["minecraft:glowstone", "minecraft:sea_lantern"],
 	"hollow": [
 		{"fill": 0.6, "blocks": ["minecraft:redstone_lamp"]}

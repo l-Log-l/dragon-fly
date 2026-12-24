@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1300,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:granite", "minecraft:granite_slab", "minecraft:granite_stairs", "minecraft:granite_wall", "minecraft:polished_granite",
 		"minecraft:polished_granite_slab", "minecraft:polished_granite_stairs"

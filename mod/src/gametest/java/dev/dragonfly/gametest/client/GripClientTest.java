@@ -8,6 +8,7 @@ import dev.dragonfly.client.GunView;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.entity.Ride;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -18,6 +19,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.client.CameraType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
@@ -248,14 +250,45 @@ public class GripClientTest implements FabricClientGameTest {
 			check(twist < 0.05, "ноша повернулась от палубы на %.3f", twist);
 			input.pressKey(options -> options.keyUse);
 
-			// своя палуба: поднять её нельзя, а закрепить можно
-			context.runOnClient(client -> client.player.setXRot(60));
-			sail(Vec3.ZERO, Vec3.ZERO);
+			// своя палуба: висит, пока он смотрит туда, где взялся, а отвёл взгляд — летит за ним вместе с хозяином
+			context.runOnClient(client -> {
+				client.player.setXRot(60);
+				client.player.getAbilities().flying = false;
+				client.player.onUpdateAbilities();
+			});
+			for (int i = 0; i < 5; i++) {
+				sail(Vec3.ZERO, Vec3.ZERO);
+			}
 			input.pressKey(options -> options.keyUse);
-			sail(Vec3.ZERO, Vec3.ZERO);
-			sail(Vec3.ZERO, Vec3.ZERO);
-			check(!held(), "поднял палубу, на которой стоит");
+			context.waitTicks(15);
+			Vec3 start = carpet("взялась");
+			context.waitTicks(20);
+			check(carpet("висит").distanceTo(start) < 0.1, "палуба под ногами уплывает");
+			context.runOnClient(client -> client.player.setXRot(-10));
+			context.waitTicks(30);
+			Vec3 high = carpet("вверх");
+			check(high.y > start.y + 3 && high.y < start.y + 40, "вверх поднялась на %.1f", high.y - start.y);
 			context.takeScreenshot("carry-3-aboard");
+			context.runOnClient(client -> {
+				client.player.setYRot(client.player.getYRot() + 90);
+				client.player.setXRot(30);
+			});
+			context.waitTicks(30);
+			check(carpet("вбок").subtract(high).horizontalDistance() > 2, "за взглядом вбок не полетела");
+			context.runOnClient(client -> client.player.setXRot(90));
+			context.waitTicks(30);
+			carpet("вниз");
+			// стоит снова посмотреть на то место, за которое взялся, — и она замирает
+			context.runOnClient(client -> {
+				ClientConstruct held = GunView.get().held();
+				Vec3 at = held.grip().at();
+				client.player.lookAt(EntityAnchorArgument.Anchor.EYES, held.frame().out(at.x, at.y, at.z));
+			});
+			context.waitTicks(20);
+			double left = server.computeOnServer(minecraft -> held(minecraft).velocity().length());
+			check(left < 0.5, "не остановилась: %.2f блока в секунду", left);
+			input.pressKey(options -> options.keyUse);
+			context.waitTicks(2);
 			int pinned = pinned().size();
 			input.pressKey(options -> options.keyPickItem);
 			context.waitTicks(3);
@@ -281,6 +314,22 @@ public class GripClientTest implements FabricClientGameTest {
 			context.takeScreenshot("carry-5-again");
 		}
 		System.out.println("ГРАВИ-ПУШКА: все случаи пройдены");
+	}
+
+	/** Где сейчас своя палуба, за которую игрок держится, стоя на ней. Он с неё не соскальзывает и не подпрыгивает. */
+	private Vec3 carpet(String step) {
+		Vec3 at = server.computeOnServer(minecraft -> {
+			ServerConstruct deck = deck(minecraft);
+			check(deck != null && held(minecraft) == deck, "%s: держит %s, а стоит на %s", step, held(minecraft), deck);
+			return deck.bounds().getCenter();
+		});
+		double gap = context.computeOnClient(client -> {
+			ClientConstruct deck = ClientConstructs.of(client.level).all().stream().filter(one -> one == Ride.host(client.player)).findFirst().orElse(null);
+			check(deck != null && client.player.onGround(), "%s: игрок не на палубе", step);
+			return client.player.getY() - deck.bounds().maxY;
+		});
+		System.out.printf(Locale.ROOT, "ГРАВИ-ПУШКА: %s — палуба на %.2f %.2f %.2f, до неё от ног %.3f%n", step, at.x, at.y, at.z, gap);
+		return at;
 	}
 
 	/** Десять тиков ведёт мышь. */

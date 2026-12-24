@@ -24,6 +24,8 @@ import org.jspecify.annotations.Nullable;
 public final class Grips {
 	/** Ближе и дальше этого конструкцию не держат, блоков. */
 	public static final double NEAREST = 2, FARTHEST = 128;
+	/** Ближе этого не держат палубу, на которой стоят: до неё и так рукой подать. */
+	private static final double UNDERFOOT = 0.5;
 	/** Бросок самой тяжёлой и самой лёгкой, блоков в секунду. */
 	private static final double HEAVE = 15, FLING = 40;
 	/** Толчок без хватки — самой тяжёлой и самой лёгкой, блоков в секунду. */
@@ -47,6 +49,11 @@ public final class Grips {
 	Grips(ServerLevel level, ServerConstructs constructs) {
 		this.level = level;
 		this.constructs = constructs;
+	}
+
+	/** Как близко её можно подвести. {@code aboard} — он сам стоит на ней. */
+	public static double nearest(boolean aboard) {
+		return aboard ? UNDERFOOT : NEAREST;
 	}
 
 	/** Что он несёт; {@code null} — ничего. */
@@ -124,7 +131,6 @@ public final class Grips {
 	}
 
 	private void take(ServerPlayer player, ServerConstruct construct, Vec3 at, GunPayload how) throws AssemblyException {
-		Grip.apart(player, construct);
 		allow(player, construct, at);
 		ServerConstruct before = held(player);
 		if (before != null) {
@@ -178,7 +184,6 @@ public final class Grips {
 		if (player.getCooldowns().isOnCooldown(player.getMainHandItem())) {
 			return;
 		}
-		Grip.apart(player, construct);
 		allow(player, construct, at);
 		if (construct.pinned) {
 			throw Assembly.refusal("pinned");

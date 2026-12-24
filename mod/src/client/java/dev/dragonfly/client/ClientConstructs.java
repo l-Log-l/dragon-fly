@@ -5,7 +5,6 @@ import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.Ghost;
 import dev.dragonfly.client.render.Swap;
 import dev.dragonfly.construct.Constructs;
-import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.Placement;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Settings;
@@ -110,11 +109,11 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	// вести с сервера
 
 	void appear(AppearPayload payload) {
-		ClientConstruct old = get(payload.id());
+		ClientConstruct old = get(payload.motion().id());
 		if (old != null) {
 			drop(old);
 		}
-		ClientConstruct construct = new ClientConstruct(this, payload.id(), payload.plot(), payload.step(), payload.chunks(), Frame.of(payload.pose()));
+		ClientConstruct construct = new ClientConstruct(this, payload);
 		ClientConstruct whole = get(payload.from());
 		if (whole != null) {
 			construct.parted(whole);
@@ -353,6 +352,14 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			introduce();
 		}
 		return world;
+	}
+
+	/** Свойства блоков сменились. */
+	void refresh() {
+		if (world != null) {
+			book.retell();
+			world.orders().refresh();
+		}
 	}
 
 	/** Рассказывает пустому миру движка обо всём, что есть. */

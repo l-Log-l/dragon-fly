@@ -1,6 +1,10 @@
 package dev.dragonfly.client;
 
 import dev.dragonfly.DragonFly;
+import dev.dragonfly.block.Materials;
+import dev.dragonfly.client.rubble.Rubble;
+import dev.dragonfly.client.rubble.RubbleView;
+import dev.dragonfly.client.sound.Studio;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.GluePayload;
@@ -8,9 +12,12 @@ import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.LimitPayload;
+import dev.dragonfly.net.MaterialsPayload;
 import dev.dragonfly.net.MotionPayload;
+import dev.dragonfly.net.QuakePayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.RoomsPayload;
+import dev.dragonfly.net.RubblePayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.net.WavePayload;
 import net.fabricmc.api.ClientModInitializer;
@@ -20,9 +27,11 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderEvents;
 import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.Identifier;
 
 public final class DragonFlyClient implements ClientModInitializer {
@@ -41,8 +50,30 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(BeaconPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).beacon(payload));
 		ClientPlayNetworking.registerGlobalReceiver(WavePayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).wave(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LimitPayload.TYPE, (payload, context) -> Preview.get().most(payload.blocks()));
+		ClientPlayNetworking.registerGlobalReceiver(MaterialsPayload.TYPE, (payload, context) -> {
+			// у того, кто играет один, книга с сервером общая
+			if (!context.client().hasSingleplayerServer()) {
+				Materials.accept(payload.sheets());
+				ClientConstructs.of(context.client().level).refresh();
+			}
+		});
+		CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> {
+			ClientLevel level = client ? Minecraft.getInstance().level : null;
+			if (level != null) {
+				ClientConstructs.of(level).refresh();
+			}
+		});
 		ClientTickEvents.START_WORLD_TICK.register(level -> ClientConstructs.of(level).tick());
 		ClientTickEvents.END_CLIENT_TICK.register(Preview.get()::tick);
+
+		Quakes quakes = Quakes.get();
+		ClientPlayNetworking.registerGlobalReceiver(QuakePayload.TYPE, (payload, context) -> quakes.strike(context.client(), payload));
+		ClientPlayNetworking.registerGlobalReceiver(RubblePayload.TYPE, (payload, context) -> quakes.scatter(context.client(), payload));
+		ClientTickEvents.END_CLIENT_TICK.register(quakes::tick);
+		ClientTickEvents.END_CLIENT_TICK.register(Rubble.get()::tick);
+		ClientTickEvents.END_CLIENT_TICK.register(Studio.get()::tick);
+		WorldRenderEvents.AFTER_ENTITIES.register(context -> RubbleView.solid(context.consumers(), context.worldState().cameraRenderState.pos, part()));
+		WorldRenderEvents.END_MAIN.register(context -> RubbleView.clear(context.worldState(), part()));
 
 		GlueView glue = GlueView.get();
 		ClientPlayNetworking.registerGlobalReceiver(GluePayload.TYPE, (payload, context) -> glue.show(context.client().level, payload.patches()));
@@ -59,5 +90,9 @@ public final class DragonFlyClient implements ClientModInitializer {
 		WorldRenderEvents.END_MAIN.register(context -> gun.draw(Minecraft.getInstance(), context.worldState().cameraRenderState));
 		ClientPreAttackCallback.EVENT.register(gun::hit);
 		UseItemCallback.EVENT.register((player, level, hand) -> gun.wonder(player, hand));
+	}
+
+	private static float part() {
+		return Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
 	}
 }

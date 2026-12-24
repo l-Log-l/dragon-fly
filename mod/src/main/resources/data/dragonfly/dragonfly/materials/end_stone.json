@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 1500,
+	"debris": "stone",
 	"blocks": [
 		"minecraft:end_stone", "minecraft:end_stone_bricks", "minecraft:end_stone_brick_slab", "minecraft:end_stone_brick_stairs",
 		"minecraft:end_stone_brick_wall"

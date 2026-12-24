@@ -4,5 +4,6 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 180,
+	"debris": "soil",
 	"blocks": ["minecraft:clay"]
 }

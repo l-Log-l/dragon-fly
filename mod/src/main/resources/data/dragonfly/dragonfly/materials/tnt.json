@@ -4,5 +4,6 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 60,
+	"debris": "cloth",
 	"blocks": ["minecraft:tnt"]
 }

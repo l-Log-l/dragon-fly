@@ -4,10 +4,10 @@ import java.nio.ByteBuffer;
 
 // Файл создан по crates/bridge/src/protocol.rs командой `cargo run -p bridge --bin java`. Руками не править.
 
-/** Удар. */
+/** Удар двух тел за тик: место, блоки и скорость — у самого сильного из касаний, импульс и энергия — у всех вместе. */
 public final class Struck {
 	/** Байт в сообщении. */
-	public static final int SIZE = 84;
+	public static final int SIZE = 88;
 
 	public long a;
 	/** 0 — рельеф, −1 — граница мира. */
@@ -21,6 +21,8 @@ public final class Struck {
 	public float impulse;
 	/** Скорость сближения. */
 	public float speed;
+	/** Сколько энергии удар отнял у тел за тик, Дж: и той, что ушла в сломанные блоки. */
+	public float energy;
 
 	public void read(ByteBuffer bytes) {
 		a = bytes.getLong();
@@ -39,6 +41,7 @@ public final class Struck {
 		normalZ = bytes.getFloat();
 		impulse = bytes.getFloat();
 		speed = bytes.getFloat();
+		energy = bytes.getFloat();
 	}
 
 	public void write(ByteBuffer bytes) {
@@ -58,5 +61,6 @@ public final class Struck {
 		bytes.putFloat(normalZ);
 		bytes.putFloat(impulse);
 		bytes.putFloat(speed);
+		bytes.putFloat(energy);
 	}
 }

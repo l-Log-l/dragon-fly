@@ -24,6 +24,10 @@ loom {
 			vmArg '-Xmx2G'
 			// какие проверки с окном запускать: -Pshow=board
 			vmArg "-Ddragonfly.tests=${findProperty('show') ?: ''}"
+			// с задержкой в сети стенд не должен ждать каждый пакет
+			if (findProperty('show') == 'lag') {
+				vmArg '-Dfabric.client.gametest.disableNetworkSynchronizer=true'
+			}
 			// какие проверки на сервере: -Ponly=save_test_*
 			if (findProperty('only')) {
 				vmArg "-Dfabric-api.gametest.filter=dragonfly-test:${findProperty('only')}"

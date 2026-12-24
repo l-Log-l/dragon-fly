@@ -4,7 +4,7 @@
 #
 #   bash tools/natives.sh                                  движок под Linux
 #   bash tools/gradle.sh remapJar remapGametestJar         сам jar и проверки к нему
-#   bash tools/ready.sh [show water…]                      проверка; ADD=чужой.jar — вместе с чужим модом
+#   bash tools/ready.sh [show water…]                      проверка; ADD=чужой.jar — вместе с чужим модом; код — сколько упало
 #
 # Нужны WSL, а в нём openjdk-21-jre-headless, xvfb, xauth, libgl1-mesa-dri, libglx-mesa0, python3. Всё своё лежит в ~/dragonfly-ready.
 set -euo pipefail
@@ -52,6 +52,7 @@ server() {
   timeout 170 java -Xmx3G -Dfabric-api.gametest -jar "../$minecraft-$loader.jar" nogui > "$home/server.log" 2>&1 || code=$?
   echo "сервер: код $code"
   grep -E "required tests|   - dragonfly-test|unexpected exception|Incompatible|incompatible with" -A1 "$home/server.log" | cut -c1-400 | head -30 || true
+  [ "$code" = 0 ]
 }
 
 # client ИМЯ СЕКУНД [сцена] — без сцены это обычный запуск, как у игрока: до главного меню
@@ -60,23 +61,35 @@ client() {
   mods "$run" "${3:-}"
   cd "$run"
   timeout "$2" xvfb-run -a -s "-screen 0 1280x800x24" java -Xmx3G ${3:+-Dfabric.client.gametest "-Ddragonfly.tests=$3"} \
+    $([ "${3:-}" != lag ] || echo -Dfabric.client.gametest.disableNetworkSynchronizer=true) \
     -cp "$(cat "$at/classpath")" net.fabricmc.loader.impl.launch.knot.KnotClient --username Tester --version "$minecraft" --gameDir "$run" \
     --assetsDir "$loom/assets" --assetIndex "$(basename "$loom"/assets/indexes/"$minecraft"-*.json .json)" \
     --accessToken 0 --uuid 00000000-0000-0000-0000-000000000001 --versionType release > "$home/client-$1.log" 2>&1 || code=$?
-  if [ -z "${3:-}" ] && [ $code = 124 ] && grep -q "textures/atlas/blocks.png-atlas" "$home/client-$1.log"; then code="0, дошёл до меню"; fi
-  echo "$1: код $code за $((SECONDS - start)) с"
+  local told=$code
+  if [ -z "${3:-}" ] && [ $code = 124 ] && grep -q "textures/atlas/blocks.png-atlas" "$home/client-$1.log"; then code=0 told="0, дошёл до меню"; fi
+  echo "$1: код $told за $((SECONDS - start)) с"
   grep -E "Incompatible|incompatible with|AssertionError|Game crashed|Couldn't compile|^java\..*(Exception|Error)" "$home/client-$1.log" | grep -v OpenAL | cut -c1-300 | head -8 || true
   # не каждая сцена снимает кадры
   [ ! -d screenshots ] || { rm -rf "$root/.cache/out/ready-$1" && cp -r screenshots "$root/.cache/out/ready-$1"; }
+  [ "$code" = 0 ]
+}
+
+# ждёт всё запущенное и считает упавшее
+failed=0 runs=()
+gather() {
+  for run in "${runs[@]}"; do wait "$run" || failed=$((failed + 1)); done
+  runs=()
 }
 
 mkdir -p "$home/server" "$home/client"
 python3 "$root/tools/ready.py" client "$loom/$minecraft" "$loader" "$home/client"
-server & client plain 45 &
-wait
+server & runs+=($!)
+client plain 45 & runs+=($!)
+gather
 # сцены — по три: каждой нужно 3 ГБ и четыре ядра
 while [ $# -gt 0 ]; do
-  for scene in "${@:1:3}"; do client "$scene" 200 "$scene" & done
-  wait
+  for scene in "${@:1:3}"; do client "$scene" 200 "$scene" & runs+=($!); done
+  gather
   shift $(($# < 3 ? $# : 3))
 done
+exit $failed

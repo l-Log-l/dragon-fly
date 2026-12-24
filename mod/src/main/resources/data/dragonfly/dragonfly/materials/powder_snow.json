@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 1,
+	"debris": "snow",
 	"blocks": ["minecraft:powder_snow"],
 	"sounds": ["minecraft:block.powder_snow.step"]
 }

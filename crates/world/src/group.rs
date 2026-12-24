@@ -85,8 +85,9 @@ impl Ground {
     }
 }
 
-/// Удар: тела сошлись быстрее, чем [`HARD`].
-#[derive(Clone, Copy, PartialEq, Debug)]
+/// Удар двух тел за тик: они сошлись быстрее, чем [`HARD`]. Место и скорость — у самого сильного из касаний, импульс и энергия — у всех
+/// вместе.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Hit {
     pub a: Id,
     /// `None` — рельеф, [`WALL`] — граница мира.
@@ -99,6 +100,8 @@ pub struct Hit {
     /// кг·блок/с
     pub impulse: f32,
     pub speed: f32,
+    /// Сколько энергии удар отнял у тел за тик, Дж: и той, что ушла в сломанные блоки.
+    pub energy: f32,
 }
 
 /// Путь тела за подшаг, блоков. Не больше запаса поиска касаний: пройти сквозь стену нельзя ни с какой скоростью.
@@ -202,6 +205,8 @@ pub(crate) struct Pair {
     pub a: usize,
     pub b: Option<usize>,
     pub memory: Memory,
+    /// Удары этой пары за тик: место в [`Group::hits`] и энергия самого сильного касания. Второй — о стену границы мира.
+    pub hits: [Option<(u32, f32)>; 2],
 }
 
 pub(crate) struct Link {
@@ -491,19 +496,38 @@ impl Group {
             memory.time = time;
             memory.pushes[c.slot] = c.push;
             if c.approach > HARD && c.touches && c.load > 0.0 {
-                self.hits.push(Hit {
-                    a: self.members[c.a].id,
-                    b: if c.wall { Some(WALL) } else { c.b.map(|b| self.members[b].id) },
-                    block_a: c.blocks[0],
-                    block_b: c.blocks[1],
-                    point: c.point,
-                    normal: c.normal,
-                    impulse: c.load,
-                    speed: c.approach,
-                });
+                self.strike(c, c.approach, c.load, c.load * c.approach / 2.0);
             }
         }
         self.load_links(desk, time);
+    }
+
+    /// Записывает удар в этом касании: тела сошлись с этой скоростью, обменялись импульсом и потеряли столько энергии.
+    pub(crate) fn strike(&mut self, c: &Contact, speed: f32, impulse: f32, energy: f32) {
+        let slot = &mut self.pairs[c.pair].hits[c.wall as usize];
+        let (place, most) = slot.unwrap_or((self.hits.len() as u32, f32::NEG_INFINITY));
+        let mut sum = [impulse, energy];
+        if slot.is_none() {
+            self.hits.push(Hit::default());
+        } else {
+            let known = &self.hits[place as usize];
+            sum = [known.impulse + impulse, known.energy + energy];
+        }
+        let hit = &mut self.hits[place as usize];
+        if energy > most {
+            *hit = Hit {
+                a: self.members[c.a].id,
+                b: if c.wall { Some(WALL) } else { c.b.map(|b| self.members[b].id) },
+                block_a: c.blocks[0],
+                block_b: c.blocks[1],
+                point: c.point,
+                normal: c.normal,
+                speed,
+                ..*hit
+            };
+        }
+        [hit.impulse, hit.energy] = sum;
+        *slot = Some((place, most.max(energy)));
     }
 
     /// Учитывает, как силы шарниров меняются от поворота тел за подшаг.
@@ -598,7 +622,7 @@ impl Group {
     /// Касания одной пары; `space` — коробка первого тела. `true` — тела касаются или коснутся за подшаг, а не просто близко.
     fn touch_pair(&mut self, p: usize, ground: &Ground, desk: &mut Desk, space: Option<[Point; 2]>, time: f32) -> bool {
         let land = self.terrain.as_ref().unwrap_or(&ground.terrain);
-        let Pair { a, b, memory } = &mut self.pairs[p];
+        let Pair { a, b, memory, .. } = &mut self.pairs[p];
         let (a, b) = (*a, *b);
         let old = &desk.olds[p];
         let body_a = &self.members[a].body;

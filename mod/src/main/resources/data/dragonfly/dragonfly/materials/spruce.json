@@ -4,6 +4,7 @@
 	"bounce": 0.05,
 	"stick": 0,
 	"strength": 200,
+	"debris": "wood",
 	"blocks": [
 		"minecraft:spruce_log", "minecraft:stripped_spruce_log", "minecraft:spruce_wood", "minecraft:stripped_spruce_wood", "minecraft:spruce_planks",
 		"minecraft:spruce_slab", "minecraft:spruce_stairs", "minecraft:spruce_fence", "minecraft:spruce_fence_gate", "minecraft:spruce_pressure_plate",

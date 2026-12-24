@@ -132,8 +132,8 @@ pub(crate) struct Scene {
     cells: Vec<Cell>,
     loads: Vec<([f32; 2], f32)>,
     strains: Vec<Strain>,
-    /// Работа каждого удара, пока он не начал слабеть, и чей он.
-    rates: Vec<(u32, f32)>,
+    /// Удары: чей он, что легло на всё его пятно и место одного из его касаний в общем списке.
+    blows: Vec<(u32, Load, usize)>,
     /// Кучи, где в последний раз что-то сломалось.
     holed: Vec<u32>,
     rim: Vec<[f32; 2]>,
@@ -171,7 +171,7 @@ impl Group {
         }
         let mut scene = std::mem::take(&mut desk.scene);
         scene.strains.clear();
-        scene.rates.clear();
+        scene.blows.clear();
         let mut start = 0;
         for near in desk.contacts.chunk_by(|a, b| a.pair == b.pair) {
             if near.iter().any(Contact::wounds) {
@@ -358,7 +358,7 @@ impl Group {
 
     /// Делит удар между блоками пятна и записывает, какую работу принял каждый и кто сломался.
     fn press(&self, ground: &Ground, desk: &Desk, plane: &Plane, scene: &mut Scene, time: f32) {
-        let Scene { flat, spots, seats, cells, loads, strains, rates, .. } = scene;
+        let Scene { flat, spots, seats, cells, loads, strains, blows, .. } = scene;
         let of = |f: &(f32, usize)| &desk.contacts[f.1];
         let first = of(&flat[0]);
         let ends = [Some(first.a), first.b];
@@ -430,10 +430,10 @@ impl Group {
         loads.clear();
         loads.extend(flat.iter().map(of).filter(|c| c.load > 0.0).map(|c| (plane.flat(c.point), c.load)));
         let hold = |c: &Cell| ground.hold(volumes[c.side], c.block, ways[c.side], c.strength);
-        let (passed, rate) = collapse(loads, spots, cells, CRUMBLE * time, hold);
+        let (passed, whole) = collapse(loads, spots, cells, CRUMBLE * time, hold);
 
         let island = ends.into_iter().flatten().map(|i| desk.root[i]).find(|&r| r != u32::MAX).unwrap_or(u32::MAX);
-        rates.push((island, rate));
+        blows.push((island, whole, flat[0].1));
         // Обломки одного тела расталкивает другое, а стоящее никого не расталкивает. Импульс у нас общий на обоих, поэтому масса обломков
         // берётся с весом: сближение замедлится ровно так, как если бы толчок достался только тому, кто их толкает.
         let mass = |end: Option<usize>| end.filter(|&i| self.members[i].moves()).map(|i| desk.swift[i].inertia.mass);
@@ -492,7 +492,7 @@ impl Group {
 
     /// Ломает блоки, над которыми совершено слишком много работы, и тормозит тела ровно на эту работу и на разгон обломков.
     fn yield_to(&mut self, ground: &Ground, desk: &Desk, scene: &mut Scene) -> bool {
-        let Scene { strains, rates, holed, .. } = scene;
+        let Scene { strains, blows, holed, .. } = scene;
         strains.sort_unstable_by_key(|s| (s.island, s.whose, s.block, s.by));
         strains.dedup_by(|next, kept| {
             let same = (next.island, next.whose, next.block) == (kept.island, kept.whose, kept.block);
@@ -533,9 +533,12 @@ impl Group {
                 // доля удара, к которой в сломанные блоки вложено ровно столько, сколько они выдерживали
                 part = time_for(need, &all, 0.0).unwrap_or(1.0);
                 // остаток делится между телом и обломками, как при любом неупругом ударе
-                let whole: f32 = rates.iter().filter(|r| r.0 == island).map(|r| r.1).sum();
+                let whole: f32 = blows.iter().filter(|b| b.0 == island).map(|b| b.1.first).sum();
                 part += (1.0 - part) * debris / (whole + debris).max(f32::MIN_POSITIVE);
                 holed.push(island);
+                for (_, load, near) in blows.iter().filter(|b| b.0 == island) {
+                    self.strike(&desk.contacts[*near], load.rush / load.push.max(f32::MIN_POSITIVE), load.push * part, load.work(part));
+                }
                 for i in 0..self.members.len() {
                     if desk.root[i] == island {
                         let body = &mut self.members[i].body;

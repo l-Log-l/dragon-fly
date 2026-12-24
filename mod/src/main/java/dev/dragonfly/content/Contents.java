@@ -3,17 +3,16 @@ package dev.dragonfly.content;
 import dev.dragonfly.DragonFly;
 import java.util.List;
 import java.util.function.Function;
-import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
+import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
 import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.CreativeModeTab;
-import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.level.ItemLike;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -49,12 +48,8 @@ public final class Contents {
 
 	/** Вызов регистрирует всё, пока реестры ещё открыты. */
 	public static void register() {
-		show(CreativeModeTabs.TOOLS_AND_UTILITIES, MALLET, GLUE, GRAVITY_GUN);
-		show(CreativeModeTabs.FUNCTIONAL_BLOCKS, KEEL, CRADLE);
-		show(CreativeModeTabs.REDSTONE_BLOCKS, KEEL, CRADLE);
-	}
-
-	private static void show(ResourceKey<CreativeModeTab> tab, ItemLike... things) {
-		ItemGroupEvents.modifyEntriesEvent(tab).register(entries -> List.of(things).forEach(entries::accept));
+		// своя вкладка в творческом режиме, и в ней всё, что есть в моде
+		Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, DragonFly.id("tab"), FabricItemGroup.builder().title(Component.translatable("itemGroup.dragonfly"))
+				.icon(() -> new ItemStack(CRADLE)).displayItems((parameters, entries) -> List.of(CRADLE, KEEL, GLUE, MALLET, GRAVITY_GUN).forEach(entries::accept)).build());
 	}
 }

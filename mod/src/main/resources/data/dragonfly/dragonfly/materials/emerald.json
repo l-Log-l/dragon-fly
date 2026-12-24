@@ -4,6 +4,7 @@
 	"bounce": 0.1,
 	"stick": 0,
 	"strength": 6000,
+	"debris": "metal",
 	"blocks": ["minecraft:emerald_block"],
 	"instruments": ["bit"]
 }

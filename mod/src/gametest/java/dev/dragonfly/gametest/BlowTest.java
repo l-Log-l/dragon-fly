@@ -211,6 +211,40 @@ public class BlowTest {
 		});
 	}
 
+	/** Корабль на несколько тиков замер: мир впереди ещё не загружен. Это не удар о стену: ни стоящий, ни подпрыгнувший с места не сойдёт. */
+	@GameTest(maxTicks = 100, structure = WIDE)
+	public void a_ship_that_waits_for_the_world_throws_nobody(GameTestHelper test) {
+		open(test);
+		fill(test, 0, 3, 0, 6, 3, 6, Blocks.STONE);
+		ServerConstruct deck = assemble(test, 0, 3, 0, 6, 3, 6);
+		Pig[] pigs = new Pig[2];
+		Vec3[] places = new Vec3[2];
+		live(test, deck, t -> {
+			steer(test, deck, new Vec3(Math.clamp(t - 10, 0, 10) * 2, 0, 0), Vec3.ZERO);
+			if (t == 2) {
+				pigs[0] = pig(test, 2.5, 4, 2.5);
+				pigs[1] = pig(test, 4.5, 4, 4.5);
+			} else if (t == 23) {
+				for (int i = 0; i < 2; i++) {
+					places[i] = Figure.sole(deck, pigs[i]);
+				}
+				pigs[1].setDeltaMovement(0, 0.42, 0);
+			} else if (t == 26 || t == 30) {
+				check(test, t == 30 || !pigs[1].onGround(), "свинья не подпрыгнула");
+				ServerConstructs.of(test.getLevel()).orders().hold(deck.id, true);
+			} else if (t == 27 || t == 33) {
+				ServerConstructs.of(test.getLevel()).orders().hold(deck.id, false);
+			} else if (t == 45) {
+				for (int i = 0; i < 2; i++) {
+					double slid = Figure.sole(deck, pigs[i]).distanceTo(places[i]);
+					check(test, Ride.of(pigs[i]).onConstruct() && slid < 0.05, "%s сошла с места на %.2f", i == 0 ? "стоявшая" : "прыгнувшая", slid);
+					pigs[i].discard();
+				}
+				test.succeed();
+			}
+		});
+	}
+
 	/** Свинья падает на палубу, которая сама идёт вверх или вниз. */
 	private static void meet(GameTestHelper test, int height, double drop, double speed) {
 		open(test);
@@ -221,9 +255,7 @@ public class BlowTest {
 		live(test, deck, t -> {
 			steer(test, deck, new Vec3(0, speed, 0), Vec3.ZERO);
 			if (t == 2) {
-				pig[0] = pig(test, 3.5, 0, 3.5);
-				pig[0].setPos(pig[0].getX(), deck.bounds().maxY + drop, pig[0].getZ());
-				Ride.of(pig[0]);
+				pig[0] = pig(test, 3.5, height + 1 + drop, 3.5);
 				top[0] = pig[0].getY();
 			} else if (t > 2 && pig[0].onGround()) {
 				double falls = Math.sqrt(64 * (top[0] - pig[0].getY())), closing = falls + speed;

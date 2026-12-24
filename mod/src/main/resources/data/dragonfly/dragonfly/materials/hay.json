@@ -4,6 +4,7 @@
 	"bounce": 0,
 	"stick": 0,
 	"strength": 150,
+	"debris": "leaves",
 	"blocks": ["minecraft:hay_block", "minecraft:target"],
 	"instruments": ["banjo"]
 }

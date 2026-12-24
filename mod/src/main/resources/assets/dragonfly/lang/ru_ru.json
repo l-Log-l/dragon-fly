@@ -1,4 +1,5 @@
 {
+	"itemGroup.dragonfly": "Dragon Fly",
 	"gamerule.category.dragonfly.constructs": "Конструкции",
 	"gamerule.dragonfly.impacts_break_blocks": "Удары ломают блоки",
 	"gamerule.dragonfly.impacts_break_blocks.description": "Ломают ли удары конструкций блоки мира и самих конструкций.",
@@ -29,6 +30,8 @@
 	"item.dragonfly.mallet": "Киянка корабела",
 	"item.dragonfly.mallet.second": "Отметь второй угол коробки: крадучись, по блоку. Крадучись в воздух — забыть",
 	"block.dragonfly.keel": "Киль",
+	"gamerule.dragonfly.mobs_spawn_aboard": "Мобы заводятся на кораблях",
+	"gamerule.dragonfly.mobs_spawn_aboard.description": "Появляются ли мобы на конструкциях сами, как на земле: монстры — в тёмных трюмах, животные — на траве.",
 	"gamerule.dragonfly.construct_blocks": "Блоков в постройке",
 	"gamerule.dragonfly.construct_blocks.description": "Сколько блоков самое большее можно спустить за раз киянкой, килем или стапелем.",
 	"construct.dragonfly.launched": "Спущено, блоков: %s",
@@ -77,10 +80,11 @@
 	"key.category.dragonfly.main": "Dragon Fly",
 	"construct.dragonfly.pinned": "Закреплена в воздухе",
 	"construct.dragonfly.unpinned": "Больше не закреплена",
-	"construct.dragonfly.refusal.aboard": "Нельзя поднять то, на чём стоишь",
 	"construct.dragonfly.refusal.lost": "Слишком далеко: луч не достаёт",
 	"construct.dragonfly.refusal.taken": "Её уже держит %s",
 	"construct.dragonfly.refusal.frozen": "Мир вокруг неё ещё не загружен",
 	"construct.dragonfly.refusal.forbidden": "Эту конструкцию трогать нельзя",
-	"construct.dragonfly.refusal.pinned": "Она закреплена: сначала отпусти её"
+	"construct.dragonfly.refusal.pinned": "Она закреплена: сначала отпусти её",
+	"subtitles.dragonfly.debris": "Сыплются обломки",
+	"subtitles.dragonfly.impact": "Грохот тяжёлого удара"
 }

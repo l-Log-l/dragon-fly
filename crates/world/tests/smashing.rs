@@ -182,6 +182,35 @@ fn ships_break_each_other_and_keep_the_momentum() {
     assert!((lost / want - 1.0).abs() < 1e-2, "ушло {lost} Дж, а должно {want}");
 }
 
+/// Игре по этой энергии греметь и трясти землю. Ничего, кроме ударов, её здесь не отнимает: ни тяжести, ни шарниров.
+#[test]
+fn a_hit_tells_all_the_energy_it_took() {
+    let cube = || brick([5, 5, 5], STONE);
+    let wall = |state: u32, deep: i32| (0..deep).flat_map(move |x| plate(20 + x, 15, state, 0, state));
+    let cases: [(&str, World, f32); 6] = [
+        ("отскочил", range(wall(STONE, 2)), 2.0),
+        ("разбил стекло и полетел дальше", range(plate(20, 7, GLASS, 0, GLASS)), 60.0),
+        ("застрял в толще", range(wall(BRICK, 12)), 30.0),
+        ("прошил толщу", range(wall(GLASS, 8)), 120.0),
+        ("вмялся в камень", range(wall(STONE, 12)), 90.0),
+        ("на пределе скорости", range(wall(BRICK, 12)), 500.0),
+    ];
+    for (name, mut w, speed) in cases {
+        let b = body(&mut w, &cube(), at(4.0, 69.0, 5.0), Quat::IDENTITY);
+        w.body_mut(b).unwrap().velocity = [speed, 0.0, 0.0];
+        let before = w.energy();
+        let (mut told, mut most) = (0.0f64, 0);
+        for _ in 0..200 {
+            run(&mut w, 1);
+            told += w.hits().iter().map(|h| h.energy as f64).sum::<f64>();
+            most = most.max(w.hits().len());
+        }
+        let lost = before - w.energy();
+        println!("{name}: ушло {:.0} кДж из {:.0}, рассказано {:.0}, слов за тик {most}", lost / 1e3, before / 1e3, told / 1e3);
+        assert!(lost > 0.0 && most == 1 && (told / lost - 1.0).abs() < 0.01, "{name}: ушло {lost:.0} Дж, а рассказано {told:.0}, за тик слов {most}");
+    }
+}
+
 #[test]
 fn cracks_add_up_and_heal() {
     // удар в 0,6 прочности оставляет трещины, второй такой же добивает. Через 20 секунд трещин уже нет

@@ -6,6 +6,7 @@ use kernel::check::{in_parallel, Random};
 use kernel::contact::Fence;
 use kernel::fixed::{from_block, BLOCK};
 use kernel::rot::Quat;
+use world::group::Material;
 use world::slots::{Id, WALL};
 use world::World;
 
@@ -242,4 +243,27 @@ fn the_edge_of_the_world_is_as_exact_as_the_middle() {
     let here = path([0; 3]);
     assert!(here.iter().any(|(_, _, spin)| spin != &[0.0; 3]), "удара не было");
     assert_eq!(here, path([29_999_984 - 16, 0, -29_999_968]));
+}
+
+/// Кто давит на границу изо всех сил, тик за тиком, — тот у неё и останется.
+#[test]
+fn nobody_squeezes_through_by_pushing() {
+    let cells = brick([5, 1, 4], IRON);
+    for bounce in [0.0f32, 0.1, 0.5] {
+        for speed in [1.0f32, 6.0, 30.0, 200.0] {
+            for turn in [0.0f32, 0.001, 0.3, 3.0] {
+                let mut w = sky([-40, -40], [30, 40]);
+                w.set_breaks(false);
+                w.set_material(0, Material { bounce, ..Material::default() });
+                let ship = body(&mut w, &cells, at(20.0, 20.0, -20.0), turned([0.0, 1.0, 0.0], turn));
+                for tick in 0..200 {
+                    let body = w.body_mut(ship).unwrap();
+                    (body.velocity, body.spin) = ([speed, 0.0, 1.0], [0.0; 3]);
+                    run(&mut w, 1);
+                    let out = ends(&w, ship, &cells)[0][1] - 30.0;
+                    assert!(out < 0.001, "отскок {bounce}, {speed} блоков/с, поворот {turn}°, тик {tick}: вышел на {out}");
+                }
+            }
+        }
+    }
 }

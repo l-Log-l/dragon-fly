@@ -67,6 +67,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private static final int LOOK = 20;
 	/** Конструкция поднимается с диска чуть раньше, чем покажется на глаза, а ложится на диск чуть позже, чем скроется: блоков. */
 	private static final double EARLY = 32, LATE = 64;
+	/** Кто весь ниже дна мира на столько блоков, тот пропал: так же игра поступает с вещами. */
+	private static final double VOID = 64;
 	/** Столько осмотров подряд она должна быть никому не нужна. */
 	private static final int PATIENCE = 5;
 	/** Столько тиков она ждёт того, кто её позвал. */
@@ -651,6 +653,10 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			if (!construct.embodied()) {
 				continue;
 			}
+			if (construct.bounds().maxY < level.getMinY() - VOID) {
+				lose(construct);
+				continue;
+			}
 			Shadow shadow = new Shadow(construct.frame(), construct.box());
 			boolean lives = lives(shadow);
 			if (construct.live() != lives) {
@@ -664,6 +670,15 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				rest(construct);
 			}
 		}
+	}
+
+	/** Пропадает в пустоте под миром со всем, что в ней было и на ней висело. Кто на ней ехал, дальше летит сам. */
+	private void lose(ServerConstruct construct) {
+		level.getEntities((Entity) null, construct.box().inflate(1).move(construct.zero), Walking::stays).forEach(Entity::discard);
+		// снять блоки и никуда не поставить
+		new Cargo(level, construct.cells());
+		trail().ashore(construct.plot, Placement.about(construct.zero, construct.frame()));
+		discard(construct);
 	}
 
 	/** Стоит ли кто-то из игроков на замершем корабле: он только что вошёл, и мир вокруг вот-вот оживёт. */

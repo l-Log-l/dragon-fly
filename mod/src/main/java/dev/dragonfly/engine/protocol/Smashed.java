@@ -12,7 +12,7 @@ public final class Smashed {
 	/** Чей он; 0 — рельефа. */
 	public long body;
 	public int blockX, blockY, blockZ;
-	/** Обо что сломался; 0 — о рельеф. */
+	/** Обо что сломался; 0 — о рельеф, −1 — о границу мира. */
 	public long by;
 	/** Скорость сближения. */
 	public float speed;

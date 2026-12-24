@@ -18,7 +18,11 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.border.WorldBorder;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,12 +34,32 @@ public final class Physics implements AutoCloseable {
 	private static final float GRAVITY = 9.81f;
 	/** Воздух у поверхности, кг в блоке, и какую его долю теряет каждый блок высоты. */
 	private static final float AIR = 1.225f, THINNING = 0.00012f;
+	/** Последний край мира: по сторонам — там же, где и у игры, а вверх и вниз — откуда она возвращает игроков. */
+	private static final int EDGE = (int) WorldBorder.MAX_CENTER_COORDINATE, HIGHEST = Level.MAX_ENTITY_SPAWN_Y;
 
 	private final ServerLevel level;
 	private final ServerConstructs constructs;
 	private final EngineWorld world;
 	private BlockBook book;
 	private Terrain terrain;
+	/** Граница мира, какой её знает движок. */
+	private @Nullable Walls walls;
+
+	/** Где стоят стены; {@link Integer#MIN_VALUE} и {@link Integer#MAX_VALUE} — их нет. */
+	private record Walls(int lowX, int lowZ, int highX, int highZ) {
+		/** Стоят они по целым блокам, как и для существ, см. {@link WorldBorder#getCollisionShape}. */
+		static Walls of(WorldBorder border) {
+			return new Walls(low(border.getMinX()), low(border.getMinZ()), high(border.getMaxX()), high(border.getMaxZ()));
+		}
+
+		private static int low(double at) {
+			return at <= -EDGE ? Integer.MIN_VALUE : Mth.floor(at);
+		}
+
+		private static int high(double at) {
+			return at >= EDGE ? Integer.MAX_VALUE : Mth.ceil(at);
+		}
+	}
 
 	private final Head head = new Head();
 	private final Moved moved = new Moved();
@@ -63,6 +87,8 @@ public final class Physics implements AutoCloseable {
 	private void introduce() {
 		Orders orders = world.orders();
 		orders.air(AIR, 1, level.getSeaLevel(), THINNING, 0, 0, 0);
+		orders.border(1, -EDGE, -HIGHEST, -EDGE, EDGE, HIGHEST, EDGE);
+		walls = null;
 		book = new BlockBook(level, orders);
 		terrain = new Terrain(level, orders, book);
 		constructs.all().forEach(ServerConstruct::disembody);
@@ -142,6 +168,12 @@ public final class Physics implements AutoCloseable {
 	/** Отдаёт накопленное за тик и начинает шаг; считается он в фоне. */
 	void start() {
 		terrain.tell();
+		Walls now = Walls.of(level.getWorldBorder());
+		if (!now.equals(walls)) {
+			// её двигают командой, и ползти она может часами
+			walls = now;
+			world.orders().border(0, now.lowX, Integer.MIN_VALUE, now.lowZ, now.highX, Integer.MAX_VALUE, now.highZ);
+		}
 		world.start(TICK);
 	}
 

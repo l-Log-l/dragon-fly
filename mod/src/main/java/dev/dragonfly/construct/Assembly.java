@@ -48,7 +48,7 @@ public final class Assembly {
 	/**
 	 * Собирает конструкцию из этих блоков. Те, что держатся за землю или за что-то ещё, чего с собой не берут, остаются на месте.
 	 *
-	 * @throws AssemblyException блоков нет, они уже чья-то часть, не загружены или занимают слишком много места
+	 * @throws AssemblyException блоков нет, они уже чья-то часть, не загружены, за границей мира или занимают слишком много места
 	 */
 	public static ServerConstruct assemble(ServerLevel level, LongOpenHashSet chosen) throws AssemblyException {
 		if (!loaded(level, chosen)) {
@@ -75,6 +75,9 @@ public final class Assembly {
 		}
 		if (Yard.contains(highX)) {
 			throw refusal("already");
+		}
+		if (!level.getWorldBorder().isWithinBounds(lowX, lowZ) || !level.getWorldBorder().isWithinBounds(highX, highZ)) {
+			throw refusal("beyond");
 		}
 		ServerConstructs constructs = ServerConstructs.of(level);
 		int plot = constructs.freePlot();

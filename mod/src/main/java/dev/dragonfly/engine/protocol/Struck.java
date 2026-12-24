@@ -10,7 +10,7 @@ public final class Struck {
 	public static final int SIZE = 84;
 
 	public long a;
-	/** 0 — рельеф. */
+	/** 0 — рельеф, −1 — граница мира. */
 	public long b;
 	public int blockAX, blockAY, blockAZ;
 	public int blockBX, blockBY, blockBZ;

@@ -47,7 +47,8 @@ public class RailClientTest implements FabricClientGameTest {
 			build();
 			run("tp @a 9.5 -54.5 11.5 145 28");
 			context.waitTicks(30);
-			context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
+			// дальние чанки приходят позже и сдвигают горизонт
+			game.getClientWorld().waitForChunksRender();
 			context.waitTicks(5);
 
 			Path world = shot("0-world");

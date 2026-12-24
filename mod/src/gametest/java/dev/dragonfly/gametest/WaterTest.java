@@ -289,7 +289,8 @@ public class WaterTest {
 					level.setBlockAndUpdate(fire, Blocks.CAMPFIRE.defaultBlockState());
 					level.setBlockAndUpdate(powder, Blocks.RED_CONCRETE_POWDER.defaultBlockState());
 					level.setBlockAndUpdate(observer, Blocks.OBSERVER.defaultBlockState().setValue(ObserverBlock.FACING, Direction.EAST));
-					level.setBlockAndUpdate(field, Blocks.FARMLAND.defaultBlockState());
+					// чуть влажная: сухая сама стала бы землёй, не дождавшись воды
+					level.setBlockAndUpdate(field, Blocks.FARMLAND.defaultBlockState().setValue(FarmBlock.MOISTURE, 1));
 				}
 				case 12 -> {
 					check(test, !signal[0], "наблюдатель сработал до воды");

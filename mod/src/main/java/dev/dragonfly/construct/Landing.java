@@ -118,7 +118,7 @@ final class Landing {
 
 	/** Мешает только то, во что можно упереться. Трава и провод рассыплются, вода расступится. */
 	private static boolean free(ServerLevel level, BlockPos pos, @Nullable ServerPlayer who) {
-		if (level.isOutsideBuildHeight(pos) || !level.hasChunkAt(pos) || who != null && !level.mayInteract(who, pos)) {
+		if (level.isOutsideBuildHeight(pos) || !level.hasChunkAt(pos) || !level.getWorldBorder().isWithinBounds(pos) || who != null && !level.mayInteract(who, pos)) {
 			return false;
 		}
 		BlockState state = level.getBlockState(pos);

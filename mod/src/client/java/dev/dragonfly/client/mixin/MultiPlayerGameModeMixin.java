@@ -25,6 +25,7 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 
 /** Клиент делает то же, что сделает сервер, только сразу. Значит, и в гости к блоку игрок ходит у обоих. */
 @Mixin(MultiPlayerGameMode.class)
@@ -32,6 +33,12 @@ abstract class MultiPlayerGameModeMixin {
 	@Shadow
 	@Final
 	private Minecraft minecraft;
+
+	/** За границей мира не тронуть и блоки корабля. */
+	@ModifyArg(method = {"startDestroyBlock", "continueDestroyBlock", "useItemOn"}, at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/border/WorldBorder;isWithinBounds(Lnet/minecraft/core/BlockPos;)Z"))
+	private BlockPos dragonfly$beyondBorder(BlockPos pos) {
+		return Constructs.place(minecraft.level, pos);
+	}
 
 	@WrapMethod(method = "useItemOn")
 	private InteractionResult dragonfly$use(LocalPlayer player, InteractionHand hand, BlockHitResult hit, Operation<InteractionResult> original) {

@@ -41,6 +41,8 @@ public class LightClientTest implements FabricClientGameTest {
 
 			// под небом: тень и лампы ночью
 			run("fill -13 -60 -13 13 -40 13 air", "fill -9 -60 -9 -9 -46 9 white_concrete", "tp @a 11.5 -50 11.5 135 15");
+			// дальние чанки приходят позже и сдвигают горизонт
+			game.getClientWorld().waitForChunksRender();
 			stage("day");
 			run("time set 18000");
 			stage("night", "setblock 0 -53 0 lantern", "setblock -3 -54 1 glowstone");

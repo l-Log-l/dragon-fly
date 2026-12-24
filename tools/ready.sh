@@ -66,7 +66,8 @@ client() {
   if [ -z "${3:-}" ] && [ $code = 124 ] && grep -q "textures/atlas/blocks.png-atlas" "$home/client-$1.log"; then code="0, дошёл до меню"; fi
   echo "$1: код $code за $((SECONDS - start)) с"
   grep -E "Incompatible|incompatible with|AssertionError|Game crashed|Couldn't compile|^java\..*(Exception|Error)" "$home/client-$1.log" | grep -v OpenAL | cut -c1-300 | head -8 || true
-  [ -z "${3:-}" ] || { rm -rf "$root/.cache/out/ready-$1" && cp -r screenshots "$root/.cache/out/ready-$1"; }
+  # не каждая сцена снимает кадры
+  [ ! -d screenshots ] || { rm -rf "$root/.cache/out/ready-$1" && cp -r screenshots "$root/.cache/out/ready-$1"; }
 }
 
 mkdir -p "$home/server" "$home/client"

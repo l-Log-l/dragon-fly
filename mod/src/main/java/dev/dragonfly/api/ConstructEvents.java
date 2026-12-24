@@ -56,7 +56,7 @@ public final class ConstructEvents {
 		/**
 		 * @param pos   место блока; у конструкции — во дворе
 		 * @param of    чей это блок; {@code null} — мира
-		 * @param by    обо что он разбился; {@code null} — о мир
+		 * @param by    обо что он разбился; {@code null} — о мир или о его границу
 		 * @param speed скорость сближения, блоков в секунду
 		 */
 		void smash(ServerLevel level, BlockPos pos, BlockState state, @Nullable ServerConstruct of, @Nullable ServerConstruct by, float speed);

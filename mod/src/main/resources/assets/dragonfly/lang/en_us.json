@@ -11,6 +11,7 @@
 	"construct.dragonfly.refusal.nothing": "Nothing to assemble: there are no movable blocks here",
 	"construct.dragonfly.refusal.too_long": "Too long: a construct can span %s blocks at most",
 	"construct.dragonfly.refusal.already": "This is already a construct",
+	"construct.dragonfly.refusal.beyond": "Some of the blocks are beyond the world border",
 	"construct.dragonfly.refusal.not_loaded": "This place is not loaded yet",
 	"construct.dragonfly.refusal.no_room": "This dimension has no room for new constructs",
 	"commands.dragonfly.construct.assembled": "Assembled construct %s",

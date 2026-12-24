@@ -213,6 +213,30 @@ fn a_box_falls_hits_and_goes_quiet() {
     assert!(hits.iter().all(|h| h.a == id && h.b == 0 && h.block_b[1] == -1 && (0..2).contains(&h.block_a[0]) && h.normal[1] > 0.99), "{hits:?}");
 }
 
+/// Граница мира останавливает тело, и об ударе о неё сказано особо.
+#[test]
+fn the_border_stops_a_body_and_is_told() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    game.floor(2);
+    game.order(Order::Gravity { value: 0.0 });
+    game.order(Order::Border { number: 0, low: [-20, i32::MIN, -20], high: [10, i32::MAX, 20] });
+    let id = body_id(0);
+    game.brick(id, [2, 1, 1], WOOD, pose(1.0, 20.0, 3.0));
+    game.order(Order::Motion { body: id, velocity: [20.0, 0.0, 0.0], spin: [0.0; 3] });
+    let mut hits = Vec::new();
+    let mut last = None;
+    for _ in 0..30 {
+        let report = game.tick();
+        assert_eq!(report.troubles, Vec::<String>::new());
+        hits.extend(report.struck);
+        last = report.moved.into_iter().last().or(last);
+    }
+    let edge = last.unwrap().pose.at[0] as f64 / 4294967296.0 + 2.0;
+    assert!((edge - 10.0).abs() < 0.002, "остановилось у {edge}");
+    assert!(!hits.is_empty() && hits.iter().all(|h| h.a == id && h.b == u64::MAX && h.normal[0] < -0.99), "{hits:?}");
+}
+
 /// Поломка, трещины и раскол видны игре, а не согласная с ними игра всё возвращает.
 #[test]
 fn broken_blocks_and_loose_pieces_are_told() {
@@ -425,6 +449,7 @@ fn bad_orders_are_named_and_skipped() {
     game.floor(1);
     game.order(Order::Motion { body: 99, velocity: [1.0; 3], spin: [0.0; 3] });
     game.order(Order::Limit { joint: 5, axis: 9, low: 0.0, high: 1.0 });
+    game.order(Order::Border { number: 0, low: [0; 3], high: [5, 5, 0] });
     // бесконечность в скорости: этот приказ не читается, следующий исполняется
     game.order(Order::Motion { body: 1, velocity: [f32::INFINITY, 0.0, 0.0], spin: [0.0; 3] });
     game.brick(body_id(0), [1, 1, 1], STONE, pose(0.0, 0.0, 0.0));
@@ -433,7 +458,7 @@ fn bad_orders_are_named_and_skipped() {
     game.order(Order::State { state: 50, boxes: Boxes(comb), friction: 0.7, bounce: 0.0, stick: 0.0, strength: 1000.0, mass: 1.0, fluid: 0, amount: 0, falling: false, solid: true, tight: false, binds: false });
     let report = game.tick();
     assert_eq!(report.moved.len(), 1);
-    let expected = ["Motion: такого тела нет", "Limit: у шарнира шесть осей", "Motion: не читается", "состояние 50: форма упрощена"];
+    let expected = ["Motion: такого тела нет", "Limit: у шарнира шесть осей", "Border: стена навыворот", "Motion: не читается", "состояние 50: форма упрощена"];
     assert_eq!(report.troubles.len(), expected.len(), "{:?}", report.troubles);
     for (got, start) in report.troubles.iter().zip(expected) {
         assert!(got.starts_with(start), "{got}");

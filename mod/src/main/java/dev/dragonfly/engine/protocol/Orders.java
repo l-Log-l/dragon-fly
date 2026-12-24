@@ -107,6 +107,23 @@ public final class Orders extends Messages {
 	}
 
 	/**
+	 * Стена вокруг мира: наружу тел не выпускает, а внутрь впускает.
+	 *
+	 * @param number 0 — граница, поставленная в игре, 1 — последний край.
+	 * @param lowX Границы блоков. Наименьшее число снизу и наибольшее сверху — стены с этой стороны нет.
+	 */
+	public void border(int number, int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {
+		ByteBuffer bytes = begin(8, 25);
+		bytes.put((byte) number);
+		bytes.putInt(lowX);
+		bytes.putInt(lowY);
+		bytes.putInt(lowZ);
+		bytes.putInt(highX);
+		bytes.putInt(highY);
+		bytes.putInt(highZ);
+	}
+
+	/**
 	 * Секция рельефа.
 	 *
 	 * @param atX Номер секции, {@code SectionPos}.

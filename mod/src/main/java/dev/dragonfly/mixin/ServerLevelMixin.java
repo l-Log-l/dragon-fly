@@ -128,6 +128,12 @@ abstract class ServerLevelMixin implements Constructs.Holder {
 		return dragonfly$heardAfar(pos);
 	}
 
+	/** За границей мира не тронуть и блоки корабля: она сдвинулась, а он остался снаружи. */
+	@ModifyArg(method = "mayInteract", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/border/WorldBorder;isWithinBounds(Lnet/minecraft/core/BlockPos;)Z"))
+	private BlockPos dragonfly$beyondBorder(BlockPos pos) {
+		return dragonfly$heardAfar(pos);
+	}
+
 	// погода
 
 	/** Снег ложится и на палубу, вода в бассейне замерзает, котёл наполняется. А под кораблём снега нет, и море внутри корпуса не встаёт льдом. */

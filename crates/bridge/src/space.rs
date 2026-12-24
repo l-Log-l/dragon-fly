@@ -5,6 +5,7 @@
 use crate::record::Recorder;
 use crate::protocol::{BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Question, RoomView, Smashed, Snapped, Spine, Struck, Tread, Walker};
 use crate::wire::{write_text, Boxes, Broken, Cells, Reader, Wire};
+use kernel::contact::Fence;
 use kernel::fluid::Fluid;
 use kernel::mass::{MAX_BLOCK, PER_KILOGRAM};
 use kernel::rot::Pose;
@@ -304,6 +305,15 @@ impl Space {
                 if !self.world.spare((body != 0).then_some(body), at, cells.rows()) {
                     return Err("такого тела нет");
                 }
+            }
+            Order::Border { number, low, high } => {
+                if number > 1 {
+                    return Err("у мира две стены: 0 и 1");
+                }
+                if (0..3).any(|i| low[i] >= high[i]) {
+                    return Err("стена навыворот");
+                }
+                self.world.set_fence(number as usize, Fence { low, high });
             }
 
             Order::Terrain { at, states, placed } => {

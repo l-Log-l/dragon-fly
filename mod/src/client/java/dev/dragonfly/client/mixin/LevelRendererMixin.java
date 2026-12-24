@@ -13,6 +13,7 @@ import dev.dragonfly.client.Preview;
 import dev.dragonfly.client.light.Glow;
 import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.ConstructRenderer;
+import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -46,6 +47,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -179,6 +181,11 @@ abstract class LevelRendererMixin {
 	}
 
 	// контур и трещины
+
+	@ModifyArg(method = "extractBlockOutline", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/border/WorldBorder;isWithinBounds(Lnet/minecraft/core/BlockPos;)Z"))
+	private BlockPos dragonfly$beyondBorder(BlockPos pos) {
+		return Constructs.place(level, pos);
+	}
 
 	/** Контур блока рисуется в осях конструкции, от её нуля. */
 	@WrapMethod(method = "renderHitOutline")

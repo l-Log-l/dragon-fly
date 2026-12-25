@@ -240,9 +240,13 @@ impl Body {
     /// Давит ли на спящее не то, с чем оно уснуло. Мелочь не в счёт: за время, которого хватает, чтобы уснуть, она не разогнала бы
     /// тело до заметной скорости.
     pub(crate) fn stirred(&self) -> bool {
-        let force = sub3(&self.force, &self.load[0]);
-        let spin = self.spin_from(&self.principal_in_world(), &sub3(&self.torque, &self.load[1]));
-        self.is_free() && !self.held && self.pace(&scaled(&force, 1.0 / self.mass), &spin) * REST > CALM
+        self.rouses(&sub3(&self.force, &self.load[0]), &sub3(&self.torque, &self.load[1]))
+    }
+
+    /// Разогнала бы его такая прибавка силы и момента.
+    pub(crate) fn rouses(&self, force: &V3, torque: &V3) -> bool {
+        let spin = self.spin_from(&self.principal_in_world(), torque);
+        self.is_free() && !self.held && self.pace(&scaled(force, 1.0 / self.mass), &spin) * REST > CALM
     }
 
     /// Силы отработали своё: на следующий тик их зададут заново. Спящее помнит те, с которыми уснуло.

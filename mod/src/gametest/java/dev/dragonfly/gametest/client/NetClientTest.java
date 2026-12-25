@@ -291,7 +291,7 @@ public class NetClientTest implements FabricClientGameTest {
 		hold(false);
 		sail(20 + echo);
 		double slid = sole().distanceTo(place);
-		// прыгнувшего держит не палуба: пока весть о задержке идёт, он успевает улететь на шестую долю тика
+		// прыгнувшего держит не палуба: пока весть о задержке идёт, он успевает улететь на десятую долю тика
 		check(slid < (jumps ? 0.1 : 0.01), "корабль ждал мира, и %s съехал на %.3f", jumps ? "прыгнувший" : "стоящий", slid);
 	}
 

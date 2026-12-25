@@ -6,6 +6,7 @@ use kernel::check::{in_parallel, Random};
 use kernel::fixed::inside_world;
 use kernel::rot::{Quat, ROT};
 use world::body::{Kind, EDGE, FASTEST};
+use world::cord::{Cord, Hook, Reel};
 use world::joint::{Axis, Drive, End, Joint};
 use world::math::tamed;
 use world::medium::{Air, Liquid};
@@ -131,6 +132,58 @@ fn absurd_numbers_do_not_break_the_world() {
                 assert!((0.1..3.0).contains(&y) && speed < 2.0, "раунд {round}: тело на высоте {y}, скорость {speed}");
             }
         }
+    });
+}
+
+/// Верёвки с любыми длинами, лебёдками и концами, которые прыгают через полмира.
+#[test]
+fn absurd_cords_do_not_break_the_world() {
+    in_parallel(48, |round| {
+        let mut r = Random::new(8000 + round as u64);
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 3, STONE);
+        build(&mut w, (0..10).map(|y| ([4, y, 0], STONE)));
+        let ids: Vec<_> = (0..4)
+            .map(|i| body(&mut w, &brick([1 + (r.next() % 3) as i32, 1, 2], [STONE, WOOL, PINE][(r.next() % 3) as usize]), at(i as f64 * 4.0 - 8.0, 2.0, r.signed() * 4.0), Quat::IDENTITY))
+            .collect();
+        let hook = |r: &mut Random| {
+            let far = [6.0, 30.0, 1e4, 2e7][(r.next() % 4) as usize];
+            let body = (r.next() % 3 > 0).then(|| ids[(r.next() % 4) as usize]);
+            let place = if body.is_some() { at(r.signed() * 2.0, r.signed() * 2.0, r.signed() * 2.0) } else { at(r.signed() * far, r.signed() * 12.0, r.signed() * far) };
+            Hook { body, point: place, cell: (r.next() % 2 == 0).then_some([0; 3]) }
+        };
+        let mut cords = Vec::new();
+        for _ in 0..5 {
+            let mut cord = Cord::new([hook(&mut r), hook(&mut r)], wild(&mut r).abs());
+            (cord.firmness, cord.strength) = (wild(&mut r).abs(), if r.next() % 2 == 0 { f32::INFINITY } else { wild(&mut r).abs() });
+            cord.reel = Reel { speed: wild(&mut r), most: wild(&mut r).abs(), range: [wild(&mut r).abs(), wild(&mut r).abs()] };
+            // невозможную мир не берёт
+            cords.extend(w.add_cord(cord));
+        }
+        for tick in 0..40 {
+            if let Some(&id) = cords.get((r.next() % 5) as usize) {
+                match r.next() % 3 {
+                    0 => _ = w.hook(id, (r.next() % 2) as usize, hook(&mut r)),
+                    1 => _ = w.reel(id, Reel { speed: wild(&mut r), most: wild(&mut r).abs(), range: [wild(&mut r).abs(), wild(&mut r).abs()] }),
+                    _ => _ = w.pay(id, wild(&mut r).abs()),
+                }
+            }
+            w.step(TICK);
+            sane(&w, &format!("раунд {round}, тик {tick}"));
+            for (_, cord) in w.cords() {
+                assert!([cord.rest, cord.length, cord.tension, cord.strain].iter().all(|c| c.is_finite()), "раунд {round}, тик {tick}: {cord:?}");
+            }
+        }
+        cords.iter().for_each(|&id| _ = w.remove_cord(id));
+        for &id in &ids {
+            let body = w.body_mut(id).unwrap();
+            (body.velocity, body.spin) = ([0.0; 3], [0.0; 3]);
+        }
+        for _ in 0..20 {
+            w.step(TICK);
+            sane(&w, &format!("раунд {round}, без верёвок"));
+        }
+        assert_eq!((w.stats().tally.broken, w.stats().tally.unsolved), (0, 0), "раунд {round}, без верёвок");
     });
 }
 

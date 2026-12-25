@@ -9,7 +9,7 @@
 use crate::body::Body;
 use crate::math::{blocks, blocks3, columns};
 use kernel::fixed::{from_units, sub, Point, BLOCK, FRAC};
-use solver::small::{dot3, V3};
+use solver::small::{cross, dot3, length, scaled, V3};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Girth {
@@ -27,6 +27,17 @@ impl Girth {
         let frame = body.frame();
         let middle = frame.point([0, 1, 2].map(|i| (from_units(b[i]) + from_units(b[i + 3])) / 2));
         Some(Girth { middle, half: [0, 1, 2].map(|i| blocks(from_units(b[i + 3]) - from_units(b[i])) * 0.5), axes: columns(&frame.axes), wide })
+    }
+
+    /// Обхват отрезка.
+    pub fn line(from: Point, to: Point, wide: f32) -> Girth {
+        let way = blocks3(sub(to, from));
+        let size = length(&way);
+        let along = if size > 1e-6 { scaled(&way, 1.0 / size) } else { [1.0, 0.0, 0.0] };
+        let one = if along[1].abs() < 0.7 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+        let side = cross(&along, &one);
+        let side = scaled(&side, 1.0 / length(&side));
+        Girth { middle: [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) / 2), half: [size * 0.5, 0.0, 0.0], axes: [along, side, cross(&along, &side)], wide }
     }
 
     pub fn wider(&self, by: f32) -> Girth {

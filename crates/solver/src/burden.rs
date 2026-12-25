@@ -142,7 +142,7 @@ mod tests {
     use crate::problem::{Allowed, Row};
 
     fn tie(problem: &mut Problem, bodies: &[u32], stiffness: f32) {
-        let row = Row { target: 0.0, stiffness, impulse: 0.0, push: 0.0, low: f32::NEG_INFINITY, high: f32::INFINITY, firm: true };
+        let row = Row::rigid(0.0, stiffness, 0.0, f32::NEG_INFINITY, f32::INFINITY);
         problem.add(Allowed::Ranges, bodies, &[row], &vec![[0.0; 6]; bodies.len()]);
     }
 

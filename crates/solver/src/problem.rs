@@ -62,14 +62,41 @@ pub struct Row {
     pub push: f32,
     pub low: f32,
     pub high: f32,
-    /// Обязана держать точно: если под нагрузкой поддаётся, решатель добирает ей импульс. У пружин — нет.
+    /// Обязана держать точно: если под нагрузкой уступает больше положенного, решатель добирает ей импульс.
     pub firm: bool,
+    /// Сколько ей положено уступать на единицу импульса, блоков в секунду: у жёсткой — ноль, у тугой пружины — немного.
+    pub soft: f32,
 }
 
 impl Row {
+    /// Жёсткая связь: держит в пределах `low..high`, сколько бы на неё ни навалилось.
+    pub fn rigid(target: f32, stiffness: f32, impulse: f32, low: f32, high: f32) -> Row {
+        Row { target, stiffness, impulse, push: 0.0, low, high, firm: true, soft: 0.0 }
+    }
+
+    /// Пружина, которая за шаг даёт импульс `firm` на единицу ошибки скорости; `most` — самое жёсткое, что выносит точность соседей.
+    /// Более тугая решается как жёсткая связь, которой положено уступать: `last` — её импульс в прошлый раз.
+    pub fn spring(target: f32, firm: f32, most: f32, last: f32, low: f32, high: f32) -> Row {
+        if firm <= 2.0 * most {
+            return Row { firm: false, ..Row::rigid(target, firm, 0.0, low, high) };
+        }
+        let row = Row { soft: 1.0 / firm, ..Row::rigid(target, most, 0.0, low, high) };
+        Row { impulse: last * row.share(), ..row }
+    }
+
+    /// Какую долю импульса несёт точка отсчёта, когда строка уступает ровно положенное; остальное — сама уступка.
+    pub fn share(&self) -> f32 {
+        1.0 - self.stiffness * self.soft
+    }
+
+    /// Сколько импульса точке отсчёта не хватает: с ним строка уступала бы ровно положенное.
+    pub fn lacks(&self, push: f32) -> f32 {
+        push * self.share() - self.impulse
+    }
+
     /// Строка с импульсом `push` держит всё сильнее и всё равно уступает больше `give` блоков в секунду: спорит с другими.
     pub fn strains(&self, push: f32, give: f32) -> bool {
-        self.firm && push.abs() > self.impulse.abs() && (push - self.impulse).abs() > give * self.stiffness
+        self.firm && push.abs() * self.share() > self.impulse.abs() && self.lacks(push).abs() > give * self.stiffness
     }
 }
 
@@ -212,7 +239,7 @@ impl Problem {
     pub fn accept(&mut self, give: f32) {
         for row in self.rows.iter_mut().filter(|r| r.firm) {
             if !row.strains(row.push, give) {
-                row.impulse = row.push;
+                row.impulse = row.push * row.share();
             }
         }
     }

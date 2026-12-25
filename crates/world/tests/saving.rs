@@ -6,6 +6,7 @@ use kernel::check::{in_parallel, Random};
 use kernel::rot::{Pose, Quat};
 use kernel::section::{cell, CELLS};
 use world::body::Kind;
+use world::cord::{Cord, Hook, Reel};
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::Air;
 use world::save::Torn;
@@ -49,6 +50,35 @@ fn a_pile_goes_on_from_a_snapshot() {
             w.step(TICK);
         }
         stays_the_same(w, 60, &format!("куча {round}"));
+    });
+}
+
+/// Верёвки: провисшая, с грузом, с лебёдкой, вокруг столба и между двумя кораблями. Путь, натяжение и сон — часть мира.
+#[test]
+fn cords_go_on_from_a_snapshot() {
+    in_parallel(4, |round| {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 2, STONE);
+        build(&mut w, (0..14).map(|y| ([2, y, 2], STONE)).chain((3..9).map(|x| ([x, 13, 2], STONE))));
+        let sky = |x: f64, y: f64, z: f64| Hook { body: None, point: at(x, y, z), cell: None };
+        let on = |body, x: f64, y: f64, z: f64| Hook { body: Some(body), point: at(x, y, z), cell: Some([x, y - 0.5, z].map(|c| c as i32)) };
+        let a = body(&mut w, &brick([3, 1, 2], PINE), at(7.0, 6.0, 1.0), turned([0.0, 1.0, 0.0], 20.0));
+        let b = body(&mut w, &brick([1, 1, 1], WOOL), at(5.0, 3.0, 6.0), Quat::IDENTITY);
+        let mut winch = Cord::new([sky(8.5, 13.0, 2.5), on(a, 1.5, 1.0, 1.0)], 7.0);
+        winch.reel = Reel { speed: 0.6, most: 9e4, range: [2.0, 20.0] };
+        w.add_cord(winch).unwrap();
+        w.add_cord(Cord::new([on(a, 0.5, 1.0, 0.5), on(b, 0.5, 1.0, 0.5)], 5.0)).unwrap();
+        // этот конец ходит вокруг столба
+        let round_ = w.add_cord(Cord::new([sky(6.0, 8.0, 7.0), sky(-3.0, 6.5, 6.0)], 60.0)).unwrap();
+        for tick in 0..[4, 30, 75, 300][round] {
+            let turn = tick as f64 * 0.1;
+            w.hook(round_, 1, sky(2.5 + 5.0 * turn.cos(), 6.5, 2.5 + 5.0 * turn.sin()));
+            w.step(TICK);
+        }
+        if round == 2 {
+            assert!(w.cord(round_).unwrap().bends().len() >= 3, "обвилась: {:?}", w.cord(round_).unwrap().bends());
+        }
+        stays_the_same(w, 60, &format!("верёвки {round}"));
     });
 }
 

@@ -26,6 +26,11 @@ impl Route {
         Route { center, edge: center + length(&spin).max(length(&body.spin)) * body.reach * time }
     }
 
+    /// Дальше этого ни одна точка тела за тик не уйдёт.
+    pub fn edge(&self) -> f32 {
+        self.edge
+    }
+
     /// Тот же путь с запасом: посреди тика тело могут толкнуть.
     pub fn spared(&self, by: f32) -> Route {
         Route { center: self.center + by, edge: self.edge + by }

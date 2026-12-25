@@ -7,12 +7,14 @@
 //! Контракт: мир после снимка и мир, поднятый из снимка, дальше идут бит в бит одинаково (`tests/saving.rs`).
 
 use crate::body::Body;
+use crate::cord::{Cord, Hook, Reel};
 use crate::group::{Ground, Material, Memory};
 use crate::joint::{Axis, Drive, End, Joint};
 use crate::medium::{Air, Liquid};
 use crate::rubble::Heap;
 use crate::slots::{Id, Slots};
 use crate::smash::Wear;
+use crate::taut::{Bend, Path, Rib};
 use crate::world::{Settings, World};
 use kernel::contact::Fence;
 use kernel::fluid::Fluid;
@@ -26,7 +28,7 @@ use kernel::volume::Volume;
 use std::collections::BTreeMap;
 
 /// С чего начинается снимок.
-const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD2");
+const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD3");
 
 /// Снимок не прочитан.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -215,6 +217,12 @@ fields! {
     End { body, point, turn }
     Joint { a, b, axes, drives, collide, strength, turns, pushes, time, place, force, torque }
     Memory { known, pushes, time }
+    Hook { body, point, cell }
+    Reel { speed, most, range }
+    Rib { block, shape, axis, out }
+    Bend { body, rib, along }
+    Path { bends, was, seen }
+    Cord { hooks, rest, firmness, strength, reel, length, tension, strain, pull, calm, stray, path, touched }
 }
 
 impl Field for bool {
@@ -309,6 +317,8 @@ blanks!(
     [i64; 3] = [0; 3],
     [i32; 3] = [0; 3],
     Wear = Wear::default(),
+    Bend = Bend::default(),
+    Frame = Frame::WORLD,
     Block = Block::default(),
     Sums = Sums::default(),
     Material = Material::default(),
@@ -496,6 +506,7 @@ pub(crate) struct Whole<'a> {
     pub ground: &'a mut Ground,
     pub bodies: &'a mut Slots<Body>,
     pub joints: &'a mut Slots<Joint>,
+    pub cords: &'a mut Slots<Cord>,
     pub memory: &'a mut BTreeMap<(Id, Id), Memory>,
     pub next_bed: &'a mut u32,
     pub clock: &'a mut u32,
@@ -530,6 +541,8 @@ impl Whole<'_> {
         self.bodies.pass(tape, || Body::new(crate::body::Kind::Free, origin), |body, tape| body.pass(tape, &ground.blocks));
         let nowhere = End { body: None, point: [0; 3], turn: Quat::IDENTITY };
         self.joints.pass(tape, || Joint::weld(nowhere, nowhere), |joint, tape| tape.pass(joint));
+        let loose = Hook { body: None, point: [0; 3], cell: None };
+        self.cords.pass(tape, || Cord::new([loose; 2], 0.0), |cord, tape| tape.pass(cord));
         let mut memory: Vec<((Id, Id), Memory)> = std::mem::take(self.memory).into_iter().collect();
         tape.list(&mut memory, || ((0, 0), Memory::default()), |pair, tape| tape.pass(pair));
         *self.memory = memory.into_iter().collect();

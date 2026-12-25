@@ -346,8 +346,8 @@ impl Solver {
                     Allowed::Contact { .. } if i > 0 => self.built[g][1] != 0.0 && self.built[g][2] == 0.0,
                     _ => self.built[g][i] != 0.0,
                 };
-                // в решении импульс вырос ровно на жёсткость, умноженную на уступку
-                let mut ask = if row.firm && modes[i] == Mode::Holds { self.push[self.asks.len()] - row.impulse } else { 0.0 };
+                // в решении импульс вырос ровно на жёсткость, умноженную на уступку; у упругой часть её законная
+                let mut ask = if row.firm && modes[i] == Mode::Holds { row.lacks(self.push[self.asks.len()]) / row.share() } else { 0.0 };
                 if !known {
                     late = late.max(ask.abs() / row.stiffness);
                     ask = 0.0;
@@ -363,8 +363,9 @@ impl Solver {
     /// Прибавляет держащим связям импульс, с которым они почти перестали бы уступать, если режимы не сменятся.
     ///
     /// Прибавка `δ` к точке отсчёта убавит уступку на `J·A⁻¹·Jᵀ·δ`, где `A` — уже разложенная матрица. Это метод сопряжённых
-    /// невязок для системы `(J·A⁻¹·Jᵀ + soft·D⁻¹)·δ = уступка`; `D` — предобуславливатель. Добавка `soft` не даёт связям, которые
-    /// спорят, накачать друг друга: импульс вырастет не больше чем в `1/soft` раз против простого раунда. `first` — нынешняя мера.
+    /// невязок для системы `(J·A⁻¹·Jᵀ + soft·D⁻¹ + c)·δ = уступка`; `D` — предобуславливатель, `c` — положенная связи уступка. Добавка
+    /// `soft` не даёт связям, которые спорят, накачать друг друга: импульс вырастет не больше чем в `1/soft` раз против простого
+    /// раунда. `first` — нынешняя мера.
     ///
     /// `false` — остался один спор, и прибавлять нечего.
     fn bear(&mut self, problem: &mut Problem, plan: &Plan, first: f32, soft: f32, report: &mut Report) -> bool {
@@ -378,7 +379,7 @@ impl Solver {
             let (mut now, mut pure) = (0.0f32, 0.0f32);
             for ((row, ask), gain) in problem.rows.iter().zip(&self.asks).zip(&mut self.gains) {
                 pure += ask * *gain;
-                *gain += soft * ask / row.stiffness;
+                *gain += (soft / row.stiffness + row.soft / row.share()) * ask;
                 now += ask * *gain;
             }
             if step == 0 {
@@ -614,7 +615,7 @@ impl Solver {
             let grain = |i: usize, push: f32| (rows[i].impulse.abs() + push.abs()) * f32::EPSILON / rows[i].stiffness;
             let mut yields = |i: usize, push: f32| {
                 if rows[i].firm {
-                    gave = gave.max((push - rows[i].impulse).abs() / rows[i].stiffness);
+                    gave = gave.max(rows[i].lacks(push).abs() / rows[i].stiffness);
                 }
             };
             let mut plain = |i: usize, low: f32, high: f32| {

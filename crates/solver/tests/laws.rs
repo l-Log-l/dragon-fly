@@ -63,7 +63,7 @@ fn across(n: &V3) -> (V3, V3) {
 }
 
 fn row(target: f32, stiffness: f32) -> Row {
-    Row { target, stiffness, impulse: 0.0, push: 0.0, low: f32::NEG_INFINITY, high: f32::INFINITY, firm: true }
+    Row::rigid(target, stiffness, 0.0, f32::NEG_INFINITY, f32::INFINITY)
 }
 
 struct Scene {
@@ -304,6 +304,60 @@ fn long_chain_holds_a_heavy_load() {
     println!("груз {speed:.5}, крепление держит {load:.0} из {:.0}, {report:?}", (50_000.0 + 99.0 * 20.0) * -DOWN);
     assert!(speed.abs() < 0.08);
     assert!((load / ((50_000.0 + 99.0 * 20.0) * -DOWN) - 1.0).abs() < 0.6);
+}
+
+/// Пружины одна под другой, между ними тела: точный ответ известен из прогонки в двойной точности. Как бы туга ни была пружина и как бы
+/// ни было легко тело на ней, её сила — ровно та, что велит жёсткость.
+#[test]
+fn stiff_springs_give_exactly_what_they_should() {
+    for (light, heavy, firm) in [(10.0, 1e3, 1e2), (10.0, 1e5, 1e4), (10.0, 5e6, 1e5), (1.0, 1e6, 1e6), (300.0, 300.0, 1e7), (2.0, 1e7, 3e5)] {
+        let mut s = Scene::new();
+        let kilos = [light, light, heavy];
+        // на столько каждая уже растянута: с такой скоростью она хочет сойтись
+        let wishes = [0.02f32, -0.01, 0.03];
+        let bodies: Vec<u32> = kilos.iter().map(|&kg| s.body(brick(kg, [1.0; 3]), [0.0, DOWN, 0.0], [0.0; 3])).collect();
+        for (i, wish) in wishes.into_iter().enumerate() {
+            let on: Vec<(u32, V3)> = if i == 0 { vec![(bodies[0], [0.0; 3])] } else { vec![(bodies[i], [0.0; 3]), (bodies[i - 1], [0.0; 3])] };
+            let arms = s.rows(&on, &AXES[1..2]);
+            let row = Row::spring(wish, firm, Problem::felt_mass(&arms) * FIRMNESS, 0.0, f32::NEG_INFINITY, f32::INFINITY);
+            let on: Vec<u32> = on.iter().map(|p| p.0).collect();
+            s.problem.add(Allowed::Ranges, &on, &[row], &arms);
+            s.link(&on);
+        }
+        let (y, report) = s.solve();
+        s.check(&y, 5e-4);
+        // m·(v − v₀) = p[i] − p[i + 1], p[i] = K·(b − (v[i] − v[i − 1]))
+        let (k, m) = (firm as f64, kilos.map(|kg| kg as f64));
+        let mut a = [[0.0f64; 4]; 3];
+        for i in 0..3 {
+            a[i][i] += m[i] + k;
+            a[i][3] += m[i] * DOWN as f64 + k * wishes[i] as f64;
+            if i > 0 {
+                a[i][i - 1] -= k;
+                a[i - 1][i] -= k;
+                a[i - 1][i - 1] += k;
+                a[i - 1][3] -= k * wishes[i] as f64;
+            }
+        }
+        for i in 0..3 {
+            for j in i + 1..3 {
+                let part = a[j][i] / a[i][i];
+                (0..4).for_each(|c| a[j][c] -= part * a[i][c]);
+            }
+        }
+        let mut v = [0.0f64; 3];
+        for i in (0..3).rev() {
+            v[i] = (a[i][3] - (i + 1..3).map(|c| a[i][c] * v[c]).sum::<f64>()) / a[i][i];
+        }
+        let speeds = bodies.iter().map(|&b| s.speed(b, &y).0[1] as f64).collect::<Vec<_>>();
+        let pulls = (0..3).map(|i| k * (wishes[i] as f64 - v[i] + if i > 0 { v[i - 1] } else { 0.0 })).collect::<Vec<_>>();
+        println!("{light}·{light}·{heavy} кг, пружина {firm:.0e}: скорости {speeds:.5?}, точно {v:.5?}; {report:?}");
+        for i in 0..3 {
+            assert!((speeds[i] - v[i]).abs() < 2e-3, "тело {i}: {} вместо {}", speeds[i], v[i]);
+            let push = s.problem.rows[i].push as f64;
+            assert!((push - pulls[i]).abs() < 0.01 * pulls[2].abs() + 2e-3 * light as f64 * FIRMNESS as f64, "пружина {i}: {push:.0} вместо {:.0}", pulls[i]);
+        }
+    }
 }
 
 #[test]

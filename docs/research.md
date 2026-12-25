@@ -105,8 +105,21 @@
 
 ## Верёвки
 
-- Длинная верёвка из многих звеньев дорога. Лебёдка и блок считаются одной связью «сумма длин постоянна» между телами, которых
-  касается верёвка.
+- Длинная верёвка из многих звеньев дорога и при большом грузе тянется, как резина: [XPBD и большая разница масс](https://arxiv.org/pdf/2403.06321).
+  У нас вся верёвка — одна связь, а путь её — нить наименьшей длины, как
+  [сухожилие в MuJoCo](https://mujoco.readthedocs.io/en/stable/computation/index.html). Отличие: препятствия не назначаются заранее, это любые блоки.
+- [Верёвка Uncharted 4 и The Last of Us 2](https://gdcvault.com/play/1027351/Rope-Simulation-in-Uncharted-4), [о ней же](https://screenrant.com/uncharted-4-last-us-2-tlou-rope-physics/):
+  натянутая часть считается отдельно от провисшей. Мы делаем так же: движок ведёт натянутую, провисание рисует клиент.
+- Точные решения для нерастяжимой верёвки: [Projective Dynamics](https://arxiv.org/pdf/2202.09714), [привязь в 3D](https://par.nsf.gov/servlets/purl/10594529),
+  [поворотная жёсткость натянутой связи](https://www.cs.mcgill.ca/~kry/pubs/eg17/eg17.pdf) — отсюда строки поперёк каната.
+- Упругая связь без перехода к штрафам: [COMSOL о штрафах и множителях](https://www.comsol.com/blogs/methods-for-dealing-with-numerical-issues-in-constraint-enforcement),
+  [податливые связи, Toyota](https://ar5iv.labs.arxiv.org/html/1905.10828).
+- Прочность и растяжение: [манильский канат](https://www.engineeringtoolbox.com/manila-rope-strength-d_1512.html),
+  [10–12 % у разрыва](https://www.mscdirect.com/basicsof/fibrous-rope); [трение на барабане лебёдки](https://carleton.ca/mdl/wp-content/uploads/Westin_and_Irani_CCTA2020.pdf).
+- Чего не хватает игрокам в Create Aeronautics, видно по дополнениям: [бросаемое крепление](https://www.curseforge.com/minecraft/mc-mods/create-aeronautics-throwable-rope-connector),
+  [слабина](https://www.curseforge.com/minecraft/mc-mods/create-aeronautics-rope-extension), [крюки](https://www.curseforge.com/minecraft/mc-mods/create-grappling-hooks),
+  [буксир](https://modrinth.com/mod/create-towed).
+- Рисование кручёных прядей на гладком цилиндре: [VMV 2022](https://diglib7.eg.org/bitstream/handle/10.2312/vmv20221213/135-143.pdf).
 - **Патенты.** Поиск показал патенты на «cable joint» ([US 11068626](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11068626),
   [US 11487919](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11487919)) и на вариант жёсткости от натяжения с
   подбираемым затуханием ([US 10713400](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10713400)). Их формулы не

@@ -13,6 +13,7 @@
 //! Мир читает те же секции, что и игра. Секция, которой ещё нет, — не пустота: тело у её края ждёт.
 
 pub mod body;
+pub mod cord;
 pub mod flood;
 pub mod group;
 pub mod joint;
@@ -31,6 +32,8 @@ mod rubble;
 mod sag;
 mod skin;
 mod spin;
+mod taut;
 mod world;
 
+pub use taut::{Bend, Rib};
 pub use world::{Settings, Stats, World, LONGEST};

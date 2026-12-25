@@ -1,10 +1,11 @@
 //! Мир целиком: кто с кем может встретиться за тик, кто спит, чего не хватает.
 
 use crate::body::{Body, Kind};
+use crate::cord::{Cord, Hook as Tie, Reel, Strung, MOST_LENGTH};
 use crate::group::{Desk, Ground, Group, Hit, Link, Material, Member, Memory, Pair, Tally, STRIDE, SWING};
 use crate::joint::{Joint, Stance};
 use crate::girth::Girth;
-use crate::math::fine;
+use crate::math::{blocks, blocks3, fine};
 use crate::flood::RoomView;
 use crate::medium::{Air, Liquid, Media, Sea, Wake};
 use crate::pool::Pool;
@@ -12,16 +13,17 @@ use crate::route::Route;
 use crate::rubble::Rubble;
 use crate::save::{Tape, Whole};
 use crate::slots::{Id, Slots};
+use crate::taut::MOST_LEAP;
 use crate::smash::{Cracked, Smashed, Wear, HEAL};
 use kernel::contact::Fence;
-use kernel::fixed::{inside_world, Point, BLOCK, FRAC};
+use kernel::fixed::{inside_world, Point, BLOCK, FRAC, sub};
 use kernel::mass::{Sums, Weights, MAX_BLOCK};
 use kernel::pieces::{loose_pieces, Piece};
 use kernel::rot::{Frame, Pose, Quat};
 use kernel::section::{cell, Blocks, Rows, Section};
 use kernel::volume::Volume;
 use crate::walk::meet;
-use solver::small::{dot3, V3};
+use solver::small::{dot3, length, V3};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug)]
@@ -86,12 +88,15 @@ pub struct World {
     ground: Ground,
     bodies: Slots<Body>,
     joints: Slots<Joint>,
+    cords: Slots<Cord>,
     memory: BTreeMap<(Id, Id), Memory>,
     hits: Vec<Hit>,
     smashed: Vec<Smashed>,
     cracked: Vec<Cracked>,
     loose: Vec<(Id, Vec<Piece>)>,
     broken: Vec<(Id, Joint)>,
+    strung: Vec<Id>,
+    snapped: Vec<(Id, Cord)>,
     wanted: BTreeSet<[i32; 3]>,
     next_bed: u32,
     /// Который тик идёт.
@@ -124,12 +129,15 @@ impl World {
             },
             bodies: Slots::default(),
             joints: Slots::default(),
+            cords: Slots::default(),
             memory: BTreeMap::new(),
             hits: Vec::new(),
             smashed: Vec::new(),
             cracked: Vec::new(),
             loose: Vec::new(),
             broken: Vec::new(),
+            strung: Vec::new(),
+            snapped: Vec::new(),
             wanted: BTreeSet::new(),
             next_bed: 1,
             clock: 0,
@@ -198,6 +206,7 @@ impl World {
             }
             body.settle();
         }
+        self.cords.iter_mut().for_each(|(_, cord)| cord.touched = true);
         self.memory.clear();
         self.wake_all();
     }
@@ -260,6 +269,16 @@ impl World {
     /// Шарниры, сломавшиеся в последнем тике: их уже нет.
     pub fn broken(&self) -> &[(Id, Joint)] {
         &self.broken
+    }
+
+    /// Верёвки, которые в последнем тике вели: у них могли смениться изгибы, длина и натяжение.
+    pub fn strung(&self) -> &[Id] {
+        &self.strung
+    }
+
+    /// Верёвки, порвавшиеся в последнем тике: их уже нет.
+    pub fn snapped(&self) -> &[(Id, Cord)] {
+        &self.snapped
     }
 
     /// Секции рельефа, без которых тела стоят и ждут, и те, что понадобятся им через тик.
@@ -331,6 +350,15 @@ impl World {
                 }
             }
         }
+        // и под верёвками: на его рёбрах они и лежат
+        let paths: Vec<_> = self.cords.iter().flat_map(|(_, cord)| self.corridor(cord, SKIRT).0).collect();
+        for (space, girth) in paths {
+            sections(&space, &girth, self.settings.heights).for_each(|at| {
+                if let Some(index) = self.ground.terrain.find(at) {
+                    self.ground.terrain.stamp(index, clock);
+                }
+            });
+        }
         let old: Vec<_> = self.ground.terrain.entries().iter().filter(|e| clock.wrapping_sub(e.used) > age).map(|e| e.at).collect();
         old.iter().for_each(|&at| self.remove_terrain(at));
         old
@@ -376,6 +404,9 @@ impl World {
         let Some(body) = self.bodies.get_mut(id) else { return false };
         change(body, &self.ground.weights, &self.ground.blocks);
         body.settle();
+        for (_, cord) in self.cords.iter_mut() {
+            cord.touched |= cord.path.seen.iter().any(|(seen, _)| *seen == id);
+        }
         true
     }
 
@@ -409,6 +440,13 @@ impl World {
         let gone: Vec<Id> = self.joints.iter().filter(|(_, j)| j.a.body == Some(id) || j.b.body == Some(id)).map(|(i, _)| i).collect();
         for joint in gone {
             self.remove_joint(joint);
+        }
+        let gone: Vec<Id> = self.cords.iter().filter(|(_, c)| c.hooks.iter().any(|hook| hook.body == Some(id))).map(|(i, _)| i).collect();
+        for cord in gone {
+            self.remove_cord(cord);
+        }
+        for (_, cord) in self.cords.iter_mut() {
+            cord.touched |= cord.path.seen.iter().any(|(seen, _)| *seen == id);
         }
         self.memory.retain(|(a, b), _| *a != id && *b != id);
         self.ground.wear.retain(|(owner, _), _| *owner != id);
@@ -527,6 +565,110 @@ impl World {
         Some(place)
     }
 
+    // верёвки
+
+    /// `None`, если тела, за которое её цепляют, нет.
+    pub fn add_cord(&mut self, cord: Cord) -> Option<Id> {
+        let cord = cord.tamed()?;
+        self.fastens(&cord.hooks).then(|| self.cords.insert(cord))
+    }
+
+    /// То же под готовым номером.
+    pub fn add_cord_as(&mut self, id: Id, cord: Cord) -> bool {
+        cord.tamed().is_some_and(|cord| self.fastens(&cord.hooks) && self.cords.insert_as(id, cord))
+    }
+
+    /// Узлы верёвки в мире и её длина.
+    fn knots(&self, cord: &Cord) -> (Vec<Point>, f32) {
+        let frame = |id: Id| self.bodies.get(id).map(|body| body.frame());
+        let hooks = cord.hooks.map(|hook| hook.body.and_then(frame).unwrap_or(Frame::WORLD).point(hook.point));
+        let knots: Vec<Point> = cord.path.knots(hooks, frame).map(|(_, at)| at).collect();
+        let long = knots.windows(2).map(|pair| length(&blocks3(sub(pair[1], pair[0])))).sum();
+        (knots, long)
+    }
+
+    /// Рвёт верёвки, протянутые дальше всякой меры.
+    fn snap_long(&mut self) {
+        let long: Vec<Id> = self.cords.iter().filter(|(_, cord)| !(self.knots(cord).1 <= 2.0 * MOST_LENGTH)).map(|(id, _)| id).collect();
+        for id in long {
+            self.cord_mut(id);
+            self.snapped.extend(self.cords.remove(id).map(|cord| (id, cord)));
+        }
+    }
+
+    /// Есть ли за что цеплять. Кто на ней будет, просыпается.
+    fn fastens(&mut self, hooks: &[Tie; 2]) -> bool {
+        let known = hooks.iter().filter_map(|hook| hook.body).all(|id| self.bodies.get(id).is_some());
+        if known {
+            hooks.iter().filter_map(|hook| hook.body).for_each(|id| self.wake(id));
+        }
+        known
+    }
+
+    pub fn cord(&self, id: Id) -> Option<&Cord> {
+        self.cords.get(id)
+    }
+
+    pub fn cords(&self) -> impl Iterator<Item = (Id, &Cord)> {
+        self.cords.iter()
+    }
+
+    /// Верёвка для правки. Тела на ней просыпаются.
+    fn cord_mut(&mut self, id: Id) -> Option<&mut Cord> {
+        let hooks = self.cords.get(id)?.hooks;
+        self.fastens(&hooks);
+        let cord = self.cords.get_mut(id)?;
+        cord.stray = -1.0;
+        Some(cord)
+    }
+
+    /// Ведёт конец верёвки: `false` — нет её или тела, за которое цепляют.
+    pub fn hook(&mut self, id: Id, end: usize, hook: Tie) -> bool {
+        if end > 1 || !inside_world(hook.point) || !self.fastens(&[hook; 2]) {
+            return false;
+        }
+        self.cord_mut(id).map(|cord| cord.hooks[end] = hook).is_some()
+    }
+
+    /// Крутит лебёдку.
+    pub fn reel(&mut self, id: Id, reel: Reel) -> bool {
+        let reel = reel.tamed();
+        // та же, что и была, спящих не будит
+        self.cords.get(id).is_some_and(|cord| cord.reel == reel) || self.cord_mut(id).map(|cord| cord.reel = reel).is_some()
+    }
+
+    /// Выдаёт столько верёвки, блоков.
+    pub fn pay(&mut self, id: Id, rest: f32) -> bool {
+        rest.is_finite() && self.cord_mut(id).map(|cord| cord.rest = rest.clamp(0.0, MOST_LENGTH)).is_some()
+    }
+
+    pub fn remove_cord(&mut self, id: Id) -> bool {
+        self.cord_mut(id);
+        self.cords.remove(id).is_some()
+    }
+
+    /// Где верёвка может оказаться: отрезки её пути, вокруг которых запас на `reach` и на путь, уже пройденный с тех пор, как её вели.
+    /// Второе — этот путь, блоков.
+    fn corridor(&self, cord: &Cord, reach: f32) -> (Vec<([Point; 2], Girth)>, f32) {
+        let (knots, long) = self.knots(cord);
+        if !(long <= 2.0 * MOST_LENGTH) {
+            // в ближайшем шаге порвётся
+            return (Vec::new(), 0.0);
+        }
+        let was = &cord.path.was;
+        let gone = if was.len() == knots.len() {
+            knots.iter().zip(was).flat_map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).collect::<Vec<_>>()).max().unwrap_or(0).min(MOST_LEAP)
+        } else {
+            0
+        };
+        let wide = reach + 2.0 * blocks(gone);
+        let parts = knots.windows(2).map(|pair| {
+            let space = [[0, 1, 2].map(|k| pair[0][k].min(pair[1][k])), [0, 1, 2].map(|k| pair[0][k].max(pair[1][k]))];
+            (wider(space, fine(wide)), Girth::line(pair[0], pair[1], wide))
+        });
+        (parts.collect(), blocks(gone))
+    }
+
     // сон
 
     /// Сила (Н) в точке мира на ближайший тик. Спящее просыпается, только если вся его нагрузка заметно переменилась.
@@ -580,6 +722,10 @@ impl World {
         let low = at.map(|c| ((c as i64) << (FRAC + 4)) - BLOCK);
         let high = low.map(|c| c + 18 * BLOCK);
         self.wake_those(|b| b.space().is_some_and(|s| meet(&s, &[low, high])) && Girth::new(b, 0.0).is_some_and(|g| g.needs(at)));
+        for (_, cord) in self.cords.iter_mut() {
+            let crosses = |pair: &[Point]| (0..3).all(|k| pair[0][k].min(pair[1][k]) <= high[k] && pair[0][k].max(pair[1][k]) >= low[k]) && Girth::line(pair[0], pair[1], SKIRT).needs(at);
+            cord.touched |= cord.path.was.windows(2).any(crosses);
+        }
     }
 
     /// Будит спящих, о ком сказано `true`, вместе со всей их кучей.
@@ -598,6 +744,8 @@ impl World {
         self.cracked.clear();
         self.loose.clear();
         self.broken.clear();
+        self.strung.clear();
+        self.snapped.clear();
         self.wanted.clear();
         self.stats = Stats::default();
         if !(time > 0.0) {
@@ -609,6 +757,7 @@ impl World {
         self.ground.rubble.sweep(clock);
         self.bodies.iter_mut().for_each(|(_, body)| body.begin_tick());
         self.wake_those(Body::stirred);
+        self.snap_long();
         let groups = self.gather(time);
         // остались те, кого в этом тике не считают
         self.bodies.iter_mut().for_each(|(_, body)| body.relax());
@@ -704,7 +853,8 @@ impl World {
         let place = |id: Id| ids.binary_search_by_key(&(id as u32), |i| *i as u32).unwrap_or(usize::MAX);
         let active: Vec<bool> = self.bodies.iter().map(|(_, b)| !b.asleep() && !b.held && (b.is_free() || b.velocity != [0.0; 3] || b.spin != [0.0; 3])).collect();
 
-        let mut root: Vec<usize> = (0..ids.len()).collect();
+        // верёвки — тоже узлы: за телами
+        let mut root: Vec<usize> = (0..ids.len() + self.cords.len()).collect();
         // спящая группа просыпается только вся
         let mut beds: BTreeMap<u32, usize> = BTreeMap::new();
         for (i, (_, body)) in self.bodies.iter().enumerate() {
@@ -743,11 +893,30 @@ impl World {
             }
         }
         meetings.sort_unstable();
+        // верёвка связывает тех, за кого закреплена, и тех, мимо кого идёт
+        let mut lines = Vec::with_capacity(self.cords.len());
+        let mut strays = Vec::with_capacity(self.cords.len());
+        for (c, (id, cord)) in self.cords.iter().enumerate() {
+            let mut near: Vec<usize> = cord.bodies().map(place).filter(|i| *i != usize::MAX).collect();
+            let reach = near.iter().map(|&i| if active[i] { routes[i].spared(SPARE).edge() } else { 0.0 }).fold(0.0, f32::max);
+            let (parts, gone) = self.corridor(cord, reach + SKIRT);
+            near.extend((0..ids.len()).filter(|&i| {
+                let (Some(space), Some(girth)) = (&spaces[i], &girths[i]) else { return false };
+                parts.iter().any(|(own, line)| meet(own, space) && line.meets(girth))
+            }));
+            near.sort_unstable();
+            near.dedup();
+            near.iter().for_each(|&i| join(&mut root, ids.len() + c, i));
+            let restless = cord.touched || gone != cord.stray || cord.winds(time) || near.iter().any(|&i| active[i]);
+            lines.push((id, near, parts, restless));
+            strays.push(gone);
+        }
+        self.cords.iter_mut().zip(strays).for_each(|((_, cord), gone)| cord.stray = gone);
 
         let mut groups: Vec<Group> = Vec::new();
         let mut group_of: BTreeMap<usize, usize> = BTreeMap::new();
-        for i in 0..ids.len() {
-            if active[i] {
+        for i in 0..ids.len() + lines.len() {
+            if active.get(i).copied().unwrap_or_else(|| lines[i - ids.len()].3) {
                 let r = find(&mut root, i);
                 group_of.entry(r).or_insert_with(|| {
                     // не всем в один тик: после этого группе надо досчитывать
@@ -811,6 +980,16 @@ impl World {
                 groups[g].links.push(Link { id, joint: *joint, a: ends[0], b: ends[1], load: [[0.0; 3]; 2], broken: false });
                 groups[g].substeps = groups[g].substeps.max(LEAST);
             }
+        }
+        for (c, (id, near, parts, _)) in lines.into_iter().enumerate() {
+            let Some(&g) = group_of.get(&find(&mut root, ids.len() + c)) else { continue };
+            let waits = parts.iter().fold(false, |waits, (space, girth)| waits | self.survey(space, girth).1);
+            let Some(slot) = self.cords.get_mut(id) else { continue };
+            let loose = Tie { body: None, point: [0; 3], cell: None };
+            let cord = std::mem::replace(slot, Cord::new([loose; 2], 0.0));
+            let ends = cord.hooks.map(|hook| hook.body.map(|body| seat[place(body)].1));
+            groups[g].cords.push(Strung::new(id, cord, ends, near.iter().map(|&i| seat[i].1).collect(), waits));
+            groups[g].substeps = groups[g].substeps.max(LEAST);
         }
         // память пар, которые разошлись; у спящих остаётся до пробуждения
         let bodies = &self.bodies;
@@ -876,6 +1055,19 @@ impl World {
             }
         }
         let ids: Vec<Id> = group.members.iter().map(|m| m.id).collect();
+        let slept: Vec<bool> = group.members.iter().map(|m| beds.contains_key(&m.island)).collect();
+        for mut strung in std::mem::take(&mut group.cords) {
+            if strung.held().any(|i| slept[i]) {
+                strung.cord.calm = strung.stretch().max(0.0);
+            }
+            if strung.snapped {
+                self.cords.remove(strung.id);
+                self.snapped.push((strung.id, strung.cord));
+            } else if let Some(slot) = self.cords.get_mut(strung.id) {
+                *slot = strung.cord;
+                self.strung.push(strung.id);
+            }
+        }
         for mut member in group.members {
             if let Some(&bed) = beds.get(&member.island) {
                 member.body.bed = bed;
@@ -918,6 +1110,7 @@ impl World {
             ground: &mut self.ground,
             bodies: &mut self.bodies,
             joints: &mut self.joints,
+            cords: &mut self.cords,
             memory: &mut self.memory,
             next_bed: &mut self.next_bed,
             clock: &mut self.clock,
@@ -932,6 +1125,7 @@ impl World {
             && self.memory.iter().all(|(&(a, b), m)| known(a) && (b == 0 || known(b)) && m.known.len() == m.pushes.len())
             && self.joints.iter().all(|(_, j)| [&j.a, &j.b].into_iter().all(|end| end.turn.is_turn() && inside_world(end.point)))
             && self.bodies.iter().all(|(_, b)| b.sound())
+            && self.cords.iter().all(|(_, c)| c.sound() && c.bodies().all(known))
             && self.ground.weights.all().iter().all(|sums| sums.mass <= MAX_BLOCK && sums.in_reach(1 << 10))
             && !self.ground.materials.is_empty()
             && self.settings.heights[0] <= self.settings.heights[1]
@@ -961,6 +1155,13 @@ pub(crate) fn wider([low, high]: [Point; 2], by: i64) -> [Point; 2] {
 /// Секции места и блок вокруг него.
 pub(crate) fn around(space: &[Point; 2]) -> [[i32; 3]; 2] {
     [space[0].map(|c| ((c - BLOCK) >> (FRAC + 4)) as i32), space[1].map(|c| ((c + BLOCK) >> (FRAC + 4)) as i32)]
+}
+
+/// Секции, которые нужны тому, чей это обхват и чья коробка.
+fn sections<'a>(space: &[Point; 2], girth: &'a Girth, [bottom, top]: [i32; 2]) -> impl Iterator<Item = [i32; 3]> + 'a {
+    let [low, high] = around(space);
+    let columns = (low[2]..=high[2]).flat_map(move |z| (low[0]..=high[0]).map(move |x| [x, z]));
+    columns.flat_map(move |[x, z]| (low[1].max(bottom)..=high[1].min(top - 1)).map(move |y| [x, y, z])).filter(|at| girth.needs(*at))
 }
 
 fn find(root: &mut [usize], mut i: usize) -> usize {

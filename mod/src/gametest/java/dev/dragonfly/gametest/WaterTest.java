@@ -87,6 +87,8 @@ public class WaterTest {
 
 	private static void sea(GameTestHelper test) {
 		fill(test, 5, 0, 5, 18, 6, 18, Blocks.GLASS);
+		// стеклянное дно трескается под каменным корпусом и потом его не держит
+		fill(test, 5, 0, 5, 18, 0, 18, Blocks.STONE_BRICKS);
 		fill(test, 6, 1, 6, 17, 5, 17, Blocks.WATER);
 		fill(test, 6, 6, 6, 17, 6, 17, Blocks.AIR);
 	}

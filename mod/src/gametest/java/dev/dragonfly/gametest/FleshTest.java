@@ -126,6 +126,49 @@ public class FleshTest {
 		});
 	}
 
+	/** Глиняная шапка мнётся под ящиком, пока он не ляжет на камень. */
+	@GameTest(maxTicks = 160)
+	public void clay_gives_way_and_stone_holds(GameTestHelper test) {
+		Shipyard.floor(test);
+		fill(test, 3, 3, 3, 3, 3, 3, Blocks.OAK_PLANKS);
+		Idol idol = new Idol(test.getLevel(), test.absoluteVec(new Vec3(3.5, 1, 3.5)));
+		Vec3 stood = idol.position();
+		ServerConstruct box = assemble(test, 3, 3, 3, 3, 3, 3);
+		live(test, box, t -> {
+			if (t == 100) {
+				near(test, "высота шапки", Idol.FLAT, idol.cap, 1e-6);
+				near(test, "низ ящика", 1 + Idol.STONE + Idol.FLAT, bottom(test, box), 0.02);
+				near(test, "вес на истукане", -box.mass() * GRAVITY, idol.load().y, box.mass() * 0.1);
+				check(test, box.asleep(), "ящик не уснул");
+				check(test, idol.position().equals(stood), "истукана сдвинуло в %s", idol.position());
+				idol.discard();
+				test.succeed();
+			}
+		});
+	}
+
+	/** Вкопанного не отодвинет и налетевший ящик: он упирается в тело. */
+	@GameTest(maxTicks = 120)
+	public void a_rooted_one_stands_its_ground(GameTestHelper test) {
+		Shipyard.floor(test);
+		fill(test, 1, 1, 3, 1, 1, 3, Blocks.OAK_PLANKS);
+		Idol idol = new Idol(test.getLevel(), test.absoluteVec(new Vec3(4.5, 1, 3.5)));
+		Vec3 stood = idol.position();
+		ServerConstruct box = assemble(test, 1, 1, 3, 1, 1, 3);
+		ServerConstructs.of(test.getLevel()).launch(box, new Vec3(8, 0, 0), Vec3.ZERO);
+		double[] hardest = {0};
+		live(test, box, t -> {
+			hardest[0] = Math.max(hardest[0], Math.abs(idol.load().x));
+			check(test, idol.position().equals(stood), "тик %d: истукана сдвинуло в %s", t, idol.position());
+			check(test, middle(test, box) < 4.5 - 0.4 - 0.5 + 0.05, "тик %d: ящик вошёл в него, середина на %.3f", t, middle(test, box));
+			if (t == 60) {
+				check(test, hardest[0] > 10_000, "удара не было: не больше %.0f Н", hardest[0]);
+				idol.discard();
+				test.succeed();
+			}
+		});
+	}
+
 	/** Что лежит на седоке, то весит и для палубы. */
 	@GameTest(maxTicks = 160, structure = WIDE)
 	public void a_load_on_a_rider_weighs_on_the_deck(GameTestHelper test) {

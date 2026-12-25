@@ -145,7 +145,9 @@ public final class Flesh {
 		for (int i = 0; i < one.parts.size(); i++) {
 			Part part = one.parts.get(i);
 			if (part.id == now.body) {
-				part.load = now.loadX == 0 && now.loadY == 0 && now.loadZ == 0 ? Vec3.ZERO : new Vec3(now.loadX, now.loadY, now.loadZ);
+				Vec3 load = new Vec3(now.loadX, now.loadY, now.loadZ);
+				// меньше ньютона — это уже отпустили
+				part.load = load.lengthSqr() < 1 ? Vec3.ZERO : load;
 				if (one.entity instanceof Embodied body && !one.entity.isRemoved()) {
 					body.pressed(i, part.load, new Vec3(now.strayedX, now.strayedY, now.strayedZ));
 				}

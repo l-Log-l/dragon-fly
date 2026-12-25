@@ -1,6 +1,7 @@
 package dev.dragonfly.entity;
 
 import dev.dragonfly.DragonFly;
+import dev.dragonfly.api.Embodied;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Flesh;
@@ -151,7 +152,11 @@ public class Walking {
 
 	/** Сидит ли оно на месте намертво: застрявшая стрела, узел поводка, кристалл, стойка без веса. Такое едет вместе с блоками, как приклеенное. */
 	private static boolean stuck(Entity entity) {
-		return entity instanceof Projectile ? entity instanceof AbstractArrow arrow && arrow.isInGround() : !(entity instanceof LivingEntity) && entity.getGravity() == 0;
+		return rooted(entity) || (entity instanceof Projectile ? entity instanceof AbstractArrow arrow && arrow.isInGround() : !(entity instanceof LivingEntity) && entity.getGravity() == 0);
+	}
+
+	private static boolean rooted(Entity entity) {
+		return entity instanceof Embodied body && body.rooted();
 	}
 
 	/** Движется ли существо здесь само. Остальных ведёт другая сторона: игроков — их клиент, а у клиента — сервер. */
@@ -212,11 +217,13 @@ public class Walking {
 			gather(entity, space);
 			level.getEntityCollisions(entity, space).forEach(this::add);
 			through.clear();
-			if (!own) {
+			// вкопанного на земле не отодвинет и корабль: что его задевает, то толкается с его телом, а не с коробкой
+			boolean rooted = entity.onGround() && rooted(entity);
+			if (!own || rooted) {
 				// игрок видел чужие корабли там, где они были чуть раньше, и мимо них уже прошёл
 				for (Construct construct : constructs.near(space)) {
-					if (construct.id != ride.host && construct instanceof ServerConstruct ship && ship.rush() > SLOW) {
-						through.add(ship.id);
+					if (construct.id != ride.host && (rooted || construct instanceof ServerConstruct ship && ship.rush() > SLOW)) {
+						through.add(construct.id);
 					}
 				}
 			}

@@ -84,10 +84,7 @@ def build = { Exec task, String profile, List<String> crates, List<String> libra
 	task.environment 'CARGO_HOME', "${engine}/.cache/cargo"
 	task.environment 'CARGO_TARGET_DIR', "${engine}/target"
 	task.commandLine(['cargo', 'build', '--profile', profile, '--quiet'] + crates.collectMany { ['-p', it] })
-	task.inputs.files fileTree(engine) {
-		include 'crates/**/*.rs', '**/Cargo.toml', 'Cargo.lock'
-		exclude 'target', '.cache', 'mod'
-	}
+	task.inputs.files fileTree("${engine}/crates") { include '**/*.rs', '**/Cargo.toml' }, "${engine}/Cargo.toml", "${engine}/Cargo.lock"
 	task.outputs.files libraries.collect { "${engine}/target/${profile}/${System.mapLibraryName(it)}" }
 }
 def cargo = tasks.register('cargo', Exec) { build(it, 'release', ['bridge', 'loader'], ['dragonfly_engine', 'dragonfly_loader']) }

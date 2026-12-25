@@ -185,9 +185,14 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		return ticks + part;
 	}
 
+	/** Какой шаг сервера сейчас на экране. По нему показывают и всё, что должно идти с конструкциями в ногу. */
+	public double shown() {
+		return isEmpty() ? Double.POSITIVE_INFINITY : clock.now();
+	}
+
 	/** Показан ли уже этот шаг сервера. */
 	boolean shows(int step) {
-		return isEmpty() || clock.now() >= step;
+		return shown() >= step;
 	}
 
 	void vanish(VanishPayload payload) {

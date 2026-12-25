@@ -162,7 +162,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	}
 
 	/** Шаг движка, о котором игрокам рассказали последним: всё, что в нём случилось, случается в игре сейчас. */
-	int step() {
+	public int step() {
 		return watching.step();
 	}
 

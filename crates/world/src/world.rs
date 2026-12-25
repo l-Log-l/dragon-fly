@@ -1,11 +1,11 @@
 //! Мир целиком: кто с кем может встретиться за тик, кто спит, чего не хватает.
 
-use crate::body::{Body, Kind};
+use crate::body::{Being, Body, Kind, FLESH};
 use crate::cord::{Cord, Hook as Tie, Reel, Strung, MOST_LENGTH};
 use crate::group::{Desk, Ground, Group, Hit, Link, Material, Member, Memory, Pair, Tally, STRIDE, SWING};
 use crate::joint::{Joint, Stance};
 use crate::girth::Girth;
-use crate::math::{blocks, blocks3, fine};
+use crate::math::{blocks, blocks3, fine, tamed};
 use crate::flood::RoomView;
 use crate::medium::{Air, Liquid, Media, Sea, Wake};
 use crate::pool::Pool;
@@ -13,14 +13,14 @@ use crate::route::Route;
 use crate::rubble::Rubble;
 use crate::save::{Tape, Whole};
 use crate::slots::{Id, Slots};
-use crate::taut::MOST_LEAP;
+use crate::taut::{Bend, MOST_LEAP};
 use crate::smash::{Cracked, Smashed, Wear, HEAL};
 use kernel::contact::Fence;
 use kernel::fixed::{inside_world, Point, BLOCK, FRAC, sub};
 use kernel::mass::{Sums, Weights, MAX_BLOCK};
 use kernel::pieces::{loose_pieces, Piece};
 use kernel::rot::{Frame, Pose, Quat};
-use kernel::section::{cell, Blocks, Rows, Section};
+use kernel::section::{cell, Blocks, Packed, Rows, Section};
 use kernel::volume::Volume;
 use crate::walk::meet;
 use solver::small::{dot3, length, V3};
@@ -79,6 +79,8 @@ pub(crate) const REST: f32 = 0.5;
 pub(crate) const CALM: f32 = 0.02;
 /// Запас сверх пути тела: на столько его может отбросить за тот же тик.
 const SPARE: f32 = 1.0;
+/// Сильнее существ не бывает, Н.
+const MIGHTIEST: f32 = 1e12;
 /// Касания ищутся заранее, пока между телами ещё есть столько блоков.
 pub(crate) const SKIRT: f32 = 0.25;
 
@@ -337,7 +339,7 @@ impl World {
     /// [`World::wanted`]. Под спящими рельеф остаётся: если из-под них вынут блок, они должны это заметить.
     pub fn forget_terrain(&mut self, age: u32) -> Vec<[i32; 3]> {
         let clock = self.clock;
-        for (_, body) in self.bodies.iter().filter(|(_, b)| b.asleep()) {
+        for (_, body) in self.bodies.iter().filter(|(_, b)| b.asleep() && !b.is_being()) {
             let (Some(space), Some(girth)) = (body.space(), Girth::new(body, SPARE + SKIRT)) else { continue };
             let [low, high] = around(&wider(space, fine(SPARE + SKIRT)));
             for y in low[1]..=high[1] {
@@ -469,12 +471,49 @@ impl World {
         &self.ground.blocks
     }
 
-    /// Тела, которые есть или были за последний тик в этом месте.
+    /// Форма существа: его клетки, номер формы в каждой и её масса в 1/4096 кг. Прежняя забывается.
+    pub fn embody(&mut self, id: Id, cells: &[([i32; 3], u16, i64)]) -> bool {
+        let Some(body) = self.bodies.get(id).filter(|body| body.is_being()) else { return false };
+        let old: Vec<[i32; 3]> = body.volume.entries().iter().map(|e| e.at).collect();
+        let mut sections: BTreeMap<[i32; 3], BTreeMap<u16, (u16, i64)>> = BTreeMap::new();
+        for &(at, shape, mass) in cells {
+            let place = cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize) as u16;
+            sections.entry(at.map(|c| c >> 4)).or_default().insert(place, (shape, mass));
+        }
+        old.into_iter().filter(|at| !sections.contains_key(at)).for_each(|at| _ = self.remove_section(id, at));
+        for (at, cells) in sections {
+            let places: Vec<u16> = cells.keys().copied().collect();
+            let shapes = cells.iter().map(|(place, (shape, _))| (*place, *shape)).collect();
+            let masses: Vec<(u16, i64)> = cells.iter().map(|(place, (_, mass))| (*place, *mass)).collect();
+            let section = Section::new(Packed::single(0).with(&places, FLESH), shapes, &self.ground.blocks);
+            self.put_section(id, at, section, &masses);
+        }
+        true
+    }
+
+    /// Ведёт существо: его ноль сейчас в позе `from`, идёт со скоростью `way` и поворачивается со скоростью `turn`. Так оно и живёт каждый
+    /// тик, пока не поведут иначе. `might` — его сила, Н, `rides` — на чём оно едет. `false` — это не существо.
+    pub fn lead(&mut self, id: Id, from: Pose, [way, turn]: [V3; 2], might: f32, rides: Option<Id>) -> bool {
+        let Some(body) = self.bodies.get(id).filter(|body| body.is_being()) else { return false };
+        let (way, turn) = body.tame(&way, &turn);
+        let next = Being { might: tamed(&[might, 0.0, 0.0], MIGHTIEST)[0].max(0.0), rides, from, way, turn, ..body.being };
+        // кто стоит, где стоял, тот никого не будит
+        if next != body.being {
+            self.wake(id);
+            if let Some(body) = self.bodies.get_mut(id) {
+                body.being = next;
+            }
+        }
+        true
+    }
+
+    /// Тела, которые есть или были за последний тик в этом месте, кроме существ.
     pub(crate) fn near<'a>(&'a self, space: &'a [Point; 2]) -> impl Iterator<Item = (Id, &'a Body)> + 'a {
         self.bodies.iter().filter(move |(_, b)| {
             // дальше радиуса тела искать нечего, а коробку считать дороже
             let wide = fine(b.reach);
-            (0..3).all(|i| b.at[i].max(b.tick_center[i]) + wide >= space[0][i] && b.at[i].min(b.tick_center[i]) - wide <= space[1][i])
+            !b.is_being()
+                && (0..3).all(|i| b.at[i].max(b.tick_center[i]) + wide >= space[0][i] && b.at[i].min(b.tick_center[i]) - wide <= space[1][i])
                 && match (b.space(), b.space_in(&b.tick)) {
                     (Some(now), Some(old)) => meet(&[[0, 1, 2].map(|i| now[0][i].min(old[0][i])), [0, 1, 2].map(|i| now[1][i].max(old[1][i]))], space),
                     _ => false,
@@ -642,6 +681,21 @@ impl World {
         rest.is_finite() && self.cord_mut(id).map(|cord| cord.rest = rest.clamp(0.0, MOST_LENGTH)).is_some()
     }
 
+    /// Прокладывает верёвку по этим изгибам: так она шла, когда мир сохраняли. `false` — таких блоков или тел нет.
+    pub fn lay(&mut self, id: Id, bends: Vec<Bend>) -> bool {
+        let known = |bend: &Bend| {
+            let volume = match bend.body {
+                Some(body) => self.bodies.get(body).map(|body| &body.volume),
+                None => Some(&self.ground.terrain),
+            };
+            volume.is_some_and(|volume| bend.rib.stands(volume, &self.ground.blocks))
+        };
+        if !bends.iter().all(known) {
+            return false;
+        }
+        self.cord_mut(id).map(|cord| cord.lay(bends)).is_some()
+    }
+
     pub fn remove_cord(&mut self, id: Id) -> bool {
         self.cord_mut(id);
         self.cords.remove(id).is_some()
@@ -785,7 +839,7 @@ impl World {
         let [bottom, top] = self.settings.heights;
         // кто роет, тому нужна и следующая секция: от неё зависит, как крепко держит порода, см. `Group::hold`
         let digs: BTreeSet<Id> = self.smashed.iter().filter(|s| s.body.is_none()).filter_map(|s| s.by).collect();
-        for (id, body) in self.bodies.iter().filter(|(_, b)| b.is_free() && !b.held && !b.asleep()) {
+        for (id, body) in self.bodies.iter().filter(|(_, b)| b.is_free() && !b.is_being() && !b.held && !b.asleep()) {
             let route = Route::new(body, self.ground.gravity, time).spared(SPARE);
             let (Some(space), Some(girth)) = (route.space(body), route.girth(body)) else { continue };
             let (space, girth) = (wider(space, fine(SKIRT)), girth.wider(SKIRT));
@@ -853,6 +907,12 @@ impl World {
         let place = |id: Id| ids.binary_search_by_key(&(id as u32), |i| *i as u32).unwrap_or(usize::MAX);
         let active: Vec<bool> = self.bodies.iter().map(|(_, b)| !b.asleep() && !b.held && (b.is_free() || b.velocity != [0.0; 3] || b.spin != [0.0; 3])).collect();
 
+        let kinds: Vec<(Kind, Option<Id>)> = self.bodies.iter().map(|(_, b)| (b.kind, b.being.rides)).collect();
+        // тем, кого ведёт игра, друг друга не сдвинуть, а существу — то, на чём оно едет
+        let strangers = |i: usize, k: usize| {
+            let (a, b) = (kinds[i], kinds[k]);
+            a.0 != Kind::Free && b.0 != Kind::Free || a.0 == Kind::Being && a.1 == Some(ids[k]) || b.0 == Kind::Being && b.1 == Some(ids[i])
+        };
         // верёвки — тоже узлы: за телами
         let mut root: Vec<usize> = (0..ids.len() + self.cords.len()).collect();
         // спящая группа просыпается только вся
@@ -885,7 +945,7 @@ impl World {
                     break;
                 }
                 let close = || girths[i].zip(girths[k]).is_some_and(|(a, b)| a.meets(&b));
-                if (active[i] || active[k]) && meet(mine, other) && close() && !apart.contains(&(i.min(k), i.max(k))) {
+                if (active[i] || active[k]) && meet(mine, other) && !strangers(i, k) && close() && !apart.contains(&(i.min(k), i.max(k))) {
                     // тело, которое движет игра, никого не связывает: оно одинаково для всех
                     meetings.push((i.min(k), i.max(k)));
                     join(&mut root, i, k);
@@ -902,7 +962,7 @@ impl World {
             let (parts, gone) = self.corridor(cord, reach + SKIRT);
             near.extend((0..ids.len()).filter(|&i| {
                 let (Some(space), Some(girth)) = (&spaces[i], &girths[i]) else { return false };
-                parts.iter().any(|(own, line)| meet(own, space) && line.meets(girth))
+                kinds[i].0 != Kind::Being && parts.iter().any(|(own, line)| meet(own, space) && line.meets(girth))
             }));
             near.sort_unstable();
             near.dedup();
@@ -938,7 +998,7 @@ impl World {
             }
             seat[i] = (g, group.members.len());
             let (mut waits, mut solid, mut wet) = (body.held, false, false);
-            if let (true, Some(space), Some(girth)) = (body.is_free() && !body.held, spaces[i], girths[i]) {
+            if let (true, Some(space), Some(girth)) = (body.is_free() && !body.held && !body.is_being(), spaces[i], girths[i]) {
                 // спящего могут разбудить посреди тика: рельеф под ним нужен сразу
                 let more = if body.asleep() { SPARE } else { 0.0 };
                 let space = wider(space, fine(more));

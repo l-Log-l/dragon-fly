@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 
 // Файл создан по crates/bridge/src/protocol.rs командой `cargo run -p bridge --bin java`. Руками не править.
 
-/** Начало отчёта о тике. За ним списки, каждый — число и записи: {@code Moved}, {@code Filled}, {@code Struck}, {@code Smashed}, {@code Cracked}, {@code Loose}, {@code Snapped}, нужные секции рельефа ({@code cell}), забытые секции рельефа ({@code cell}), сообщения о неполадках (длина и текст). */
+/** Начало отчёта о тике. За ним списки, каждый — число и записи: {@code Moved}, {@code Filled}, {@code Struck}, {@code Smashed}, {@code Cracked}, {@code Loose}, {@code Snapped}, {@code Pressed}, {@code Strung}, {@code Torn}, нужные секции рельефа ({@code cell}), забытые секции рельефа ({@code cell}), сообщения о неполадках (длина и текст). */
 public final class Head {
 	/** Байт в сообщении. */
 	public static final int SIZE = 44;

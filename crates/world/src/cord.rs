@@ -276,7 +276,7 @@ impl Strung {
                 length(&add3(&from, &scaled(&way, part))) < room
             })
         };
-        for &i in near.iter().filter(|&&i| ends.contains(&Some(i)) || own(members[i].id) || reaches(i)) {
+        for &i in near.iter().filter(|&&i| !members[i].body.is_being() && (ends.contains(&Some(i)) || own(members[i].id) || reaches(i))) {
             let id = members[i].id;
             let was = cord.path.seen.iter().find(|(seen, _)| *seen == id).map_or(desk.frames[i], |(_, was)| *was);
             spaces.push(Space { body: Some(id), volume: &members[i].body.volume, was, now: desk.frames[i] });

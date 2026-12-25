@@ -6,7 +6,7 @@
 //!
 //! Контракт: мир после снимка и мир, поднятый из снимка, дальше идут бит в бит одинаково (`tests/saving.rs`).
 
-use crate::body::Body;
+use crate::body::{Being, Body};
 use crate::cord::{Cord, Hook, Reel};
 use crate::group::{Ground, Material, Memory};
 use crate::joint::{Axis, Drive, End, Joint};
@@ -72,7 +72,7 @@ impl<'a> Tape<'a> {
     }
 
     /// Дальше читать нечего: всё остальное придёт нулями.
-    fn tear(&mut self) {
+    pub fn tear(&mut self) {
         if let Way::Read { at, torn, .. } = &mut self.0 {
             torn.get_or_insert(*at);
         }
@@ -217,6 +217,7 @@ fields! {
     End { body, point, turn }
     Joint { a, b, axes, drives, collide, strength, turns, pushes, time, place, force, torque }
     Memory { known, pushes, time }
+    Being { might, rides, from, way, turn, pull, load, strayed }
     Hook { body, point, cell }
     Reel { speed, most, range }
     Rib { block, shape, axis, out }

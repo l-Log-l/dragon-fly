@@ -327,6 +327,21 @@
 [ещё](https://devforum.roblox.com/t/collision-physics-lag/2303161), [ещё](https://devforum.roblox.com/t/cars-that-hit-and-be-hit/115505/14), [власть сервера](https://create.roblox.com/docs/en-us/projects/server-authority.md),
 [Unity](https://discussions.unity.com/t/car-collision-in-a-multiplayer-game/604288).
 
+## Существа телами
+
+**Сколько силы дать персонажу.** Персонаж, который двигает тела сам, у всех движков либо бесконечно силён, либо дрожит. Jolt даёт ему массу
+и предел силы: 70 кг и 100 Н, чтобы он не сдвинул дом
+([настройки](https://jrouwe.github.io/JoltPhysics/class_character_virtual_settings.html),
+[устройство](https://jrouwe.github.io/JoltPhysics/class_character_virtual.html)); Unity считает импульс по массам
+([взаимодействие с телами](https://docs.unity3d.com/Packages/com.unity.charactercontroller@1.1/manual/dynamic-body-interaction.html)).
+Там предел стоит вокруг решателя, а у нас он — строка внутри: сила сама находится вместе с касаниями и не дрожит.
+
+**Сколько силы у живого.** Человек в перетягивании каната — около 1000 Н ([xkcd](https://what-if.xkcd.com/127/)). Герой Minecraft поднимает
+кубометр золота, поэтому сил ему дано 30 собственных весов.
+
+**Живой конец верёвки.** Натянутая верёвка гасит скорость наружу, и выходит маятник: так устроены
+[Hookline](https://modrinth.com/mod/hookline) и [grapplemod](https://github.com/yyon/grapplemod).
+
 ## Взрывы
 
 Движки игр толкают тело одной силой в ближайшую точку, спадающей с расстоянием: [Unity](https://docs.unity3d.com/ScriptReference/Rigidbody.AddExplosionForce.html), [ещё](https://docs.unity3d.com/Packages/com.unity.physics@1.1/api/Unity.Physics.Extensions.PhysicsComponentExtensions.ApplyExplosionForce.html).

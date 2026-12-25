@@ -4,3 +4,6 @@
 mod/logs/
 /mod/natives/
 __pycache__/
+
+# чужие модели и пробы: только на этой машине
+/local/

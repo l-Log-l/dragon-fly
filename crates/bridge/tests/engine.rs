@@ -44,6 +44,9 @@ struct Report {
     cracked: Vec<Cracked>,
     loose: Vec<(Loose, Vec<[i32; 3]>)>,
     snapped: Vec<Snapped>,
+    pressed: Vec<Pressed>,
+    strung: Vec<(Strung, Vec<Bend>)>,
+    torn: Vec<Torn>,
     wanted: Vec<[i32; 3]>,
     forgotten: Vec<[i32; 3]>,
     troubles: Vec<String>,
@@ -171,6 +174,12 @@ fn read_report(bytes: &[u8]) -> Report {
             (head, cells)
         }),
         snapped: list(from, |f| Snapped::read(f).unwrap()),
+        pressed: list(from, |f| Pressed::read(f).unwrap()),
+        strung: list(from, |f| {
+            let head = Strung::read(f).unwrap();
+            (head, (0..head.bends).map(|_| Bend::read(f).unwrap()).collect())
+        }),
+        torn: list(from, |f| Torn::read(f).unwrap()),
         wanted: list(from, |f| Wire::read(f).unwrap()),
         forgotten: list(from, |f| Wire::read(f).unwrap()),
         troubles: list(from, |f| {
@@ -235,6 +244,106 @@ fn the_border_stops_a_body_and_is_told() {
     let edge = last.unwrap().pose.at[0] as f64 / 4294967296.0 + 2.0;
     assert!((edge - 10.0).abs() < 0.002, "остановилось у {edge}");
     assert!(!hits.is_empty() && hits.iter().all(|h| h.a == id && h.b == u64::MAX && h.normal[0] < -0.99), "{hits:?}");
+}
+
+/// Ящик ложится на голову: игра узнаёт, с какой силой он давит, а о самом существе в списке тел не слышит.
+#[test]
+fn a_being_feels_what_lies_on_it() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    game.floor(2);
+    let (crate_, cow) = (body_id(0), body_id(1));
+    game.brick(crate_, [1, 1, 1], WOOD, pose(-0.5, 2.0, -0.5));
+    // четыре ноги и спина; середина подошвы — в нуле
+    let legs = [[-115, -115], [35, -115], [-115, 35], [35, 35]].map(|[x, z]| [x, 0, z, x + 80, 180, z + 80]);
+    let boxes = Boxes(legs.into_iter().chain([[-115, 180, -115, 115, 358, 115]]).collect());
+    game.order(Order::Being { body: cow, boxes: boxes.clone(), mass: 120.0 });
+    let lead = |x: f64, might: f32| Order::Lead { body: cow, pose: pose(x, 0.0, 0.0), way: [0.0; 3], turn: [0.0; 3], might, rides: 0 };
+    game.order(lead(0.0, 37_000.0));
+    let mut last = None;
+    for _ in 0..60 {
+        let report = game.tick();
+        assert_eq!(report.troubles, Vec::<String>::new());
+        assert!(report.moved.iter().all(|m| m.body == crate_) && report.struck.iter().all(|s| s.b == 0), "{report:?}");
+        assert!(report.pressed.len() <= 1);
+        last = report.pressed.into_iter().last().or(last);
+    }
+    let last = last.unwrap();
+    assert!(last.body == cow && (last.load[1] + 5000.0).abs() < 25.0 && last.strayed[1].abs() < 1e-3, "{last:?}");
+    let place = |game: &Game| BodyView::read(&mut Reader::new(&game.ask(Question::Body { body: crate_ })[1..])).unwrap().pose.at[1] as f64 / 4294967296.0;
+    assert!((place(&game) - 358.0 / 256.0).abs() < 1e-3, "{}", place(&game));
+
+    // корова ушла: ей говорят, что груза больше нет, — и один раз
+    game.order(lead(5.0, 37_000.0));
+    let told: Vec<_> = (0..40).flat_map(|_| game.tick().pressed).collect();
+    assert!(told.len() == 1 && told[0].load == [0.0; 3], "{told:?}");
+    assert!(place(&game).abs() < 1e-3);
+
+    // другая форма для той же коровы; чужое тело существом не станет
+    game.order(Order::Being { body: cow, boxes, mass: 60.0 });
+    game.order(Order::Being { body: crate_, boxes: Boxes(vec![[0, 0, 0, 256, 256, 256]]), mass: 60.0 });
+    game.order(Order::Lead { body: crate_, pose: pose(0.0, 0.0, 0.0), way: [0.0; 3], turn: [0.0; 3], might: 1.0, rides: 0 });
+    assert_eq!(game.tick().troubles, ["Being: это не существо", "Lead: такого существа нет"]);
+}
+
+/// Верёвка через балку: игра видит её изгиб, натяжение и обрыв, а после загрузки мира кладёт её на то же ребро.
+#[test]
+fn a_rope_is_told_and_laid_again() {
+    let engine = Engine::new();
+    let scene = |load_at: Pose, bends: Option<Vec<Bend>>| {
+        let mut game = Game::new(&engine);
+        game.floor(2);
+        // балка: ряд блоков вдоль z на высоте 10
+        let mut words = vec![0u64; CELLS.div_ceil(16)];
+        for z in 0..16 {
+            let i = cell(0, 10, z);
+            words[i / 16] |= 1 << (i % 16 * 4);
+        }
+        let mut palette = vec![0; 16];
+        palette[1] = STONE;
+        game.order(Order::Terrain { at: [0, 0, 0], states: Packed::new(4, palette, words).unwrap(), placed: Cells::default() });
+        let load = body_id(0);
+        game.brick(load, [1, 1, 1], STONE, load_at);
+        let hand = Tie { body: 0, point: at(-4.0, 12.0, 4.5), fast: false, block: [0; 3] };
+        let hook = Tie { body: load, point: at(0.5, 1.0, 0.5), fast: true, block: [0; 3] };
+        game.order(Order::Cord { cord: body_id(7), a: hand, b: hook, rest: 8.0, firmness: 1e7, strength: 500_000.0 });
+        if let Some(bends) = bends {
+            game.order(Order::Lay { cord: body_id(7), bends });
+        }
+        game
+    };
+    let mut game = scene(pose(1.2, 11.5, 4.0), None);
+    let mut last = None;
+    let mut hangs = None;
+    for _ in 0..200 {
+        let report = game.tick();
+        assert_eq!((report.troubles, report.torn), (vec![], vec![]));
+        last = report.strung.into_iter().last().or(last);
+        hangs = report.moved.into_iter().last().or(hangs);
+    }
+    let (rope, bends) = last.unwrap();
+    assert!(rope.cord == body_id(7) && rope.rest == 8.0 && !bends.is_empty(), "{rope:?} {bends:?}");
+    // груз ещё качается
+    assert!((rope.tension - 20_000.0).abs() < 3000.0, "{rope:?}");
+    // изгибы — на верхних рёбрах балки, чуть над ней
+    assert!(bends.iter().all(|b| b.body == 0 && b.block[1] == 10 && b.axis == 2 && b.point[1] as f64 / 4294967296.0 > 11.0), "{bends:?}");
+
+    let mut again = scene(hangs.unwrap().pose, Some(bends.clone()));
+    let report = again.tick();
+    assert_eq!(report.troubles, Vec::<String>::new());
+    assert_eq!(report.strung[0].1.iter().map(|b| (b.block, b.axis, b.side)).collect::<Vec<_>>(), bends.iter().map(|b| (b.block, b.axis, b.side)).collect::<Vec<_>>());
+
+    // лебёдка поднимает, а сильнее своей прочности верёвка не держит
+    game.order(Order::Reel { cord: body_id(7), speed: 1.0, most: 40_000.0, least: 0.0, greatest: 40.0 });
+    let up = (0..20).flat_map(|_| game.tick().strung).last().unwrap().0;
+    // точность лебёдки проверяет `cords.rs`, а здесь груз ещё качается и задевает балку
+    assert!((8.0 - up.rest - 1.0).abs() < 0.15, "{up:?}");
+    let pull = Order::Push { body: body_id(0), force: [0.0, -900_000.0, 0.0], point: at(1.2, 5.0, 4.5) };
+    game.order(pull);
+    let report = game.tick();
+    assert!(report.torn.len() == 1 && report.torn[0].cord == body_id(7) && report.torn[0].strain > 500_000.0, "{report:?}");
+    game.order(Order::Untie { cord: body_id(7) });
+    assert_eq!(game.tick().troubles, ["Untie: такой верёвки или тела нет"]);
 }
 
 /// Поломка, трещины и раскол видны игре, а не согласная с ними игра всё возвращает.

@@ -5,6 +5,7 @@ use crate::math::{blocks, blocks3, columns, fine, principal, tamed, turn_by, tur
 use crate::medium::{into, Around, Wake};
 use crate::save::{pass_volume, Tape};
 use crate::skin::Skin;
+use crate::slots::Id;
 use crate::spin::{midway, steady};
 use crate::world::{CALM, REST};
 use kernel::fixed::{add, from_block, from_units, inside_world, sub, Point, FAR, UNITS};
@@ -34,7 +35,45 @@ pub enum Kind {
     Free,
     /// Игра: скорость задана, ничто её не меняет.
     Driven,
+    /// Игра, но сила у неё не бесконечная, см. [`Being`].
+    Being,
 }
+
+/// Существо или его часть: тело, которое ведёт игра. Держит его мотор: пока сил хватает, оно стоит как скала, а пересиленное уступает.
+///
+/// Поэтому ящик лежит у коровы на спине, а корабль её продавит. Мир для существа не препятствие: по земле и палубам его водит сама игра.
+/// Поворот задаёт только она: что бы на него ни упало, оно не закрутится.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Being {
+    /// Сильнее этого не толкает и не держит, Н, по каждой оси мира.
+    pub might: f32,
+    /// На чём едет. Эта конструкция его не замечает: вес и шаги ей передаёт [`crate::World::tread`].
+    pub rides: Option<Id>,
+    /// Где оно в начале тика, с какой скоростью идёт его ноль и как оно поворачивается.
+    pub(crate) from: Pose,
+    pub(crate) way: V3,
+    pub(crate) turn: V3,
+    /// Сила мотора в последнем подшаге, Н.
+    pub(crate) pull: V3,
+    /// С какой силой на него давит мир: средняя за последний тик, Н.
+    pub load: V3,
+    /// На сколько его за этот тик сбили с пути, блоков.
+    pub strayed: V3,
+}
+
+impl Default for Being {
+    fn default() -> Self {
+        let still = [0.0; 3];
+        Being { might: 0.0, rides: None, from: Pose { at: [0; 3], rot: Quat::IDENTITY }, way: still, turn: still, pull: still, load: still, strayed: still }
+    }
+}
+
+/// Сбили не дальше этого, блоков, — значит, мотор справился.
+const HELD: f32 = 1.0 / 512.0;
+/// Клетка существа. Таблица блоков о таком состоянии не знает: форма у него всегда своя.
+pub(crate) const FLESH: u32 = u32::MAX;
+/// Момент инерции существа.
+const UPRIGHT: f32 = 1e12;
 
 pub struct Body {
     pub kind: Kind,
@@ -76,6 +115,7 @@ pub struct Body {
     pub held: bool,
     /// Удары не ломают ни его, ни то, во что оно упёрлось: его несут в руках.
     pub gentle: bool,
+    pub being: Being,
 
     /// Сколько ещё подшагов помнить, что при нём ломались блоки, см. [`crate::plow`].
     pub(crate) wrecks: u8,
@@ -123,9 +163,11 @@ impl Body {
             tick_center: pose.at,
             force: [0.0; 3],
             torque: [0.0; 3],
-            gravity: 1.0,
+            // существо падает и взлетает само, его и удары ни одной стороны не ломают
+            gravity: if kind == Kind::Being { 0.0 } else { 1.0 },
             held: false,
-            gentle: false,
+            gentle: kind == Kind::Being,
+            being: Being { from: pose, ..Being::default() },
             wrecks: 0,
             around: Around::default(),
             load: [[0.0; 3]; 2],
@@ -155,9 +197,13 @@ impl Body {
         self.bed != 0
     }
 
-    /// Двигают ли тело силы.
+    /// Двигают ли тело силы: хотя бы пересилив мотор.
     pub fn is_free(&self) -> bool {
-        self.kind == Kind::Free && self.mass > 0.0
+        self.kind != Kind::Driven && self.mass > 0.0
+    }
+
+    pub fn is_being(&self) -> bool {
+        self.kind == Kind::Being
     }
 
     /// Где в мире ноль тела.
@@ -183,6 +229,15 @@ impl Body {
     }
 
     pub(crate) fn begin_tick(&mut self) {
+        if self.is_being() && !self.asleep() {
+            let Being { from, way, turn, strayed, .. } = self.being;
+            let arm = from.rot.matrix().apply(self.center);
+            (self.rot, self.at, self.spin) = (from.rot, add(from.at, arm), turn);
+            // упёрлось — разбег надо набирать заново, даром его не дают
+            if length(&strayed) < HELD {
+                self.velocity = add3(&way, &cross(&turn, &blocks3(arm)));
+            }
+        }
         (self.tick, self.tick_center) = (self.frame(), self.at);
         // скорости могли задать снаружи
         (self.velocity, self.spin) = self.tame(&self.velocity, &self.spin);
@@ -349,7 +404,7 @@ impl Body {
                 let scale = 1.0 / (PER_KILOGRAM as f32 * (UNITS * UNITS) as f32);
                 let (axes, moments) = principal(body.inertia.map(|c| c as f32 * scale));
                 self.principal = axes;
-                self.moments = moments.map(|m| m.max(1e-6 * self.mass));
+                self.moments = if self.is_being() { [UPRIGHT; 3] } else { moments.map(|m| m.max(1e-6 * self.mass)) };
                 body.center
             }
             None => {
@@ -382,9 +437,14 @@ impl Body {
 
     /// Тело на ленте снимка. То, что следует из блоков, не пишется, а считается заново.
     pub(crate) fn pass(&mut self, tape: &mut Tape, table: &Blocks) {
-        let mut free = self.kind == Kind::Free;
-        tape.pass(&mut free);
-        self.kind = if free { Kind::Free } else { Kind::Driven };
+        const KINDS: [Kind; 3] = [Kind::Free, Kind::Driven, Kind::Being];
+        let mut kind = KINDS.iter().position(|kind| *kind == self.kind).unwrap_or(0) as u8;
+        tape.pass(&mut kind);
+        self.kind = KINDS.get(kind as usize).copied().unwrap_or_else(|| {
+            tape.tear();
+            Kind::Driven
+        });
+        tape.pass(&mut self.being);
         pass_volume(&mut self.volume, tape, table);
         tape.list(&mut self.weights, || ([0; 3], Sums::default()), |part, tape| tape.pass(part));
         for point in [&mut self.center, &mut self.at, &mut self.tick_center] {
@@ -451,9 +511,14 @@ impl Body {
 
     /// Может ли такое тело быть. Для прочитанных со снимка.
     pub(crate) fn sound(&self) -> bool {
-        let numbers = [&self.velocity, &self.spin, &self.force, &self.torque, &self.around.wake.push, &self.around.wake.twist];
+        let Being { might, from, way, turn, pull, load, strayed, .. } = &self.being;
+        let numbers = [&self.velocity, &self.spin, &self.force, &self.torque, &self.around.wake.push, &self.around.wake.twist, way, turn, pull, load, strayed];
         let cabins = self.around.skin.as_ref().map_or(0, |s| s.cabins.len());
         numbers.iter().all(|v| v.iter().all(|c| c.is_finite()))
+            && might.is_finite()
+            && *might >= 0.0
+            && inside_world(from.at)
+            && from.rot.is_turn()
             && self.rot.is_turn()
             && [self.before, self.tick].iter().all(|f| inside_world(f.at) && f.axes.is_frame())
             && [self.at, self.tick_center].into_iter().all(inside_world)

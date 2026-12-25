@@ -4,7 +4,8 @@ mod common;
 use common::*;
 use kernel::check::{in_parallel, Random};
 use kernel::fixed::inside_world;
-use kernel::rot::{Quat, ROT};
+use kernel::rot::{Pose, Quat, ROT};
+use kernel::shape::Shape;
 use world::body::{Kind, EDGE, FASTEST};
 use world::cord::{Cord, Hook, Reel};
 use world::joint::{Axis, Drive, End, Joint};
@@ -184,6 +185,50 @@ fn absurd_cords_do_not_break_the_world() {
             sane(&w, &format!("раунд {round}, без верёвок"));
         }
         assert_eq!((w.stats().tally.broken, w.stats().tally.unsolved), (0, 0), "раунд {round}, без верёвок");
+    });
+}
+
+/// Существ с любой скоростью, силой и массой, где угодно, мир терпит, а без них снова считает как обычно.
+#[test]
+fn absurd_beings_do_not_break_the_world() {
+    in_parallel(48, |round| {
+        let mut r = Random::new(9000 + round as u64);
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 3, STONE);
+        let ids: Vec<_> = (0..4)
+            .map(|i| body(&mut w, &brick([1 + (r.next() % 3) as i32, 1, 2], [STONE, WOOL, PINE][(r.next() % 3) as usize]), at(i as f64 * 4.0 - 8.0, 2.0, r.signed() * 4.0), Quat::IDENTITY))
+            .collect();
+        let slim = w.blocks_mut().add_shape(Shape::from_boxes(&[[60, 0, 60, 196, 256, 196]]).unwrap());
+        let beings: Vec<_> = (0..4).map(|_| w.add_body(Kind::Being, Pose { at: at(r.signed() * 6.0, 0.0, r.signed() * 6.0), rot: Quat::IDENTITY })).collect();
+        for tick in 0..40 {
+            let id = beings[(r.next() % 4) as usize];
+            if r.next() % 3 == 0 {
+                // бывает и без веса, и тяжелее горы, и пустое
+                let tall = (r.next() % 4) as i32;
+                let cells: Vec<_> = (0..tall).map(|y| ([0, y, 0], slim, (r.next() >> (r.next() % 64)) as i64)).collect();
+                assert!(w.embody(id, &cells));
+            }
+            let far = [6.0, 30.0, 1e4, 2e5][(r.next() % 4) as usize];
+            let from = Pose { at: at(r.signed() * far, r.signed() * 4.0, r.signed() * far), rot: turned([r.signed() as f32, 1.0, r.signed() as f32], r.signed() as f32 * 180.0) };
+            let rides = [None, Some(ids[(r.next() % 4) as usize]), Some(u64::MAX / 2)][(r.next() % 3) as usize];
+            assert!(w.lead(id, from, [wild3(&mut r), wild3(&mut r)], wild(&mut r), rides));
+            w.step(TICK);
+            sane(&w, &format!("раунд {round}, тик {tick}"));
+            for id in &beings {
+                let being = &w.body(*id).unwrap().being;
+                assert!(being.load.iter().chain(&being.strayed).all(|c| c.is_finite()), "раунд {round}, тик {tick}: {being:?}");
+            }
+        }
+        beings.iter().for_each(|&id| _ = w.remove_body(id));
+        for &id in &ids {
+            let body = w.body_mut(id).unwrap();
+            (body.velocity, body.spin) = ([0.0; 3], [0.0; 3]);
+        }
+        for _ in 0..20 {
+            w.step(TICK);
+            sane(&w, &format!("раунд {round}, без существ"));
+        }
+        assert_eq!((w.stats().tally.broken, w.stats().tally.unsolved), (0, 0), "раунд {round}, без существ");
     });
 }
 

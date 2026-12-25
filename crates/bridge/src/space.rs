@@ -3,27 +3,31 @@
 //! Неверный приказ мира не портит: он пропускается, а в отчёт попадает, что с ним не так.
 
 use crate::record::Recorder;
-use crate::protocol::{BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Question, RoomView, Smashed, Snapped, Spine, Struck, Tread, Walker};
+use crate::protocol::{Bend, BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Pressed, Question, RoomView, Smashed, Snapped, Spine, Struck, Strung, Tie, Torn as Parted, Tread, Walker};
 use crate::wire::{write_text, Boxes, Broken, Cells, Reader, Wire};
 use kernel::contact::Fence;
 use kernel::fluid::Fluid;
 use kernel::mass::{MAX_BLOCK, PER_KILOGRAM};
-use kernel::rot::Pose;
+use kernel::fixed::{BLOCK, UNITS};
+use kernel::rot::{Pose, Quat};
 use kernel::section::{Block, Blocks, Packed, Section};
 use kernel::shape::{Box6, Shape, ShapeError, CUBE, REACH};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 use world::body::{Body, Kind, EDGE, FARTHEST};
+use world::cord::{Cord, Hook, Reel};
 use world::group::Material;
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::{Air, Liquid};
 use world::save::Torn;
 use world::slots::Id;
 use world::walk;
-use world::{Settings, World};
+use world::{Rib, Settings, World};
 
 /// Рельеф, который не был нужен столько тиков, забывается.
 const STALE: u32 = 600;
+/// Больше клеток у существа не бывает: дракон — 16×8×16.
+const LARGEST: usize = 4096;
 /// Больше неполадок за тик не описываем: одна причина часто даёт их сотнями.
 const TROUBLES: usize = 32;
 
@@ -38,6 +42,26 @@ struct Told {
     soaked: bool,
     /// Отпечаток количества воды в отсеках.
     water: u64,
+}
+
+/// Что рассказано о верёвке: изгибы, длина, выдано, натяжение.
+#[derive(Clone, PartialEq)]
+struct Path {
+    bends: Vec<world::Bend>,
+    numbers: [f32; 3],
+}
+
+impl Path {
+    fn of(cord: &Cord) -> Path {
+        Path { bends: cord.bends().to_vec(), numbers: [cord.length, cord.rest, cord.tension] }
+    }
+
+    /// Отличие, которого не увидеть: доля пикселя и доли процента силы.
+    fn like(&self, other: &Path) -> bool {
+        let [length, rest, tension] = [0, 1, 2].map(|i| (self.numbers[i] - other.numbers[i]).abs());
+        let near = |(a, b): (&world::Bend, &world::Bend)| a.body == b.body && a.rib == b.rib && (a.along - b.along).abs() < BLOCK / 512;
+        length < 1.0 / 512.0 && rest < 1.0 / 512.0 && tension <= 0.005 * self.numbers[2].max(other.numbers[2]) && self.bends.len() == other.bends.len() && self.bends.iter().zip(&other.bends).all(near)
+    }
 }
 
 /// Какие формы и поверхности уже есть в таблицах.
@@ -131,6 +155,9 @@ pub struct Space {
     micros: u32,
     /// Что Java уже знает о теле на этом месте.
     told: Vec<Told>,
+    /// Верёвки, о которых она знает, и существа, на которых, как она думает, что-то давит.
+    strung: BTreeMap<Id, Path>,
+    pressed: BTreeMap<Id, ()>,
     forgotten: Vec<[i32; 3]>,
     troubles: Vec<String>,
     /// Сколько неполадок не поместилось.
@@ -150,6 +177,39 @@ fn kilograms(mass: f32) -> i64 {
 /// Нашлось ли тело, которому велено.
 fn found(done: bool) -> Result<(), &'static str> {
     done.then_some(()).ok_or("такого тела нет")
+}
+
+/// Нашлась ли верёвка.
+fn held(done: bool) -> Result<(), &'static str> {
+    done.then_some(()).ok_or("такой верёвки или тела нет")
+}
+
+fn hook(tie: &Tie) -> Hook {
+    Hook { body: (tie.body != 0).then_some(tie.body), point: tie.point, cell: tie.fast.then_some(tie.block) }
+}
+
+fn shown(bend: &world::Bend) -> Bend {
+    let Rib { block, shape, axis, out } = bend.rib;
+    Bend {
+        body: bend.body.unwrap_or(0),
+        block,
+        low: [0, 1, 2].map(|i| shape[i] as i32),
+        high: [3, 4, 5].map(|i| shape[i] as i32),
+        axis,
+        side: (out[0] > 0) as u8 | ((out[1] > 0) as u8) << 1,
+        along: bend.along,
+        point: bend.point(),
+    }
+}
+
+fn bent(bend: &Bend) -> Option<world::Bend> {
+    let side = |bit: u8| if bend.side & bit != 0 { 1 } else { -1 };
+    let [mut low, mut high] = [[0i16; 3]; 2];
+    for i in 0..3 {
+        (low[i], high[i]) = (bend.low[i].try_into().ok()?, bend.high[i].try_into().ok()?);
+    }
+    let shape = [low[0], low[1], low[2], high[0], high[1], high[2]];
+    (bend.axis < 3).then_some(world::Bend { body: (bend.body != 0).then_some(bend.body), rib: Rib { block: bend.block, shape, axis: bend.axis, out: [side(1), side(2)] }, along: bend.along })
 }
 
 /// У самого края координат должно остаться место и для блоков тела.
@@ -172,6 +232,8 @@ impl Space {
             tick: 0,
             micros: 0,
             told: Vec::new(),
+            strung: BTreeMap::new(),
+            pressed: BTreeMap::new(),
             forgotten: Vec::new(),
             troubles: Vec::new(),
             more: 0,
@@ -372,6 +434,21 @@ impl Space {
                 self.world.tread(body, point, normal, velocity, mass);
             }
 
+            Order::Being { body, boxes, mass } => {
+                if self.world.body(body).is_none() && !self.world.add_body_as(body, Kind::Being, Pose { at: [0; 3], rot: Quat::IDENTITY }) {
+                    return Err("номер занят или уже прошёл");
+                }
+                let cells = self.cells(&boxes, mass)?;
+                if !self.world.embody(body, &cells) {
+                    return Err("это не существо");
+                }
+            }
+            Order::Lead { body, pose, way, turn, might, rides } => {
+                if !self.world.lead(body, placed(pose)?, [way, turn], might, (rides != 0).then_some(rides)) {
+                    return Err("такого существа нет");
+                }
+            }
+
             Order::Joint { joint, a, a_point, a_turn, b, b_point, b_turn, loose, collide } => {
                 let end = |body: u64, point, turn| End { body: (body != 0).then_some(body), point, turn };
                 let axes = [0, 1, 2, 3, 4, 5].map(|i| if loose >> i & 1 == 1 { Axis::Free } else { Axis::Locked });
@@ -402,8 +479,59 @@ impl Space {
                     return Err("такого шарнира нет");
                 }
             }
+
+            Order::Cord { cord, a, b, rest, firmness, strength } => {
+                let mut made = Cord::new([hook(&a), hook(&b)], rest);
+                (made.firmness, made.strength) = (firmness, strength);
+                if !self.world.add_cord_as(cord, made) {
+                    return Err("номер занят, тела нет или таких верёвок не бывает");
+                }
+            }
+            Order::Hitch { cord, end, to } => held(self.world.hook(cord, end as usize, hook(&to)))?,
+            Order::Reel { cord, speed, most, least, greatest } => held(self.world.reel(cord, Reel { speed, most, range: [least, greatest] }))?,
+            Order::Pay { cord, rest } => held(self.world.pay(cord, rest))?,
+            Order::Lay { cord, bends } => {
+                let bends = bends.iter().map(bent).collect::<Option<Vec<_>>>().ok_or("таких изгибов не бывает")?;
+                if !self.world.lay(cord, bends) {
+                    return Err("верёвки нет, или блоки, на которых она лежала, сменились");
+                }
+            }
+            Order::Untie { cord } => held(self.world.remove_cord(cord))?,
         }
         Ok(())
+    }
+
+    /// Клетки, на которые делятся эти коробки, и сколько каждая весит: масса — по объёму.
+    fn cells(&mut self, boxes: &Boxes, mass: f32) -> Result<Vec<([i32; 3], u16, i64)>, &'static str> {
+        const SIDE: i32 = UNITS;
+        let mut parts: BTreeMap<[i32; 3], Vec<Box6>> = BTreeMap::new();
+        for b in boxes.0.iter().filter(|b| (0..3).all(|i| b[i] < b[i + 3])) {
+            let (low, high) = ([0, 1, 2].map(|i| (b[i] as i32).div_euclid(SIDE)), [3, 4, 5].map(|i| (b[i] as i32 - 1).div_euclid(SIDE)));
+            for x in low[0]..=high[0] {
+                for y in low[1]..=high[1] {
+                    for z in low[2]..=high[2] {
+                        let at = [x, y, z];
+                        let clip = |i: usize| (b[i] as i32 - at[i % 3] * SIDE).clamp(0, SIDE) as i16;
+                        parts.entry(at).or_default().push([0, 1, 2, 3, 4, 5].map(clip));
+                    }
+                }
+                if parts.len() > LARGEST {
+                    return Err("существо слишком велико");
+                }
+            }
+        }
+        let size = |b: &Box6| (0..3).map(|i| (b[i + 3] - b[i]) as f64).product::<f64>();
+        let whole: f64 = parts.values().flatten().map(size).sum();
+        let mut out = Vec::with_capacity(parts.len());
+        for (at, inside) in parts {
+            let share = inside.iter().map(size).sum::<f64>() / whole;
+            let (shape, trouble) = self.catalog.shape(&Boxes(inside), self.world.blocks_mut());
+            if let Some(trouble) = trouble {
+                self.trouble(format!("существо: {trouble}"));
+            }
+            out.push((at, shape, kilograms((mass as f64 * share) as f32)));
+        }
+        Ok(out)
     }
 
     pub fn step(&mut self, time: f32) {
@@ -450,7 +578,7 @@ impl Space {
         out.extend_from_slice(&[0; 4]);
         let mut count = 0u32;
         let mut filled = Vec::new();
-        for (id, body) in self.world.bodies() {
+        for (id, body) in self.world.bodies().filter(|(_, body)| !body.is_being()) {
             let place = id as u32 as usize;
             if self.told.len() <= place {
                 self.told.resize(place + 1, Told::default());
@@ -512,6 +640,39 @@ impl Space {
         for (id, joint) in self.world.broken() {
             Snapped { joint: *id, force: joint.force, torque: joint.torque }.write(out);
         }
+        let beings: Vec<(Id, &Body)> = self.world.bodies().filter(|(_, body)| body.is_being() && !body.asleep()).collect();
+        let feels = |body: &Body| body.being.load.iter().any(|c| c.abs() >= 1.0);
+        let pressed: Vec<_> = beings.iter().filter(|(id, body)| feels(body) || self.pressed.contains_key(id)).collect();
+        (pressed.len() as u32).write(out);
+        for (id, body) in pressed {
+            Pressed { body: *id, load: body.being.load, strayed: body.being.strayed }.write(out);
+            if feels(body) {
+                self.pressed.insert(*id, ());
+            } else {
+                self.pressed.remove(id);
+            }
+        }
+        let world = &self.world;
+        self.pressed.retain(|id, _| world.body(*id).is_some());
+
+        self.strung.retain(|id, _| world.cord(*id).is_some());
+        let mut news = Vec::new();
+        for &id in world.strung() {
+            let Some(cord) = world.cord(id) else { continue };
+            let now = Path::of(cord);
+            if !self.strung.get(&id).is_some_and(|told| told.like(&now)) {
+                self.strung.insert(id, now);
+                news.push((id, cord));
+            }
+        }
+        (news.len() as u32).write(out);
+        for (id, cord) in news {
+            Strung { cord: id, length: cord.length, rest: cord.rest, tension: cord.tension, strain: cord.strain, bends: cord.bends().len() as u32 }.write(out);
+            cord.bends().iter().for_each(|bend| shown(bend).write(out));
+        }
+        (self.world.snapped().len() as u32).write(out);
+        self.world.snapped().iter().for_each(|(id, cord)| Parted { cord: *id, strain: cord.strain }.write(out));
+
         (self.world.wanted().count() as u32).write(out);
         self.world.wanted().for_each(|at| at.write(out));
         (self.forgotten.len() as u32).write(out);

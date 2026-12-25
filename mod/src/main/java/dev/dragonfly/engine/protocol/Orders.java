@@ -313,6 +313,41 @@ public final class Orders extends Messages {
 	}
 
 	/**
+	 * Новое существо или его часть, а если такое уже есть — другая форма для него. Куда ему идти, велит {@code Lead}.
+	 *
+	 * @param boxes Коробки его формы от нуля тела.
+	 * @param mass кг
+	 */
+	public void being(long body, Boxes boxes, float mass) {
+		ByteBuffer bytes = begin(38, 12 + boxes.size());
+		bytes.putLong(body);
+		boxes.write(bytes);
+		bytes.putFloat(mass);
+	}
+
+	/**
+	 * Ведёт существо. Так оно и живёт каждый тик, пока не поведут иначе.
+	 *
+	 * @param pose Где сейчас его ноль.
+	 * @param wayX С какой скоростью этот ноль идёт, блоков/с, и как существо поворачивается, рад/с.
+	 * @param might Сильнее этого оно не толкает и не держит, Н.
+	 * @param rides Тело, на котором оно едет: то его не замечает. 0 — ни на каком.
+	 */
+	public void lead(long body, Pose pose, float wayX, float wayY, float wayZ, float turnX, float turnY, float turnZ, float might, long rides) {
+		ByteBuffer bytes = begin(39, 84);
+		bytes.putLong(body);
+		pose.write(bytes);
+		bytes.putFloat(wayX);
+		bytes.putFloat(wayY);
+		bytes.putFloat(wayZ);
+		bytes.putFloat(turnX);
+		bytes.putFloat(turnY);
+		bytes.putFloat(turnZ);
+		bytes.putFloat(might);
+		bytes.putLong(rides);
+	}
+
+	/**
 	 * Новый шарнир. Номер выдаёт Java, как у тел.
 	 *
 	 * @param a Тело первого конца; 0 — мир.
@@ -398,5 +433,65 @@ public final class Orders extends Messages {
 	public void detach(long joint) {
 		ByteBuffer bytes = begin(47, 8);
 		bytes.putLong(joint);
+	}
+
+	/**
+	 * Новая верёвка. Номер выдаёт Java, как у тел.
+	 *
+	 * @param rest Сколько её выдано, блоков.
+	 * @param firmness С какой силой она сопротивлялась бы, растянись вдвое, Н.
+	 * @param strength От какой силы рвётся, Н.
+	 */
+	public void cord(long cord, Tie a, Tie b, float rest, float firmness, float strength) {
+		ByteBuffer bytes = begin(50, 110);
+		bytes.putLong(cord);
+		a.write(bytes);
+		b.write(bytes);
+		bytes.putFloat(rest);
+		bytes.putFloat(firmness);
+		bytes.putFloat(strength);
+	}
+
+	/** Перецепить конец: 0 — первый, 1 — второй. */
+	public void hitch(long cord, int end, Tie to) {
+		ByteBuffer bytes = begin(51, 54);
+		bytes.putLong(cord);
+		bytes.put((byte) end);
+		to.write(bytes);
+	}
+
+	/**
+	 * Лебёдка на верёвке.
+	 *
+	 * @param speed Блоков в секунду: больше нуля — выбирает, меньше — отпускает. Ноль — держит тормоз.
+	 * @param most С какой силой выбирает, Н. Тормоз держит любую.
+	 * @param least Короче и длиннее этого она верёвку не сделает.
+	 */
+	public void reel(long cord, float speed, float most, float least, float greatest) {
+		ByteBuffer bytes = begin(52, 24);
+		bytes.putLong(cord);
+		bytes.putFloat(speed);
+		bytes.putFloat(most);
+		bytes.putFloat(least);
+		bytes.putFloat(greatest);
+	}
+
+	/** Выдать столько верёвки, блоков. */
+	public void pay(long cord, float rest) {
+		ByteBuffer bytes = begin(53, 12);
+		bytes.putLong(cord);
+		bytes.putFloat(rest);
+	}
+
+	/** Проложить верёвку по этим изгибам: так она шла, когда мир сохраняли. */
+	public void lay(long cord, Bends bends) {
+		ByteBuffer bytes = begin(54, 8 + bends.size());
+		bytes.putLong(cord);
+		bends.write(bytes);
+	}
+
+	public void untie(long cord) {
+		ByteBuffer bytes = begin(55, 8);
+		bytes.putLong(cord);
 	}
 }

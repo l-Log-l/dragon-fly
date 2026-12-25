@@ -102,6 +102,10 @@ fn fill(r: &mut Random, kind: &str, out: &mut Vec<u8>) {
             let count = below(r, 5);
             list(r, out, count, &mut |r, out| fill(r, "long", out));
         }
+        "bends" => {
+            let count = below(r, 5);
+            list(r, out, count, &mut |r, out| fill(r, "Bend", out));
+        }
         record => {
             let note = RECORDS.iter().find(|n| n.name == record).unwrap_or_else(|| panic!("вид {record} никто не описал"));
             note.fields.iter().for_each(|(_, kind, _)| fill(r, kind, out));
@@ -159,9 +163,9 @@ macro_rules! trip {
 fn every_record_survives_the_trip() {
     let mut r = Random::new(2);
     for _ in 0..500 {
-        trip!(&mut r, Walker Spine Footing Tread Bump BodyView RoomView JointView Head Moved Filled Struck Smashed Cracked Loose Snapped Settings);
+        trip!(&mut r, Walker Spine Footing Tread Bump BodyView RoomView JointView Head Moved Filled Struck Smashed Cracked Loose Snapped Settings Tie Bend Pressed Strung Torn);
     }
-    assert_eq!(RECORDS.len(), 17, "новая запись — допиши её выше");
+    assert_eq!(RECORDS.len(), 22, "новая запись — допиши её выше");
 }
 
 /// Любые байты дают либо сообщение, либо отказ: без паники и без памяти сверх присланного.

@@ -2,6 +2,7 @@
 //!
 //! Читающий не верит ничему. Любые байты дают либо верное значение, либо отказ: ни паники, ни памяти сверх присланного.
 
+use crate::protocol::Bend;
 use kernel::fixed::{inside_world, Point};
 use kernel::rot::{Pose, Quat, ROT};
 use kernel::section::{Packed, Rows, ROWS};
@@ -363,6 +364,20 @@ impl Wire for Vec<u64> {
     fn write(&self, to: &mut Vec<u8>) {
         (self.len() as u32).write(to);
         self.iter().for_each(|id| id.write(to));
+    }
+}
+
+/// Изгибы верёвки.
+impl Wire for Vec<Bend> {
+    const NAME: &'static str = "bends";
+
+    fn read(from: &mut Reader) -> Result<Self, Broken> {
+        from.list(8 + 3 * 12 + 2 + 8 + 24, Bend::read)
+    }
+
+    fn write(&self, to: &mut Vec<u8>) {
+        (self.len() as u32).write(to);
+        self.iter().for_each(|bend| bend.write(to));
     }
 }
 

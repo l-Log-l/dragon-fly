@@ -4,7 +4,7 @@
 //! шарниров. Второй становится скоростью тел: исправлений в нём нет, поэтому они никого не разгоняют, зато есть отскок.
 //! Матрица у обоих решений обычно одна.
 
-use crate::body::{Body, Swift};
+use crate::body::{Being, Body, Swift};
 use crate::cord::{Strung, Tug};
 use crate::joint::{Axis, Drive, Joint};
 use crate::math::{blocks, blocks3, columns, turned};
@@ -362,6 +362,11 @@ pub(crate) struct Desk {
     /// Строки верёвок в этой задаче и найденные для всех верёвок импульсы.
     pub tugs: Vec<Tug>,
     pub tugged: Vec<(Tug, f32)>,
+    /// Моторы существ в этой задаче — кто и первая из трёх строк — и найденные для всех импульсы.
+    wills: Vec<(usize, usize)>,
+    willed: Vec<(usize, V3)>,
+    /// Импульс, с которым мир за тик надавил на каждое тело, если это существо.
+    pressed: Vec<V3>,
     /// Какие нормали встретились у пары: нормаль, стена ли это, липкая ли грань, отскок.
     ways: Vec<([i32; 3], [bool; 2], f32)>,
     support: Support,
@@ -419,6 +424,8 @@ impl Group {
         let time = self.time / self.substeps as f32;
         let limit = (ground.effort * self.time * 1e9) as u64;
         let first: Vec<_> = self.members.iter().map(|m| (m.body.velocity, m.body.spin)).collect();
+        desk.pressed.clear();
+        desk.pressed.resize(self.members.len(), [0.0; 3]);
         let mut done = 0;
         while done < self.substeps && (done == 0 || self.effort < limit) {
             desk.first = done == 0;
@@ -434,6 +441,12 @@ impl Group {
                 [link.joint.force, link.joint.torque] = link.load.map(|sum| scaled(&sum, 1.0 / lived));
             }
             self.unstring(lived);
+            for (member, pressed) in self.members.iter_mut().zip(&desk.pressed).filter(|(m, _)| m.body.is_being() && m.moves()) {
+                let at = member.body.frame().at;
+                let Being { from, way, load, strayed, .. } = &mut member.body.being;
+                *load = scaled(pressed, 1.0 / lived);
+                *strayed = sub3(&blocks3(sub(at, from.at)), &scaled(way, lived));
+            }
         }
         for (member, first) in self.members.iter_mut().zip(first) {
             let body = &mut member.body;
@@ -502,6 +515,7 @@ impl Group {
     fn collide(&mut self, ground: &Ground, desk: &mut Desk, time: f32) {
         desk.held.clear();
         desk.tugged.clear();
+        desk.willed.clear();
         self.tally.contacts += desk.contacts.len() as u32;
         self.effort += self.members.len() as u64 * price::BODY;
         desk.swift.clear();
@@ -510,7 +524,7 @@ impl Group {
         desk.wades.clear();
         for (i, member) in self.members.iter_mut().enumerate() {
             let mut wade = None;
-            if member.moves() {
+            if member.moves() && !member.body.is_being() {
                 if !member.sea.ready {
                     let cells = member.body.look(ground, member.wet.then_some(member.route), self.time, &mut member.sea);
                     self.effort += cells as u64 * price::CELL;
@@ -541,17 +555,24 @@ impl Group {
     }
 
     /// Запоминает найденное: импульсы касаний, удары, нагрузку шарниров.
-    fn commit(&mut self, desk: &Desk, time: f32) {
+    fn commit(&mut self, desk: &mut Desk, time: f32) {
         for c in &desk.contacts {
             let memory = &mut self.pairs[c.pair].memory;
             memory.time = time;
             memory.pushes[c.slot] = c.push;
-            if c.approach > HARD && c.touches && c.load > 0.0 {
+            let being = [Some(c.a), c.b].into_iter().flatten().any(|i| self.members[i].body.is_being());
+            if c.approach > HARD && c.touches && c.load > 0.0 && !being {
                 self.strike(c, c.approach, c.load, c.load * c.approach / 2.0);
             }
         }
         self.load_links(desk, time);
         self.tension(desk, time);
+        self.members.iter_mut().for_each(|m| m.body.being.pull = [0.0; 3]);
+        for (i, push) in &desk.willed {
+            self.members[*i].body.being.pull = scaled(push, 1.0 / time);
+            // мотор держит, значит, мир давит в другую сторону
+            desk.pressed[*i] = sub3(&desk.pressed[*i], push);
+        }
     }
 
     /// Записывает удар в этом касании: тела сошлись с этой скоростью, обменялись импульсом и потеряли столько энергии.
@@ -655,9 +676,12 @@ impl Group {
                     }
                 }
                 if self.touch_pair(p, ground, desk, spaces[a], time) {
-                    for i in [Some(a), b].into_iter().flatten() {
-                        if self.members[i].body.asleep() && self.members[i].body.is_free() {
-                            woken.push(self.members[i].body.bed);
+                    for (i, other) in [(Some(a), b), (b, Some(a))] {
+                        let Some(body) = i.map(|i| &self.members[i].body).filter(|body| body.asleep() && body.is_free()) else { continue };
+                        // спящему кораблю всё равно, что у борта пасётся корова
+                        let might = other.map(|i| &self.members[i].body).filter(|other| other.is_being()).map(|other| other.being.might);
+                        if might.is_none_or(|might| body.rouses(&[might, 0.0, 0.0], &[0.0; 3])) {
+                            woken.push(body.bed);
                         }
                     }
                 }
@@ -843,6 +867,7 @@ impl Group {
         desk.ties.clear();
         desk.struts.clear();
         desk.tugs.clear();
+        desk.wills.clear();
         for n in desk.crew.clone() {
             let i = desk.heaps.bodies[n].1 as usize;
             desk.seat[i] = desk.masses.len() as u32;
@@ -866,6 +891,9 @@ impl Group {
         }
         if desk.problem.rows.is_empty() {
             return;
+        }
+        for n in desk.crew.clone() {
+            self.will_rows(desk, desk.heaps.bodies[n].1 as usize, time);
         }
         desk.ties.sort_unstable();
         desk.ties.dedup();
@@ -958,6 +986,23 @@ impl Group {
         // мотор и пружина помнят саму силу, остальные — точку отсчёта
         desk.held.extend(desk.struts.iter().map(|s| (*s, if s.kind == 3 { rows[s.row].push } else { rows[s.row].impulse }, rows[s.row].push)));
         desk.tugged.extend(desk.tugs.iter().map(|t| (*t, rows[t.row].push)));
+        desk.willed.extend(desk.wills.iter().map(|&(i, row)| (i, [0, 1, 2].map(|k| rows[row + k].push))));
+    }
+
+    /// Мотор существа: держит его скорость, пока хватает сил.
+    fn will_rows(&self, desk: &mut Desk, i: usize, time: f32) {
+        let body = &self.members[i].body;
+        if !body.is_being() {
+            return;
+        }
+        let Being { might, way, turn, pull, .. } = body.being;
+        // скорость центра масс, а не нуля
+        let way = add3(&way, &cross(&turn, &blocks3(body.rot.matrix().apply(body.center()))));
+        let arms = [0, 1, 2].map(|k| desk.swift[i].inertia.row(&[0, 1, 2].map(|n| (n == k) as u8 as f32), &[0.0; 3]));
+        let most = might * time;
+        let rows = [0, 1, 2].map(|k| Row::rigid(way[k], body.mass() * FIRMNESS, (pull[k] * time).clamp(-most, most), -most, most));
+        desk.wills.push((i, desk.problem.rows.len()));
+        desk.problem.add(Allowed::Ranges, &[desk.seat[i]], &rows, &arms);
     }
 
     /// Записывает в `mine`, какие из касаний одной пары решать: остальные из них следуют, см. [`kernel::support`].
@@ -1224,7 +1269,7 @@ impl Group {
             if body.is_free() {
                 let settled = body.tame(&desk.settled[i].0, &desk.settled[i].1);
                 body.velocity = settled.0;
-                body.spin = body.carried(&desk.swift[i], &settled.1);
+                body.spin = if body.is_being() { body.being.turn } else { body.carried(&desk.swift[i], &settled.1) };
                 body.remember(desk.wades[i].as_ref(), &settled, from);
             } else {
                 body.around.wake.known = false;

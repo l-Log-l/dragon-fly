@@ -45,8 +45,9 @@ pub enum Kind {
 /// Поворот задаёт только она: что бы на него ни упало, оно не закрутится.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Being {
-    /// Сильнее этого не толкает и не держит, Н, по каждой оси мира.
-    pub might: f32,
+    /// С какими силами оно может держаться, Н, по осям мира: наименьшие и наибольшие. Корова на лугу держит вверх сотню своих весов, вбок —
+    /// только трением копыт, а вниз её тянет один вес.
+    pub might: [V3; 2],
     /// На чём едет. Эта конструкция его не замечает: вес и шаги ей передаёт [`crate::World::tread`].
     pub rides: Option<Id>,
     /// Где оно в начале тика, с какой скоростью идёт его ноль и как оно поворачивается.
@@ -64,7 +65,14 @@ pub struct Being {
 impl Default for Being {
     fn default() -> Self {
         let still = [0.0; 3];
-        Being { might: 0.0, rides: None, from: Pose { at: [0; 3], rot: Quat::IDENTITY }, way: still, turn: still, pull: still, load: still, strayed: still }
+        Being { might: [still; 2], rides: None, from: Pose { at: [0; 3], rot: Quat::IDENTITY }, way: still, turn: still, pull: still, load: still, strayed: still }
+    }
+}
+
+impl Being {
+    /// Наибольшая сила вдоль каждой оси, в любую сторону.
+    pub(crate) fn strength(&self) -> V3 {
+        [0, 1, 2].map(|k| self.might[1][k].max(-self.might[0][k]))
     }
 }
 
@@ -515,8 +523,7 @@ impl Body {
         let numbers = [&self.velocity, &self.spin, &self.force, &self.torque, &self.around.wake.push, &self.around.wake.twist, way, turn, pull, load, strayed];
         let cabins = self.around.skin.as_ref().map_or(0, |s| s.cabins.len());
         numbers.iter().all(|v| v.iter().all(|c| c.is_finite()))
-            && might.is_finite()
-            && *might >= 0.0
+            && (0..3).all(|k| might[0][k].is_finite() && might[1][k].is_finite() && might[0][k] <= 0.0 && might[1][k] >= 0.0)
             && inside_world(from.at)
             && from.rot.is_turn()
             && self.rot.is_turn()

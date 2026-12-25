@@ -258,7 +258,7 @@ fn a_being_feels_what_lies_on_it() {
     let legs = [[-115, -115], [35, -115], [-115, 35], [35, 35]].map(|[x, z]| [x, 0, z, x + 80, 180, z + 80]);
     let boxes = Boxes(legs.into_iter().chain([[-115, 180, -115, 115, 358, 115]]).collect());
     game.order(Order::Being { body: cow, boxes: boxes.clone(), mass: 120.0 });
-    let lead = |x: f64, might: f32| Order::Lead { body: cow, pose: pose(x, 0.0, 0.0), way: [0.0; 3], turn: [0.0; 3], might, rides: 0 };
+    let lead = |x: f64, might: f32| Order::Lead { body: cow, pose: pose(x, 0.0, 0.0), way: [0.0; 3], turn: [0.0; 3], low: [-might; 3], high: [might; 3], rides: 0 };
     game.order(lead(0.0, 37_000.0));
     let mut last = None;
     for _ in 0..60 {
@@ -282,7 +282,7 @@ fn a_being_feels_what_lies_on_it() {
     // другая форма для той же коровы; чужое тело существом не станет
     game.order(Order::Being { body: cow, boxes, mass: 60.0 });
     game.order(Order::Being { body: crate_, boxes: Boxes(vec![[0, 0, 0, 256, 256, 256]]), mass: 60.0 });
-    game.order(Order::Lead { body: crate_, pose: pose(0.0, 0.0, 0.0), way: [0.0; 3], turn: [0.0; 3], might: 1.0, rides: 0 });
+    game.order(Order::Lead { body: crate_, pose: pose(0.0, 0.0, 0.0), way: [0.0; 3], turn: [0.0; 3], low: [0.0; 3], high: [1.0; 3], rides: 0 });
     assert_eq!(game.tick().troubles, ["Being: это не существо", "Lead: такого существа нет"]);
 }
 

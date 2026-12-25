@@ -17,6 +17,7 @@
 			"dev.dragonfly.gametest.SkyTest",
 			"dev.dragonfly.gametest.MobTest",
 			"dev.dragonfly.gametest.CrowdTest",
+			"dev.dragonfly.gametest.FleshTest",
 			"dev.dragonfly.gametest.FigureTest",
 			"dev.dragonfly.gametest.RecallTest",
 			"dev.dragonfly.gametest.EchoTest",

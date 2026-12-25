@@ -90,6 +90,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private final Impacts impacts;
 	private final Parting parting;
 	private final Grips grips;
+	private final Flesh flesh;
 	/** Поднимаются с диска: их чанки ещё загружаются. */
 	private final Set<ServerConstruct> arriving = new LinkedHashSet<>();
 	/** Сколько конструкций держит каждый чанк мира. */
@@ -128,6 +129,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		impacts = new Impacts(level, this);
 		parting = new Parting(level, this);
 		grips = new Grips(level, this);
+		flesh = new Flesh(level, this, handles);
 		storm = new Storm(level);
 	}
 
@@ -175,6 +177,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Кто что держит грави-пушкой. */
 	public Grips grips() {
 		return grips;
+	}
+
+	/** Существа глазами движка. */
+	public Flesh flesh() {
+		return flesh;
 	}
 
 	/** Моторы, чтобы её вести. */
@@ -602,7 +609,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			ledger().setDirty();
 		}
 		if (physics != null && runs()) {
-			walking.weigh(physics.orders());
+			walking.weigh(physics.orders(), flesh);
+			flesh.lead(physics.orders());
 		}
 		if (record && level.getGameTime() % LOOK == 0 && !level.noSave()) {
 			// сами блоки игра пишет через секунды после перемены, а такие записи — раз в пять минут: упади сервер, и корабль бы пропал

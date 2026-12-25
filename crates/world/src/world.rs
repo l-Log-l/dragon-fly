@@ -5,7 +5,7 @@ use crate::cord::{Cord, Hook as Tie, Reel, Strung, MOST_LENGTH};
 use crate::group::{Desk, Ground, Group, Hit, Link, Material, Member, Memory, Pair, Tally, STRIDE, SWING};
 use crate::joint::{Joint, Stance};
 use crate::girth::Girth;
-use crate::math::{blocks, blocks3, fine, tamed};
+use crate::math::{blocks, blocks3, fine};
 use crate::flood::RoomView;
 use crate::medium::{Air, Liquid, Media, Sea, Wake};
 use crate::pool::Pool;
@@ -492,11 +492,13 @@ impl World {
     }
 
     /// Ведёт существо: его ноль сейчас в позе `from`, идёт со скоростью `way` и поворачивается со скоростью `turn`. Так оно и живёт каждый
-    /// тик, пока не поведут иначе. `might` — его сила, Н, `rides` — на чём оно едет. `false` — это не существо.
-    pub fn lead(&mut self, id: Id, from: Pose, [way, turn]: [V3; 2], might: f32, rides: Option<Id>) -> bool {
+    /// тик, пока не поведут иначе. `might` — с какими силами оно держится, см. [`Being`], `rides` — на чём едет. `false` — это не существо.
+    pub fn lead(&mut self, id: Id, from: Pose, [way, turn]: [V3; 2], might: [V3; 2], rides: Option<Id>) -> bool {
         let Some(body) = self.bodies.get(id).filter(|body| body.is_being()) else { return false };
         let (way, turn) = body.tame(&way, &turn);
-        let next = Being { might: tamed(&[might, 0.0, 0.0], MIGHTIEST)[0].max(0.0), rides, from, way, turn, ..body.being };
+        let bound = |c: f32| if c.is_nan() { 0.0 } else { c.clamp(-MIGHTIEST, MIGHTIEST) };
+        let might = [might[0].map(|c| bound(c).min(0.0)), might[1].map(|c| bound(c).max(0.0))];
+        let next = Being { might, rides, from, way, turn, ..body.being };
         // кто стоит, где стоял, тот никого не будит
         if next != body.being {
             self.wake(id);

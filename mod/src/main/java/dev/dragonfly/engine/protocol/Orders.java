@@ -330,11 +330,11 @@ public final class Orders extends Messages {
 	 *
 	 * @param pose Где сейчас его ноль.
 	 * @param wayX С какой скоростью этот ноль идёт, блоков/с, и как существо поворачивается, рад/с.
-	 * @param might Сильнее этого оно не толкает и не держит, Н.
+	 * @param lowX С какими силами оно может держаться, Н, по осям мира: наименьшие, не больше нуля, и наибольшие.
 	 * @param rides Тело, на котором оно едет: то его не замечает. 0 — ни на каком.
 	 */
-	public void lead(long body, Pose pose, float wayX, float wayY, float wayZ, float turnX, float turnY, float turnZ, float might, long rides) {
-		ByteBuffer bytes = begin(39, 84);
+	public void lead(long body, Pose pose, float wayX, float wayY, float wayZ, float turnX, float turnY, float turnZ, float lowX, float lowY, float lowZ, float highX, float highY, float highZ, long rides) {
+		ByteBuffer bytes = begin(39, 104);
 		bytes.putLong(body);
 		pose.write(bytes);
 		bytes.putFloat(wayX);
@@ -343,7 +343,12 @@ public final class Orders extends Messages {
 		bytes.putFloat(turnX);
 		bytes.putFloat(turnY);
 		bytes.putFloat(turnZ);
-		bytes.putFloat(might);
+		bytes.putFloat(lowX);
+		bytes.putFloat(lowY);
+		bytes.putFloat(lowZ);
+		bytes.putFloat(highX);
+		bytes.putFloat(highY);
+		bytes.putFloat(highZ);
 		bytes.putLong(rides);
 	}
 

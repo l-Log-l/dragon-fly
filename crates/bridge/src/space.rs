@@ -443,8 +443,8 @@ impl Space {
                     return Err("это не существо");
                 }
             }
-            Order::Lead { body, pose, way, turn, might, rides } => {
-                if !self.world.lead(body, placed(pose)?, [way, turn], might, (rides != 0).then_some(rides)) {
+            Order::Lead { body, pose, way, turn, low, high, rides } => {
+                if !self.world.lead(body, placed(pose)?, [way, turn], [low, high], (rides != 0).then_some(rides)) {
                     return Err("такого существа нет");
                 }
             }

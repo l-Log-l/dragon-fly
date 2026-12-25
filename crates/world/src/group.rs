@@ -679,8 +679,8 @@ impl Group {
                     for (i, other) in [(Some(a), b), (b, Some(a))] {
                         let Some(body) = i.map(|i| &self.members[i].body).filter(|body| body.asleep() && body.is_free()) else { continue };
                         // спящему кораблю всё равно, что у борта пасётся корова
-                        let might = other.map(|i| &self.members[i].body).filter(|other| other.is_being()).map(|other| other.being.might);
-                        if might.is_none_or(|might| body.rouses(&[might, 0.0, 0.0], &[0.0; 3])) {
+                        let might = other.map(|i| &self.members[i].body).filter(|other| other.is_being()).map(|other| other.being.strength());
+                        if might.is_none_or(|might| body.rouses(&might, &[0.0; 3])) {
                             woken.push(body.bed);
                         }
                     }
@@ -999,8 +999,10 @@ impl Group {
         // скорость центра масс, а не нуля
         let way = add3(&way, &cross(&turn, &blocks3(body.rot.matrix().apply(body.center()))));
         let arms = [0, 1, 2].map(|k| desk.swift[i].inertia.row(&[0, 1, 2].map(|n| (n == k) as u8 as f32), &[0.0; 3]));
-        let most = might * time;
-        let rows = [0, 1, 2].map(|k| Row::rigid(way[k], body.mass() * FIRMNESS, (pull[k] * time).clamp(-most, most), -most, most));
+        let rows = [0, 1, 2].map(|k| {
+            let [low, high] = [might[0][k] * time, might[1][k] * time];
+            Row::rigid(way[k], body.mass() * FIRMNESS, (pull[k] * time).clamp(low, high), low, high)
+        });
         desk.wills.push((i, desk.problem.rows.len()));
         desk.problem.add(Allowed::Ranges, &[desk.seat[i]], &rows, &arms);
     }

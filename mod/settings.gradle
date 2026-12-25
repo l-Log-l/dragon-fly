@@ -7,3 +7,11 @@ pluginManagement {
 }
 
 rootProject.name = 'dragonfly'
+
+// Аддоны лежат рядом с модом: общие — в addons, личные — в local, которого нет в хранилище.
+['addons', 'local'].each { folder ->
+	new File(rootDir.parentFile, folder).listFiles()?.findAll { new File(it, 'build.gradle').exists() }?.sort()?.each {
+		include ":${it.name}"
+		project(":${it.name}").projectDir = it
+	}
+}

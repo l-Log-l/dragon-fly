@@ -3,16 +3,20 @@ package dev.dragonfly.construct;
 import dev.dragonfly.Rules;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.Bend;
 import dev.dragonfly.engine.protocol.Cracked;
 import dev.dragonfly.engine.protocol.Filled;
 import dev.dragonfly.engine.protocol.Head;
 import dev.dragonfly.engine.protocol.Loose;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
+import dev.dragonfly.engine.protocol.Pressed;
 import dev.dragonfly.engine.protocol.Settings;
 import dev.dragonfly.engine.protocol.Smashed;
 import dev.dragonfly.engine.protocol.Snapped;
 import dev.dragonfly.engine.protocol.Struck;
+import dev.dragonfly.engine.protocol.Strung;
+import dev.dragonfly.engine.protocol.Torn;
 import dev.dragonfly.terrain.Terrain;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -69,6 +73,10 @@ public final class Physics implements AutoCloseable {
 	private final Cracked cracked = new Cracked();
 	private final Loose loose = new Loose();
 	private final Snapped snapped = new Snapped();
+	private final Pressed pressed = new Pressed();
+	private final Strung strung = new Strung();
+	private final Bend bend = new Bend();
+	private final Torn torn = new Torn();
 
 	Physics(ServerLevel level, ServerConstructs constructs) {
 		this.level = level;
@@ -92,6 +100,7 @@ public final class Physics implements AutoCloseable {
 		book = new BlockBook(level, orders);
 		terrain = new Terrain(level, orders, book);
 		constructs.all().forEach(ServerConstruct::disembody);
+		constructs.flesh().forget();
 	}
 
 	EngineWorld world() {
@@ -148,6 +157,19 @@ public final class Physics implements AutoCloseable {
 		}
 		for (int i = report.getInt(); i > 0; i--) {
 			snapped.read(report);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			pressed.read(report);
+			constructs.flesh().pressed(pressed);
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			strung.read(report);
+			for (int j = strung.bends; j > 0; j--) {
+				bend.read(report);
+			}
+		}
+		for (int i = report.getInt(); i > 0; i--) {
+			torn.read(report);
 		}
 		for (int i = report.getInt(); i > 0; i--) {
 			terrain.want(report.getInt(), report.getInt(), report.getInt());

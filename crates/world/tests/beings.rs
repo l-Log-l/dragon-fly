@@ -39,7 +39,12 @@ fn corner(feet: [f64; 3]) -> [f64; 3] {
 /// Ведёт игрока: стоит в `feet`, идёт со скоростью `way`.
 fn lead(w: &mut World, id: Id, feet: [f64; 3], way: [f32; 3], might: f32) {
     let [x, y, z] = corner(feet);
-    assert!(w.lead(id, Pose { at: at(x, y, z), rot: Quat::IDENTITY }, [way, [0.0; 3]], might, None));
+    assert!(w.lead(id, Pose { at: at(x, y, z), rot: Quat::IDENTITY }, [way, [0.0; 3]], strong(might), None));
+}
+
+/// Одинаково силён во все стороны.
+fn strong(might: f32) -> [[f32; 3]; 2] {
+    [[-might; 3], [might; 3]]
 }
 
 /// Дальше от пути за тик существо не сбивают, если сил у него хватает.
@@ -113,6 +118,28 @@ fn too_heavy_a_load_overpowers() {
     assert!((last - 1.5).abs() < 0.02 && worst < 6.5, "груз на высоте {last}, скорость до {worst}");
 }
 
+/// Вверх корова держит сотню весов, а вбок — только трением копыт: лодку она на спине удержит, но не остановит.
+#[test]
+fn a_cow_is_strong_upwards_and_not_sideways() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 4, STONE);
+    let cow = being(&mut w, [0.9, 1.4, 0.9], [4.0, 0.0, -0.45]);
+    let might = [[-860.0, -1230.0, -860.0], [860.0, 123_000.0, 860.0]];
+    assert!(w.lead(cow, Pose { at: at(4.0, 0.0, -0.45), rot: Quat::IDENTITY }, [[0.0; 3]; 2], might, None));
+    // 9 т скользят по земле: за тик корову сносит вместе с ними, а сами они почти не теряют хода
+    let raft = body(&mut w, &brick([3, 1, 3], STONE), at(0.5, 0.01, -1.5), Quat::IDENTITY);
+    w.body_mut(raft).unwrap().velocity = [5.0, 0.0, 0.0];
+    let mut free = new_world();
+    floor(&mut free, [0, 0], 4, STONE);
+    let same = body(&mut free, &brick([3, 1, 3], STONE), at(0.5, 0.01, -1.5), Quat::IDENTITY);
+    free.body_mut(same).unwrap().velocity = [5.0, 0.0, 0.0];
+    run(&mut w, 4);
+    run(&mut free, 4);
+    let lost = speed(&free, same) - speed(&w, raft);
+    assert!(lost > 0.01 && lost < 0.2, "потеряно {lost}");
+    assert!(strayed(&w, cow) > 0.1, "{:?}", w.body(cow).unwrap().being);
+}
+
 #[test]
 fn a_walker_carries_what_lies_on_it() {
     let mut w = new_world();
@@ -122,7 +149,7 @@ fn a_walker_carries_what_lies_on_it() {
     let crate_ = body(&mut w, &brick([1, 1, 1], WOOL), at(-0.5, 1.4, -0.5), Quat::IDENTITY);
     let mut x = -0.45;
     let mut lead = |w: &mut World, way: f32| {
-        assert!(w.lead(cow, Pose { at: at(x, 0.0, -0.45), rot: Quat::IDENTITY }, [[way, 0.0, 0.0], [0.0; 3]], 37_000.0, None));
+        assert!(w.lead(cow, Pose { at: at(x, 0.0, -0.45), rot: Quat::IDENTITY }, [[way, 0.0, 0.0], [0.0; 3]], strong(37_000.0), None));
         x += way as f64 * 0.05;
         run(w, 1);
     };
@@ -168,7 +195,7 @@ fn a_ship_brushes_a_cow_aside() {
     let cow = being(&mut w, [0.9, 1.4, 0.9], [0.0, 1.0, -0.45]);
     let mut at_x = 0.0;
     for _ in 0..20 {
-        w.lead(cow, Pose { at: at(at_x, 1.0, -0.45), rot: Quat::IDENTITY }, [[0.0; 3]; 2], 37_000.0, None);
+        w.lead(cow, Pose { at: at(at_x, 1.0, -0.45), rot: Quat::IDENTITY }, [[0.0; 3]; 2], strong(37_000.0), None);
         run(&mut w, 1);
         // игра уносит корову со стеной
         at_x = f64::max(at_x, center(&w, ship)[0] + 2.0);
@@ -191,7 +218,7 @@ fn a_deck_does_not_feel_its_rider() {
                 let [x, y, z] = center(&w, deck);
                 // подошва на четверть блока в палубе: так бывает, когда игрок отстал
                 let feet = corner([x, y + 0.25, z]);
-                assert!(w.lead(steve, Pose { at: at(feet[0], feet[1], feet[2]), rot: Quat::IDENTITY }, [[0.0; 3]; 2], 20_000.0, Some(deck)));
+                assert!(w.lead(steve, Pose { at: at(feet[0], feet[1], feet[2]), rot: Quat::IDENTITY }, [[0.0; 3]; 2], strong(20_000.0), Some(deck)));
             }
             run(&mut w, 1);
         }
@@ -222,7 +249,7 @@ fn a_rope_pulls_until_the_hand_gives_way() {
     let ghast = being(&mut w, [2.0, 2.0, 2.0], [-1.0, 30.0, -1.0]);
     let load = body(&mut w, &brick([1, 1, 1], STONE), at(-0.5, 24.0, -0.5), Quat::IDENTITY);
     w.add_cord(Cord::new([hook(ghast, 1.0, 0.0, 1.0), hook(load, 0.5, 1.0, 0.5)], 5.0)).unwrap();
-    let hold = |w: &mut World, y: f64, might: f32| assert!(w.lead(ghast, Pose { at: at(-1.0, y, -1.0), rot: Quat::IDENTITY }, [[0.0; 3]; 2], might, None));
+    let hold = |w: &mut World, y: f64, might: f32| assert!(w.lead(ghast, Pose { at: at(-1.0, y, -1.0), rot: Quat::IDENTITY }, [[0.0; 3]; 2], strong(might), None));
     hold(&mut w, 30.0, 12_000.0);
     run(&mut w, 100);
     let being = w.body(ghast).unwrap().being;
@@ -248,7 +275,7 @@ fn a_turning_part_carries_along() {
         let rot = turned([0.0, 1.0, 0.0], angle.to_degrees() as f32);
         let corner = [-(angle.cos() + angle.sin()) * 0.5, 1.0, (angle.sin() - angle.cos()) * 0.5];
         let way = [corner[2] as f32 * turn, 0.0, -corner[0] as f32 * turn];
-        assert!(w.lead(head, Pose { at: at(corner[0], corner[1], corner[2]), rot }, [way, [0.0, turn, 0.0]], 20_000.0, None));
+        assert!(w.lead(head, Pose { at: at(corner[0], corner[1], corner[2]), rot }, [way, [0.0, turn, 0.0]], strong(20_000.0), None));
         run(&mut w, 1);
         angle += turn as f64 * 0.05;
     }

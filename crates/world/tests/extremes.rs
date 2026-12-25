@@ -211,7 +211,7 @@ fn absurd_beings_do_not_break_the_world() {
             let far = [6.0, 30.0, 1e4, 2e5][(r.next() % 4) as usize];
             let from = Pose { at: at(r.signed() * far, r.signed() * 4.0, r.signed() * far), rot: turned([r.signed() as f32, 1.0, r.signed() as f32], r.signed() as f32 * 180.0) };
             let rides = [None, Some(ids[(r.next() % 4) as usize]), Some(u64::MAX / 2)][(r.next() % 3) as usize];
-            assert!(w.lead(id, from, [wild3(&mut r), wild3(&mut r)], wild(&mut r), rides));
+            assert!(w.lead(id, from, [wild3(&mut r), wild3(&mut r)], [wild3(&mut r), wild3(&mut r)], rides));
             w.step(TICK);
             sane(&w, &format!("раунд {round}, тик {tick}"));
             for id in &beings {

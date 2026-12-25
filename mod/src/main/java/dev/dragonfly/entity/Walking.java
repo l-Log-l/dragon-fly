@@ -3,8 +3,10 @@ package dev.dragonfly.entity;
 import dev.dragonfly.DragonFly;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Flesh;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.ServerConstruct;
+import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Bump;
 import dev.dragonfly.engine.protocol.Footing;
@@ -569,7 +571,7 @@ public class Walking {
 	 * @param normal от стены к существу
 	 * @param coming как быстро стена шла к нему, блоков за тик
 	 * @param closing как быстро они сближались
-	 * @param push на столько удар сменил скорость существа: лёгкая стена и сама отлетает
+	 * @param push на столько удар сменил скорость существа: лёгкая стена и сама отлетает — если не отлетела уже в движке
 	 */
 	protected record Hit(@Nullable Construct wall, Vec3 normal, double coming, double closing, double push) {
 		/** Скорость существа вдоль нормали после удара. */
@@ -592,7 +594,7 @@ public class Walking {
 			own = ride.clip(own);
 		}
 		Vec3 velocity = own.add(borne);
-		float mass = Weight.laden(entity);
+		float mass = felt(entity) ? 0 : Weight.laden(entity);
 		Hit hardest = null;
 		for (int i = count; i > 0; i--) {
 			bump.read(answer);
@@ -605,6 +607,11 @@ public class Walking {
 			}
 		}
 		return hardest;
+	}
+
+	/** Столкнулся ли корабль с этим существом ещё в движке. Тогда свою долю импульса он отдал, и второй раз её вычитать нельзя. */
+	private boolean felt(Entity entity) {
+		return constructs instanceof ServerConstructs server ? server.flesh().knows(entity) : Flesh.holds(entity);
 	}
 
 	/** Удар случился: конструкции — отдача, существу — урон. У клиента вместо этого о своём ударе говорят серверу. */
@@ -638,7 +645,7 @@ public class Walking {
 		}
 		ride.struck = tick;
 		double closing = Math.min(blow.closing(), rush + player.getKnownMovement().length() + ride.drift.length() + SKIN), yields = 0;
-		if (wall != null) {
+		if (wall != null && !felt(entity)) {
 			EngineWorld engine = constructs.engine();
 			engine.questions().yields(wall.id, Pose.fixed(entity.getX()), Pose.fixed(entity.getY(0.5)), Pose.fixed(entity.getZ()), (float) normal.x, (float) normal.y, (float) normal.z);
 			yields = engine.ask().getFloat();
@@ -650,7 +657,7 @@ public class Walking {
 	/** @param along скорость существа вдоль нормали до удара, блоков за тик */
 	private void recoil(Entity entity, Construct wall, Vec3 normal, double along) {
 		Orders orders = constructs.orders();
-		if (orders != null) {
+		if (orders != null && !felt(entity)) {
 			Vec3 speed = normal.scale(along * TICKS);
 			orders.tread(wall.id, Pose.fixed(entity.getX()), Pose.fixed(entity.getY(0.5)), Pose.fixed(entity.getZ()), (float) normal.x, (float) normal.y, (float) normal.z,
 					(float) speed.x, (float) speed.y, (float) speed.z, Weight.laden(entity));
@@ -1169,14 +1176,15 @@ public class Walking {
 	}
 
 	/** Конец тика: стоящие и плавающие в её воде давят весом. Под прежним весом спящая конструкция спит и дальше: движок помнит его. */
-	public void weigh(Orders orders) {
+	public void weigh(Orders orders, Flesh flesh) {
 		for (Entity entity : riders) {
 			Ride ride = Ride.of(entity);
 			Construct host = ride == null ? null : constructs.get(ride.onConstruct() ? ride.footing.body : ride.perched || ride.railed ? ride.host : ride.bath);
 			if (host == null || entity.isRemoved()) {
 				continue;
 			}
-			orders.push(host.id, 0, -Weight.laden(entity) * GRAVITY, 0, Pose.fixed(entity.getX()), Pose.fixed(entity.getY()), Pose.fixed(entity.getZ()));
+			// и тем, что лежит на них самих
+			orders.push(host.id, 0, -Weight.laden(entity) * GRAVITY + (float) flesh.load(entity).y, 0, Pose.fixed(entity.getX()), Pose.fixed(entity.getY()), Pose.fixed(entity.getZ()));
 		}
 	}
 

@@ -23,7 +23,7 @@ import net.minecraft.util.ARGB;
 final class DustPicture extends ReloadableTexture {
 	static final Identifier ID = DragonFly.id("textures/effect/dust.png");
 	/** Самая мелкая копия — 6 точек на клуб: дальше они слились бы с соседними. */
-	private static final int COPIES = 4;
+	private static final int COPIES = 5;
 	private static boolean ready;
 
 	private DustPicture() {

@@ -34,31 +34,42 @@ final class Frames {
 		return (double) count / (across * down);
 	}
 
-	/** Доля точек, в которых синего больше, чем красного. Место на снимке — в долях его сторон. */
-	static double blue(Path shot, double left, double top, double right, double bottom) {
+	private interface Hue {
+		boolean fits(int red, int green, int blue);
+	}
+
+	/** Доля точек такого цвета. Место на снимке — в долях его сторон. */
+	private static double share(Path shot, double left, double top, double right, double bottom, Hue hue) {
 		BufferedImage image = read(shot);
 		int count = 0, all = 0;
 		for (int x = (int) (left * image.getWidth()); x < right * image.getWidth(); x++) {
 			for (int y = (int) (top * image.getHeight()); y < bottom * image.getHeight(); y++) {
 				int color = image.getRGB(x, y);
-				count += (color & 255) > (color >> 16 & 255) + 10 ? 1 : 0;
+				count += hue.fits(color >> 16 & 255, color >> 8 & 255, color & 255) ? 1 : 0;
 				all++;
 			}
 		}
 		return (double) count / all;
 	}
 
+	/** Доля точек, в которых синего больше, чем красного. */
+	static double blue(Path shot, double left, double top, double right, double bottom) {
+		return share(shot, left, top, right, bottom, (red, green, blue) -> blue > red + 10);
+	}
+
+	/** Доля точек цвета дневного неба: вода темнее. */
+	static double sky(Path shot, double left, double top, double right, double bottom) {
+		return share(shot, left, top, right, bottom, (red, green, blue) -> blue > 170 && blue > red + 10);
+	}
+
+	/** Доля точек, в которых зелёного больше всего. */
+	static double green(Path shot, double left, double top, double right, double bottom) {
+		return share(shot, left, top, right, bottom, (red, green, blue) -> green > red + 10 && green > blue + 10);
+	}
+
 	/** Доля светлых точек. */
 	static double bright(Path shot, double left, double top, double right, double bottom) {
-		BufferedImage image = read(shot);
-		int count = 0, all = 0;
-		for (int x = (int) (left * image.getWidth()); x < right * image.getWidth(); x++) {
-			for (int y = (int) (top * image.getHeight()); y < bottom * image.getHeight(); y++) {
-				count += (image.getRGB(x, y) & 255) > 90 ? 1 : 0;
-				all++;
-			}
-		}
-		return (double) count / all;
+		return share(shot, left, top, right, bottom, (red, green, blue) -> blue > 90);
 	}
 
 	/** Средний цвет этого места: красный, зелёный, синий. */

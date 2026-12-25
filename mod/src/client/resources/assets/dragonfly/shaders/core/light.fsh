@@ -1,7 +1,9 @@
-// Вставка в шейдер точек мира: внутри корпуса море не видно, даже если оно стоит на том же месте, а блоки, по которым идёт волна, горят по кромкам.
+// Вставка в шейдер точек мира: внутри корпуса не видно ни моря, ни травы, которая проросла бы сквозь пол, а блоки, по которым идёт волна, горят
+// по кромкам. Твёрдое остаётся на месте всегда: корпус сквозь него не проходит, а пол дома без пола лежит ровно на краю его комнаты.
 #moj_import <dragonfly:ships.glsl>
 
 in vec3 dragonfly_at;
+flat in vec3 dragonfly_side;
 
 #ifdef DRAGONFLY_WAVE
 in vec3 dragonfly_rim;
@@ -24,8 +26,13 @@ void dragonfly_prepare() {
     for (int i = 0; i < 4 && DragonflyCorner.w == 0 && DragonflyNear[i] > 0; i++) {
         DragonflyShip it = DragonflyFleet[DragonflyNear[i] - 1];
         ivec3 cell = ivec3(floor(dragonfly_back(it.turn, dragonfly_at - it.zero.xyz)));
-        float kind = dragonfly_cell(cell, it.own, it.ownSize, DRAGONFLY_OUTSIDE).w;
-        if (kind > 0.25 && kind < 0.75) {
+        int room = dragonfly_kind(cell, it.own, it.ownSize, 0);
+        if (room < DRAGONFLY_DRY || room == DRAGONFLY_SOLID) {
+            continue;
+        }
+        // чья это грань, видно по клетке сразу за ней. Далеко вокруг корпуса о клетках ничего не известно: там прячем только жидкость
+        int owner = dragonfly_kind(ivec3(floor(dragonfly_at - 0.0005 * dragonfly_side)), it.around, it.aroundSize, DRAGONFLY_FLUID);
+        if (owner != DRAGONFLY_SOLID && (owner & DRAGONFLY_HOLD) != 0 && (DRAGONFLY_HOLD == DRAGONFLY_FLUID || room > DRAGONFLY_DRY)) {
             discard;
         }
     }

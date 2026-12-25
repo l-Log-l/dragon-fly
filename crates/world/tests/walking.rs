@@ -713,6 +713,43 @@ fn terrain_does_not_give_way() {
 }
 
 /// У края мира существо идёт бит в бит так же, как у нуля.
+/// Стена с любым наклоном толкает стоящего и прижимает его к полу, а в пол не вдавливает: игра прощает только 1e-5 блока.
+#[test]
+fn a_leaning_wall_does_not_press_into_the_floor() {
+    let pressed = AtomicUsize::new(0);
+    in_parallel(400, |round| {
+        let mut r = Random::new(8800 + round as u64);
+        let mut w = empty();
+        let wall: Vec<_> = (-1..4).flat_map(|y| (-3..3).map(move |z| ([0, y, z], STONE))).collect();
+        let (lean, speed) = (r.signed() as f32 * 35.0, 0.1 + 0.95 * r.signed().abs() as f32);
+        let pose = |far: f64| Pose { at: at(far, -0.4 * r_part(round), 0.0), rot: turned([0.0, 0.0, 1.0], lean) };
+        let id = driven(&mut w, &wall, pose(-3.0).at, pose(-3.0).rot);
+        let floor = [[[-40.0f32, -1.0, -20.0], [80.0, 0.0, 20.0]]];
+        let around = Around { base: [0; 3], boxes: &floor, through: &[] };
+        let mut who = player(at(0.4, 0.0, 0.0));
+        let mut drift = [0.0; 3];
+        for n in 0..60 {
+            w.body_mut(id).unwrap().drive(pose(-3.0 + speed as f64 * n as f64));
+            let walk = w.carry(&who, drift, &around);
+            drift = walk.drift;
+            pressed.fetch_add(walk.bumps.iter().any(|b| b.body.is_some() && b.normal[1] < -0.1) as usize, Relaxed);
+            let walk = moved(&mut who, walk);
+            let low = blocks(who.feet)[1];
+            assert!(low >= -5e-7, "раунд {round}, тик {n}: стена под {lean:.0}° вдавила на {:.7}, {:?}", -low, walk.bumps);
+            let walk = w.walk(&who, [0.0, GRAVITY, 0.0], &around);
+            moved(&mut who, walk);
+            let low = blocks(who.feet)[1];
+            assert!(low >= -5e-7, "раунд {round}, тик {n}: шаг увёл в пол на {:.7}", -low);
+        }
+    });
+    assert!(pressed.load(Relaxed) > 1000, "стены почти не прижимали: {}", pressed.load(Relaxed));
+}
+
+/// Доля 0..1, своя у каждого раунда.
+fn r_part(round: usize) -> f64 {
+    (round * 37 % 100) as f64 / 100.0
+}
+
 #[test]
 fn walking_far_from_zero_gives_the_same_bits() {
     let path = |by: [i32; 3]| {

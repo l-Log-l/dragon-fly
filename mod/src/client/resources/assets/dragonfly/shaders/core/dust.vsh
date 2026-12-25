@@ -10,7 +10,7 @@ uniform sampler2D Sampler2;
 in vec3 Position; // от глаза
 in vec4 Color;
 in vec2 UV0;      // поперёк кадра — от 0 до 1, вниз — по всей картинке
-in ivec2 UV1;     // который кадр, в 1/256, и пометки
+in ivec2 UV1;     // который кадр, в 1/256, с пометкой «крупный» и остальные пометки
 in ivec2 UV2;     // сколько здесь света
 in vec3 Normal;   // куда в мире смотрит правый край картинки
 
@@ -22,6 +22,7 @@ flat out vec3 lamp;
 flat out float open;
 flat out vec3 above;
 flat out vec3 sunny;
+flat out float grain; // какая из копий картинки видна вблизи: у мелкого клуба точки вдвое крупнее
 flat out vec4 marks; // сколько растаяло, мягкость края, без картинки ли, светится ли само
 
 // направление мира — от самой картинки: вправо, вверх, к глазу
@@ -33,8 +34,9 @@ void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
     place = Position;
 
-    marks = vec4(float(UV1.y & 255) / 255.0, float(UV1.y >> 11 & 15) / 8.0, float(UV1.y >> 9 & 1), float(UV1.y >> 10 & 1));
-    float frame = float(UV1.x) / 256.0, now = min(floor(frame), float(DRAGONFLY_FRAMES - 2));
+    marks = vec4(float(UV1.y & 255) / 255.0, float(UV1.y >> 11 & 15) / 4.0, float(UV1.y >> 9 & 1), float(UV1.y >> 10 & 1));
+    grain = float(1 - (UV1.x >> 12 & 1));
+    float frame = float(UV1.x & 4095) / 256.0, now = min(floor(frame), float(DRAGONFLY_FRAMES - 2));
     spot = vec4((UV0.x + now) / float(DRAGONFLY_FRAMES), UV0.y, (UV0.x + now + 1.0) / float(DRAGONFLY_FRAMES), UV0.y);
     between = frame - now;
     if (marks.z > 0.5) {

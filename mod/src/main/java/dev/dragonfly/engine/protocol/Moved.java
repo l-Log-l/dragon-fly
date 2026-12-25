@@ -7,7 +7,7 @@ import java.nio.ByteBuffer;
 /** Тело, у которого что-то сменилось. */
 public final class Moved {
 	/** Байт в сообщении. */
-	public static final int SIZE = 105;
+	public static final int SIZE = 106;
 
 	public long body;
 	public Pose pose = Pose.ZERO;
@@ -19,8 +19,10 @@ public final class Moved {
 	/** Центр масс в осях тела, от его нуля. */
 	public long centerX, centerY, centerZ;
 	public boolean asleep;
-	/** Номер корпуса. Сменился — отсеки другие, их даст вопрос {@code Rooms}. 0 — воды нет ни вокруг, ни внутри. */
+	/** Номер корпуса. Сменился — отсеки другие, их даст вопрос {@code Rooms}. 0 — корпус ещё не искали. */
 	public int hull;
+	/** Есть ли вода вокруг или внутри: иначе до отсеков пока никому дела нет. */
+	public boolean soaked;
 
 	public void read(ByteBuffer bytes) {
 		body = bytes.getLong();
@@ -37,6 +39,7 @@ public final class Moved {
 		centerZ = bytes.getLong();
 		asleep = bytes.get() != 0;
 		hull = bytes.getInt();
+		soaked = bytes.get() != 0;
 	}
 
 	public void write(ByteBuffer bytes) {
@@ -54,5 +57,6 @@ public final class Moved {
 		bytes.putLong(centerZ);
 		bytes.put((byte) (asleep ? 1 : 0));
 		bytes.putInt(hull);
+		bytes.put((byte) (soaked ? 1 : 0));
 	}
 }

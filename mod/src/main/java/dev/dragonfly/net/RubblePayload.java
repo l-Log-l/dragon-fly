@@ -12,9 +12,10 @@ import net.minecraft.world.level.block.state.BlockState;
 /**
  * Что рядом за этот тик разлетелось на осколки.
  *
+ * @param step на каком шаге движка
  * @param each сколько таких же блоков стоит за каждым из названных: в большом крушении всех не перечесть
  */
-public record RubblePayload(List<Piece> pieces, int each) implements CustomPacketPayload {
+public record RubblePayload(int step, List<Piece> pieces, int each) implements CustomPacketPayload {
 	/**
 	 * @param pos   где он стоял, в мире или во дворе
 	 * @param speed с какой скоростью в него врезались, блоков/с; рассыпался сам — 0
@@ -25,8 +26,8 @@ public record RubblePayload(List<Piece> pieces, int each) implements CustomPacke
 	}
 
 	public static final Type<RubblePayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("dragonfly", "rubble"));
-	public static final StreamCodec<RegistryFriendlyByteBuf, RubblePayload> CODEC = StreamCodec.composite(Piece.CODEC.apply(ByteBufCodecs.list()), RubblePayload::pieces,
-			ByteBufCodecs.VAR_INT, RubblePayload::each, RubblePayload::new);
+	public static final StreamCodec<RegistryFriendlyByteBuf, RubblePayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT, RubblePayload::step,
+			Piece.CODEC.apply(ByteBufCodecs.list()), RubblePayload::pieces, ByteBufCodecs.VAR_INT, RubblePayload::each, RubblePayload::new);
 
 	@Override
 	public Type<RubblePayload> type() {

@@ -481,6 +481,32 @@ fn a_hull_keeps_its_number_while_its_rooms_are_the_same() {
     assert!(number(&w) != first);
 }
 
+/// Дом разбился. Дыра в стене комнату не отменяет: вода войдёт в неё не разом. А когда от дома остались столб и две балки, комнаты
+/// больше нет, хотя вода и рядом: иначе внутри неё не было бы видно моря.
+#[test]
+fn a_wreck_forgets_its_room() {
+    for deep in [0.5, -8.0] {
+        let mut w = sea(2, 1);
+        let house: Vec<_> = brick([7, 6, 7], STONE).into_iter().filter(|(at, _)| at.iter().zip([6, 5, 6]).any(|(&c, last)| c == 0 || c == last)).collect();
+        let id = body(&mut w, &house, at(-3.5, LEVEL - deep, -3.5), Quat::IDENTITY);
+        hold(&mut w, id);
+        run(&mut w, 2);
+        let (number, soaked) = (|w: &World| w.body(id).unwrap().hull_version(), |w: &World| w.body(id).unwrap().soaked());
+        assert_eq!((w.rooms(id).len(), w.rooms(id)[0].volume, soaked(&w)), (1, 100.0, deep > 0.0));
+        let whole = number(&w);
+        put(&mut w, id, &house.iter().copied().filter(|(at, _)| *at != [0, 3, 3]).collect::<Vec<_>>());
+        run(&mut w, 2);
+        if deep > 0.0 {
+            let room = w.rooms(id)[0];
+            assert!(room.leaky && room.volume == 100.0 && room.water == 0.0, "{room:?}");
+        }
+        put(&mut w, id, &house.iter().copied().filter(|([x, y, z], _)| *x == 0 && *z == 0 || *y == 5 && (*z == 0 || *x == 6)).collect::<Vec<_>>());
+        run(&mut w, 2);
+        assert!(w.rooms(id).is_empty(), "{:?}", w.rooms(id));
+        assert!(number(&w) != whole && soaked(&w) == (deep > 0.0), "корпус другой, и сказать об этом надо и на сухом месте");
+    }
+}
+
 /// Бак на мачте сломали у основания: вода улетает вместе с ним, а не остаётся висеть над палубой.
 #[test]
 fn a_tank_that_falls_off_keeps_its_water() {
@@ -631,6 +657,25 @@ fn a_floating_body_sleeps_until_the_water_goes() {
     }
     run(&mut w, 100);
     assert!(height(&w, id) < before - 14.0, "{} → {}", before, height(&w, id));
+}
+
+/// Плот под грузом садится глубже, а груз ушёл — всплывает, хотя и спал: оба раза на вытесненную воду по Архимеду.
+#[test]
+fn a_raft_rises_when_its_load_leaves() {
+    let mut w = sea(1, 1);
+    let id = body(&mut w, &brick([4, 1, 4], PINE), at(-2.0, LEVEL - 0.5, -2.0), Quat::IDENTITY);
+    let mut lie = |load: f32| {
+        for _ in 0..200 {
+            w.push(id, [0.0, -10.0 * load, 0.0], at(0.0, LEVEL, 0.0));
+            run(&mut w, 1);
+        }
+        assert!(w.body(id).unwrap().asleep());
+        height(&w, id)
+    };
+    let (light, laden, again) = (lie(0.0), lie(3200.0), lie(0.0));
+    println!("без груза {light:.4}, с грузом {laden:.4}, снова без него {again:.4}");
+    // 3200 кг на 16 м²
+    assert!((light - laden - 0.2).abs() < 5e-3 && (light - again).abs() < 5e-3);
 }
 
 /// Мир без рельефа, но с воздухом.

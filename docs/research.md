@@ -182,9 +182,18 @@
 
 | Сопротивление толщи | Понселе: [NYU](https://wp.nyu.edu/hsr/modeling/geo-poncelet), [DRDO](https://publications.drdo.gov.in/ojs/index.php/dsj/article/download/17422/7763/69226), [APS](https://meetings-archive.aps.org/sccm/2017/l8/3/), [кратеры](https://arxiv.org/pdf/cond-mat/0503454), [зернистая среда](https://arxiv.org/pdf/2311.00898). Форрестол: [OSTI](https://www.osti.gov/servlets/purl/6721599), [FFI](https://www.ffi.no/en/publications-archive/prediction-of-concrete-penetration-using-forrestals-formula), [Sandia](https://www.sandia.gov/research/publications/details/penetration-into-limestone-targets-with-ogive-nose-steel-projectiles-1996-12-01/), [Young](https://digital.library.unt.edu/ark:/67531/metadc697639/m2/1/high_res_d/562498.pdf) | Сила — прочность плюс плотность на квадрат скорости. Второе слагаемое — обломки, которые надо сдвинуть; прочность в глубине в 7–20 раз больше, чем у пробки в стене |
 | Куда деваются обломки | [взрыв в тесноте, Леобен](https://pureadmin.unileoben.ac.at/portal/files/1069693/Fragmentation_in_small_scale_confined_blasting.pdf) | Чем меньше открытых сторон, тем крепче: отсюда четыре бока у толщи |
+| Эрозия: что открылось за сломанным | [LS-DYNA](https://lsdyna.ansys.com/eroding/), [Abaqus](https://ceae-server.colorado.edu/v2016/books/exa/ch02s01aex65.html), [Ansys, методы пробивания](https://lsdyna.ansys.com/wp-content/uploads/2025/12/SimulationMethods_Birner_Wainscott_Ziegenhagel_Ansys.pdf), [обломки летят сквозь плиту](https://innovationspace.ansys.com/forum/forums/topic/particle-going-through-target-plate) | Известная беда таких расчётов: внутренние грани не участвуют в касаниях, и тело проходит сквозь то, что открылось. Соседей сломанного проверяем сразу, а в конце подшага — всё, что оказалось внутри |
+| Сколько держит грунт под тупым телом | [размер и пробитие гранита](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC10179759/), [вдавливание в породу](https://link.springer.com/10.1007/s00603-021-02732-4), [несущая способность скалы](https://jack-up.citystgeorges.ac.uk/wp-content/uploads/2025/09/Jackup-2021-10.pdf) | Огромный куб уходит глубоко по делу: его давление больше, чем держит рыхлая земля, но меньше, чем держит толща камня |
+| Сколько веса держит грунт | [нормы Массачусетса](https://regulations.justia.com/states/massachusetts/780-cmr/chapter-18/section-1806/subsection-1806-2), [BS 8004](https://environment.uwe.ac.uk/geocal/foundations/founbear.htm), [пробитие скалы](https://www.osti.gov/servlets/purl/5484226), [расширение полости](https://eprints.nottingham.ac.uk/42772/1/Thesis%20of%20Peizhi%20Zhuang%20%28201705%29.pdf), [устойчивость рельефа из блоков](https://gamedev.net/forums/topic/616895-need-input-on-a-terrain-34stability34-system) | Предельное давление втрое больше допустимого: грунт 1–2 МПа, скала 3–24. У нас земля 2,4, камень 16 |
 | Обрушение одного за другим | [обзор моделей](https://arxiv.org/pdf/1509.02879), [Chaos](https://dev.epicgames.com/documentation/en-us/unreal-engine/destruction-overview) | Груз сломанного сразу ложится на соседей: каскад в одном подшаге |
 
 Патент US 12616900 (разрушение) — формулы не брать.
+
+## Вещи из большой ямы
+
+- Перебор соседей у игры квадратичный. По замерам авторов, 4000 вещей — это 378 мс за тик, а с отдельным списком твёрдых — 7:
+  [Lithium](https://modrinth.com/mod/lithium/version/HtiXknlD), [то же в Paper](https://ayakael.net/mirrors/papermc/src/commit/d454bbd5e198d0c6d4c773f55427a92197fbc435/Spigot-Server-Patches/0512-Implement-JellySquid-s-Entity-Collision-optimisation.patch).
+  Взята мысль, код свой. Ещё: [Entity Collision Optimization](https://www.modpackindex.com/mod/214036/entity-collision-optimization), [Accelerated Recoiling](https://modrinth.com/mod/accelerated-recoiling).
 
 ## Граница мира
 
@@ -340,6 +349,7 @@
   цена большой прозрачности: [GPU Gems 3](https://developer.nvidia.com/gpugems/gpugems3/part-iv-image-effects/chapter-23-high-speed-screen-particles), [PowerVR](https://docs.imgtec.com/performance-guides/graphics-recommendations/html/topics/optimal-particle-rendering-on-powervr.html).
 - Клубится в вихревом поле без сгущений: [Bridson](https://www.dneg.com/wp-content/uploads/2022/11/2007.pdf), [Schechter, Bridson](https://www.cs.ubc.ca/~rbridson/docs/schechter-sca08-turbulence.pdf).
 - Расходится низким кольцом, как базисная волна: [OSTI](https://www.osti.gov/biblio/4180701), [USGS](https://www.usgs.gov/publications/base-surge-recent-volcanic-eruptions), [тяжёлый газ](https://arxiv.org/pdf/2101.04384).
+- Катится, пока не наберёт воздуха: [течения с частицами](https://people.maths.bris.ac.uk/~maajh/PDFPapers/PRSpyro.pdf), [двухслойные модели](https://pmc.ncbi.nlm.nih.gov/articles/PMC8333357), [пыль от сноса зданий](https://www.pnnl.gov/news-media/dust-busters).
 - Приёмы художников: [80.lv](https://80.lv/articles/powerful-impact-vfx-with-destruction-in-unreal-engine-5), [стилизованные взрывы](https://quirkbit.itch.io/adrift-arena/devlog/122433/creating-stylised-explosions).
 
 ## Звук удара

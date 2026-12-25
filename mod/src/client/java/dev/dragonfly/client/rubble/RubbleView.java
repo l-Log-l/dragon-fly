@@ -7,6 +7,7 @@ import com.mojang.blaze3d.shaders.UniformType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -40,12 +41,18 @@ import org.joml.Vector3f;
  * проходом, от дальнего к ближнему: иначе ближний клуб просвечивал бы сквозь дальний.
  */
 public final class RubbleView {
-	/** Пометки у вершины, в одном числе с тем, сколько уже растаяло, и с тем, на сколько блоков мягок край. */
+	/** Пометки у вершины, в одном числе с тем, сколько уже растаяло, и с тем, на сколько четвертей блока мягок край. */
 	private static final int MIRRORED = 1 << 8, PLAIN = 1 << 9, GLOWS = 1 << 10, SOFT_SHIFT = 11, SOFT_MOST = 15;
 	/** Долей в кадре картинки. */
 	private static final int PARTS = 256;
+	/** Пометка в одном числе с кадром: клуб крупный, и точки у него нужны мельче. */
+	private static final int LARGE = 1 << 12;
 	/** Мягкость края растёт с клубом, в долях его полуширины. */
 	private static final float SOFTNESS = 0.7f;
+	/** Больше стольких экранов, положенных друг на друга, пыль не закрашивает: иначе слабая видеокарта захлебнулась бы в первом же облаке. */
+	private static final float SCREENS = 14;
+	/** За такую долю всех клубов лишний пропадает постепенно. */
+	private static final float FADES = 0.15f;
 	/** Насколько солнце сильнее луны. */
 	private static final float MOON = 0.35f;
 
@@ -129,9 +136,20 @@ public final class RubbleView {
 		Vec3 eye = world.cameraRenderState.pos;
 		long[] order = new long[puffs.size() + sparks.size() + chips.size()];
 		int count = 0;
+		float screens = 0;
+		Vector3f ahead = world.cameraRenderState.orientation.transform(new Vector3f(0, 0, -1));
+		float high = (float) Math.tan(Math.toRadians(Minecraft.getInstance().options.fov().get()) / 2), wide = high * Minecraft.getInstance().getWindow().getWidth() / Minecraft.getInstance().getWindow().getHeight();
 		for (int i = 0; i < puffs.size(); i++) {
-			order[count++] = key(puffs.get(i), eye, 0, i);
+			Puff puff = puffs.get(i);
+			float x = (float) (puff.x - eye.x), y = (float) (puff.y - eye.y), z = (float) (puff.z - eye.z), far = x * ahead.x + y * ahead.y + z * ahead.z;
+			if (far > 0) {
+				order[count++] = key(puff, eye, 0, i);
+				// какую часть экрана он закрыл бы: тех, кто сбоку, — не больше настоящей
+				float aside = Mth.sqrt(Math.max(x * x + y * y + z * z - far * far, 0)) - puff.size;
+				screens += aside > far * Mth.sqrt(high * high + wide * wide) ? 0 : Math.min(puff.size / (far * high), 1) * Math.min(puff.size / (far * wide), 1);
+			}
 		}
+		float keeps = SCREENS / Math.max(screens, SCREENS);
 		for (int i = 0; i < chips.size(); i++) {
 			if (chips.get(i).of.look.shape() == Shape.PLATE) {
 				order[count++] = key(chips.get(i), eye, 1, i);
@@ -150,12 +168,15 @@ public final class RubbleView {
 		for (int i = 0; i < count; i++) {
 			int kind = (int) (order[i] >> 24 & 3), index = (int) (order[i] & 0xffffff);
 			switch (kind) {
-				case 0 -> puff(puffs.get(index), eye, right, up, part, to);
+				case 0 -> puff(puffs.get(index), eye, right, up, part, keeps, to);
 				case 1 -> plate(chips.get(index), eye, sun, part, to);
 				default -> streak(sparks.get(index), eye, part, to);
 			}
 		}
-		TYPE.draw(to.buildOrThrow());
+		MeshData quads = to.build();
+		if (quads != null) {
+			TYPE.draw(quads);
+		}
 	}
 
 	/** По такому числу дальнее встаёт раньше ближнего, а по нему самому видно, что это. */
@@ -181,14 +202,19 @@ public final class RubbleView {
 		return way;
 	}
 
-	private static void puff(Puff puff, Vec3 eye, Vector3f right, Vector3f up, float part, BufferBuilder to) {
+	/** @param keeps какой доле клубов есть место на экране */
+	private static void puff(Puff puff, Vec3 eye, Vector3f right, Vector3f up, float part, float keeps, BufferBuilder to) {
+		float film = puff.film(part) * (keeps == 1 ? 1 : Mth.clamp((keeps * (1 + FADES) - puff.rank) / FADES, 0, 1));
+		if (film <= 0) {
+			return;
+		}
 		float x = (float) (Mth.lerp(part, puff.oldX, puff.x) - eye.x), y = (float) (Mth.lerp(part, puff.oldY, puff.y) - eye.y), z = (float) (Mth.lerp(part, puff.oldZ, puff.z) - eye.z);
 		float size = Mth.lerp(part, puff.oldSize, puff.size), roll = puff.roll(part), cos = Mth.cos(roll) * (puff.mirrored ? -1 : 1), sin = Mth.sin(roll) * (puff.mirrored ? -1 : 1);
 		// у отражённого клуба вправо смотрит левый край
 		float ax = right.x * cos + up.x * sin, ay = right.y * cos + up.y * sin, az = right.z * cos + up.z * sin, flip = puff.mirrored ? -1 : 1;
 		float bx = (up.x * cos - right.x * sin) * flip, by = (up.y * cos - right.y * sin) * flip, bz = (up.z * cos - right.z * sin) * flip;
-		int color = ARGB.color(Math.min(puff.film(part), 1), puff.color), frame = Math.round((Puff.FRAMES - 1) * (float) Math.pow(puff.gone(part), 0.8) * PARTS);
-		int marks = Math.round(puff.melts(part) * 255) | (puff.mirrored ? MIRRORED : 0) | Mth.clamp(Math.round(SOFTNESS * size * 8), 1, SOFT_MOST) << SOFT_SHIFT;
+		int color = ARGB.color(Math.min(film, 1), puff.color), frame = Math.round((Puff.FRAMES - 1) * (float) Math.pow(puff.gone(part), 0.8) * PARTS) | (puff.large() ? LARGE : 0);
+		int marks = Math.round(puff.melts(part) * 255) | (puff.mirrored ? MIRRORED : 0) | Mth.clamp(Math.round(SOFTNESS * size * 4), 1, SOFT_MOST) << SOFT_SHIFT;
 		for (int corner = 0; corner < 4; corner++) {
 			float a = corner == 1 || corner == 2 ? size : -size, b = corner > 1 ? size : -size;
 			to.addVertex(x + ax * a + bx * b, y + ay * a + by * b, z + az * a + bz * b).setColor(color).setUv(a > 0 ? 1 : 0, (puff.kind + (b > 0 ? 0 : 1)) / (float) Puff.KINDS).setUv1(frame, marks)

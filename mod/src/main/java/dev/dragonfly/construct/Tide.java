@@ -56,7 +56,9 @@ final class Tide {
 	private final Long2ObjectLinkedOpenHashMap<Long2ByteOpenHashMap> blocks = new Long2ObjectLinkedOpenHashMap<>();
 	/** Секции двора, где блоки сменились. */
 	private final LongOpenHashSet changed = new LongOpenHashSet();
-	/** Была ли рядом жидкость в прошлый раз и была ли такая, от которой летят искры. */
+	/** Какая жидкость рядом: любая и такая, от которой летят искры. */
+	private static final int WET = 1, HOT = 2;
+	/** Какая была рядом в прошлый раз. */
 	private boolean wet, hot;
 
 	Tide(ServerConstruct construct) {
@@ -74,7 +76,9 @@ final class Tide {
 			return;
 		}
 		boolean lately = wet;
-		look();
+		int around = look();
+		wet = around != 0;
+		hot = (around & HOT) != 0;
 		if (!wet && !lately) {
 			return;
 		}
@@ -97,10 +101,15 @@ final class Tide {
 		}
 	}
 
+	/** Может ли её сейчас коснуться какая-нибудь жидкость. */
+	boolean near() {
+		return look() != 0;
+	}
+
 	/** Какая жидкость рядом: натёкшая в неё саму, чужая — она стоит в трюме или в бассейне другой — и та, что в секциях мира вокруг. */
-	private void look() {
+	private int look() {
 		AABB bounds = construct.bounds();
-		wet = hot = false;
+		boolean wet = false, hot = false;
 		for (Construct near : Constructs.of(level).near(bounds)) {
 			wet |= near == construct ? near.rooms().wet() : near.wet();
 			for (Rooms.Fill fill : near.rooms().fills()) {
@@ -118,6 +127,7 @@ final class Tide {
 				}
 			}
 		}
+		return (wet || hot ? WET : 0) | (hot ? HOT : 0);
 	}
 
 	// кому не всё равно

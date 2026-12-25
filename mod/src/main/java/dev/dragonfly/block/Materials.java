@@ -36,6 +36,8 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/materials");
 	/** Во сколько раз легче своего контура неизвестный блок, сквозь который можно пройти. */
 	private static final float THIN = 0.1f;
+	/** Вещество такой прочности и больше не ломается никогда, какую бы долю блока ни занимало. */
+	static final float FOREVER = 1e9f;
 	/** Блок, о котором ничего не понять. */
 	private static final Made UNKNOWN = new Made(new Material(1000, 0.6f, 0, 0, 300, Optional.empty()), 1, false);
 
@@ -49,7 +51,7 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 	 * @param friction трение; у пары блоков — меньшее из двух
 	 * @param bounce   доля скорости, которую возвращает удар; у пары — большая
 	 * @param stick    кПа, с которыми держит то, что коснулось; у пары — большее
-	 * @param strength кДж, которые поглощает целый блок, разрушаясь
+	 * @param strength кДж, которые поглощает целый блок, разрушаясь; {@code 1e9} и больше — не ломается никогда
 	 * @param debris   на что он при этом рассыпается; не сказано — видно по самому блоку
 	 */
 	public record Material(float density, float friction, float bounce, float stick, float strength, Optional<Debris> debris) {

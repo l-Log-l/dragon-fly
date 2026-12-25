@@ -37,7 +37,7 @@ public final class Frame {
 	}
 
 	/** Та же ли это поза, до последнего знака. */
-	boolean same(Frame other) {
+	public boolean same(Frame other) {
 		return x == other.x && y == other.y && z == other.z && turn.equals(other.turn);
 	}
 

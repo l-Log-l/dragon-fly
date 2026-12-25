@@ -8,7 +8,6 @@ import dev.dragonfly.client.rubble.Look.Shape;
 import dev.dragonfly.client.sound.Studio;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
-import dev.dragonfly.construct.Depths;
 import dev.dragonfly.construct.Tremor;
 import dev.dragonfly.net.QuakePayload;
 import dev.dragonfly.net.RubblePayload;
@@ -19,30 +18,27 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.server.level.ParticleStatus;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Что разлетается от ударов: пыль, осколки, искры. Всё — от настоящих блоков: пыль того же цвета, осколки — кусочки той же картинки, а
  * сколько чего и как оно летит, говорит {@link Look вещество}.
  *
- * <p>Упавшее вытесняет из-под себя воздух, и пыль, которую он поднял, расходится низким кольцом: быстро трогается, быстро тормозит и,
- * набирая воздух, раздувается. Клубится она в потоке Арнольда — Бельтрами — Чилдресса: он вихревой, нигде не сгущается, а считать в нём
+ * <p>Упавшее вытесняет из-под себя воздух, и пыль, которую он поднял, расходится {@link Rim от его края} низким кольцом: быстро трогается
+ * и тормозит, набирая воздух. Клубится она в потоке Арнольда — Бельтрами — Чилдресса: он вихревой, нигде не сгущается, а считать в нём
  * нечего — шесть синусов.
  */
 public final class Rubble {
 	private static final Rubble INSTANCE = new Rubble();
 	/** Больше стольких клубов, осколков и искр сразу не бывает, и чем их больше, тем скупее прибавляются новые. */
-	private static final int PUFFS = 420, CHIPS = 1100, SPARKS = 320;
+	private static final int PUFFS = 700, CHIPS = 1100, SPARKS = 320;
 	/** Дальше стольких блоков осколков уже не разглядеть. */
 	private static final double FINE = 56;
 	/** За один ход летящее не сдвигается дальше: иначе оно проскочило бы сквозь стену. */
@@ -58,19 +54,25 @@ public final class Rubble {
 	/** Осколок, родившийся в тесноте, выбрасывает наружу, но не дальше стольких шагов. */
 	private static final int CRAMPED = 10;
 	private static final double SQUEEZE = 0.55;
+	/** Крошка из-под упавшего вылетает по его краю, пока он не старше стольких тиков. */
+	private static final int LINGERS = 3;
+
+	/** Где это появится и куда полетит. */
+	private record Birth(Vec3 at, Vec3 way) {
+	}
 
 	private final List<Puff> puffs = new ArrayList<>();
 	private final List<Chip> chips = new ArrayList<>();
 	private final List<Spark> sparks = new ArrayList<>();
 	private final BlockPos.MutableBlockPos cell = new BlockPos.MutableBlockPos();
 	private @Nullable ClientLevel level;
+	private Walls walls;
 	private RandomSource random = RandomSource.create();
 	private long time;
-	/** Корабль, в который упёрся последний вопрос {@link #solid}. */
-	private @Nullable ClientConstruct hull;
-	/** Где и когда ударилось в последний раз и куда от этого места свободно. */
-	private Vec3 struck = Vec3.ZERO, open = new Vec3(0, 1, 0);
+	/** Край последнего упавшего, когда это было и куда от него свободно. */
+	private @Nullable Rim rim;
 	private long when;
+	private Vec3 open = new Vec3(0, 1, 0);
 
 	private Rubble() {
 	}
@@ -108,54 +110,50 @@ public final class Rubble {
 		if (amount == 0) {
 			return;
 		}
-		Vec3 at = blow.at();
-		Vec3 up = new Vec3(blow.normal().x(), blow.normal().y(), blow.normal().z());
-		Vector3f sideways = new Vector3f().orthogonalizeUnit(blow.normal());
-		Vec3 side = new Vec3(sideways.x, sideways.y, sideways.z), ahead = up.cross(side);
-		struck = at;
+		Vec3 at = blow.at(), up = new Vec3(blow.normal().x(), blow.normal().y(), blow.normal().z());
+		ClientConstruct ship = blow.body() == 0 ? null : ClientConstructs.of(level).get(blow.body());
+		Crumb ground = Crumb.of(level, blow.ground().isAir() ? blow.fallen() : blow.ground(), BlockPos.containing(at));
 		open = up;
 		when = time;
-		double power = Mth.clamp(Math.log10(tremor.energy() / Tremor.LEAST) / 3, 0, 1.7), wide = first ? tremor.size() : 0.5 * tremor.size();
-		Crumb ground = Crumb.of(level, blow.ground().isAir() ? blow.fallen() : blow.ground(), BlockPos.containing(at));
-
-		int ring = count(amount * (first ? 10 + 30 * power : 1.5 + 2 * power)), thrown = count(amount * (first ? 8 + 26 * power : 3));
-		double start = random.nextDouble() * Mth.TWO_PI;
+		rim = Rim.of(walls, ship, at, up, tremor.size(), Math.min(amount, 1), ground, random);
+		if (rim.spots().isEmpty()) {
+			return;
+		}
+		double power = Mth.clamp(Math.log10(tremor.energy() / Tremor.LEAST) / 3, 0, 1.7), grand = rim.grand(), more = rim.more();
+		int ring = count(amount * more * (first ? 10 + 30 * power : 1.5 + 2 * power)), thrown = count(amount * more * (first ? 8 + 26 * power : 3));
+		int turn = random.nextInt(rim.spots().size());
 		for (int i = 0; i < ring; i++) {
-			double angle = start + Mth.TWO_PI * (i + random.nextDouble()) / ring;
-			Vec3 out = side.scale(Math.cos(angle)).add(ahead.scale(Math.sin(angle)));
-			Vec3 from = at.add(out.scale(wide * Mth.nextDouble(random, 1.05, 1.4)));
 			// под каждым клубом — своя земля: на пашне у скалы пылит и то, и другое
-			Vec3 on = surface(from, up);
-			Crumb own = on == null ? ground : under(on, up, ground);
-			if (random.nextFloat() * 1.2f > own.look.dust()) {
+			Rim.Spot spot = rim.spots().get((turn + (int) ((long) i * rim.spots().size() / ring)) % rim.spots().size());
+			if (random.nextFloat() * 1.2f > spot.own().look.dust()) {
 				continue;
 			}
-			double fast = (0.15 + 0.38 * power) * Mth.nextDouble(random, 0.7, 1.15), rise = i % 4 == 0 && power > 0.4 ? 0.14 + 0.22 * power * random.nextDouble() : Mth.nextDouble(random, 0.01, 0.05);
-			puff(own, (on == null ? from : on).add(up.scale(0.2)), out.scale(i % 4 == 0 && power > 0.4 ? fast * 0.4 : fast).add(up.scale(rise)),
-					(float) ((0.38 + 0.38 * power) * Mth.nextDouble(random, 0.75, 1.25)));
+			boolean rises = i % 4 == 0 && power > 0.4;
+			double fast = (0.15 + 0.38 * power) * Mth.nextDouble(random, 0.7, 1.15), steep = rises ? 0.14 + 0.22 * power * random.nextDouble() : Mth.nextDouble(random, 0.01, 0.05);
+			puff(spot.own(), beside(spot).add(up.scale(0.2)), rim.way(spot, rises ? fast * 0.4 : fast, 0).add(up.scale(steep)), (float) ((0.38 + 0.38 * power) * grand * Mth.nextDouble(random, 0.75, 1.25)));
 		}
 		for (int i = 0; i < thrown; i++) {
-			double angle = random.nextDouble() * Mth.TWO_PI;
-			Vec3 out = side.scale(Math.cos(angle)).add(ahead.scale(Math.sin(angle)));
-			Vec3 from = at.add(out.scale(wide * Mth.nextDouble(random, 1, 1.3))), on = surface(from, up);
-			Crumb own = on == null ? ground : under(on, up, ground);
+			Rim.Spot spot = rim.spots().get(random.nextInt(rim.spots().size()));
 			// из цельного вылетает только крошка, а рыхлое — комьями, под 45°
-			if (!own.look.loose() && random.nextInt(3) != 0) {
-				continue;
+			if (spot.own().look.loose() || random.nextInt(3) == 0) {
+				chip(spot.own(), beside(spot).add(up.scale(0.12)), rim.way(spot, (0.12 + 0.2 * power) * Mth.nextDouble(random, 0.35, 1.2), Mth.nextDouble(random, 0.7, 1.7)));
 			}
-			double fast = (0.12 + 0.2 * power) * Mth.nextDouble(random, 0.35, 1.2);
-			chip(own, (on == null ? from : on).add(up.scale(0.12)), out.scale(fast).add(up.scale(fast * Mth.nextDouble(random, 0.7, 1.7))), up);
 		}
 
 		Debris one = Materials.debris(blow.ground()), other = Materials.debris(blow.fallen());
 		if (one == Debris.METAL && hard(other) || other == Debris.METAL && hard(one)) {
-			int hot = room(SPARKS, sparks.size(), amount * (first ? 12 + 26 * power : 4 + 4 * power));
+			int hot = room(SPARKS, sparks.size(), amount * more * (first ? 12 + 26 * power : 4 + 4 * power));
 			for (int i = 0; i < hot; i++) {
-				double angle = random.nextDouble() * Mth.TWO_PI, fast = (0.2 + 0.25 * power) * Mth.nextDouble(random, 0.4, 1.3);
-				Vec3 out = side.scale(Math.cos(angle)).add(ahead.scale(Math.sin(angle)));
-				spark(at.add(out.scale(wide * Mth.nextDouble(random, 0.9, 1.1))).add(up.scale(0.1)), out.scale(fast).add(up.scale(fast * random.nextDouble())));
+				Rim.Spot spot = rim.spots().get(random.nextInt(rim.spots().size()));
+				spark(beside(spot).add(up.scale(0.1)), rim.way(spot, (0.2 + 0.25 * power) * Mth.nextDouble(random, 0.4, 1.3), random.nextDouble()));
 			}
 		}
+	}
+
+	/** Где-то у этого места, вдоль края: иначе видны были бы сами места. */
+	private Vec3 beside(Rim.Spot spot) {
+		Vec3 at = spot.at().add(rim.up().cross(spot.out()).scale((random.nextDouble() - 0.5) * rim.step()));
+		return walls.solid(at.add(rim.up().scale(0.2))) ? spot.at() : at;
 	}
 
 	private static boolean hard(Debris kind) {
@@ -185,20 +183,24 @@ public final class Rubble {
 			Construct ship = Constructs.at(level, piece.pos());
 			// куски корабля летят дальше вместе с ним, а разбрасывает их от середины пролома туда, где свободно
 			Vec3 with = ship == null ? Vec3.ZERO : ship.speed(at).scale(0.5);
-			Vec3 free = time - when < 3 && at.closerThan(struck, 24) ? open : new Vec3(0, 1, 0);
+			Vec3 free = under(at) ? open : new Vec3(0, 1, 0);
 			Vec3 away = at.subtract(middle).normalize().add(free.scale(0.8));
 			double fast = 0.06 + Math.min(piece.speed(), 60) / 20.0 * 0.17;
 			Crumb crumb = Crumb.of(level, piece.what(), BlockPos.containing(at));
 			AABB box = box(piece.what(), piece.pos());
-			int pieces = count(amount * crumb.look.pieces()), dust = count(amount * crumb.look.dust());
+			// из-под широкого клубы выходят крупнее, и нужно их меньше
+			double grand = under(at) ? Math.max(rim.grand(), 1) : 1;
+			int pieces = count(amount * crumb.look.pieces()), dust = count(amount * crumb.look.dust() / (grand * grand));
 			for (int j = 0; j < pieces; j++) {
-				Vec3 way = spray(away, fast, 0.7);
-				chip(crumb, inside(ship, piece.pos(), box), with.add(way), away);
+				Birth birth = birth(inside(ship, piece.pos(), box), away, spray(away, fast, 0.7));
+				if (birth != null) {
+					chip(crumb, birth.at, with.add(birth.way));
+				}
 			}
 			for (int j = 0; j < dust; j++) {
-				Vec3 from = out(inside(ship, piece.pos(), box), away);
-				if (from != null) {
-					puff(crumb, from, with.add(spray(away, fast * 0.6, 0.5)), Mth.nextFloat(random, 0.32f, 0.6f));
+				Birth birth = birth(inside(ship, piece.pos(), box), away, spray(away, fast * 0.6, 0.5));
+				if (birth != null) {
+					puff(crumb, birth.at, with.add(birth.way), (float) grand * Mth.nextFloat(random, 0.32f, 0.6f));
 				}
 			}
 			if (crumb.kind == Debris.METAL && piece.speed() > 5) {
@@ -251,7 +253,7 @@ public final class Rubble {
 	private void puff(Crumb of, Vec3 at, Vec3 way, float size) {
 		Minecraft client = Minecraft.getInstance();
 		Look look = of.look;
-		if (client.options.particles().get() == ParticleStatus.MINIMAL || room(PUFFS, puffs.size(), 1) == 0 || wet(at.x, at.y, at.z)) {
+		if (client.options.particles().get() == ParticleStatus.MINIMAL || room(PUFFS, puffs.size(), 1) == 0 || walls.wet(at.x, at.y, at.z)) {
 			return;
 		}
 		boolean rain = level.isRainingAt(cell.set(at.x, at.y + 1, at.z));
@@ -264,13 +266,8 @@ public final class Rubble {
 		puffs.add(puff);
 	}
 
-	/** @param away куда его выбросит, если там, где он родился, тесно */
-	private void chip(Crumb of, Vec3 from, Vec3 way, Vec3 away) {
-		if (of.look.pieces() == 0 || !of.common() || room(CHIPS, chips.size(), 1) == 0 || Minecraft.getInstance().gameRenderer.getMainCamera().position().distanceTo(from) > FINE * Mth.nextDouble(random, 0.6, 1)) {
-			return;
-		}
-		Vec3 at = out(from, away);
-		if (at == null) {
+	private void chip(Crumb of, Vec3 at, Vec3 way) {
+		if (of.look.pieces() == 0 || !of.common() || room(CHIPS, chips.size(), 1) == 0 || Minecraft.getInstance().gameRenderer.getMainCamera().position().distanceTo(at) > FINE * Mth.nextDouble(random, 0.6, 1)) {
 			return;
 		}
 		Chip chip = new Chip(at.x, at.y, at.z, way.x, way.y, way.z, of, random);
@@ -279,20 +276,35 @@ public final class Rubble {
 	}
 
 	private void spark(Vec3 at, Vec3 way) {
-		if (!wet(at.x, at.y, at.z)) {
+		if (!walls.wet(at.x, at.y, at.z)) {
 			sparks.add(new Spark(at.x, at.y, at.z, way.x, way.y, way.z, random));
 		}
 	}
 
-	/** Ближайшее свободное место в эту сторону: блок ломается под тем, что в него врезалось, а обломки летят из-под него. {@code null} — выхода нет. */
+	/** Лежит ли это место под тем, что только что упало. */
+	private boolean under(Vec3 at) {
+		return rim != null && time - when < LINGERS && at.closerThan(rim.middle(), rim.radius() + 8);
+	}
+
+	/** Блок ломается под тем, что в него врезалось: обломки выбирает наружу рядом, а если тесно и там — по краю упавшего. {@code null} — выхода нет. */
+	private @Nullable Birth birth(Vec3 from, Vec3 away, Vec3 way) {
+		Vec3 free = out(from, away);
+		if (free != null) {
+			return new Birth(free, way);
+		}
+		Rim.Spot spot = under(from) ? rim.near(from, random) : null;
+		return spot == null ? null : new Birth(beside(spot).add(rim.up().scale(0.2)), rim.way(spot, way.length(), Mth.nextDouble(random, 0.4, 1.2)));
+	}
+
+	/** Ближайшее свободное место в эту сторону. {@code null} — рядом его нет. */
 	private @Nullable Vec3 out(Vec3 from, Vec3 away) {
-		if (!solid(from.x, from.y, from.z)) {
+		if (!walls.solid(from)) {
 			return from;
 		}
 		Vec3 step = away.add(random.nextGaussian() * 0.3, random.nextGaussian() * 0.3, random.nextGaussian() * 0.3).normalize().scale(SQUEEZE);
 		for (int i = 0; i < CRAMPED; i++) {
 			from = from.add(step);
-			if (!solid(from.x, from.y, from.z)) {
+			if (!walls.solid(from)) {
 				return from;
 			}
 		}
@@ -300,85 +312,6 @@ public final class Rubble {
 	}
 
 	// что вокруг
-
-	/** Поверхность под этой точкой, не дальше нескольких блоков вниз или вверх. */
-	private @Nullable Vec3 surface(Vec3 at, Vec3 up) {
-		Vec3 now = at.add(up.scale(0.05));
-		if (solid(now.x, now.y, now.z)) {
-			// упавшее проломило землю: пыль поднимается с края ямы, а не из глубины
-			for (int i = 0; i < 6; i++) {
-				now = now.add(up);
-				if (!solid(now.x, now.y, now.z)) {
-					return now.subtract(up.scale(0.6));
-				}
-			}
-			return null;
-		}
-		for (int i = 0; i < 3; i++) {
-			Vec3 next = now.subtract(up);
-			if (solid(next.x, next.y, next.z)) {
-				return now;
-			}
-			now = next;
-		}
-		return null;
-	}
-
-	/** Что лежит под этим местом: снег на камне пылит снегом. */
-	private Crumb under(Vec3 at, Vec3 up, Crumb otherwise) {
-		if (hull != null) {
-			return otherwise;
-		}
-		for (double deep = 0; deep < 1.6; deep += 0.5) {
-			BlockPos pos = BlockPos.containing(at.subtract(up.scale(deep)));
-			BlockState state = level.getBlockState(pos);
-			if (!state.isAir() && !state.liquid() && Materials.debris(state) != Debris.LEAVES) {
-				return Crumb.of(level, state, pos);
-			}
-		}
-		return otherwise;
-	}
-
-	/** Твёрдо ли в этой точке: блок мира это или корабля. */
-	private boolean solid(double x, double y, double z) {
-		hull = null;
-		cell.set(x, y, z);
-		if (fills(level.getBlockState(cell), x - cell.getX(), y - cell.getY(), z - cell.getZ())) {
-			return true;
-		}
-		for (ClientConstruct ship : ClientConstructs.of(level).over(x, z)) {
-			if (ship.bounds().contains(x, y, z)) {
-				Vec3 yard = ship.toYard(x, y, z);
-				cell.set(yard.x, yard.y, yard.z);
-				if (fills(level.getBlockState(cell), yard.x - cell.getX(), yard.y - cell.getY(), yard.z - cell.getZ())) {
-					hull = ship;
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	private boolean fills(BlockState state, double x, double y, double z) {
-		if (state.isAir()) {
-			return false;
-		}
-		VoxelShape shape = state.getCollisionShape(level, cell);
-		if (shape == Shapes.block()) {
-			return true;
-		}
-		if (shape.isEmpty() || y >= shape.max(Direction.Axis.Y)) {
-			return false;
-		}
-		boolean[] found = {false};
-		shape.forAllBoxes((x1, y1, z1, x2, y2, z2) -> found[0] |= x >= x1 && x < x2 && y >= y1 && y < y2 && z >= z1 && z < z2);
-		return found[0];
-	}
-
-	private boolean wet(double x, double y, double z) {
-		cell.set(x, y, z);
-		return !level.getFluidState(cell).isEmpty() && !Depths.at(level, cell.immutable(), x, y, z, level.getFluidState(cell)).isEmpty();
-	}
 
 	/** Свет там, где только что был целый блок, ещё не посчитан: берётся самый яркий из ближних. */
 	private int light(Vec3 at) {
@@ -393,7 +326,7 @@ public final class Rubble {
 
 	/** @param last сколько света было там, откуда оно прилетело: внутри блока темно, и накрытый упавшим клуб почернел бы. Меняется он не рывком. */
 	private int light(double x, double y, double z, int last) {
-		if (solid(x, y, z)) {
+		if (walls.solid(x, y, z)) {
 			return last;
 		}
 		int here = LevelRenderer.getLightColor(level, BlockPos.containing(x, y, z));
@@ -412,6 +345,8 @@ public final class Rubble {
 			puffs.clear();
 			chips.clear();
 			sparks.clear();
+			rim = null;
+			walls = level == null ? null : new Walls(level);
 		}
 		if (level == null || client.isPaused() || !level.tickRateManager().runsNormally() || puffs.isEmpty() && chips.isEmpty() && sparks.isEmpty()) {
 			return;
@@ -435,14 +370,15 @@ public final class Rubble {
 		if (++puff.age >= puff.life) {
 			return false;
 		}
-		double large = 0.9, fine = 2.1, slow = time * 0.013, stir = 0.0016 + 0.02 * puff.speed();
+		puff.gather();
+		// чем крупнее клуб, тем крупнее и вихри, которые его несут, а сильны они настолько, насколько он быстр
+		double large = 0.9 * puff.tight, fine = 2.1 * puff.tight, slow = time * 0.013, swirl = 0.013 + 0.17 * puff.speed();
 		double x = puff.x * large + slow, y = puff.y * large + slow * 0.7, z = puff.z * large - slow, x2 = puff.x * fine - slow, y2 = puff.y * fine, z2 = puff.z * fine + slow;
-		puff.wayX = 0.885 * puff.wayX + stir * (Math.sin(z) + Math.cos(y) + 0.6 * (Math.sin(z2) + Math.cos(y2)));
-		puff.wayY = 0.885 * puff.wayY + stir * 0.7 * (Math.sin(x) + Math.cos(z) + 0.6 * (Math.sin(x2) + Math.cos(z2))) + puff.lift;
-		puff.wayZ = 0.885 * puff.wayZ + stir * (Math.sin(y) + Math.cos(x) + 0.6 * (Math.sin(y2) + Math.cos(x2)));
-		double nextX = puff.x + puff.wayX, nextY = puff.y + puff.wayY, nextZ = puff.z + puff.wayZ;
-		if (solid(nextX, nextY, nextZ)) {
-			boolean wall = solid(nextX, puff.y, nextZ);
+		double nextX = puff.x + puff.wayX + swirl * (Math.sin(z) + Math.cos(y) + 0.6 * (Math.sin(z2) + Math.cos(y2)));
+		double nextY = puff.y + puff.wayY + puff.lift + swirl * 0.7 * (Math.sin(x) + Math.cos(z) + 0.6 * (Math.sin(x2) + Math.cos(z2)));
+		double nextZ = puff.z + puff.wayZ + swirl * (Math.sin(y) + Math.cos(x) + 0.6 * (Math.sin(y2) + Math.cos(x2)));
+		if (walls.solid(nextX, nextY, nextZ)) {
+			boolean wall = walls.solid(nextX, puff.y, nextZ);
 			if (wall) {
 				puff.wayY += 0.45 * Math.hypot(puff.wayX, puff.wayZ);
 				puff.wayX *= 0.25;
@@ -451,11 +387,11 @@ public final class Rubble {
 				nextZ = puff.z;
 				nextY = puff.y + puff.wayY;
 			}
-			if (!wall || solid(nextX, nextY, nextZ)) {
+			if (!wall || walls.solid(nextX, nextY, nextZ)) {
 				puff.wayY = 0;
 				nextY = puff.y;
 			}
-			if (solid(nextX, nextY, nextZ)) {
+			if (walls.solid(nextX, nextY, nextZ)) {
 				nextX = puff.x;
 				nextZ = puff.z;
 			}
@@ -463,11 +399,10 @@ public final class Rubble {
 		puff.x = nextX;
 		puff.y = nextY;
 		puff.z = nextZ;
-		puff.grow();
 		if ((puff.age + puff.kind) % 4 == 0) {
 			puff.light = light(puff.x, puff.y, puff.z, puff.light);
 			// в воде пыль сразу мутнеет и пропадает
-			puff.age += wet(puff.x, puff.y, puff.z) ? 12 : 0;
+			puff.age += walls.wet(puff.x, puff.y, puff.z) ? 12 : 0;
 		}
 		return true;
 	}
@@ -484,7 +419,7 @@ public final class Rubble {
 		}
 		Look look = chip.of.look;
 		double weight = look.weight(), drag = look.drag();
-		if (wet(chip.x, chip.y, chip.z)) {
+		if (walls.wet(chip.x, chip.y, chip.z)) {
 			weight = look.floats() ? -0.01 : weight * 0.3;
 			drag = 0.82;
 		}
@@ -510,14 +445,14 @@ public final class Rubble {
 	/** Сдвигает на часть пути и отражает от того, во что упёрся. {@code moment} — на какой это доле тика. */
 	private void step(Chip chip, double part, double bounce, double moment) {
 		double nextY = chip.y + chip.wayY * part;
-		if (solid(chip.x, nextY, chip.z)) {
-			ClientConstruct deck = hull;
+		if (walls.solid(chip.x, nextY, chip.z)) {
+			ClientConstruct deck = walls.hull;
 			knock(chip, Math.abs(chip.wayY), moment);
 			if (chip.wayY < 0) {
 				double free = chip.y, stuck = nextY;
 				for (int i = 0; i < 5; i++) {
 					double middle = (free + stuck) / 2;
-					if (solid(chip.x, middle, chip.z)) {
+					if (walls.solid(chip.x, middle, chip.z)) {
 						stuck = middle;
 					} else {
 						free = middle;
@@ -538,13 +473,13 @@ public final class Rubble {
 		}
 		chip.y = nextY;
 		double nextX = chip.x + chip.wayX * part, nextZ = chip.z + chip.wayZ * part;
-		if (solid(nextX, chip.y, chip.z)) {
+		if (walls.solid(nextX, chip.y, chip.z)) {
 			knock(chip, Math.abs(chip.wayX), moment);
 			chip.wayX *= -bounce;
 			nextX = chip.x;
 			chip.knock(0.8f);
 		}
-		if (solid(nextX, chip.y, nextZ)) {
+		if (walls.solid(nextX, chip.y, nextZ)) {
 			knock(chip, Math.abs(chip.wayZ), moment);
 			chip.wayZ *= -bounce;
 			nextZ = chip.z;
@@ -554,10 +489,10 @@ public final class Rubble {
 		chip.z = nextZ;
 	}
 
-	/** Слышно каждый осколок: обо что он стукнулся, запомнил последний вопрос {@link #solid}. */
+	/** Слышно каждый осколок: обо что он стукнулся, помнят {@link Walls стены}. */
 	private void knock(Chip chip, double fast, double moment) {
 		if (fast > QUIET) {
-			Studio.get().knock(Minecraft.getInstance(), chip.of.state, 2 * Math.max(chip.wide, chip.deep), 20 * fast, level.getBlockState(cell), moment, chip.x, chip.y, chip.z);
+			Studio.get().knock(Minecraft.getInstance(), chip.of.state, 2 * Math.max(chip.wide, chip.deep), 20 * fast, walls.hit(), moment, chip.x, chip.y, chip.z);
 		}
 	}
 
@@ -587,7 +522,7 @@ public final class Rubble {
 		}
 		if ((chip.age & 7) == 0) {
 			chip.light = light(chip.x, chip.y, chip.z, chip.light);
-			if (!solid(chip.x, chip.y - chip.high - 0.06, chip.z)) {
+			if (!walls.solid(chip.x, chip.y - chip.high - 0.06, chip.z)) {
 				chip.rests = false;
 				chip.deck = null;
 			}
@@ -604,8 +539,8 @@ public final class Rubble {
 		spark.wayY *= 0.97;
 		spark.wayZ *= 0.97;
 		double nextX = spark.x + spark.wayX, nextY = spark.y + spark.wayY, nextZ = spark.z + spark.wayZ;
-		if (solid(nextX, nextY, nextZ)) {
-			if (solid(spark.x, nextY, spark.z)) {
+		if (walls.solid(nextX, nextY, nextZ)) {
+			if (walls.solid(spark.x, nextY, spark.z)) {
 				spark.wayY *= -0.45;
 				nextY = spark.y;
 			} else {
@@ -615,7 +550,7 @@ public final class Rubble {
 				nextZ = spark.z;
 			}
 		}
-		if (wet(nextX, nextY, nextZ)) {
+		if (walls.wet(nextX, nextY, nextZ)) {
 			return false;
 		}
 		spark.x = nextX;

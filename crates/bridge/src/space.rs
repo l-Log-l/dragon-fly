@@ -35,6 +35,7 @@ struct Told {
     mass: f32,
     asleep: bool,
     hull: u32,
+    soaked: bool,
     /// Отпечаток количества воды в отсеках.
     water: u64,
 }
@@ -144,6 +145,11 @@ pub struct Space {
 
 fn kilograms(mass: f32) -> i64 {
     ((mass.max(0.0) as f64 * PER_KILOGRAM as f64).round() as i64).min(MAX_BLOCK)
+}
+
+/// Нашлось ли тело, которому велено.
+fn found(done: bool) -> Result<(), &'static str> {
+    done.then_some(()).ok_or("такого тела нет")
 }
 
 /// У самого края координат должно остаться место и для блоков тела.
@@ -303,9 +309,7 @@ impl Space {
             Order::Refresh {} => self.world.refresh(|_, _| Vec::new()),
             Order::Breaks { on } => self.world.set_breaks(on),
             Order::Spare { body, at, cells } => {
-                if !self.world.spare((body != 0).then_some(body), at, cells.rows()) {
-                    return Err("такого тела нет");
-                }
+                found(self.world.spare((body != 0).then_some(body), at, cells.rows()))?;
             }
             Order::Border { number, low, high } => {
                 if number > 1 {
@@ -329,20 +333,14 @@ impl Space {
                     return Err("номер занят или уже прошёл");
                 }
             }
-            Order::Remove { body } => {
-                if !self.world.remove_body(body) {
-                    return Err("такого тела нет");
-                }
-            }
+            Order::Remove { body } => found(self.world.remove_body(body))?,
             Order::Section { body, at, states, placed, masses } => {
                 if at.iter().any(|c| c.unsigned_abs() > FARTHEST) {
                     return Err("секция слишком далеко от нуля тела");
                 }
                 let section = self.section(states, &placed);
                 let own: Vec<(u16, i64)> = masses.0.iter().map(|&(cell, mass)| (cell, kilograms(mass))).collect();
-                if !self.world.put_section(body, at, section, &own) {
-                    return Err("такого тела нет");
-                }
+                found(self.world.put_section(body, at, section, &own))?;
             }
             Order::Place { body, pose } => self.body(body)?.place(placed(pose)?),
             Order::Move { body, pose } => self.body(body)?.drive(placed(pose)?),
@@ -351,22 +349,14 @@ impl Space {
                 (body.velocity, body.spin) = (velocity, spin);
             }
             Order::Free { body, free } => self.body(body)?.kind = if free { Kind::Free } else { Kind::Driven },
-            Order::Strike { body, impulse, point } => self.body(body)?.strike(impulse, point),
-            Order::Push { body, force, point } => self.body(body)?.push(force, point),
-            Order::Twist { body, torque } => self.body(body)?.twist(torque),
+            Order::Strike { body, impulse, point } => found(self.world.strike(body, impulse, point))?,
+            Order::Push { body, force, point } => found(self.world.push(body, force, point))?,
+            Order::Twist { body, torque } => found(self.world.twist(body, torque))?,
             Order::Weight { body, gravity } => self.body(body)?.gravity = gravity,
             Order::Hold { body, held } => self.body(body)?.held = held,
             Order::Gentle { body, on } => self.body(body)?.gentle = on,
-            Order::Inherit { body, from } => {
-                if !self.world.inherit(body, from) {
-                    return Err("такого тела нет");
-                }
-            }
-            Order::Doubt { body } => {
-                if !self.world.doubt(body) {
-                    return Err("такого тела нет");
-                }
-            }
+            Order::Inherit { body, from } => found(self.world.inherit(body, from))?,
+            Order::Doubt { body } => found(self.world.doubt(body))?,
             Order::Pour { body, cell, kind, water } => {
                 if !self.world.pour(body, cell, kind, water) {
                     return Err("такого отсека нет или в нём другая жидкость");
@@ -376,9 +366,7 @@ impl Space {
                 if at.iter().any(|c| c.unsigned_abs() > FARTHEST) {
                     return Err("секция слишком далеко от нуля тела");
                 }
-                if !self.world.keep_dry(body, at, cells.rows()) {
-                    return Err("такого тела нет");
-                }
+                found(self.world.keep_dry(body, at, cells.rows()))?;
             }
             Order::Tread { body, point, normal, velocity, mass } => {
                 self.world.tread(body, point, normal, velocity, mass);
@@ -467,14 +455,14 @@ impl Space {
             if self.told.len() <= place {
                 self.told.resize(place + 1, Told::default());
             }
-            let hull = body.hull_version();
-            let water = if hull == 0 { 0 } else { body.water_mark() };
-            let now = Told { body: id, pose: Some(body.pose()), mass: body.mass(), asleep: body.asleep(), hull, water };
+            let (hull, soaked) = (body.hull_version(), body.soaked());
+            let water = if soaked { body.water_mark() } else { 0 };
+            let now = Told { body: id, pose: Some(body.pose()), mass: body.mass(), asleep: body.asleep(), hull, soaked, water };
             if self.told[place] != now {
                 self.told[place] = now;
-                Moved { body: id, pose: body.pose(), velocity: body.velocity, spin: body.spin, mass: body.mass(), center: body.center(), asleep: body.asleep(), hull }.write(out);
+                Moved { body: id, pose: body.pose(), velocity: body.velocity, spin: body.spin, mass: body.mass(), center: body.center(), asleep: body.asleep(), hull, soaked }.write(out);
                 count += 1;
-                if hull != 0 {
+                if soaked {
                     for (room, view) in body.rooms().enumerate() {
                         if let Some(surface) = view.surface {
                             filled.push(Filled { body: id, room: room as u32, kind: view.kind, water: view.water, surface });

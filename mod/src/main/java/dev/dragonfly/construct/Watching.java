@@ -2,6 +2,7 @@ package dev.dragonfly.construct;
 
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.DuskPayload;
 import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
@@ -62,18 +63,15 @@ final class Watching {
 		this.constructs = constructs;
 	}
 
+	/** Последний шаг движка, о котором уже рассказано. */
+	int step() {
+		return step;
+	}
+
 	/** Движок сделал шаг: рассказывает тем, кто видит конструкции, где они теперь. */
 	void tell() {
 		step++;
-		for (ServerConstruct construct : constructs.all()) {
-			if (!construct.refitted.isEmpty()) {
-				if (!construct.watchers.isEmpty()) {
-					List<RoomsPayload> message = RoomsPayload.of(construct, construct.refitted, false);
-					construct.watchers.keySet().forEach(player -> message.forEach(part -> ServerPlayNetworking.send(player, part)));
-				}
-				construct.refitted = LongSets.EMPTY_SET;
-			}
-		}
+		refit();
 		for (ServerPlayer player : level.players()) {
 			List<MotionPayload.Motion> motions = new ArrayList<>();
 			for (ServerConstruct construct : constructs.all()) {
@@ -91,6 +89,19 @@ final class Watching {
 			}
 		}
 		constructs.all().forEach(construct -> construct.moved = false);
+	}
+
+	/** Рассказывает о корпусах, которые сменились. */
+	private void refit() {
+		for (ServerConstruct construct : constructs.all()) {
+			if (!construct.refitted.isEmpty()) {
+				if (!construct.watchers.isEmpty()) {
+					List<RoomsPayload> message = RoomsPayload.of(construct, construct.refitted, false);
+					construct.watchers.keySet().forEach(player -> message.forEach(part -> ServerPlayNetworking.send(player, part)));
+				}
+				construct.refitted = LongSets.EMPTY_SET;
+			}
+		}
 	}
 
 	private static MotionPayload.Motion motion(ServerConstruct construct) {
@@ -114,6 +125,8 @@ final class Watching {
 		}
 		landed.forEach(this::farewell);
 		landed.removeIf(one -> one.left == 0);
+		// раньше чанков: как только придёт последний, игрок начнёт считать свет, а в нём и то, где внутри не видно моря
+		refit();
 		for (ServerConstruct construct : constructs.all()) {
 			construct.watchers.keySet().removeIf(player -> player.level() != level || player.isRemoved() || player.hasDisconnected());
 			if (construct.embodied()) {
@@ -272,10 +285,16 @@ final class Watching {
 		construct.watchers.clear();
 	}
 
+	/** Свет к концу тика не досчитан — или вот он. Кто конструкцию ещё не видит, тому и держать нечего. */
+	void dusk(ServerConstruct construct, boolean on) {
+		construct.watchers.keySet().forEach(player -> ServerPlayNetworking.send(player, new DuskPayload(construct.id, on)));
+	}
+
 	/** Досчитан свет: досылает его тем, кому чанки ушли раньше. */
 	void light(ServerConstruct construct) {
 		construct.watchers.forEach((player, given) -> given.forEach(column ->
 				player.connection.send(new ClientboundLightUpdatePacket(new ChunkPos(column), level.getLightEngine(), null, null))));
+		dusk(construct, false);
 	}
 
 	/** Конструкции не стало. */

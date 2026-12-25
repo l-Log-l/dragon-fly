@@ -250,7 +250,10 @@ class SpreadTest {
 		};
 	}
 
-	/** Внутри корпуса моря не видно: сухи и пустые клетки, и стекло, и отсек в секции, где блоков нет. Целый блок остаётся стеной. */
+	/**
+	 * Внутри корпуса моря не видно: сухи и пустые клетки, и стекло, и отсек в секции, где блоков нет. Целый блок остаётся стеной. А над
+	 * полом, хоть бы и через границу секций, не видно и того, что выросло бы сквозь него.
+	 */
 	@Test
 	void insideOfHullIsDry() {
 		PalettedContainer<BlockState> states = new PalettedContainer<>(Blocks.AIR.defaultBlockState(), Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY));
@@ -259,13 +262,19 @@ class SpreadTest {
 		char[] low = new char[Rooms.CELLS], high = new char[Rooms.CELLS];
 		low[2 << 8 | 3 << 4 | 1] = low[2 << 8 | 3 << 4 | 2] = Rooms.WALL + 2;
 		low[2 << 8 | 3 << 4 | 3] = high[5] = 2;
+		low[15 << 8 | 7] = Rooms.WALL + 2;
+		char[] above = new char[Rooms.CELLS];
+		above[7] = above[1 << 8 | 7] = 2;
 		Long2ObjectOpenHashMap<char[]> hull = new Long2ObjectOpenHashMap<>();
 		hull.put(SectionPos.asLong(0, 0, 0), low);
+		hull.put(SectionPos.asLong(0, 1, 0), above);
 		hull.put(SectionPos.asLong(0, 2, 0), high);
 		ShipLight light = Spread.of(List.of(new Spread.Blocks(SectionPos.of(0, 0, 0), states)), hull, Direction.UP);
 		assertEquals(255, light.cell(1, 2, 3, ShipLight.KIND));
-		assertEquals(128, light.cell(2, 2, 3, ShipLight.KIND));
+		assertEquals(129, light.cell(2, 2, 3, ShipLight.KIND));
 		assertEquals(128, light.cell(3, 2, 3, ShipLight.KIND));
+		assertEquals(129, light.cell(7, 16, 0, ShipLight.KIND));
+		assertEquals(129, light.cell(7, 17, 0, ShipLight.KIND));
 		assertEquals(128, light.cell(5, 32, 0, ShipLight.KIND));
 		assertEquals(0, light.cell(4, 2, 3, ShipLight.KIND));
 		assertEquals(0, light.cell(6, 32, 0, ShipLight.KIND));

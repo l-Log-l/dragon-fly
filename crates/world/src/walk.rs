@@ -262,8 +262,8 @@ impl Solid {
 
     /// То же в осях решётки.
     fn first_from(&self, at: &V3, way: &V3, best: &mut Option<Hit>) {
-        // путь вдоль палубы после поворота в её оси ведёт в неё на ошибку округления
-        let slack = 1e-9 + 1e-5 * length(way);
+        // путь вдоль палубы после поворота в её оси ведёт в неё на ошибку округления. Рельеф стоит прямо, и там ошибки нет
+        let slack = 1e-9 + if self.body.is_some() { 1e-5 * length(way) } else { 0.0 };
         for slab in &self.slabs {
             let until = best.as_ref().map_or(1.0, |b| b.at);
             if let Some((when, side)) = against(&self.half, at, way, slack, slab, until) {
@@ -443,15 +443,15 @@ struct Course {
 }
 
 impl Course {
-    fn hit(&self, way: &V3) -> Option<Hit> {
-        let mut best = None;
-        self.solids.iter().for_each(|s| s.first(&self.gone, way, &mut best));
-        best
-    }
-
     /// Идёт по `way` до касания и останавливается за просвет до него. В ответе — какую долю пути прошло на самом деле.
     fn go(&mut self, way: &V3) -> Option<Hit> {
-        let mut hit = self.hit(way);
+        self.go_past(way, |_| true)
+    }
+
+    /// То же, но мешают только эти препятствия.
+    fn go_past(&mut self, way: &V3, stops: impl Fn(&Solid) -> bool) -> Option<Hit> {
+        let mut hit = None;
+        self.solids.iter().filter(|s| stops(s)).for_each(|s| s.first(&self.gone, way, &mut hit));
         if let Some(hit) = &mut hit {
             hit.at = (hit.at + GAP / dot3(way, &hit.normal).min(-1e-6)).max(0.0);
         }
@@ -459,11 +459,25 @@ impl Course {
         hit
     }
 
-    /// Выталкивает существо из блоков, в которые оно вошло неглубоко.
+    /// Выталкивает существо из блоков, в которые оно вошло неглубоко. Рельеф не уступает никому: конструкция в него не вдавит даже на
+    /// волос. Игра судит об этом строже движка и вернула бы игрока назад.
     fn free(&mut self) {
         for _ in 0..8 {
-            let Some((depth, out)) = self.solids.iter().filter_map(|s| s.deepest(&self.gone)).max_by(|a, b| a.0.total_cmp(&b.0)) else { return };
-            self.gone = add3(&self.gone, &scaled(&out, depth + GAP));
+            let deepest = self.solids.iter().filter_map(|s| s.deepest(&self.gone).map(|(depth, out)| (depth, out, s.body.is_none())));
+            let Some((depth, out, land)) = deepest.max_by(|a, b| a.0.total_cmp(&b.0)) else { return };
+            let mut push = scaled(&out, depth + GAP);
+            if land {
+                self.gone = add3(&self.gone, &push);
+                continue;
+            }
+            let from = self.gone;
+            for _ in 0..3 {
+                let Some(hit) = self.go_past(&push, |s| s.body.is_none()) else { break };
+                push = along(&scaled(&push, 1.0 - hit.at), &hit.normal);
+            }
+            if length(&sub3(&self.gone, &from)) < GAP {
+                return; // зажато: дальше некуда
+            }
         }
     }
 
@@ -803,9 +817,7 @@ impl World {
         }
         // удар без отскока двух тел: лёгкий плот под существом просядет, а не улетит
         let push = closing / (1.0 / mass + body.yields(point, &normal));
-        if let Some(body) = self.body_mut(id) {
-            body.strike(scaled(&normal, -push), point);
-        }
+        self.strike(id, scaled(&normal, -push), point);
         push
     }
 }

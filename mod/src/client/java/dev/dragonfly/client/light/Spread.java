@@ -5,6 +5,7 @@ import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -46,12 +47,11 @@ final class Spread {
 	/** Соседние страницы, по шесть на каждую; −1 — там уже чистое небо. */
 	private final int[] neighbours;
 	private final IntArrayList[] levels = new IntArrayList[16];
-	/** Корпус изнутри, {@link Rooms#cells}. */
-	private final Long2ObjectMap<char[]> hull;
+	/** Корпус изнутри, {@link Rooms#cells}, по страницам; {@code null} — здесь его нет. */
+	private final char @Nullable [][] dry;
 
 	@SuppressWarnings("unchecked")
 	private Spread(List<Blocks> blocks, Long2ObjectMap<char[]> hull) {
-		this.hull = hull;
 		Long2IntLinkedOpenHashMap index = new Long2IntLinkedOpenHashMap();
 		index.defaultReturnValue(-1);
 		for (Blocks one : blocks) {
@@ -68,8 +68,10 @@ final class Spread {
 		count = index.size();
 		places = new SectionPos[count];
 		neighbours = new int[count * 6];
+		dry = new char[count][];
 		index.forEach((at, page) -> {
 			places[page] = SectionPos.of(at);
+			dry[page] = hull.get((long) at);
 			for (int way = 0; way < 6; way++) {
 				neighbours[page * 6 + way] = index.get(SectionPos.offset(at, WAYS[way]));
 			}
@@ -101,7 +103,27 @@ final class Spread {
 		}
 		spread.spill(open);
 		spread.shine(lamp);
-		return spread.pack(up == Direction.UP, lamp, sky, open);
+		return spread.pack(up == Direction.UP, lamp, sky, open, spread.floored(up));
+	}
+
+	/** Клетки отсеков, под которыми пол. */
+	private BitSet floored(Direction up) {
+		BitSet floored = new BitSet(count << 12);
+		for (int cell = 0; cell < count << 12; cell++) {
+			int under = room(cell) < 0 ? -1 : step(cell, up.getOpposite().ordinal());
+			if (under < 0 || room(under) != Rooms.WALL) {
+				continue;
+			}
+			for (int next = cell; next >= 0 && room(next) >= 0; next = step(next, up.ordinal())) {
+				floored.set(next);
+			}
+		}
+		return floored;
+	}
+
+	/** Что в этой клетке корпуса, см. {@link Rooms#at}. */
+	private int room(int cell) {
+		return Rooms.what(dry[cell >> 12], cell & 4095);
 	}
 
 	private static int kind(BlockState state) {
@@ -269,7 +291,7 @@ final class Spread {
 		}
 	}
 
-	private ShipLight pack(boolean upright, byte[] lamp, byte[] sky, byte[] open) {
+	private ShipLight pack(boolean upright, byte[] lamp, byte[] sky, byte[] open, BitSet floored) {
 		int lowX = Integer.MAX_VALUE, lowY = Integer.MAX_VALUE, lowZ = Integer.MAX_VALUE;
 		int highX = Integer.MIN_VALUE, highY = Integer.MIN_VALUE, highZ = Integer.MIN_VALUE;
 		for (SectionPos at : places) {
@@ -283,8 +305,7 @@ final class Spread {
 		int sizeX = highX - lowX + 1, sizeY = highY - lowY + 1, sizeZ = highZ - lowZ + 1;
 		byte[][] pages = new byte[sizeX * sizeY * sizeZ][];
 		for (int page = 0; page < count; page++) {
-			char[] dry = hull.get(places[page].asLong());
-			boolean plain = kind[page] == null && dry == null;
+			boolean plain = kind[page] == null && dry[page] == null;
 			for (int cell = page << 12; plain && cell < page + 1 << 12; cell++) {
 				plain = lamp[cell] == 0 && sky[cell] == 15 && open[cell] == 15;
 			}
@@ -297,7 +318,8 @@ final class Spread {
 				bytes[to + ShipLight.LAMP] = (byte) (lamp[from] << 4);
 				bytes[to + ShipLight.SKY] = (byte) (sky[from] << 4);
 				bytes[to + ShipLight.OPEN] = (byte) (open[from] << 4);
-				bytes[to + ShipLight.KIND] = (kind(from) & SOLID) != 0 ? ShipLight.SOLID : Rooms.what(dry, cell) == Rooms.OUT ? 0 : ShipLight.DRY;
+				int room = room(from);
+				bytes[to + ShipLight.KIND] = (kind(from) & SOLID) != 0 ? ShipLight.SOLID : room == Rooms.OUT ? 0 : room == Rooms.WALL || floored.get(from) ? ShipLight.FLOORED : ShipLight.DRY;
 			}
 			SectionPos at = places[page];
 			pages[((at.y() - lowY) * sizeZ + at.z() - lowZ) * sizeX + at.x() - lowX] = bytes;

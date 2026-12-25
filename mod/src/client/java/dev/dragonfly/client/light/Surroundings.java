@@ -1,11 +1,16 @@
 package dev.dragonfly.client.light;
 
+import dev.dragonfly.block.BlockTraits;
+import dev.dragonfly.engine.protocol.Boxes;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -78,11 +83,26 @@ final class Surroundings {
 		copy(level, LightLayer.SKY, SectionPos.of(x, y, z), ShipLight.SKY);
 		int index = level.getSectionIndexFromSectionY(y);
 		LevelChunkSection blocks = index < 0 || index >= chunk.getSectionsCount() ? null : chunk.getSection(index);
-		boolean dense = blocks != null && !blocks.hasOnlyAir() && blocks.maybeHas(BlockState::isSolidRender);
+		boolean empty = blocks == null || blocks.hasOnlyAir();
+		BlockState last = Blocks.AIR.defaultBlockState();
+		byte kind = kind(last);
 		for (int cell = 0; cell < 4096; cell++) {
-			boolean solid = dense && blocks.getBlockState(cell & 15, cell >> 8, cell >> 4 & 15).isSolidRender();
-			bytes[cell * ShipLight.CELL + ShipLight.KIND] = solid ? ShipLight.SOLID : 0;
+			BlockState state = empty ? last : blocks.getBlockState(cell & 15, cell >> 8, cell >> 4 & 15);
+			if (state != last) {
+				last = state;
+				kind = kind(state);
+			}
+			bytes[cell * ShipLight.CELL + ShipLight.KIND] = kind;
 		}
+	}
+
+	/** Лианы не растут снизу, а свисают: в открытую лодку они попадают сверху, и видно их по-настоящему. */
+	private static byte kind(BlockState state) {
+		if (state.isSolidRender()) {
+			return ShipLight.SOLID;
+		}
+		boolean soft = state.isAir() || BlockTraits.of(Block.getId(state)).shape() == Boxes.EMPTY && !state.is(BlockTags.CLIMBABLE);
+		return (byte) ((soft ? ShipLight.SOFT : 0) | (state.getFluidState().isEmpty() ? 0 : ShipLight.FLUID));
 	}
 
 	private void copy(ClientLevel level, LightLayer layer, SectionPos section, int what) {

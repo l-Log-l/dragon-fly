@@ -7,6 +7,7 @@ import dev.dragonfly.client.rubble.RubbleView;
 import dev.dragonfly.client.sound.Studio;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
+import dev.dragonfly.net.DuskPayload;
 import dev.dragonfly.net.GluePayload;
 import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
@@ -42,6 +43,7 @@ public final class DragonFlyClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		ClientPlayNetworking.registerGlobalReceiver(AppearPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).appear(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LiftPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).lift(payload));
+		ClientPlayNetworking.registerGlobalReceiver(DuskPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).dusk(payload));
 		ClientPlayNetworking.registerGlobalReceiver(MotionPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).motion(payload));
 		ClientPlayNetworking.registerGlobalReceiver(VanishPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).vanish(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LandPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).land(payload));
@@ -67,8 +69,8 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(Preview.get()::tick);
 
 		Quakes quakes = Quakes.get();
-		ClientPlayNetworking.registerGlobalReceiver(QuakePayload.TYPE, (payload, context) -> quakes.strike(context.client(), payload));
-		ClientPlayNetworking.registerGlobalReceiver(RubblePayload.TYPE, (payload, context) -> quakes.scatter(context.client(), payload));
+		ClientPlayNetworking.registerGlobalReceiver(QuakePayload.TYPE, (payload, context) -> quakes.await(payload.step(), () -> quakes.strike(context.client(), payload)));
+		ClientPlayNetworking.registerGlobalReceiver(RubblePayload.TYPE, (payload, context) -> quakes.await(payload.step(), () -> quakes.scatter(context.client(), payload)));
 		ClientTickEvents.END_CLIENT_TICK.register(quakes::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(Rubble.get()::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(Studio.get()::tick);

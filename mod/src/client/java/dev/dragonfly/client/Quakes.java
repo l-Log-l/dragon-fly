@@ -56,6 +56,11 @@ public final class Quakes {
 		}
 	}
 
+	/** Весть об ударе, который на экране ещё не случился. */
+	private record Told(int step, Runnable act) {
+	}
+
+	private final List<Told> told = new ArrayList<>();
 	private final List<Shake> shakes = new ArrayList<>();
 	/** Какой силы звук у самого уха сейчас потонул бы в прежних: в ударах о то же вещество, а хруст — в хрусте. */
 	private final Map<Object, Double> deaf = new HashMap<>();
@@ -72,15 +77,29 @@ public final class Quakes {
 	void tick(Minecraft client) {
 		if (level != client.level) {
 			level = client.level;
+			told.clear();
 			shakes.clear();
 			deaf.clear();
 		}
-		if (client.isPaused()) {
+		if (client.isPaused() || level == null) {
 			return;
 		}
+		ClientConstructs constructs = ClientConstructs.of(level);
+		told.removeIf(one -> {
+			boolean now = constructs.shows(one.step);
+			if (now) {
+				one.act.run();
+			}
+			return now;
+		});
 		time++;
 		deaf.replaceAll((kind, now) -> now * RECOVERS);
 		shakes.removeIf(shake -> shake.start < time && shake.strength((time - shake.start) / 20) < 1e-3);
+	}
+
+	/** Корабли видны с небольшим опозданием: случится это, когда упавшее коснётся земли и на экране. */
+	void await(int step, Runnable act) {
+		told.add(new Told(step, act));
 	}
 
 	void strike(Minecraft client, QuakePayload payload) {

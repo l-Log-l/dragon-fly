@@ -28,9 +28,14 @@ public final class OwnLight {
 		this.construct = construct;
 	}
 
-	/** В ней сменился блок или корпус. */
+	/** В ней сменился блок. */
 	public void changed() {
 		light.changed();
+	}
+
+	/** Сменился корпус: по прежнему в сухом трюме видно море. */
+	public void refitted() {
+		light.wrong();
 	}
 
 	/** Свет, каким он известен сейчас; {@code null} — ещё не сосчитан. */
@@ -41,6 +46,11 @@ public final class OwnLight {
 	/** Сосчитан ли он хоть раз. */
 	public boolean known() {
 		return light.known();
+	}
+
+	/** Сосчитан ли он для нынешних блоков. */
+	public boolean fresh() {
+		return light.fresh();
 	}
 
 	/** Раз в кадр: забирает досчитанное, заказывает новое. */

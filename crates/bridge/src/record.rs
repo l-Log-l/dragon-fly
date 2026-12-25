@@ -3,8 +3,9 @@
 //! Запись идёт кусками, каждый начинается со снимка. Хранятся два последних куска, поэтому последние секунды есть всегда, а
 //! память не растёт.
 
-use crate::protocol::stamp;
+use crate::protocol::{Order, stamp};
 use crate::space::Space;
+use crate::wire::Reader;
 use std::mem::take;
 use std::time::{Duration, Instant};
 
@@ -88,23 +89,60 @@ pub struct Spent {
     pub step: Duration,
 }
 
+/// Куски записи по порядку: что это и содержимое.
+struct Pieces<'a>(&'a [u8]);
+
+impl<'a> Pieces<'a> {
+    fn new(file: &'a [u8]) -> Result<Pieces<'a>, String> {
+        let rest = file.strip_prefix(HEAD).ok_or("это не запись движка")?;
+        let (print, tail) = rest.split_at_checked(8).ok_or("запись обрывается в самом начале")?;
+        if print != stamp().to_le_bytes() {
+            return Err("запись сделана движком с другим протоколом".into());
+        }
+        Ok(Pieces(tail))
+    }
+
+    fn next(&mut self) -> Result<Option<(u8, &'a [u8])>, String> {
+        if self.0.is_empty() {
+            return Ok(None);
+        }
+        let (head, tail) = self.0.split_at_checked(5).ok_or("запись обрывается посреди заголовка")?;
+        let size = u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize;
+        let (data, tail) = tail.split_at_checked(size).ok_or("запись обрывается посреди куска")?;
+        self.0 = tail;
+        Ok(Some((head[0], data)))
+    }
+}
+
+/// Приказы записи: перед каким шагом и какой. Что не читается, пропускается.
+pub fn orders(file: &[u8], mut each: impl FnMut(u32, Order)) -> Result<(), String> {
+    let (mut pieces, mut step) = (Pieces::new(file)?, 1);
+    while let Some((kind, data)) = pieces.next()? {
+        match kind {
+            STEP => step += 1,
+            ORDERS => {
+                let mut from = Reader::new(data);
+                while let Ok((code, body)) = from.message() {
+                    if let Ok(order) = Order::read(code, body) {
+                        each(step, order);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Повторяет запись. `watch` видит мир после каждого шага: номер шага и сколько он шёл.
 pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32, Spent)) -> Result<Played, String> {
-    let mut rest = file.strip_prefix(HEAD).ok_or("это не запись движка")?;
-    let (print, tail) = rest.split_at_checked(8).ok_or("запись обрывается в самом начале")?;
-    if print != stamp().to_le_bytes() {
-        return Err("запись сделана движком с другим протоколом".into());
-    }
-    rest = tail;
+    let mut pieces = Pieces::new(file)?;
     let mut space: Option<Space> = None;
     let mut played = Played::default();
     let mut spent = Spent::default();
-    while let Some((head, tail)) = rest.split_at_checked(5) {
-        let size = u32::from_le_bytes([head[1], head[2], head[3], head[4]]) as usize;
-        let (data, tail) = tail.split_at_checked(size).ok_or("запись обрывается посреди куска")?;
-        rest = tail;
+    while let Some((kind, data)) = pieces.next()? {
         let start = Instant::now();
-        match (head[0], &mut space) {
+        match (kind, &mut space) {
             (SNAPSHOT, None) => space = Some(Space::load(data, threads).map_err(|e| format!("снимок в начале записи не читается: {e:?}"))?),
             // следующий снимок должен совпасть с тем, до чего дошёл повтор
             (SNAPSHOT, Some(space)) => {
@@ -115,7 +153,7 @@ pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32, 
             (ORDERS, Some(space)) => space.obey(data),
             (SAVED, Some(space)) => drop(space.save()),
             (ASKED, Some(space)) => space.ask(data, &mut Vec::new()).map_err(|_| "вопрос в записи не читается")?,
-            (STEP, Some(space)) if size == 12 => {
+            (STEP, Some(space)) if data.len() == 12 => {
                 let time = f32::from_le_bytes([data[0], data[1], data[2], data[3]]);
                 space.step(time);
                 spent.step = start.elapsed();
@@ -127,13 +165,9 @@ pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32, 
             }
             _ => return Err("в записи неизвестный кусок".into()),
         }
-        if matches!(head[0], ORDERS | ASKED) {
+        if matches!(kind, ORDERS | ASKED) {
             spent.orders += start.elapsed();
         }
     }
-    if rest.is_empty() {
-        Ok(played)
-    } else {
-        Err("запись обрывается посреди заголовка".into())
-    }
+    Ok(played)
 }

@@ -70,6 +70,8 @@ public final class ClientConstruct extends Construct {
 	private @Nullable GripPayload grip;
 	public final ConstructModel model;
 	public final OwnLight light = new OwnLight(this);
+	/** Досчитывает ли ещё сервер свет её чанков. */
+	public boolean dusk;
 	public final Tint tint;
 
 	ClientConstruct(ClientConstructs home, AppearPayload payload) {
@@ -142,7 +144,10 @@ public final class ClientConstruct extends Construct {
 			moments.add(new Moment(stood, last.frame, last.fills, last.flies, last.lived + (last.flies ? 0 : stood - last.step)));
 		}
 		flight = flight.next(motion.velocity(), motion.spin(), motion.center(), step - last.step);
-		moments.add(new Moment(step, Frame.of(motion.pose()), motion.fills(), !flight.rests(), moments.getLast().lived + 1));
+		Frame frame = Frame.of(motion.pose());
+		// весть бывает и о ждущей: сменилась вода или корпус. Так же судит о ней и сервер
+		boolean waits = !flight.rests() && frame.same(last.frame);
+		moments.add(new Moment(step, waits ? last.frame : frame, motion.fills(), !flight.rests(), moments.getLast().lived + (waits ? 0 : 1)));
 	}
 
 	/** Часть её корпуса, каким он стал. Как только пришла последняя, отсеки у игрока новые. */
@@ -162,7 +167,8 @@ public final class ClientConstruct extends Construct {
 		}
 		rooms(new Rooms(draft));
 		draft = null;
-		restyle();
+		light.refitted();
+		model.refitted();
 		// у нового корпуса и номера отсеков другие: прежнее налитое к ним не относится
 		List<Moment> known = List.copyOf(moments);
 		moments.clear();
@@ -192,15 +198,22 @@ public final class ClientConstruct extends Construct {
 		guess = goal > last.step;
 		if (guess || guessed) {
 			// догадка чуть разошлась с правдой, и по показанному пути о скорости не судят
-			from = last.frame;
-			to = onward(last, 1).frame;
-			took = 1;
+			ahead(last);
 		} else if (moving() || !here.flies) {
-			// иначе она лишь замерла — мир вокруг стоит, ещё не загружен или вестей нет давно, — а скорость у неё прежняя, и с ней она тронется дальше
 			from = before();
 			to = frame();
 			took = pace = pace > 0 ? pace : 1;
+		} else if (goal == last.step) {
+			// она лишь замерла — мир вокруг стоит, ещё не загружен или вестей нет давно, — а скорость при ней, и с ней она тронется дальше
+			ahead(last);
 		}
+	}
+
+	/** О скорости судит по вести, а не по показанному пути. */
+	private void ahead(Moment last) {
+		from = last.frame;
+		to = onward(last, 1).frame;
+		took = 1;
 	}
 
 	@Override
@@ -305,7 +318,7 @@ public final class ClientConstruct extends Construct {
 		restyle();
 	}
 
-	/** Сменились её блоки или корпус: свет и вода в ней видны уже не так. */
+	/** Сменились её блоки: свет и вода в ней видны уже не так. */
 	private void restyle() {
 		light.changed();
 		model.changed();

@@ -28,6 +28,7 @@ uniform samplerBuffer DragonflyLight;
 
 const float DRAGONFLY_FULL = 240.0 / 255.0;
 const vec4 DRAGONFLY_OUTSIDE = vec4(0.0, DRAGONFLY_FULL, DRAGONFLY_FULL, 0.0);
+const int DRAGONFLY_DRY = 128, DRAGONFLY_SOLID = 255;
 
 vec3 dragonfly_turn(vec4 turn, vec3 v) {
     return v + 2.0 * cross(turn.xyz, cross(turn.xyz, v) + turn.w * v);
@@ -37,7 +38,7 @@ vec3 dragonfly_back(vec4 turn, vec3 v) {
     return dragonfly_turn(vec4(-turn.xyz, turn.w), v);
 }
 
-// Клетка: лампа, небо, открытость, род — 1 у непрозрачной, половина внутри корпуса.
+// Клетка: лампа, небо, открытость, род — 1 у непрозрачной, около половины внутри корпуса. Все роды — в ShipLight.java.
 vec4 dragonfly_cell(ivec3 cell, ivec4 low, ivec4 size, vec4 none) {
     ivec3 section = (cell >> 4) - low.xyz;
     if (any(lessThan(section, ivec3(0))) || any(greaterThanEqual(section, size.xyz))) {
@@ -50,6 +51,10 @@ vec4 dragonfly_cell(ivec3 cell, ivec4 low, ivec4 size, vec4 none) {
     }
     ivec3 at = cell & 15;
     return texelFetch(DragonflyLight, page << 12 | at.y << 8 | at.z << 4 | at.x);
+}
+
+int dragonfly_kind(ivec3 cell, ivec4 low, ivec4 size, int none) {
+    return int(dragonfly_cell(cell, low, size, vec4(float(none) / 255.0)).w * 255.0 + 0.5);
 }
 
 // Среднее по восьми клеткам вокруг точки, кроме непрозрачных: у них своего света нет.

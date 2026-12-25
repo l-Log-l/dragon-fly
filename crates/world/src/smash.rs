@@ -10,19 +10,21 @@
 //! - **Кто ломается.** Всю работу принимает слабый из двух блоков; равные делят её пополам. Блок под защитой прочнее любого:
 //!   ломается то, что в него врезалось.
 //! - **Толща.** Из тонкой стены блок вылетает целиком, а в глубине его обломкам некуда деться, и давить приходится всю дорогу. Поэтому
-//!   к прочности прибавляется по одной на каждый блок позади ([`Ground::hold`]): стену выбивает пробкой, и энергия на это растёт как
-//!   квадрат толщины (Рехт, Ипсон), а в скалу вдавливаются вплоть до [`THICK`] раз труднее (у Форрестола — от 7 до 20).
+//!   к прочности прибавляется по одной на каждый блок позади ([`Group::hold`]): стену выбивает пробкой, и энергия на это растёт как
+//!   квадрат толщины (Рехт, Ипсон), а в скалу вдавливаются вплоть до [`THICK`] раз труднее (у Форрестола — от 7 до 20). Место только что
+//!   раздавленного соседа свободным не считается: там щебень ([`crate::rubble`]).
 //! - **Трещины.** Недобитый блок помнит, сколько в него уже вложено ([`Wear`]), и следующий удар его добивает.
 //! - **Трение.** Работа скольжения уходит в тепло и блоков не портит, пока сила на блок меньше той, что его раздавит. Больше —
 //!   поверхность крошится, и вся эта работа достаётся ей. Без этого вырванный из земли холм намертво клинило бы в собственной яме:
 //!   трение перекашивает его, стенки давят сильнее, растёт и трение — а выдержать такое не может ни одна стена.
 //! - **Обломки.** Сломанное ещё надо сдвинуть с дороги: тело делится с ним скоростью, `v' = v·M / (M + m)`. Вместе с прочностью это закон
 //!   Понселе, `F = A·(S + ρ·v²)`: быстрее 30 блоков/с камень держит уже не прочностью, а массой.
-//! - **Вес не ломает**: работы он не совершает.
+//! - **Вес** улёгшегося тела работы не совершает, пока опора держит. А держит ли она, смотрит [`crate::sag`].
 
 use crate::crush::{collapse, outline, time_for, twice, Cell, Load, Spot};
-use crate::group::{closing, price, state_at, Contact, Desk, Ground, Group};
+use crate::group::{closing, price, state_at, Contact, Desk, Ground, Group, FOREVER};
 use crate::math::{blocks, blocks3, columns, fine};
+use crate::plow::WRECKS;
 use crate::slots::{Id, WALL};
 use crate::world::{around, wider, SKIRT};
 use kernel::fixed::{add, block, sub, Point, BLOCK};
@@ -32,14 +34,15 @@ use kernel::section::{cell, Section};
 use kernel::volume::Volume;
 use solver::small::{add3, cross, dot3, length, scaled, sub3, V3};
 
-/// Столько раз за подшаг удар может пробить что-то ещё.
-pub(crate) const ROUNDS: u32 = 16;
+/// Столько раз за подшаг удар может пробить что-то ещё. Кто не успел, тех снесёт [`Group::plow`]: от 16 повторов яма та же, а считать их
+/// в полтора раза дольше.
+pub(crate) const ROUNDS: u32 = 4;
 /// Удар слабее этой доли прочности следа не оставляет.
 const SCRATCH: f32 = 0.1;
 /// Столько тиков блок помнит трещины: столько же их показывает сама игра.
 pub(crate) const HEAL: u32 = 400;
 /// Насколько блок успевает сжаться до поломки, блоков: места, где осталось меньше, уже давят.
-const CRUSH: f32 = 1.0 / 16.0;
+pub(crate) const CRUSH: f32 = 1.0 / 16.0;
 /// Сила, которая раздавит блок, на джоуль его прочности: работа — это сила на путь. У камня выходит 16 МН, у земли 2,4.
 pub(crate) const CRUMBLE: f32 = 1.0 / CRUSH;
 /// Крепче этого толща блок не делает: сила, которая его раздавила, проходит блок насквозь.
@@ -48,7 +51,7 @@ const THICK: i32 = CRUMBLE as i32;
 /// уходит 10–25 МДж, а не один.
 const GRIND: f32 = 0.1;
 /// Вместо места тела в группе: рельеф и стена границы мира.
-const LAND: u32 = u32::MAX;
+pub(crate) const LAND: u32 = u32::MAX;
 const BORDER: u32 = u32::MAX - 1;
 /// Как глубоко под поверхностью искать прижатый блок: сначала у самой, потом под ковром и прочей мелочью.
 const DEPTHS: [f32; 2] = [1.0 / 32.0, 0.125];
@@ -184,7 +187,7 @@ impl Group {
         broken
     }
 
-    fn volume<'a>(&'a self, ground: &'a Ground, of: Option<usize>) -> &'a Volume {
+    pub(crate) fn volume<'a>(&'a self, ground: &'a Ground, of: Option<usize>) -> &'a Volume {
         match of {
             Some(i) => &self.members[i].body.volume,
             None => self.land(ground),
@@ -429,18 +432,12 @@ impl Group {
         }
         loads.clear();
         loads.extend(flat.iter().map(of).filter(|c| c.load > 0.0).map(|c| (plane.flat(c.point), c.load)));
-        let hold = |c: &Cell| ground.hold(volumes[c.side], c.block, ways[c.side], c.strength);
+        let hold = |c: &Cell| self.hold(ground, ends[c.side], c.block, ways[c.side], c.strength);
         let (passed, whole) = collapse(loads, spots, cells, CRUMBLE * time, hold);
 
         let island = ends.into_iter().flatten().map(|i| desk.root[i]).find(|&r| r != u32::MAX).unwrap_or(u32::MAX);
         blows.push((island, whole, flat[0].1));
-        // Обломки одного тела расталкивает другое, а стоящее никого не расталкивает. Импульс у нас общий на обоих, поэтому масса обломков
-        // берётся с весом: сближение замедлится ровно так, как если бы толчок достался только тому, кто их толкает.
-        let mass = |end: Option<usize>| end.filter(|&i| self.members[i].moves()).map(|i| desk.swift[i].inertia.mass);
-        let pushes = match ends.map(mass) {
-            [Some(a), Some(b)] => [b / (a + b), a / (a + b)],
-            [a, b] => [a, b].map(|m| if m.is_some() { 1.0 } else { 0.0 }),
-        };
+        let pushes = self.pushes(ends);
         for c in cells {
             if !c.broken {
                 // удар оставит след, только если вложит в блок достаточно
@@ -478,8 +475,17 @@ impl Group {
         }
     }
 
+    /// Обломки одного тела расталкивает другое, а стоящее никого не расталкивает. Импульс у нас общий на обоих, поэтому масса обломков
+    /// берётся с весом: сближение замедлится ровно так, как если бы толчок достался только тому, кто их толкает.
+    pub(crate) fn pushes(&self, ends: [Option<usize>; 2]) -> [f32; 2] {
+        match ends.map(|end| end.filter(|&i| self.members[i].moves()).map(|i| self.members[i].body.mass())) {
+            [Some(a), Some(b)] => [b / (a + b), a / (a + b)],
+            [a, b] => [a, b].map(|m| if m.is_some() { 1.0 } else { 0.0 }),
+        }
+    }
+
     /// Сколько работы блок ещё выдержит, сколько выдерживал целый, Дж, и его состояние.
-    fn endurance(&self, ground: &Ground, of: Option<usize>, volume: &Volume, at: [i32; 3]) -> (f32, f32, u32) {
+    pub(crate) fn endurance(&self, ground: &Ground, of: Option<usize>, volume: &Volume, at: [i32; 3]) -> (f32, f32, u32) {
         let state = state_at(volume, at);
         let strength = ground.strength(state);
         let key = (of.map_or(0, |i| self.members[i].id), at);
@@ -558,6 +564,9 @@ impl Group {
                     self.dents.remove(&key);
                     self.smashed.push(Smashed { body: id(s.whose), block: s.block, by: id(s.by), speed: s.load.rush / s.load.push.max(f32::MIN_POSITIVE) });
                     holes.push((s.whose, s.block));
+                    for seat in [s.whose, s.by].into_iter().filter(|seat| *seat < BORDER) {
+                        self.members[seat as usize].body.wrecks = WRECKS;
+                    }
                 } else {
                     let work = s.work(part);
                     if work > 0.0 {
@@ -567,7 +576,58 @@ impl Group {
                 }
             }
         }
+        self.pierce(ground, holes);
+        any
+    }
+
+    /// Во сколько раз блок в клетке `at` крепче оттого, что его обломкам некуда деться. Удар толкает его в сторону `way`.
+    ///
+    /// Каждый блок позади прибавляет одну его прочность, если сам не слабее. С открытого бока обломки уходят, и толща помогает меньше.
+    /// Секция рельефа, которой ещё нет, — не пустота: она как этот же блок.
+    pub(crate) fn hold(&self, ground: &Ground, of: Option<usize>, at: [i32; 3], way: [i32; 3], strength: f32) -> f32 {
+        let (volume, id) = (self.volume(ground, of), of.map_or(0, |i| self.members[i].id));
+        // у группы своя копия только того рельефа, что рядом с ней
+        let find = |home: [i32; 3]| volume.get(home).or_else(|| if of.is_none() { ground.terrain.get(home) } else { None });
+        let hidden = |home: [i32; 3]| of.is_none() && (ground.heights[0]..ground.heights[1]).contains(&home[1]);
+        let mut near: Option<([i32; 3], Option<&Section>)> = None;
+        let mut helps = |at: [i32; 3]| {
+            let home = at.map(|c| c >> 4);
+            let section = match near {
+                Some((known, section)) if known == home => section,
+                _ => near.insert((home, find(home))).1,
+            };
+            let Some(section) = section else { return if hidden(home) { 1.0 } else { 0.0 } };
+            let state = section.state(cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize));
+            if state == 0 { 0.0 } else { (ground.strength(state) / strength).min(1.0) }
+        };
+        let mut sides = 0.0;
+        for i in (0..3).filter(|&i| way[i] == 0) {
+            for sign in [-1, 1] {
+                let mut side = at;
+                side[i] += sign;
+                let help = helps(side);
+                let rubble = help == 0.0 && (self.rubble.fills(id, side) || ground.rubble.fills(id, side));
+                sides += if rubble { 1.0 } else { help } / 4.0;
+            }
+        }
+        let mut deep = 0.0;
+        for n in 1..THICK {
+            let one = if sides > 0.0 { helps([0, 1, 2].map(|i| at[i] + way[i] * n)) } else { 0.0 };
+            if one == 0.0 {
+                break;
+            }
+            deep += one;
+        }
+        1.0 + deep * sides * sides
+    }
+
+    /// Вынимает сломанные блоки: чьи они и какие.
+    pub(crate) fn pierce(&mut self, ground: &Ground, mut holes: Vec<(u32, [i32; 3])>) {
         holes.sort_unstable();
+        for &(whose, block) in &holes {
+            let id = if whose == LAND { 0 } else { self.members[whose as usize].id };
+            self.rubble.add(id, block, 0);
+        }
         let mut lost = Vec::new();
         for part in holes.chunk_by(|a, b| a.0 == b.0) {
             let cells: Vec<[i32; 3]> = part.iter().map(|h| h.1).collect();
@@ -586,7 +646,6 @@ impl Group {
             }
             self.torn.extend(lost.drain(..).map(|at| (part[0].0, at)));
         }
-        any
     }
 
     /// Подшаг ломал, сколько мог, а всё ещё ломается. Дальше в таких кучах держит только вечное: бедрок, граница мира, блоки под защитой.
@@ -597,7 +656,7 @@ impl Group {
         contacts.retain(|c| {
             let ends = [Some(c.a), c.b];
             let holed = ends.into_iter().flatten().any(|i| scene.holed.contains(&root[i]));
-            !holed || c.wall || (0..2).any(|side| self.endurance(ground, ends[side], self.volume(ground, ends[side]), c.blocks[side]).0.is_infinite())
+            !holed || c.wall || (0..2).all(|side| self.endurance(ground, ends[side], self.volume(ground, ends[side]), c.blocks[side]).0.is_infinite())
         });
     }
 
@@ -630,43 +689,10 @@ impl Group {
 }
 
 impl Ground {
-    /// Прочность блока в этом состоянии, Дж.
+    /// Прочность блока в этом состоянии, Дж. У вечного — бесконечная: большим числом его не заменить, найдётся и холм потяжелее.
     fn strength(&self, state: u32) -> f32 {
-        self.materials.get(self.blocks.state(state).material as usize).map_or(f32::INFINITY, |m| m.strength * 1000.0)
-    }
-
-    /// Во сколько раз блок в клетке `at` крепче оттого, что его обломкам некуда деться. Удар толкает его в сторону `way`.
-    ///
-    /// Каждый блок позади прибавляет одну его прочность, если сам не слабее. С открытого бока обломки уходят, и толща помогает меньше.
-    fn hold(&self, volume: &Volume, at: [i32; 3], way: [i32; 3], strength: f32) -> f32 {
-        let mut near: Option<([i32; 3], Option<&Section>)> = None;
-        let mut helps = |step: [i32; 3]| {
-            let at = [0, 1, 2].map(|i| at[i] + step[i]);
-            let home = at.map(|c| c >> 4);
-            let section = match near {
-                Some((known, section)) if known == home => section,
-                _ => near.insert((home, volume.get(home))).1,
-            };
-            let state = section.map_or(0, |s| s.state(cell((at[0] & 15) as usize, (at[1] & 15) as usize, (at[2] & 15) as usize)));
-            if state == 0 { 0.0 } else { (self.strength(state) / strength).min(1.0) }
-        };
-        let mut sides = 0.0;
-        for i in (0..3).filter(|&i| way[i] == 0) {
-            for sign in [-1, 1] {
-                let mut step = [0; 3];
-                step[i] = sign;
-                sides += helps(step) / 4.0;
-            }
-        }
-        let mut deep = 0.0;
-        for n in 1..THICK {
-            let one = if sides > 0.0 { helps(way.map(|c| c * n)) } else { 0.0 };
-            if one == 0.0 {
-                break;
-            }
-            deep += one;
-        }
-        1.0 + deep * sides * sides
+        let material = self.materials.get(self.blocks.state(state).material as usize);
+        material.filter(|m| m.strength < FOREVER).map_or(f32::INFINITY, |m| m.strength * 1000.0)
     }
 }
 

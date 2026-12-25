@@ -6,7 +6,7 @@
 			"rules": {
 				"minecraft:advance_time": false,
 				"minecraft:spawn_mobs": false,
-				"minecraft:random_tick_speed": 300,
+				"minecraft:random_tick_speed": 3000,
 				"minecraft:fire_spread_radius_around_player": -1
 			}
 		},

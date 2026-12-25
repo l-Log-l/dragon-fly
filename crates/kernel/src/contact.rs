@@ -14,6 +14,12 @@
 //! Если тела пересеклись, а память не признаёт ни одного касания (угол за шаг успел войти в одну грань и выйти в другую),
 //! берётся самое мелкое из отвергнутых, которое не толкает в уже найденную преграду.
 //!
+//! **Крушение.** Сломанный блок открывает углы соседей, и открыться они могут уже внутри чужого тела: память о них молчит. Поэтому, пока
+//! что-то ломается ([`Limits::fresh`]), непонятный угол выходит через ближайшую из граней, на которые смотрит.
+//!
+//! **Закопанные.** Угол глубже [`Limits::depth`] касанием не считается. Но если тело ничто не держит, а угол его закопан (корабль залили
+//! камнем, мир изменили без нас), выход ищется до [`BURIED`] и берётся самый короткий: иначе тело провалилось бы сквозь землю.
+//!
 //! **Имена.** У угла в каждую сторону бывает одна грань, а две прямые скрещиваются в одной точке. Поэтому имя касания —
 //! это угол и сторона либо две прямые, без номеров блоков: сползая с блока на блок, тело опирается на то же касание.
 //!
@@ -41,6 +47,10 @@ pub const GRASP: i64 = BLOCK >> 10;
 pub const TEAR: i64 = GRASP * 4;
 /// Синус наклона, при котором липкой грани коснуться нечем: ближайшая к краю точка уже дальше [`TEAR`].
 const SLANT: i64 = ROT_ONE as i64 / 24;
+/// Косинус угла, при котором две стены ещё стоят друг против друга и вместе составляют щель.
+const FACING: i64 = ROT_ONE as i64 * 9 / 10;
+/// Глубже этого из чужого тела уже не выбраться.
+const BURIED: i64 = 16 * BLOCK;
 /// Рёбра ближе к параллельным не проверяются: на длине в 128 блоков они расходятся на одну кожу, и касание держат концы.
 const PARALLEL: i64 = ROT_ONE as i64 >> 14;
 
@@ -69,6 +79,11 @@ pub struct Touch {
 const WALL: u16 = 3 << 12;
 
 impl Touch {
+    /// Косинус угла между нормалями, доли 2⁻³⁰.
+    fn along(&self, other: &Touch) -> i64 {
+        (0..3).map(|i| round_shift(self.normal[i] as i64 * other.normal[i] as i64, ROT)).sum()
+    }
+
     /// Стена ли это ограды: блока за ней нет.
     #[inline]
     pub fn is_wall(&self) -> bool {
@@ -114,11 +129,13 @@ pub struct Limits {
     pub margin: i64,
     /// Наибольшее углубление, которое ещё считается касанием. Не меньше двух таких путей.
     pub depth: i64,
+    /// Только что ломались блоки: у уцелевших открылись углы, которых раньше не было, и память о них ничего не знает.
+    pub fresh: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { margin: BLOCK / 4, depth: BLOCK / 2 }
+        Limits { margin: BLOCK / 4, depth: BLOCK / 2, fresh: false }
     }
 }
 
@@ -156,6 +173,7 @@ pub struct Scratch {
     singles: Vec<u32>,
     refused: Vec<Touch>,
     looked: u64,
+    buried: bool,
 }
 
 impl Scratch {
@@ -215,27 +233,30 @@ struct Found<'a> {
     out: &'a mut Vec<Touch>,
     refused: &'a mut Vec<Touch>,
     looked: &'a mut u64,
+    buried: &'a mut bool,
 }
 
 impl Found<'_> {
-    /// Если ни одно касание не объясняет пересечения — самое мелкое из отвергнутых, которому нечто не мешает с другой
+    /// Если ни одно касание не объясняет пересечения — самое мелкое из отвергнутых, лучше такое, которому ничто не мешает с другой
     /// стороны.
     fn way_out(&mut self) {
         if self.refused.is_empty() || self.out.iter().any(|t| t.gap <= SKIN / 8 - SKIN) {
             return;
         }
         self.refused.sort_unstable_by_key(|t| (-t.gap, t.point, t.normal));
-        for free in [true, false] {
-            for touch in self.refused.iter() {
-                let blocked = |t: &Touch| {
-                    let along: i64 = (0..3).map(|i| round_shift(t.normal[i] as i64 * touch.normal[i] as i64, ROT)).sum();
-                    t.gap < SKIN && along < -(ROT_ONE as i64) / 2
-                };
-                if !free || !self.out.iter().any(blocked) {
-                    self.out.push(*touch);
-                    return;
-                }
-            }
+        let free = self.refused.iter().find(|touch| !self.out.iter().any(|t| t.gap < SKIN && t.along(touch) < -(ROT_ONE as i64) / 2));
+        self.out.push(*free.unwrap_or(&self.refused[0]));
+    }
+}
+
+/// В щели у́же тела держат обе стены, но толкать можно не дальше, чем есть место: иначе они перебрасывали бы тело друг другу и оно вечно
+/// дрожало бы.
+fn squeeze(out: &mut [Touch]) {
+    let deep = out.iter().filter(|t| t.gap < -SKIN);
+    let rooms: Vec<(u64, i64)> = deep.filter_map(|d| out.iter().filter(|t| t.along(d) < -FACING).map(|t| t.gap.max(0)).min().map(|room| (d.name, room))).collect();
+    for (name, room) in rooms {
+        for touch in out.iter_mut().filter(|t| t.name == name) {
+            touch.gap = touch.gap.max(-room);
         }
     }
 }
@@ -244,15 +265,28 @@ impl Found<'_> {
 /// загрузки. У секций обоих тел, которые могут встретиться, должны быть готовы углы и рёбра
 /// ([`Volume::prepare`]). `known` — касания прошлого поиска по возрастанию имени.
 pub fn find(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &Limits, known: &[Known], scratch: &mut Scratch, out: &mut Vec<Touch>) {
-    out.clear();
     scratch.looked = 0;
+    scratch.buried = false;
+    search(a, b, place, blocks, limits, known, scratch, out);
+    if scratch.buried && !out.iter().any(|t| t.gap < SKIN) {
+        search(a, b, place, blocks, &Limits { depth: BURIED, fresh: true, ..*limits }, known, scratch, out);
+        // выход у тела один: каждый угол предлагает свой, а верен самый короткий
+        let way = out.iter().filter(|t| t.gap < -SKIN).max_by_key(|t| t.gap).map(|t| t.normal);
+        out.retain(|t| t.gap >= -SKIN || Some(t.normal) == way);
+    }
+    squeeze(out);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &Limits, known: &[Known], scratch: &mut Scratch, out: &mut Vec<Touch>) {
+    out.clear();
     let (first, second) = (Side { volume: a, zero: [0; 3] }, Side { volume: b, zero: place.anchor });
     let Some((space_a, space_b)) = near_sections(&first, &second, &place.now, limits.margin, &mut scratch.pairs) else {
         return;
     };
     let search = Search { blocks, limits, known };
     scratch.refused.clear();
-    let mut found = Found { out, refused: &mut scratch.refused, looked: &mut scratch.looked };
+    let mut found = Found { out, refused: &mut scratch.refused, looked: &mut scratch.looked, buried: &mut scratch.buried };
 
     // углы второго тела — в осях первого, потом перевести в общие
     let (now, before) = (Frame::WORLD.seen_from(&place.now), Frame::WORLD.seen_from(&place.before));
@@ -493,6 +527,13 @@ struct Surface {
     owner: [i32; 3],
 }
 
+/// Что нашлось на прямой: поверхность, ничего поблизости или одна толща.
+enum Way {
+    Out(Surface),
+    Far,
+    Deep,
+}
+
 /// Прямая вдоль оси тела: клетка, через которую она идёт, и место внутри неё по двум другим осям.
 struct Line {
     axis: usize,
@@ -539,11 +580,15 @@ impl Search<'_> {
                     let own = [p[0] + inward[0], p[1] + inward[1], p[2] + inward[2]];
                     // из глубоких касаний угла верно одно: то, чью грань он пересёк последней
                     let mut deepest: Option<(i64, i64, Touch)> = None;
-                    let refused = found.refused.len();
+                    let (refused, known, mut deep) = (found.refused.len(), found.out.len(), false);
                     for &face in faces {
                         let (axis, up) = (face as usize >> 1, face & 1 == 1);
-                        let Some(surface) = self.surface(onto, own, axis, up, p[axis]) else {
-                            continue;
+                        let surface = match self.surface(onto, own, axis, up, p[axis]) {
+                            Way::Out(surface) => surface,
+                            far => {
+                                deep |= matches!(far, Way::Deep);
+                                continue;
+                            }
                         };
                         let at = from_units(surface.at);
                         let gap = if up { p[axis] - at } else { at - p[axis] };
@@ -585,6 +630,12 @@ impl Search<'_> {
                             deepest = Some((part, whole, touch));
                         }
                     }
+                    if deepest.is_none() && found.out.len() == known {
+                        if self.limits.fresh {
+                            deepest = found.refused[refused..].iter().max_by_key(|t| t.gap).map(|t| (0, 1, *t));
+                        }
+                        *found.buried |= deep && found.refused.len() == refused;
+                    }
                     if let Some((_, _, touch)) = deepest {
                         found.out.push(touch);
                         found.refused.truncate(refused); // этот угол объяснён
@@ -625,7 +676,7 @@ impl Search<'_> {
                     if !space.meets(&p, &p) {
                         continue;
                     }
-                    let Some(surface) = self.surface(onto, p, axis, up, p[axis]) else {
+                    let Way::Out(surface) = self.surface(onto, p, axis, up, p[axis]) else {
                         continue;
                     };
                     let at = from_units(surface.at);
@@ -655,7 +706,7 @@ impl Search<'_> {
 
     /// Ближайшая к точке поверхность тела на прямой вдоль `axis`, смотрящая в сторону роста (`up`) или убывания этой оси.
     /// `over` задаёт прямую, `at` — место точки на ней. Изнутри тела ищется выход, снаружи — вход; блоки вплотную — одно тело.
-    fn surface(&self, onto: &Side, over: Point, axis: usize, up: bool, at: i64) -> Option<Surface> {
+    fn surface(&self, onto: &Side, over: Point, axis: usize, up: bool, at: i64) -> Way {
         let line = Line::new(onto, over, axis);
         let spot = (at >> UNIT_SHIFT) as i32;
         let mut cell = spot >> UNIT_BITS;
@@ -674,7 +725,7 @@ impl Search<'_> {
             }
             let (next, start) = if climb { (cell + 1, 0) } else { (cell - 1, UNITS - 1) };
             if (next * UNITS + start - spot).abs() > limit + 1 {
-                return None;
+                return if inside { Way::Deep } else { Way::Far };
             }
             cell = next;
             from = start;
@@ -682,10 +733,13 @@ impl Search<'_> {
         };
         let edge = if climb { found } else { found + 1 };
         let gap = if up { at - from_units(edge) } else { from_units(edge) - at };
-        if gap > self.limits.margin || gap < -self.limits.depth {
-            return None;
+        if gap > self.limits.margin {
+            return Way::Far;
         }
-        Some(Surface { at: edge, owner: self.owner(onto, &line, if up { edge - 1 } else { edge }) })
+        if gap < -self.limits.depth {
+            return Way::Deep;
+        }
+        Way::Out(Surface { at: edge, owner: self.owner(onto, &line, if up { edge - 1 } else { edge }) })
     }
 
     /// Занятые места прямой внутри одной её клетки.

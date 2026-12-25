@@ -4,13 +4,15 @@
 #
 #   bash tools/natives.sh                                  движок под Linux
 #   bash tools/gradle.sh remapJar remapGametestJar         сам jar и проверки к нему
-#   bash tools/ready.sh [show water…]                      проверка; ADD=чужой.jar — вместе с чужим модом; код — сколько упало
+#   bash tools/ready.sh [show water…]                      проверка; код — сколько упало
+#
+# ADD=чужой.jar — вместе с чужим модом; JUST=1 — только названные сцены; save.1 save.2 — одна и та же сцена дважды.
 #
 # Нужны WSL, а в нём openjdk-21-jre-headless, xvfb, xauth, libgl1-mesa-dri, libglx-mesa0, python3. Всё своё лежит в ~/dragonfly-ready.
 set -euo pipefail
 if ! grep -qi microsoft /proc/version 2>/dev/null; then
   here=$(cd "$(dirname "$0")" && pwd)
-  MSYS_NO_PATHCONV=1 exec wsl.exe -d Ubuntu -- env "ADD=${ADD:-}" bash "/mnt$here/ready.sh" "$@"
+  MSYS_NO_PATHCONV=1 exec wsl.exe -d Ubuntu -- env "ADD=${ADD:-}" "JUST=${JUST:-}" bash "/mnt$here/ready.sh" "$@"
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 home=$HOME/dragonfly-ready
@@ -20,6 +22,8 @@ version=$(sed -n 's/^version=//p' "$root/mod/gradle.properties")
 loom=$root/.cache/gradle/caches/fabric-loom
 api=$root/.cache/gradle/caches/modules-2/files-2.1/net.fabricmc.fabric-api
 export LIBGL_ALWAYS_SOFTWARE=1
+# звуковой карты здесь нет: пусть OpenAL играет в никуда, иначе игра не заводит звук совсем
+export ALSOFT_DRIVERS=null
 unset WAYLAND_DISPLAY
 
 # модуль Fabric из кэша Gradle
@@ -59,8 +63,9 @@ server() {
 client() {
   local at=$home/client run=$home/client/$1 code=0 start=$SECONDS
   mods "$run" "${3:-}"
-  cd "$run"
-  timeout "$2" xvfb-run -a -s "-screen 0 1280x800x24" java -Xmx3G ${3:+-Dfabric.client.gametest "-Ddragonfly.tests=$3"} \
+  cd "$run" && mkdir natives
+  # библиотеки каждый распаковывает к себе: в общей папке два клиента мешали бы друг другу
+  timeout "$2" xvfb-run -a -s "-screen 0 1280x800x24" java -Xmx3G "-Dorg.lwjgl.system.SharedLibraryExtractPath=$run/natives" ${3:+-Dfabric.client.gametest "-Ddragonfly.tests=$3"} \
     $([ "${3:-}" != lag ] || echo -Dfabric.client.gametest.disableNetworkSynchronizer=true) \
     -cp "$(cat "$at/classpath")" net.fabricmc.loader.impl.launch.knot.KnotClient --username Tester --version "$minecraft" --gameDir "$run" \
     --assetsDir "$loom/assets" --assetIndex "$(basename "$loom"/assets/indexes/"$minecraft"-*.json .json)" \
@@ -83,12 +88,14 @@ gather() {
 
 mkdir -p "$home/server" "$home/client"
 python3 "$root/tools/ready.py" client "$loom/$minecraft" "$loader" "$home/client"
-server & runs+=($!)
-client plain 45 & runs+=($!)
-gather
+if [ -z "${JUST:-}" ]; then
+  server & runs+=($!)
+  client plain 45 & runs+=($!)
+  gather
+fi
 # сцены — по три: каждой нужно 3 ГБ и четыре ядра
 while [ $# -gt 0 ]; do
-  for scene in "${@:1:3}"; do client "$scene" 200 "$scene" & runs+=($!); done
+  for scene in "${@:1:3}"; do client "$scene" 200 "${scene%%.*}" & runs+=($!); done
   gather
   shift $(($# < 3 ? $# : 3))
 done

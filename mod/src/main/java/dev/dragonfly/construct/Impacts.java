@@ -179,7 +179,7 @@ final class Impacts {
 		for (ServerPlayer player : level.players()) {
 			List<RubblePayload.Piece> near = IntStream.range(0, shown.size()).filter(i -> player.getEyePosition().closerThan(places.get(i), SEEN)).mapToObj(shown::get).toList();
 			if (!near.isEmpty() && ServerPlayNetworking.canSend(player, RubblePayload.TYPE)) {
-				ServerPlayNetworking.send(player, new RubblePayload(near, each));
+				ServerPlayNetworking.send(player, new RubblePayload(constructs.step(), near, each));
 			}
 		}
 	}
@@ -240,8 +240,8 @@ final class Impacts {
 		Tremor tremor = new Tremor(blow.energy, blow.mass);
 		double reach = tremor.reach();
 		BlockState air = Blocks.AIR.defaultBlockState();
-		QuakePayload message = new QuakePayload(middle(blow, tremor.size()), blow.normal.toVector3f(), (float) blow.energy, (float) blow.mass,
-				Objects.requireNonNullElse(state(blow.b, blow.blockB), air), Objects.requireNonNullElse(state(blow.a, blow.blockA), air));
+		QuakePayload message = new QuakePayload(constructs.step(), middle(blow, tremor.size()), blow.normal.toVector3f(), (float) blow.energy, (float) blow.mass,
+				Objects.requireNonNullElse(state(blow.b, blow.blockB), air), Objects.requireNonNullElse(state(blow.a, blow.blockA), air), Math.max(blow.a, 0));
 		for (ServerPlayer player : level.players()) {
 			if (player.getEyePosition().closerThan(blow.point, reach) && ServerPlayNetworking.canSend(player, QuakePayload.TYPE)) {
 				ServerPlayNetworking.send(player, message);
@@ -256,15 +256,20 @@ final class Impacts {
 		return other ? new Blow(blow.b, blow.a, blow.blockB, blow.blockA, blow.point, blow.normal.reverse(), blow.energy, blow.mass) : blow;
 	}
 
-	/** Ударяется обычно угол, а грохочет и пылит всё, что упало: место удара сдвигают под его середину, но не дальше стольких блоков. */
-	private Vec3 middle(Blow blow, double most) {
+	/**
+	 * Ударяется обычно угол, а грохочет и пылит всё, что упало: место удара сдвигают под его середину, но не дальше того, что остановилось. Если
+	 * упавшее накренилось, прижато не всё его дно, и середина прижатого — там, где до земли остался блок.
+	 */
+	private Vec3 middle(Blow blow, double size) {
 		ServerConstruct one = constructs.get(blow.a);
 		if (one == null) {
 			return blow.point;
 		}
 		Vec3 center = one.center(), aside = one.frame().out(center.x, center.y, center.z).subtract(blow.point);
 		aside = aside.subtract(blow.normal.scale(aside.dot(blow.normal)));
-		return blow.point.add(aside.scale(Math.min(1, 1.5 * most / Math.max(aside.length(), 1e-6))));
+		Vec3 up = one.frame().turnIn(blow.normal);
+		double flat = Math.min(Math.max(Math.abs(up.x), Math.max(Math.abs(up.y), Math.abs(up.z))), 1), lean = Math.sqrt(1 - flat * flat) / flat;
+		return blow.point.add(aside.scale(Math.min(1, Math.min(1.5 * size, 1 / Math.max(lean, 1e-6)) / Math.max(aside.length(), 1e-6))));
 	}
 
 	private @Nullable BlockState state(long body, BlockPos block) {

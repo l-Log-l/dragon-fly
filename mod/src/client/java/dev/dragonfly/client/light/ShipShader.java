@@ -40,10 +40,11 @@ public final class ShipShader {
 	 * Каким слой рисуется в этом кадре. Каждый вид — отдельный конвейер, а не ветка в шейдере: так за волну и трюм платят только те кадры,
 	 * где они есть.
 	 *
-	 * @param hold вырезать ли мир там, где корпус: воду, водоросли, кувшинки, а непрозрачное — только пока вокруг лава
+	 * @param hold чего из этого слоя мира не видно внутри корпуса: {@link ShipLight#FLUID жидкости}, а её среди непрозрачного ищут, только пока
+	 *             вокруг лава, или {@link ShipLight#SOFT водорослей и травы}; 0 — видно всё
 	 * @param wave идёт ли по какой-нибудь конструкции {@link Ripple волна}
 	 */
-	private record Kind(ChunkSectionLayer layer, boolean hold, boolean wave) {
+	private record Kind(ChunkSectionLayer layer, int hold, boolean wave) {
 	}
 
 	private static final Map<Kind, RenderPipeline> PIPELINES = new HashMap<>();
@@ -62,15 +63,22 @@ public final class ShipShader {
 	}
 
 	private static Kind kind(ChunkSectionLayer layer, boolean molten, boolean wave) {
-		return new Kind(layer, layer == ChunkSectionLayer.CUTOUT || layer == ChunkSectionLayer.TRANSLUCENT || molten && layer == ChunkSectionLayer.SOLID, wave);
+		int hold = switch (layer) {
+			case CUTOUT -> ShipLight.SOFT;
+			case TRANSLUCENT -> ShipLight.FLUID;
+			case SOLID -> molten ? ShipLight.FLUID : 0;
+			default -> 0;
+		};
+		return new Kind(layer, hold, wave);
 	}
 
 	/** Такой же конвейер, как у игры, но с нашим шейдером. */
 	private static RenderPipeline pipeline(Kind kind) {
 		RenderPipeline game = kind.layer.pipeline();
 		ShaderDefines.Builder ours = ShaderDefines.builder();
-		if (kind.hold) {
-			ours.define("DRAGONFLY_HOLD");
+		if (kind.hold != 0) {
+			ours.define("DRAGONFLY_HOLD", kind.hold);
+			ours.define("DRAGONFLY_FLUID", ShipLight.FLUID);
 		}
 		if (kind.wave) {
 			ours.define("DRAGONFLY_WAVE");
@@ -81,7 +89,7 @@ public final class ShipShader {
 		uniforms.add(new RenderPipeline.UniformDescription(Shine.SECTION, UniformType.UNIFORM_BUFFER));
 		uniforms.add(new RenderPipeline.UniformDescription(LIGHT, TextureFormat.RGBA8));
 		ShaderDefines defines = game.getShaderDefines().withOverrides(ours.build());
-		String name = "pipeline/" + kind.layer.label() + (kind.hold ? "_hold" : "") + (kind.wave ? "_wave" : "");
+		String name = "pipeline/" + kind.layer.label() + (kind.hold != 0 ? "_hold" : "") + (kind.wave ? "_wave" : "");
 		return RenderPipeline.builder(new RenderPipeline.Snippet(Optional.of(SHADER), Optional.of(SHADER), Optional.of(defines), Optional.of(game.getSamplers()), Optional.of(uniforms),
 				game.getBlendFunction(), Optional.of(game.getDepthTestFunction()), Optional.of(game.getPolygonMode()), Optional.of(game.isCull()), Optional.of(game.isWriteColor()),
 				Optional.of(game.isWriteAlpha()), Optional.of(game.isWriteDepth()), Optional.of(game.getColorLogic()), Optional.of(game.getVertexFormat()), Optional.of(game.getVertexFormatMode())))

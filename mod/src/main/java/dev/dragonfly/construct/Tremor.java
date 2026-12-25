@@ -47,7 +47,7 @@ public record Tremor(double energy, double mass) {
 
 	/** Половина ширины того, что упало, блоков: на столько пыль разлетается в стороны. */
 	public double size() {
-		return Mth.clamp(0.6 * Math.cbrt(mass / STONE), 0.6, 8);
+		return Mth.clamp(0.6 * Math.cbrt(mass / STONE), 0.6, 24);
 	}
 
 	/** Скорость, с которой вздрагивает земля на таком расстоянии, блоков/с. */

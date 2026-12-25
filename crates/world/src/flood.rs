@@ -2,7 +2,8 @@
 //!
 //! Корпус вытесняет воду всеми своими отсеками, а натёкшая внутрь вода просто весит. Уровень в отсеке следует из её объёма, а
 //! течёт она через проёмы по закону Торричелли. Уровни сравнялись — отсек с дырой остаётся отсеком: воду из него можно вычерпать, и
-//! море нальёт её снова. Отсеком он быть перестаёт, когда под водой у него столько проёмов, что держать воду нечему.
+//! море нальёт её снова. Отсеком он быть перестаёт, когда проёмов у него столько, что держать воду нечему: под водой — как только
+//! уровни сравнялись, а сухой — сразу. Иначе от дома, разбитого до одного блока, осталась бы висеть его комната.
 
 use crate::body::Body;
 use crate::group::Ground;
@@ -16,7 +17,7 @@ use solver::small::{dot3, V3, V6};
 const HOLE: f32 = 0.6;
 /// Ближе этого уровни считаются равными, блоков.
 const EVEN: f32 = 0.02;
-/// Проёмов под водой больше такой доли поперечника отсека — и это уже открытое море: разницу уровней оно сгладит за секунду.
+/// Проёмов больше такой доли поперечника отсека — и это уже открытое море: разницу уровней оно сгладит за секунду.
 const OPEN: f32 = 0.5;
 
 /// Вода в отсеке.
@@ -56,6 +57,8 @@ pub(crate) struct Cabin {
     low: V3,
     high: V3,
     leaky: bool,
+    /// Стен почти не осталось: это уже не отсек, а память о нём.
+    wide: bool,
 }
 
 impl Cargo {
@@ -65,10 +68,15 @@ impl Cargo {
 }
 
 impl Cabin {
-    /// `corner` — нулевой угол тела от центра масс.
-    pub fn new(room: &Room, corner: &V3) -> Cabin {
-        let mut cabin = Cabin { volume: room.count as f32, posts: Vec::new(), gaps: Vec::new(), low: [f32::MAX; 3], high: [f32::MIN; 3], leaky: room.leaky };
+    /// `corner` — нулевой угол тела от центра масс, `axis` — его ось, вдоль которой меряется высота.
+    pub fn new(room: &Room, corner: &V3, axis: usize) -> Cabin {
+        let mut cabin = Cabin { volume: room.count as f32, posts: Vec::new(), gaps: Vec::new(), low: [f32::MAX; 3], high: [f32::MIN; 3], leaky: room.leaky, wide: false };
+        // открытый трюм и колокол честно открыты с одного конца: дыры — всё остальное
+        let mut ends = [0usize; 2];
         for opening in &room.openings {
+            if opening.side as usize % 3 == axis {
+                ends[opening.side as usize / 3] += 1;
+            }
             let axis = opening.side as usize % 3;
             let mut at = [0, 1, 2].map(|i| corner[i] + opening.cell[i] as f32 + 0.5);
             at[axis] += if opening.side >= 3 { 0.5 } else { -0.5 };
@@ -79,6 +87,8 @@ impl Cabin {
             }
             cabin.gaps.push((at, axis));
         }
+        let holes = (cabin.gaps.len() - ends[0].max(ends[1])) as f32;
+        cabin.wide = room.leaky && holes * (cabin.high[axis] - cabin.low[axis]) > OPEN * cabin.volume;
         cabin
     }
 
@@ -285,13 +295,14 @@ fn each_dry(hull: &Hull, mut visit: impl FnMut(u32, [i32; 3])) {
 
 impl Body {
     /// Ищет корпус заново: сменились блоки или тело легло на другой бок. Вода внутри остаётся на своих местах.
-    pub(crate) fn rebuild(&mut self, ground: &Ground, axis: usize, sea: &mut Sea, released: Option<usize>) {
+    /// `released` — отсеки, о которых пора забыть.
+    pub(crate) fn rebuild(&mut self, ground: &Ground, axis: usize, sea: &mut Sea, released: &[usize]) {
         let table = &ground.blocks;
         let old = self.around.skin.take();
         let wet = sea.place != Place::Dry;
         let old_holds = std::mem::take(&mut self.around.cargo.holds);
         // стена пробита, но вода ещё не натекла: пока вокруг вода, отсек остаётся отсеком
-        let kept: Vec<bool> = old_holds.iter().enumerate().map(|(i, h)| (wet || h.water > 0.0) && Some(i) != released).collect();
+        let kept: Vec<bool> = old_holds.iter().enumerate().map(|(i, h)| (wet || h.water > 0.0) && !released.contains(&i)).collect();
         let memory = std::mem::take(&mut self.around.memory);
         let remembered = (!memory.is_empty()).then(|| Hull::remembered(&memory));
         let before = match (&old, &remembered) {
@@ -364,12 +375,15 @@ impl Body {
             Place::Even(_, level) => blocks(level - here[1]),
             Place::Uneven => blocks(sea.bath.top - here[1]),
         };
-        let mut released = None;
+        let mut released = Vec::new();
         let mut changed = false;
         for n in 0..skin.cabins.len() {
             let cabin = &skin.cabins[n];
             let lowest: f32 = (0..3).map(|i| (cabin.low[i] * up[i]).min(cabin.high[i] * up[i])).sum();
             if cabin.gaps.is_empty() || cargo.holds[n].water <= 0.0 && highest <= lowest {
+                if cabin.wide {
+                    released.push(n);
+                }
                 continue;
             }
             skin.fill();
@@ -436,12 +450,12 @@ impl Body {
             if cabin.leaky && hold.water > 0.0 && open > 0.0 {
                 let (low, high) = cabin.span(axis, up);
                 if open * (high - low) > OPEN * cabin.volume && cabin.level(axis, up, hold.water) >= most - EVEN {
-                    released = Some(n);
+                    released.push(n);
                 }
             }
         }
-        if released.is_some() {
-            self.rebuild(ground, axis, sea, released);
+        if !released.is_empty() {
+            self.rebuild(ground, axis, sea, &released);
             self.around.cargo.pouring = true;
         }
         changed
@@ -452,7 +466,7 @@ impl Body {
     pub(crate) fn enclose(&mut self, ground: &Ground) {
         if self.around.skin.is_none() || self.around.stale && !self.around.wet {
             let up = row(&columns(&self.rot.matrix()), 1);
-            self.rebuild(ground, leading(&up), &mut Sea::default(), None);
+            self.rebuild(ground, leading(&up), &mut Sea::default(), &[]);
         }
     }
 
@@ -461,7 +475,7 @@ impl Body {
         let around = &mut self.around;
         let Some(skin) = around.skin.as_deref_mut().filter(|_| !around.cargo.is_empty()) else { return };
         skin.fill();
-        piece.rebuild(ground, skin.hull.axis, &mut Sea::default(), None);
+        piece.rebuild(ground, skin.hull.axis, &mut Sea::default(), &[]);
         let Some(own) = piece.around.skin.as_deref_mut() else { return };
         let up = row(&columns(&self.rot.matrix()), 1);
         let holds = &mut around.cargo.holds;
@@ -520,10 +534,14 @@ impl Body {
         })
     }
 
-    /// Номер корпуса, если от его отсеков что-то зависит: вокруг жидкость или она уже внутри. Иначе 0.
+    /// Номер корпуса: у другого корпуса и номер другой. 0 — его ещё не искали.
     pub fn hull_version(&self) -> u32 {
-        let around = &self.around;
-        if around.skin.is_some() && (around.wet || !around.cargo.is_empty()) { around.version } else { 0 }
+        if self.around.skin.is_some() { self.around.version } else { 0 }
+    }
+
+    /// Зависит ли сейчас что-нибудь от отсеков: вокруг жидкость или она уже внутри.
+    pub fn soaked(&self) -> bool {
+        self.around.skin.is_some() && (self.around.wet || !self.around.cargo.is_empty())
     }
 
     /// Отпечаток жидкости во всех отсеках: сменилось её количество — сменится и он.

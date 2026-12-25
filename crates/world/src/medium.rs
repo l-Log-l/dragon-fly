@@ -255,7 +255,7 @@ impl Body {
         };
         let mut cells = 0;
         if self.around.stale || old != Some(axis) {
-            self.rebuild(ground, axis, sea, None);
+            self.rebuild(ground, axis, sea, &[]);
             cells = self.around.skin.as_ref().map_or(0, |skin| skin.hull.size);
         }
         if self.flood(ground, &up, time, sea) {

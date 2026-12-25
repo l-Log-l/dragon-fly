@@ -13,6 +13,7 @@ import dev.dragonfly.entity.Walking;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
+import dev.dragonfly.net.DuskPayload;
 import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
@@ -134,6 +135,16 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		}
 	}
 
+	/** Свет её чанков ещё не верен — или уже пришёл. Он ждёт своей очереди, и пометку снимают после него. */
+	void dusk(DuskPayload payload) {
+		ClientConstruct construct = get(payload.id());
+		if (construct != null && payload.on()) {
+			construct.dusk = true;
+		} else if (construct != null) {
+			level.queueLightUpdate(() -> construct.dusk = false);
+		}
+	}
+
 	void motion(MotionPayload payload) {
 		clock.heard(payload.step(), !payload.motions().isEmpty());
 		for (MotionPayload.Motion motion : payload.motions()) {
@@ -172,6 +183,11 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	/** Часы, по которым идут волны и лучи, в тиках. */
 	public double now() {
 		return ticks + part;
+	}
+
+	/** Показан ли уже этот шаг сервера. */
+	boolean shows(int step) {
+		return isEmpty() || clock.now() >= step;
 	}
 
 	void vanish(VanishPayload payload) {

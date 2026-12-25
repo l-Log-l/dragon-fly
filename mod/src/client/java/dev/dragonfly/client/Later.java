@@ -1,5 +1,7 @@
 package dev.dragonfly.client;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 import net.minecraft.util.Util;
@@ -12,28 +14,40 @@ public final class Later<T> {
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/later");
 	/** Сколько отдыхать после счёта: во столько раз дольше его самого. Мигающая лампа большого корабля не займёт собой поток. */
 	private static final int REST = 4;
+	private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
 
+	/** @param took время самого процессора: пока поток ждал своей очереди, он никого собой не занимал */
 	private record Done<T>(T what, long took) {
 	}
 
 	private final String name;
 	private @Nullable T ready;
 	private @Nullable CompletableFuture<Done<T>> next;
-	private boolean stale = true, known;
+	private boolean stale = true, urgent, known;
 	private long rested = System.nanoTime();
 
 	public Later(String name) {
 		this.name = name;
 	}
 
-	/** Прежнее устарело. */
+	/** Прежнее устарело, но ещё сойдёт. */
 	public void changed() {
 		stale = true;
+	}
+
+	/** Прежнее неверно: новое нужно без отдыха. */
+	public void wrong() {
+		stale = urgent = true;
 	}
 
 	/** Последнее готовое; {@code null} — ещё не сосчитано или считать нечего. */
 	public @Nullable T get() {
 		return ready;
+	}
+
+	/** Не устарело ли оно. */
+	public boolean fresh() {
+		return !stale && next == null;
 	}
 
 	/** Считали ли это хоть раз — даже если считать оказалось нечего. */
@@ -58,10 +72,10 @@ public final class Later<T> {
 			next = null;
 			known = true;
 		}
-		if (!stale || next != null || System.nanoTime() - rested < 0) {
+		if (!stale || next != null || !urgent && System.nanoTime() - rested < 0) {
 			return;
 		}
-		stale = false;
+		stale = urgent = false;
 		Supplier<T> count = work.get();
 		if (count == null) {
 			ready = null;
@@ -69,8 +83,12 @@ public final class Later<T> {
 			return;
 		}
 		next = CompletableFuture.supplyAsync(() -> {
-			long start = System.nanoTime();
-			return new Done<>(count.get(), System.nanoTime() - start);
+			long start = worked();
+			return new Done<>(count.get(), worked() - start);
 		}, Util.backgroundExecutor().forName(name));
+	}
+
+	private static long worked() {
+		return THREADS.isCurrentThreadCpuTimeSupported() ? THREADS.getCurrentThreadCpuTime() : System.nanoTime();
 	}
 }

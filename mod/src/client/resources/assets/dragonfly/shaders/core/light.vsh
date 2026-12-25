@@ -7,6 +7,7 @@ out vec3 dragonfly_rim; // место на грани, в блоках, и жа�
 #endif
 
 out vec3 dragonfly_at;
+flat out vec3 dragonfly_side; // куда смотрит грань мира
 
 vec3 dragonfly_position;
 vec2 dragonfly_uv;
@@ -78,6 +79,7 @@ void dragonfly_prepare() {
     vec3 at = Position + vec3(DragonflyCorner.xyz);
     vec3 open = at + 0.5 * normal;
     bool hidden = false;
+    dragonfly_side = normal;
 #ifdef DRAGONFLY_WAVE
     dragonfly_rim = vec3(0.0);
     if (DragonflyCorner.w > 255) {

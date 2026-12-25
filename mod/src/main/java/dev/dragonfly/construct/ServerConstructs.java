@@ -159,6 +159,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return physics;
 	}
 
+	/** Шаг движка, о котором игрокам рассказали последним: всё, что в нём случилось, случается в игре сейчас. */
+	int step() {
+		return watching.step();
+	}
+
 	Impacts impacts() {
 		return impacts;
 	}
@@ -527,6 +532,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			impacts.act();
 			parting.act(impacts);
 			impacts.settle();
+		}
+		if (physics != null && runs()) {
 			for (ServerConstruct construct : List.copyOf(all())) {
 				if (construct.wave != null && level.getGameTime() - construct.waved >= construct.wave.ticks()) {
 					calm(construct);
@@ -594,7 +601,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			}
 			ledger().setDirty();
 		}
-		if (physics != null) {
+		if (physics != null && runs()) {
 			walking.weigh(physics.orders());
 		}
 		if (record && level.getGameTime() % LOOK == 0 && !level.noSave()) {
@@ -603,6 +610,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			level.getDataStorage().scheduleSave();
 		}
 		light();
+		// отсеки новорождённой игрок узнаёт вместе с ней: приди они тиком позже, в трюме мелькнуло бы море
+		newborn.stream().filter(construct -> construct.tide.near()).forEach(construct -> construct.fit(Rooms.ask(physics.world(), construct)));
 		watching.tick();
 		newborn.clear();
 		for (Entity entity : walking.changed()) {
@@ -613,9 +622,14 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Самый конец тика: движок начинает следующий шаг и считает его, пока сервер ждёт. */
 	public void start() {
 		settled = false;
-		if (physics != null && level.tickRateManager().runsNormally()) {
+		if (physics != null && runs()) {
 			physics.start();
 		}
+	}
+
+	/** Не остановлено ли время командой {@code /tick freeze}. Силам, которые даются на тик, без шага копиться нельзя. */
+	private boolean runs() {
+		return level.tickRateManager().runsNormally();
 	}
 
 	// существа
@@ -677,6 +691,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		long deadline = wreck ? began + WRECK_WAIT : System.nanoTime() + LIGHT_WAIT;
 		chunks.mainThreadProcessor.managedBlock(() -> ready.isDone() || System.nanoTime() > deadline);
 		if (!ready.isDone()) {
+			waiting.forEach(construct -> watching.dusk(construct, true));
 			ready.thenRunAsync(() -> waiting.forEach(watching::light), level.getServer());
 		}
 	}

@@ -13,19 +13,21 @@ import org.joml.Vector3fc;
 /**
  * Рядом что-то ударилось. Насколько громко это и трясёт ли, у себя решает каждый игрок: он стоит в своём месте.
  *
+ * @param step   на каком шаге движка: показывают корабли с опозданием, и удару надо дождаться своего
  * @param at     где
  * @param normal от того, обо что ударилось
  * @param energy сколько энергии отнял удар, Дж
  * @param mass   сколько при этом остановилось, кг
  * @param ground обо что ударилось
  * @param fallen что ударилось
+ * @param body   и чьё оно: номер конструкции или 0
  */
-public record QuakePayload(Vec3 at, Vector3fc normal, float energy, float mass, BlockState ground, BlockState fallen) implements CustomPacketPayload {
+public record QuakePayload(int step, Vec3 at, Vector3fc normal, float energy, float mass, BlockState ground, BlockState fallen, long body) implements CustomPacketPayload {
 	public static final Type<QuakePayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("dragonfly", "quake"));
 	static final StreamCodec<RegistryFriendlyByteBuf, BlockState> STATE = ByteBufCodecs.idMapper(Block.BLOCK_STATE_REGISTRY).cast();
-	public static final StreamCodec<RegistryFriendlyByteBuf, QuakePayload> CODEC = StreamCodec.composite(Vec3.STREAM_CODEC, QuakePayload::at,
+	public static final StreamCodec<RegistryFriendlyByteBuf, QuakePayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT, QuakePayload::step, Vec3.STREAM_CODEC, QuakePayload::at,
 			ByteBufCodecs.VECTOR3F, QuakePayload::normal, ByteBufCodecs.FLOAT, QuakePayload::energy, ByteBufCodecs.FLOAT, QuakePayload::mass,
-			STATE, QuakePayload::ground, STATE, QuakePayload::fallen, QuakePayload::new);
+			STATE, QuakePayload::ground, STATE, QuakePayload::fallen, ByteBufCodecs.VAR_LONG, QuakePayload::body, QuakePayload::new);
 
 	@Override
 	public Type<QuakePayload> type() {

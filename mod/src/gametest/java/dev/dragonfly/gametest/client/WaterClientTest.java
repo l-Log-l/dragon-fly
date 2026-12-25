@@ -161,6 +161,7 @@ public class WaterClientTest implements FabricClientGameTest {
 		});
 		server.runCommand(String.format(Locale.ROOT, "tp @a %.3f %.3f %.3f %.1f %.1f", eyes.x, eyes.y - EYES, eyes.z, yaw, pitch));
 		hold(4);
+		deck.settle();
 	}
 
 	/** Чем камера считает то, в чём она. */

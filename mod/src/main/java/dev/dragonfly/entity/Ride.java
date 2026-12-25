@@ -78,8 +78,6 @@ public final class Ride {
 	boolean walked;
 	/** Стены, в которые упёрлось: направления от них. */
 	final List<Vec3> walls = new ArrayList<>(4);
-	/** Где оно в последний раз надавило весом, в координатах конструкции. */
-	@Nullable Vec3 pressed;
 
 	public static @Nullable Ride of(Entity entity) {
 		return ((Holder) entity).dragonfly$ride();
@@ -206,7 +204,6 @@ public final class Ride {
 
 	void footing(Footing now) {
 		if (now.on != 2 || now.body != footing.body) {
-			pressed = null;
 			steady();
 		}
 		copy(now, footing);

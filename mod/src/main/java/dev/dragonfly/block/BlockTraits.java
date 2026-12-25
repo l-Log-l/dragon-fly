@@ -87,7 +87,7 @@ public record BlockTraits(Boxes shape, float friction, float bounce, float stick
 
 	/** Блок мода, который плохо берут взрывы, и об удар ломается труднее. */
 	private static float strength(Block block, Materials.Made made, float filled) {
-		if (block.defaultDestroyTime() < 0) {
+		if (block.defaultDestroyTime() < 0 || made.material().strength() >= Materials.FOREVER) {
 			return UNBREAKABLE;
 		}
 		return made.material().strength() * filled * (made.named() ? 1 : Math.max(1, block.getExplosionResistance() / RESISTANCE));

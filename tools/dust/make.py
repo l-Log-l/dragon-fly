@@ -12,9 +12,9 @@ from PIL import Image
 from scipy.ndimage import map_coordinates, zoom
 
 SHEET = pathlib.Path(__file__).resolve().parents[2] / 'mod/src/client/resources/assets/dragonfly/textures/effect/dust.png'
-SIDE, KINDS, FRAMES = 48, 8, 8
-# сколько бугорков на каждом бугре
-SMALL = 5
+SIDE, KINDS, FRAMES = 96, 8, 8
+# сколько бугорков на каждом бугре и сколько крупинок на бугорке: они видны у клубов шириной с дом
+SMALL, FINE = 5, 5
 # сколько оттенков у света: как у картинок самой игры, их немного
 SHADES = 9
 
@@ -27,8 +27,8 @@ def noise(random, cells):
 
 
 def rough(random, cells):
-    """Шум из трёх октав в двух видах: переходя из одного в другой, он живёт, а не проявляется."""
-    return [sum(noise(random, cells << i) * 0.62 ** i for i in range(3)) / 1.6 for _ in range(2)]
+    """Шум из четырёх октав в двух видах: переходя из одного в другой, он живёт, а не проявляется."""
+    return [sum(noise(random, cells << i) * 0.62 ** i for i in range(4)) / 1.7 for _ in range(2)]
 
 
 def ease(x, low, high):
@@ -54,10 +54,14 @@ def puff(kind):
     high = 1 - 2 * (np.arange(lumps) + 0.5) / lumps
     way = np.stack([np.sqrt(1 - high ** 2) * np.cos(turns), high, np.sqrt(1 - high ** 2) * np.sin(turns)], 1) + random.normal(0, 0.16, (lumps, 3))
     middle, size = way * random.uniform(0.38, 0.56, lumps)[:, None] * (1, 0.88, 1), random.uniform(0.17, 0.29, lumps)
-    out = np.repeat(way, SMALL, 0) + random.normal(0, 0.75, (lumps * SMALL, 3))
-    out /= np.linalg.norm(out, axis=1)[:, None]
-    middle = np.concatenate([[(0, 0, 0)], middle, np.repeat(middle, SMALL, 0) + out * 0.92 * np.repeat(size, SMALL)[:, None]])
-    size = np.concatenate([[0.55], size, np.repeat(size, SMALL) * random.uniform(0.34, 0.52, lumps * SMALL)])
+    levels = [([(0, 0, 0)], [0.55]), (middle, size)]
+    for each, low, high in (SMALL, 0.34, 0.52), (FINE, 0.32, 0.5):
+        way = np.repeat(way, each, 0) + random.normal(0, 0.75, (len(way) * each, 3))
+        way /= np.linalg.norm(way, axis=1)[:, None]
+        middle = np.repeat(middle, each, 0) + way * 0.92 * np.repeat(size, each)[:, None]
+        size = np.repeat(size, each) * random.uniform(low, high, len(way))
+        levels.append((middle, size))
+    middle, size = (np.concatenate(part) for part in zip(*levels))
     swirl, grain = rough(random, 4), rough(random, 6)
     for frame in range(FRAMES):
         t = frame / (FRAMES - 1)
@@ -66,8 +70,11 @@ def puff(kind):
         fine = np.cos(1.6 * turn) * grain[0] + np.sin(1.6 * turn) * grain[1]
         grow = 0.76 + 0.24 * t ** 0.7
         shape = np.full(x.shape, -9.0)
-        for (cx, cy, cz), r in zip(middle * grow, size * (0.84 + 0.16 * t)):
-            shape = np.maximum(shape, 1 - np.sqrt((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2) / r)
+        for center, r in zip(middle * grow, size * (0.84 + 0.16 * t)):
+            # дальше полутора своих радиусов шар ничего не меняет: там либо другие, либо пустота
+            box = tuple(slice(*np.searchsorted(line, (c - 1.5 * r, c + 1.5 * r))) for c in center)
+            near = sum((side[box] - c) ** 2 for side, c in zip((x, y, z), center))
+            shape[box] = np.maximum(shape[box], 1 - np.sqrt(near) / r)
         # у самого края объёма облако редеет, и редеет неровно: иначе там остался бы ровный круг
         far = np.sqrt(x * x + y * y + z * z)
         shape = shape + (0.08 + 0.30 * t) * bend + (0.07 + 0.48 * t) * fine - 1.5 * ease(far, 0.46, 0.78)

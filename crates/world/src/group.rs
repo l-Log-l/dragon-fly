@@ -9,9 +9,10 @@ use crate::joint::{Axis, Drive, Joint};
 use crate::math::{blocks, blocks3, columns, turned};
 use crate::medium::{Media, Place, Sea, Wade};
 use crate::route::Route;
+use crate::rubble::Rubble;
 use crate::slots::{Id, WALL};
 use crate::smash::{Scene, Smashed, Wear, CRUMBLE, ROUNDS};
-use crate::world::{wider, REST};
+use crate::world::{wider, CALM, REST};
 use kernel::contact::{find, hold, Fence, Known, Limits, Relative, Scratch, Touch, SKIN};
 use kernel::fixed::{add, from_block, sub, Point, BLOCK, UNITS};
 use kernel::mass::Weights;
@@ -26,6 +27,9 @@ use solver::problem::{Allowed, Problem, Row};
 use solver::small::{add3, cross, dot3, length, scaled, sub3, V3, V6};
 use std::collections::BTreeMap;
 
+/// Блок такой прочности, кДж, не сломает ничто: бедрок, барьер.
+pub const FOREVER: f32 = 1e9;
+
 /// Из чего сделан блок.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Material {
@@ -35,7 +39,7 @@ pub struct Material {
     pub bounce: f32,
     /// Сколько держит липкая грань, кПа; у пары — большее. Держит только у состояний с [`kernel::section::Block::sticky`].
     pub stick: f32,
-    /// кДж, которые поглощает блок, разрушаясь.
+    /// кДж, которые поглощает блок, разрушаясь. От [`FOREVER`] и больше — не ломается никогда.
     pub strength: f32,
 }
 
@@ -65,10 +69,14 @@ pub(crate) struct Ground {
     pub laws: bool,
     /// Ломаются ли блоки от ударов.
     pub breaks: bool,
+    /// Как [`crate::Settings::heights`].
+    pub heights: [i32; 2],
     /// Прочность самого слабого материала, Дж.
     pub weakest: f32,
     /// Трещины: чей блок (0 — рельефа), какой и сколько в него вложено.
     pub wear: BTreeMap<(Id, [i32; 3]), Wear>,
+    /// Обломки прошлых тиков.
+    pub rubble: Rubble,
     /// Блоки, которые удар не ломает: чья секция (0 — рельефа), какая и какие в ней клетки.
     pub spared: BTreeMap<(Id, [i32; 3]), Rows>,
 }
@@ -113,8 +121,8 @@ const MEND: f32 = 0.25;
 const MEND_SPEED: f32 = 4.0;
 /// Ближе этого тела касаются.
 const NEAR: f32 = 1.0 / 1024.0;
-/// Столько раз за подшаг касания ищутся заново, если что-то сломалось. Дальше сломанное только выбывает, а то, что за ним открылось,
-/// тело встретит в следующем подшаге: войти в него глубже, чем на [`STRIDE`], оно не успеет.
+/// Столько раз за подшаг касания ищутся заново, если что-то сломалось. Дальше сломанное только выбывает, а то, что за ним открылось, тело
+/// встретит в следующем подшаге. Во что оно за этот подшаг успеет войти наполовину, то сломает [`Group::plow`].
 const SEARCHES: u32 = 3;
 /// Медленнее этого не отскакивают и об ударе не сообщают, блоков в секунду.
 pub(crate) const HARD: f32 = 1.0;
@@ -146,6 +154,9 @@ pub(crate) mod price {
     /// Посмотреть, прижаты ли блоки в точке пятна, и разделить удар между прижатыми.
     pub const SCAN: u64 = 80;
     pub const SPOT: u64 = 180;
+    /// Просмотреть секцию рядом с чужим телом и проверить, не внутри ли него середина её блока, см. [`crate::plow`].
+    pub const SHEET: u64 = 300;
+    pub const POINT: u64 = 10;
     /// Найти углы секции заново, когда в ней что-то сломалось.
     pub const TORN: u64 = 25_000;
     /// Клетка корпуса, если отсеки пришлось искать заново.
@@ -262,6 +273,8 @@ pub(crate) struct Group {
     /// Секции, где после поломки углы ещё не найдены заново: чья, как в [`crate::smash`], и какая.
     pub torn: Vec<(u32, [i32; 3])>,
     pub smashed: Vec<Smashed>,
+    /// Обломки этого тика.
+    pub rubble: Rubble,
     /// Работа, вложенная за тик в блоки, которые выдержали.
     pub dents: BTreeMap<(Id, [i32; 3]), Wear>,
     /// Сколько уже посчитано за тик, в ценах [`price`].
@@ -282,7 +295,8 @@ pub(crate) struct Contact {
     /// Номер нормали и отскока у этой пары: из касаний с одним номером держат только крайние. Липкие — со своим номером.
     way: usize,
     pub normal: V3,
-    side: [V3; 2],
+    /// Две оси поперёк неё.
+    pub side: [V3; 2],
     pub point: Point,
     pub blocks: [[i32; 3]; 2],
     pub gap: f32,
@@ -396,13 +410,15 @@ impl Group {
         }
         for (member, first) in self.members.iter_mut().zip(first) {
             let body = &mut member.body;
-            let speed = length(&body.velocity) + length(&body.spin) * body.reach;
-            let gain = length(&sub3(&body.velocity, &first.0)) + length(&sub3(&body.spin, &first.1)) * body.reach;
+            let speed = body.pace(&body.velocity, &body.spin);
+            let gain = body.pace(&sub3(&body.velocity, &first.0), &sub3(&body.spin, &first.1));
             let sways = member.sea.place != Place::Dry && gain > SWAY * lived;
-            let quiet = speed < 0.02 && !sways && !body.around.cargo.pouring;
+            let quiet = speed < CALM && !sways && !body.around.cargo.pouring;
             body.quiet = if quiet { body.quiet + lived } else { 0.0 };
-            body.force = [0.0; 3];
-            body.torque = [0.0; 3];
+            body.relax();
+        }
+        if ground.breaks && done == self.substeps {
+            self.sag(ground, desk, time);
         }
     }
 
@@ -443,6 +459,7 @@ impl Group {
                 return false;
             }
         }
+        self.plow(ground, desk, time);
         self.commit(desk, time);
         self.travel(desk, time);
         true
@@ -504,30 +521,34 @@ impl Group {
 
     /// Записывает удар в этом касании: тела сошлись с этой скоростью, обменялись импульсом и потеряли столько энергии.
     pub(crate) fn strike(&mut self, c: &Contact, speed: f32, impulse: f32, energy: f32) {
-        let slot = &mut self.pairs[c.pair].hits[c.wall as usize];
+        let hit = Hit {
+            a: self.members[c.a].id,
+            b: if c.wall { Some(WALL) } else { c.b.map(|b| self.members[b].id) },
+            block_a: c.blocks[0],
+            block_b: c.blocks[1],
+            point: c.point,
+            normal: c.normal,
+            impulse,
+            speed,
+            energy,
+        };
+        self.note(c.pair, c.wall, hit);
+    }
+
+    /// Прибавляет удар к остальным ударам этой пары за тик: место и скорость остаются у самого сильного.
+    pub(crate) fn note(&mut self, pair: usize, wall: bool, hit: Hit) {
+        let slot = &mut self.pairs[pair].hits[wall as usize];
         let (place, most) = slot.unwrap_or((self.hits.len() as u32, f32::NEG_INFINITY));
-        let mut sum = [impulse, energy];
         if slot.is_none() {
             self.hits.push(Hit::default());
-        } else {
-            let known = &self.hits[place as usize];
-            sum = [known.impulse + impulse, known.energy + energy];
         }
-        let hit = &mut self.hits[place as usize];
-        if energy > most {
-            *hit = Hit {
-                a: self.members[c.a].id,
-                b: if c.wall { Some(WALL) } else { c.b.map(|b| self.members[b].id) },
-                block_a: c.blocks[0],
-                block_b: c.blocks[1],
-                point: c.point,
-                normal: c.normal,
-                speed,
-                ..*hit
-            };
+        let known = &mut self.hits[place as usize];
+        let sum = [known.impulse + hit.impulse, known.energy + hit.energy];
+        if hit.energy > most {
+            *known = hit;
         }
-        [hit.impulse, hit.energy] = sum;
-        *slot = Some((place, most.max(energy)));
+        [known.impulse, known.energy] = sum;
+        *slot = Some((place, most.max(hit.energy)));
     }
 
     /// Учитывает, как силы шарниров меняются от поворота тел за подшаг.
@@ -632,7 +653,8 @@ impl Group {
             None => (land, &Frame::WORLD),
         };
         let place = Relative::new(&desk.frames[a], &frame_b, &body_a.before, before_b);
-        let limits = Limits::default();
+        let fresh = body_a.wrecks > 0 || b.is_some_and(|b| self.members[b].body.wrecks > 0);
+        let limits = Limits { fresh, ..Limits::default() };
         find(&body_a.volume, volume_b, &place, &ground.blocks, &limits, &old.known, &mut desk.scratch, &mut desk.touches);
         // стена границы — те же касания, что с рельефом: их держит одна память
         if b.is_none() && space.is_some_and(|space| ground.walled(&wider(space, limits.depth))) {
@@ -1123,6 +1145,7 @@ impl Group {
         for (i, member) in self.members.iter_mut().enumerate() {
             let body = &mut member.body;
             body.before = desk.frames[i];
+            body.wrecks = body.wrecks.saturating_sub(1);
             if member.waits || body.asleep() {
                 continue;
             }
@@ -1169,7 +1192,12 @@ pub(crate) fn closing(members: &[Member], speed: impl Fn(usize) -> (V3, V3), c: 
 impl Contact {
     /// Может ли оно что-нибудь сломать: ударом или скольжением под непосильным грузом.
     pub fn wounds(&self) -> bool {
-        !self.gentle && self.touches && self.load > 0.0 && (self.approach > HARD || self.grinds)
+        self.rests() && (self.approach > HARD || self.grinds)
+    }
+
+    /// Держит ли оно груз, который вправе что-то раздавить.
+    pub fn rests(&self) -> bool {
+        !self.gentle && self.touches && self.load > 0.0
     }
 
     /// Скорость вдоль нормали, медленнее которой строка держит: до касания можно подойти, из углубления надо выйти.

@@ -220,7 +220,8 @@ public class BlowTest {
 		Pig[] pigs = new Pig[2];
 		Vec3[] places = new Vec3[2];
 		live(test, deck, t -> {
-			steer(test, deck, new Vec3(Math.clamp(t - 10, 0, 10) * 2, 0, 0), Vec3.ZERO);
+			// за проверку она проходит 14 блоков и до соседней клетки не долетает
+			steer(test, deck, new Vec3(Math.clamp(t - 10, 0, 10), 0, 0), Vec3.ZERO);
 			if (t == 2) {
 				pigs[0] = pig(test, 2.5, 4, 2.5);
 				pigs[1] = pig(test, 4.5, 4, 4.5);

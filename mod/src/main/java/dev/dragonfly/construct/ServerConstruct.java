@@ -482,11 +482,19 @@ public final class ServerConstruct extends Construct {
 			rushed = level.getGameTime();
 		}
 		kept = null;
-		soaked = now.hull != 0;
+		soaked = now.soaked;
 		rooms().fill(List.of());
-		boolean other = soaked && now.hull != fitted;
-		fitted = soaked ? now.hull : fitted;
-		return other;
+		if (now.hull == fitted) {
+			return false;
+		}
+		if (soaked) {
+			fitted = now.hull;
+			return true;
+		}
+		// какие у неё отсеки теперь, на сухом месте никому не важно, но и прежним верить больше нельзя: дом мог разбиться
+		fitted = 0;
+		fit(Rooms.NONE);
+		return false;
 	}
 
 	/** Корпус у неё теперь такой. */

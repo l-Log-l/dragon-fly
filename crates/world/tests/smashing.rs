@@ -245,18 +245,120 @@ fn a_replaced_block_has_no_cracks() {
     assert_eq!(fly(&mut w, 20).len(), 0, "новый блок цел");
 }
 
+/// Опускаясь на 1/16 блока, вес совершает работу, и если блоку столько не выдержать, он раздавлен: стекло в 12 кДж держит 19,2 т.
 #[test]
-fn weight_never_breaks() {
-    // тысяча тонн стоит на девяти стёклах: работы нет — и поломки нет
-    let mut w = new_world();
-    floor(&mut w, [0, 0], 3, STONE);
-    build(&mut w, plate(0, 3, GLASS, 0, GLASS).into_iter().map(|(c, s)| ([c[1] - 64, 0, c[2]], s)));
-    let b = body(&mut w, &brick([10, 34, 3], IRON), at(-3.0, 1.0, 0.0), Quat::IDENTITY);
-    for tick in 0..200 {
-        run(&mut w, 1);
-        assert!(w.smashed().is_empty() && w.cracked().is_empty(), "тик {tick}: {:?} {:?}", w.smashed(), w.cracked());
+fn weight_crushes_only_what_cannot_bear_it() {
+    let stand = |legs: &[[i32; 3]], cells: &[([i32; 3], u32)], fall: f64| {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 3, STONE);
+        build(&mut w, legs.iter().map(|leg| (*leg, GLASS)));
+        let b = body(&mut w, cells, at(0.0, 1.0 + fall, 0.0), Quat::IDENTITY);
+        // уже на ходу: так с полублока набирают три блока в секунду
+        w.body_mut(b).unwrap().velocity = [0.0, if fall > 0.0 { -0.9 } else { 0.0 }, 0.0];
+        for _ in 0..60 {
+            run(&mut w, 1);
+            if !w.smashed().is_empty() {
+                let mut broken: Vec<_> = w.smashed().iter().map(|s| s.block).collect();
+                broken.sort();
+                let [hit] = w.hits() else { panic!("удары: {:?}", w.hits()) };
+                assert!((hit.energy / (broken.len() as f32 * 12_000.0) - 1.0).abs() < 1e-3 && hit.normal[1] > 0.99, "{hit:?}");
+                return broken;
+            }
+        }
+        assert!(w.body(b).unwrap().asleep(), "улёгся");
+        Vec::new()
+    };
+    // девять стёкол держат 172,8 т: пусть и опустили на них груз с ходу
+    let nine: Vec<[i32; 3]> = (0..9).map(|i| [i / 3, 0, i % 3]).collect();
+    for fall in [0.0, 0.01] {
+        assert_eq!(stand(&nine, &brick([3, 6, 3], IRON), fall), [[0; 3]; 0], "162 т");
+        assert_eq!(stand(&nine, &brick([3, 7, 3], IRON), fall), nine, "189 т");
     }
-    assert!(w.body(b).unwrap().asleep());
+    // балка на двух ножках, груз ближе к левой: на неё приходится 24,7 т, а на правую 10,3
+    let beam: Vec<_> = brick([11, 1, 1], STONE).into_iter().chain((1..9).map(|y| ([2, y, 0], IRON))).collect();
+    assert_eq!(stand(&[[0, 0, 0], [10, 0, 0]], &beam, 0.0), [[0, 0, 0]]);
+}
+
+/// Незерит давит 160 кН на каждый блок высоты, а земля держит 2,4 МН: пятнадцать блоков. Кубы выше уходят до камня, а он держит и сотню.
+#[test]
+fn a_heavy_cube_sinks_through_the_soil_and_stands_on_the_rock() {
+    for (size, low) in [(14, 0.0), (16, -4.0), (20, -4.0)] {
+        let mut w = scene_world(Settings { heights: [-8, 8], ..Settings::default() });
+        rocks(&mut w);
+        crust(&mut w, 2);
+        let half = size as f64 / 2.0;
+        let cube = body(&mut w, &brick([size; 3], NETHERITE), at(-half, 0.0, -half), Quat::IDENTITY);
+        for _ in 0..200 {
+            run(&mut w, 1);
+        }
+        assert!(w.body(cube).unwrap().asleep(), "куб {size} лёг");
+        let deep = height(&w, cube) - half;
+        assert!((deep - low).abs() < 0.01, "куб {size}: низ на {deep}, а должен на {low}");
+    }
+}
+
+/// Как бы тело ни вошло в скалу, плашмя или углом, каждый кубометр отнимает у него около 16 МДж: обломкам деться некуда. Поэтому глубина
+/// ямы — это энергия удара, делённая на площадь и на 16 МПа за вычетом веса.
+#[test]
+fn rock_takes_as_much_from_a_tilted_cube_as_from_a_level_one() {
+    let side = 17;
+    for tilt in [0.0f32, 4.0, 15.0] {
+        for speed in [4.0f32, 20.0, 40.0] {
+            let mut w = scene_world(Settings { heights: [-8, 8], ..Settings::default() });
+            rocks(&mut w);
+            let ground = [ROCK, AIR].map(|state| section(&w, &vec![state; kernel::section::CELLS]));
+            for (x, y, z) in (-3..3).flat_map(|x| (-8..8).flat_map(move |y| (-3..3).map(move |z| (x, y, z)))) {
+                w.put_terrain([x, y, z], ground[(y >= 0) as usize].clone());
+            }
+            let half = side as f64 / 2.0;
+            let rise = half * 1.5 * (tilt as f64).to_radians().sin();
+            let cube = body(&mut w, &brick([side; 3], NETHERITE), at(-half, rise, -half), turned([0.6, 0.0, 0.8], tilt));
+            w.body_mut(cube).unwrap().velocity = [0.0, -speed, 0.0];
+            let (mass, start) = (w.body(cube).unwrap().mass() as f64, height(&w, cube));
+            let (mut broken, mut low) = (0, start);
+            for _ in 0..400 {
+                run(&mut w, 1);
+                let here = w.smashed().iter().filter(|s| s.body.is_none()).count();
+                (broken, low) = (broken + here, if here > 0 { height(&w, cube) } else { low });
+            }
+            assert!(w.body(cube).unwrap().asleep(), "наклон {tilt}, скорость {speed}: лёг");
+            let struck = mass * (speed as f64).powi(2) / 2.0;
+            let calm = struck / (side * side) as f64 / (16e6 - 160e3 * side as f64);
+            let deep = start - rise - height(&w, cube);
+            // углом он уйдёт глубже: сначала давит малая часть днища
+            assert!(deep < calm + 1.0 + 1.2 * rise, "наклон {tilt}, скорость {speed}: яма {deep:.1} при расчётных {calm:.1}");
+            if speed >= 20.0 {
+                let each = (struck + mass * 10.0 * (start - low)) / broken as f64 / 1e6;
+                assert!((12.0..20.0).contains(&each), "наклон {tilt}, скорость {speed}: {each:.1} МДж на блок");
+                assert!(deep > 0.6 * calm, "наклон {tilt}, скорость {speed}: яма {deep:.1} при расчётных {calm:.1}");
+            }
+        }
+    }
+}
+
+/// Рельеф приходит по просьбе, секция за секцией, и порода не слабеет от того, что следующей ещё нет.
+#[test]
+fn rock_is_as_firm_where_it_is_not_loaded_yet() {
+    let deep = |lazy: bool| {
+        let mut w = scene_world(Settings { heights: [-8, 8], ..Settings::default() });
+        rocks(&mut w);
+        let ground = [ROCK, AIR].map(|state| section(&w, &vec![state; kernel::section::CELLS]));
+        let feed = |w: &mut World, at: Vec<[i32; 3]>| at.into_iter().for_each(|at| w.put_terrain(at, ground[(at[1] >= 0) as usize].clone()));
+        if !lazy {
+            feed(&mut w, (-3..3).flat_map(|x| (-8..8).flat_map(move |y| (-3..3).map(move |z| [x, y, z]))).collect());
+        }
+        let cube = body(&mut w, &brick([17; 3], NETHERITE), at(-8.0, 1.0, -8.0), Quat::IDENTITY);
+        w.body_mut(cube).unwrap().velocity = [0.0, -50.0, 0.0];
+        for _ in 0..200 {
+            run(&mut w, 1);
+            let wanted = w.wanted().collect();
+            feed(&mut w, wanted);
+        }
+        assert!(w.body(cube).unwrap().asleep());
+        8.5 - height(&w, cube)
+    };
+    let (whole, lazy) = (deep(false), deep(true));
+    assert!(whole > 17.0 && (whole - lazy).abs() < 0.1, "яма {whole:.2}, а по частям {lazy:.2}");
 }
 
 #[test]
@@ -398,7 +500,7 @@ fn a_huge_crash_is_shown_in_slow_motion() {
     floor(&mut w, [0, 0], 4, AIR);
     build(&mut w, (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-16..0).map(move |y| ([x, y, z], if y < -12 { STONE } else { BRICK })))));
     let hill = body(&mut w, &brick([14, 14, 14], STONE), at(-7.0, 1.0, -7.0), turned([1.0, 0.2, 0.3], 4.0));
-    w.body_mut(hill).unwrap().velocity = [0.0, -45.0, 0.0];
+    w.body_mut(hill).unwrap().velocity = [0.0, -80.0, 0.0];
     let limit = (effort * TICK * 1e9) as u64;
     let whole = |w: &World| w.body(hill).map_or(0.0, |b| b.mass() as f64 * 10.0 * (height(w, hill) + 16.0)) + w.energy();
     let (mut slowed, mut broken, mut most, mut before) = (0, 0, 0, whole(&w));
@@ -418,6 +520,90 @@ fn a_huge_crash_is_shown_in_slow_motion() {
         }
     }
     panic!("холм так и не лёг: {:?}, {:?}", w.stats(), w.body(hill).unwrap().velocity);
+}
+
+/// Огромный незеритовый куб роет яму до бедрока и там встаёт. Касаний у него на все ряды блоков, что он встречает за подшаг, не хватает,
+/// но мимо них он всё равно не пройдёт: внутри него не остаётся ни одного целого блока, а за каждый сломанный уплачено.
+#[test]
+fn a_huge_cube_leaves_nothing_inside_and_stops_at_the_bedrock() {
+    let drop = |size: i32, tilt: f32, speed: f32| {
+        let mut w = scene_world(Settings { effort: f32::INFINITY, threads: 1, heights: [-8, 8], ..Settings::default() });
+        rocks(&mut w);
+        crust(&mut w, 4);
+        let half = size as f64 / 2.0;
+        let cube = body(&mut w, &brick([size; 3], NETHERITE), at(-half, half + 1.0, -half), turned([1.0, 0.2, 0.3], tilt));
+        w.body_mut(cube).unwrap().velocity = [0.0, -speed, 0.0];
+        let whole = |w: &World| w.body(cube).map_or(0.0, |b| b.mass() as f64 * 10.0 * (height(w, cube) + 128.0)) + w.energy();
+        let first = whole(&w);
+        let (mut before, mut broken, mut inside) = (first, 0, 0);
+        for tick in 0..900 {
+            run(&mut w, 1);
+            broken += w.smashed().len();
+            let now = whole(&w);
+            assert!(now <= before + 2e-3 * first, "куб {size}, {tilt}°, {speed} блоков/с, тик {tick}: энергия выросла с {before:.0} до {now:.0} Дж");
+            before = now;
+            let b = w.body(cube).unwrap();
+            if b.asleep() {
+                let low = height(&w, cube) - half;
+                println!("куб {size}, {tilt}°, {speed} блоков/с: лёг на тике {tick}, низ {low:.1}, сломано {broken}, больше всего внутри {inside}");
+                assert!(low > -128.0 - half * 0.75 && broken as i32 > size * size, "низ {low:.1}, сломано {broken}");
+                return low;
+            }
+            let (frame, volume, wide) = (b.frame(), b.volume(), (size as f64 * 0.9) as i32);
+            let middle = b.center_in_world().map(|c| (c >> 32) as i32);
+            let near = |i: usize| middle[i] - wide..=middle[i] + wide;
+            let mut found = 0;
+            for (x, y, z) in near(0).flat_map(|x| near(1).flat_map(move |y| near(2).map(move |z| (x, y, z)))) {
+                let point = at(x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
+                found += (volume.block_at(&frame.local(point), w.blocks()).is_some() && w.terrain().block_at(&point, w.blocks()).is_some()) as usize;
+            }
+            inside = inside.max(found);
+            assert!(found <= 4, "куб {size}, {tilt}°, {speed} блоков/с, тик {tick}: внутри {found} целых блоков");
+        }
+        panic!("куб {size}, {tilt}° так и не лёг: {:?}", w.body(cube).unwrap().velocity);
+    };
+    let lows: Vec<f64> = std::thread::scope(|s| {
+        let cases = [(21, 0.0, 30.0), (21, 33.0, 60.0), (15, 7.0, 150.0), (13, 12.0, 400.0)];
+        cases.map(|(size, tilt, speed)| s.spawn(move || drop(size, tilt, speed))).map(|h| h.join().unwrap()).into()
+    });
+    assert!(lows[3] < -60.0, "быстрый зарылся неглубоко: {lows:?}");
+}
+
+/// После любого крушения тело либо лежит, либо спит, но не дрожит в собственной яме и не проваливается сквозь землю.
+#[test]
+fn after_a_crash_everything_settles() {
+    let fall = |i: usize| {
+        let (size, tilt, speed) = ([6, 14, 9][i % 3], (i as f32 * 13.7) % 90.0, 15.0 + (i as f32 * 7.3) % 60.0);
+        let mut w = scene_world(Settings { effort: f32::INFINITY, threads: 1, ..Settings::default() });
+        floor(&mut w, [0, 0], 3, AIR);
+        build(&mut w, (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-16..0).map(move |y| ([x, y, z], if y < -12 { STONE } else { BRICK })))));
+        let half = size as f64 / 2.0;
+        let hill = body(&mut w, &brick([size; 3], STONE), at(-half, half * 2.0 + 2.0, -half), turned([0.9, 0.2, 0.38], tilt));
+        w.body_mut(hill).unwrap().velocity = [0.0, -speed, 0.0];
+        for _ in 0..400 {
+            run(&mut w, 1);
+            let low = height(&w, hill) - half;
+            assert!(low > -13.0, "размер {size}, наклон {tilt:.0}°, {speed:.0} блоков/с: провалился до {low:.1}");
+            if w.body(hill).unwrap().asleep() {
+                return;
+            }
+        }
+        panic!("размер {size}, наклон {tilt:.0}°, {speed:.0} блоков/с: всё ещё дрожит, {:?}", w.body(hill).unwrap().velocity);
+    };
+    std::thread::scope(|s| (0..6).map(|k| s.spawn(move || (k..60).step_by(6).for_each(fall))).collect::<Vec<_>>().into_iter().for_each(|h| h.join().unwrap()));
+}
+
+/// Обломки с тяжёлого корабля расталкивает тот, кто в него влетел. Для тонны, прошившей окно, корабль в шестьсот тонн — всё равно что стена.
+#[test]
+fn a_light_one_pays_for_the_shards_of_a_heavy_one() {
+    let mut w = range([]);
+    let window = |y: i32, z: i32| (5..10).contains(&y) && (5..10).contains(&z);
+    let ship = (0..15).flat_map(|y| (0..15).flat_map(move |z| (0..3).map(move |x| ([x, y, z], if !window(y, z) { STONE } else if x == 1 { GLASS } else { AIR }))));
+    let ship = body(&mut w, &ship.filter(|c| c.1 != AIR).collect::<Vec<_>>(), at(20.0, 57.0, -7.0), Quat::IDENTITY);
+    let stone = shot(&mut w, &brick([1, 1, 1], STONE), 10.0, 100.0);
+    assert_eq!(fly(&mut w, 10), [(Some(ship), [1, 7, 7])]);
+    let (v, want) = (w.body(stone).unwrap().velocity[0], after(100.0, 1.0, 12.0) as f32);
+    assert!((v - want).abs() < 0.01 * want, "летит {v}, а сквозь стену летел бы {want}");
 }
 
 /// То, что несут в руках, ничего не ломает и само цело. Но толкнуть им другое — уже обычный удар.

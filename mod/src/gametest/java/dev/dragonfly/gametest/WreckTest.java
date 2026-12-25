@@ -15,6 +15,7 @@ import dev.dragonfly.entity.Ride;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -34,6 +35,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -196,6 +198,58 @@ public class WreckTest {
 				near(test, "лежит на обсидиане", test.absolutePos(BlockPos.ZERO).getY() + 1, cube.bounds().minY, 0.05);
 				test.getLevel().getEntitiesOfClass(ItemEntity.class, test.getBounds().inflate(4)).forEach(Entity::discard);
 				test.succeed();
+			}
+		});
+	}
+
+	/** Высота самого нижнего угла её блоков: углов, которые уже отбиты, здесь нет. */
+	private static double lowest(ServerConstruct construct) {
+		AABB box = construct.box();
+		double low = Double.MAX_VALUE;
+		for (BlockPos pos : BlockPos.betweenClosed(construct.zero.offset((int) box.minX, (int) box.minY, (int) box.minZ), construct.zero.offset((int) box.maxX, (int) box.maxY, (int) box.maxZ))) {
+			if (!construct.level().getBlockState(pos).isAir()) {
+				for (int corner = 0; corner < 8; corner++) {
+					low = Math.min(low, construct.toWorld(pos.getX() + (corner & 1), pos.getY() + (corner >> 1 & 1), pos.getZ() + (corner >> 2)).y);
+				}
+			}
+		}
+		return low;
+	}
+
+	/** Незеритовый куб проламывает камень до самого бедрока и там встаёт. Внутри него не остаётся ни одного блока мира, а бедрок цел. */
+	@GameTest(environment = "dragonfly-test:wreck", maxTicks = 300, structure = Shipyard.WIDE, skyAccess = true)
+	public void a_netherite_cube_digs_down_to_the_bedrock(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		BlockPos corner = test.absolutePos(BlockPos.ZERO);
+		BlockPos deep = corner.atY(level.getMinY()), last = corner.offset(23, 5, 23);
+		// под клеткой слой барьеров, а они вечные: на время проверки там до самого бедрока камень
+		Map<BlockPos, BlockState> land = new HashMap<>();
+		BlockPos.betweenClosed(deep, corner.offset(23, -1, 23)).forEach(pos -> land.put(pos.immutable(), level.getBlockState(pos)));
+		int bedrock = (int) land.values().stream().filter(state -> state.is(Blocks.BEDROCK)).count();
+		check(test, bedrock >= 24 * 24, "под клеткой нет бедрока");
+		land.forEach((pos, state) -> level.setBlock(pos, state.is(Blocks.BEDROCK) ? state : Blocks.STONE.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS));
+		fill(test, 0, 0, 0, 23, 5, 23, Blocks.STONE);
+		fill(test, 6, 9, 6, 16, 19, 16, Blocks.NETHERITE_BLOCK);
+		ServerConstruct cube = assemble(test, 6, 9, 6, 16, 19, 16);
+		live(test, cube, t -> {
+			if (t == 3) {
+				ServerConstructs.of(level).launch(cube, new Vec3(0, -60, 0), new Vec3(1.5, 0, 0.9));
+			} else if (t > 10) {
+				int inside = 0;
+				for (BlockPos pos : BlockPos.betweenClosed(deep, last)) {
+					inside += !level.getBlockState(pos).isAir() && !level.getBlockState(BlockPos.containing(cube.toYard(Vec3.atCenterOf(pos)))).isAir() ? 1 : 0;
+				}
+				check(test, inside == 0, "на тике %d внутри куба %d блоков мира", t, inside);
+				if (cube.asleep()) {
+					int left = (int) BlockPos.betweenClosedStream(deep, last).filter(pos -> level.getBlockState(pos).is(Blocks.BEDROCK)).count();
+					double low = lowest(cube) - level.getMinY();
+					System.out.printf(Locale.ROOT, "КУБ: лёг на тике %d, низ на %.3f над дном мира, незерита цело %d из 1331%n", t, low, count(cube, Blocks.NETHERITE_BLOCK));
+					check(test, left == bedrock, "бедрока было %d, стало %d", bedrock, left);
+					near(test, "лежит на бедроке", 1, low, 0.03);
+					land.forEach((pos, state) -> level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS));
+					level.getEntitiesOfClass(ItemEntity.class, AABB.encapsulatingFullBlocks(deep, last)).forEach(Entity::discard);
+					test.succeed();
+				}
 			}
 		});
 	}

@@ -9,6 +9,7 @@ use crate::flood::RoomView;
 use crate::medium::{Air, Liquid, Media, Sea, Wake};
 use crate::pool::Pool;
 use crate::route::Route;
+use crate::rubble::Rubble;
 use crate::save::{Tape, Whole};
 use crate::slots::{Id, Slots};
 use crate::smash::{Cracked, Smashed, Wear, HEAL};
@@ -72,6 +73,8 @@ pub const LONGEST: f32 = 1.0;
 pub(crate) const FADES: usize = 8;
 /// Секунд покоя до сна.
 pub(crate) const REST: f32 = 0.5;
+/// Медленнее стольких блоков/с — покой.
+pub(crate) const CALM: f32 = 0.02;
 /// Запас сверх пути тела: на столько его может отбросить за тот же тик.
 const SPARE: f32 = 1.0;
 /// Касания ищутся заранее, пока между телами ещё есть столько блоков.
@@ -113,8 +116,10 @@ impl World {
                 effort: settings.effort,
                 laws: settings.laws,
                 breaks: settings.breaks,
+                heights: settings.heights,
                 weakest: f32::INFINITY,
                 wear: BTreeMap::new(),
+                rubble: Rubble::default(),
                 spared: BTreeMap::new(),
             },
             bodies: Slots::default(),
@@ -407,6 +412,7 @@ impl World {
         }
         self.memory.retain(|(a, b), _| *a != id && *b != id);
         self.ground.wear.retain(|(owner, _), _| *owner != id);
+        self.ground.rubble.forget(id);
         self.ground.spared.retain(|(owner, _), _| *owner != id);
         true
     }
@@ -523,6 +529,29 @@ impl World {
 
     // сон
 
+    /// Сила (Н) в точке мира на ближайший тик. Спящее просыпается, только если вся его нагрузка заметно переменилась.
+    pub fn push(&mut self, id: Id, force: V3, point: Point) -> bool {
+        self.bodies.get_mut(id).map(|body| body.push(force, point)).is_some()
+    }
+
+    /// Момент силы (Н·блок) на ближайший тик, см. [`World::push`].
+    pub fn twist(&mut self, id: Id, torque: V3) -> bool {
+        self.bodies.get_mut(id).map(|body| body.twist(torque)).is_some()
+    }
+
+    /// Удар: импульс (кг·блок/с) в точке мира. Спящее, которого он почти не сдвинет, не просыпается: такой удар гасит опора.
+    pub fn strike(&mut self, id: Id, impulse: V3, point: Point) -> bool {
+        let Some(body) = self.bodies.get(id) else { return false };
+        let (velocity, spin) = body.kick(&impulse, point);
+        if body.asleep() {
+            if body.pace(&velocity, &spin) < CALM {
+                return true;
+            }
+            self.wake(id);
+        }
+        self.bodies.get_mut(id).map(|body| body.strike(impulse, point)).is_some()
+    }
+
     pub fn wake(&mut self, id: Id) {
         let Some(body) = self.bodies.get_mut(id) else { return };
         body.quiet = 0.0;
@@ -577,8 +606,12 @@ impl World {
         self.clock = self.clock.wrapping_add(1);
         let clock = self.clock;
         self.ground.wear.retain(|_, wear| clock.wrapping_sub(wear.when) < HEAL);
+        self.ground.rubble.sweep(clock);
         self.bodies.iter_mut().for_each(|(_, body)| body.begin_tick());
+        self.wake_those(Body::stirred);
         let groups = self.gather(time);
+        // остались те, кого в этом тике не считают
+        self.bodies.iter_mut().for_each(|(_, body)| body.relax());
         self.stats.groups = groups.len() as u32;
         let (ground, groups) = self.pool.run(std::mem::take(&mut self.ground), groups, &mut self.desk);
         self.ground = ground;
@@ -601,16 +634,26 @@ impl World {
     /// Просит рельеф, который понадобится телам через тик: его как раз успеют прислать, и на границе секций никто не встанет.
     fn foresee(&mut self, time: f32) {
         let [bottom, top] = self.settings.heights;
-        for (_, body) in self.bodies.iter().filter(|(_, b)| b.is_free() && !b.held && !b.asleep()) {
+        // кто роет, тому нужна и следующая секция: от неё зависит, как крепко держит порода, см. `Group::hold`
+        let digs: BTreeSet<Id> = self.smashed.iter().filter(|s| s.body.is_none()).filter_map(|s| s.by).collect();
+        for (id, body) in self.bodies.iter().filter(|(_, b)| b.is_free() && !b.held && !b.asleep()) {
             let route = Route::new(body, self.ground.gravity, time).spared(SPARE);
             let (Some(space), Some(girth)) = (route.space(body), route.girth(body)) else { continue };
             let (space, girth) = (wider(space, fine(SKIRT)), girth.wider(SKIRT));
             let [low, high] = around(&space);
+            let along = (0..3).fold(0, |best, i| if body.velocity[i].abs() > body.velocity[best].abs() { i } else { best });
+            let next = digs.contains(&id).then(|| [0, 1, 2].map(|i| if i == along { body.velocity[i].signum() as i32 } else { 0 }));
             for y in low[1].max(bottom)..=high[1].min(top - 1) {
                 for z in low[2]..=high[2] {
                     for x in low[0]..=high[0] {
-                        if self.ground.terrain.find([x, y, z]).is_none() && girth.needs([x, y, z]) {
-                            self.wanted.insert([x, y, z]);
+                        if !girth.needs([x, y, z]) {
+                            continue;
+                        }
+                        for [dx, dy, dz] in std::iter::once([0; 3]).chain(next) {
+                            let at = [x + dx, y + dy, z + dz];
+                            if (bottom..top).contains(&at[1]) && self.ground.terrain.find(at).is_none() {
+                                self.wanted.insert(at);
+                            }
                         }
                     }
                 }
@@ -631,7 +674,9 @@ impl World {
             self.cracked.push(Cracked { body: (key.0 != 0).then_some(key.0), block: key.1, part });
         }
         for smashed in &self.smashed {
-            self.ground.wear.remove(&(smashed.body.unwrap_or(0), smashed.block));
+            let of = smashed.body.unwrap_or(0);
+            self.ground.wear.remove(&(of, smashed.block));
+            self.ground.rubble.add(of, smashed.block, self.clock);
         }
         let holes: Vec<[i32; 3]> = self.smashed.iter().filter(|s| s.body.is_none()).map(|s| s.block).collect();
         if !holes.is_empty() {

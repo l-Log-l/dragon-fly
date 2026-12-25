@@ -59,6 +59,15 @@ record Deck(ClientGameTestContext context, TestServerContext server) {
 		}
 	}
 
+	/** Держит её на месте, пока картинка не догонит игру: на занятой машине свет и сетки готовы не сразу. */
+	void settle() {
+		int left = 400;
+		do {
+			steer(Vec3.ZERO, Vec3.ZERO, 2);
+		} while (left-- > 0 && !context.computeOnClient(client -> of(client).light.fresh() && of(client).model.fresh() && client.levelRenderer.hasRenderedAllSections()));
+		check(left > 0, "картинка так и не готова");
+	}
+
 	/** То же, но к этим скоростям палуба идёт плавно: рывок сбил бы стоящих с ног. */
 	void sail(Vec3 velocity, Vec3 spin) {
 		server.runOnServer(minecraft -> sail(of(minecraft.overworld()), velocity, spin));

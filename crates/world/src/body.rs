@@ -6,6 +6,7 @@ use crate::medium::{into, Around, Wake};
 use crate::save::{pass_volume, Tape};
 use crate::skin::Skin;
 use crate::spin::{midway, steady};
+use crate::world::{CALM, REST};
 use kernel::fixed::{add, from_block, from_units, inside_world, sub, Point, FAR, UNITS};
 use kernel::hull::Hull;
 use kernel::mass::{section_offset, Sums, PER_KILOGRAM};
@@ -14,7 +15,8 @@ use kernel::rot::{Frame, Pose, Quat};
 use kernel::section::{Blocks, Section, ROWS};
 use kernel::volume::Volume;
 use solver::problem::Inertia;
-use solver::small::{add3, cross, dot3, scaled, sub3, V3};
+use solver::small::{add3, cross, dot3, length, scaled, sub3, V3};
+use std::mem::take;
 
 /// Быстрее этого, блоков/с, не движется ни одна точка тела. За тик это 40 блоков: столько пути мир и проверяет.
 pub const FASTEST: f32 = 800.0;
@@ -75,9 +77,14 @@ pub struct Body {
     /// Удары не ломают ни его, ни то, во что оно упёрлось: его несут в руках.
     pub gentle: bool,
 
+    /// Сколько ещё подшагов помнить, что при нём ломались блоки, см. [`crate::plow`].
+    pub(crate) wrecks: u8,
+
     /// Вода и воздух вокруг.
     pub(crate) around: Around,
 
+    /// Сила и момент, с которыми оно прожило последний тик. Уснувшее лежит под ними и дальше, см. [`Body::stirred`].
+    pub(crate) load: [V3; 2],
     /// Сколько секунд тело почти не движется.
     pub(crate) quiet: f32,
     /// Номер спящей группы; 0 — не спит.
@@ -119,7 +126,9 @@ impl Body {
             gravity: 1.0,
             held: false,
             gentle: false,
+            wrecks: 0,
             around: Around::default(),
+            load: [[0.0; 3]; 2],
             quiet: 0.0,
             bed: 0,
         }
@@ -217,12 +226,37 @@ impl Body {
         add3(&self.velocity, &cross(&self.spin, &blocks3(sub(point, self.at))))
     }
 
+    /// Какие скорости даёт телу импульс в точке мира.
+    pub(crate) fn kick(&self, impulse: &V3, point: Point) -> (V3, V3) {
+        let twist = cross(&blocks3(sub(point, self.at)), impulse);
+        (scaled(impulse, 1.0 / self.mass), self.spin_from(&self.principal_in_world(), &twist))
+    }
+
+    /// Быстрее чего ни одна точка тела с такими скоростями не движется.
+    pub(crate) fn pace(&self, velocity: &V3, spin: &V3) -> f32 {
+        length(velocity) + length(spin) * self.reach
+    }
+
+    /// Давит ли на спящее не то, с чем оно уснуло. Мелочь не в счёт: за время, которого хватает, чтобы уснуть, она не разогнала бы
+    /// тело до заметной скорости.
+    pub(crate) fn stirred(&self) -> bool {
+        let force = sub3(&self.force, &self.load[0]);
+        let spin = self.spin_from(&self.principal_in_world(), &sub3(&self.torque, &self.load[1]));
+        self.is_free() && !self.held && self.pace(&scaled(&force, 1.0 / self.mass), &spin) * REST > CALM
+    }
+
+    /// Силы отработали своё: на следующий тик их зададут заново. Спящее помнит те, с которыми уснуло.
+    pub(crate) fn relax(&mut self) {
+        let load = [take(&mut self.force), take(&mut self.torque)];
+        if !self.asleep() {
+            self.load = load;
+        }
+    }
+
     /// Удар: импульс (кг·блок/с) в точке мира.
     pub fn strike(&mut self, impulse: V3, point: Point) {
         if self.is_free() {
-            let twist = cross(&blocks3(sub(point, self.at)), &impulse);
-            let axes = self.principal_in_world();
-            let (velocity, spin) = (scaled(&impulse, 1.0 / self.mass), self.spin_from(&axes, &twist));
+            let (velocity, spin) = self.kick(&impulse, point);
             self.velocity = add3(&self.velocity, &velocity);
             self.spin = add3(&self.spin, &spin);
             // удар достался телу, а не воде: она примет свою долю в ближайшем подшаге
@@ -358,12 +392,14 @@ impl Body {
         for vector in [&mut self.velocity, &mut self.spin, &mut self.force, &mut self.torque] {
             tape.pass(vector);
         }
+        tape.pass(&mut self.load);
         for number in [&mut self.gravity, &mut self.quiet] {
             tape.pass(number);
         }
         tape.pass(&mut self.bed);
         tape.pass(&mut self.held);
         tape.pass(&mut self.gentle);
+        tape.pass(&mut self.wrecks);
         tape.pass(&mut self.holes);
         if tape.reads() {
             if self.weights_sound() {
@@ -531,12 +567,20 @@ impl Body {
 
     /// Сдвигает тело за `time` со скоростями `velocity` и `spin`.
     pub(crate) fn travel(&mut self, velocity: &V3, spin: &V3, time: f32) {
-        for i in 0..3 {
-            self.at[i] = (self.at[i] + fine(velocity[i] * time)).clamp(-EDGE, EDGE);
-        }
-        if *spin != [0.0; 3] {
-            self.rot = turn_by(&scaled(spin, time)).after(self.rot);
-        }
+        (self.at, self.rot) = self.moved(velocity, spin, time);
+    }
+
+    fn moved(&self, velocity: &V3, spin: &V3, time: f32) -> (Point, Quat) {
+        let at = std::array::from_fn(|i| (self.at[i] + fine(velocity[i] * time)).clamp(-EDGE, EDGE));
+        (at, if *spin == [0.0; 3] { self.rot } else { turn_by(&scaled(spin, time)).after(self.rot) })
+    }
+
+    /// Поза, в которую [`Body::travel`] его приведёт.
+    pub(crate) fn ahead(&self, velocity: &V3, spin: &V3, time: f32) -> Frame {
+        let (velocity, spin) = self.tame(velocity, spin);
+        let (at, rot) = self.moved(&velocity, &spin, time);
+        let axes = rot.matrix();
+        Frame { at: sub(at, axes.apply(self.center)), axes }
     }
 
     /// Скорость вращения `spin`, найденная при повороте `old`, — для нынешнего поворота. Момент импульса при повороте

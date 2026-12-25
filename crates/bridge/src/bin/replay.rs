@@ -1,9 +1,9 @@
 //! Повторяет запись «чёрного ящика».
 //!
-//! `cargo run --release -p bridge --bin replay -- файл.dfr [номер тела]` — сходится ли повтор, где он разошёлся и какие шаги были
-//! самыми долгими; с номером тела печатает его путь по тикам.
+//! `cargo run --release -p bridge --bin replay -- файл.dfr [номер тела | приказы]` — сходится ли повтор, где он разошёлся и какие шаги
+//! были самыми долгими; с номером тела печатает его путь по тикам, со словом «приказы» — что движку велели перед каждым шагом.
 
-use dragonfly_engine::record::play;
+use dragonfly_engine::record::{orders, play};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -11,11 +11,19 @@ fn main() {
         eprintln!("укажите файл записи");
         std::process::exit(2);
     };
-    let follow = args.next().and_then(|id| id.parse::<u64>().ok());
+    let what = args.next().unwrap_or_default();
+    let follow = what.parse::<u64>().ok();
     let file = std::fs::read(&path).unwrap_or_else(|e| {
         eprintln!("{path}: {e}");
         std::process::exit(2);
     });
+    if what == "приказы" {
+        let heard = orders(&file, |step, order| println!("шаг {step}: {}", format!("{order:?}").chars().take(200).collect::<String>()));
+        if let Err(why) = heard {
+            eprintln!("{path}: {why}");
+        }
+        return;
+    }
     let mut troubles = 0;
     let mut times = Vec::new();
     let played = play(&file, 0, |space, step, spent| {

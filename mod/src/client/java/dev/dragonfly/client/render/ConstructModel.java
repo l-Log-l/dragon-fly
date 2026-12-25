@@ -62,9 +62,14 @@ public final class ConstructModel implements AutoCloseable {
 		flood = new Flood(construct);
 	}
 
-	/** Сменились её блоки или корпус. */
+	/** Сменились её блоки. */
 	public void changed() {
 		flood.changed();
+	}
+
+	/** Сменился корпус. */
+	public void refitted() {
+		flood.refitted();
 	}
 
 	/** Стоит ли её корпус в лаве или другой непрозрачной жидкости. */
@@ -190,11 +195,11 @@ public final class ConstructModel implements AutoCloseable {
 	 * своего света, а до тех пор о них здесь не знают.
 	 */
 	boolean prepared() {
-		boolean[] ready = {construct.whole() && construct.light.known()};
+		boolean[] ready = {construct.whole() && !construct.dusk && construct.light.known() && !stale()};
 		if (ready[0]) {
 			construct.blocks((at, blocks) -> {
 				SectionModel section = section(at.minBlockX(), at.minBlockY(), at.minBlockZ());
-				ready[0] &= section != null && section.mesh != null;
+				ready[0] &= section != null && section.mesh != null && !section.busy;
 			});
 		}
 		return ready[0];
@@ -202,6 +207,11 @@ public final class ConstructModel implements AutoCloseable {
 
 	boolean stale() {
 		return !dirty.isEmpty();
+	}
+
+	/** Собрано ли всё, что сменилось. */
+	public boolean fresh() {
+		return !stale() && flood.fresh() && sections.values().stream().noneMatch(section -> section.busy);
 	}
 
 	/** @param playerNow собирать ли сразу то, что сменил сам игрок, @param nearNow и всё, что рядом с ним */

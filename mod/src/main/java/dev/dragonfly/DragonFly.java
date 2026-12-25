@@ -14,6 +14,7 @@ import dev.dragonfly.entity.Recall;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
+import dev.dragonfly.net.DuskPayload;
 import dev.dragonfly.net.GluePayload;
 import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.GunPayload;
@@ -71,6 +72,7 @@ public final class DragonFly implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(VanishPayload.TYPE, VanishPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LandPayload.TYPE, LandPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LiftPayload.TYPE, LiftPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(DuskPayload.TYPE, DuskPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(LimitPayload.TYPE, LimitPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(MaterialsPayload.TYPE, MaterialsPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(MotionPayload.TYPE, MotionPayload.CODEC);

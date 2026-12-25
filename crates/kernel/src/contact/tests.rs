@@ -61,6 +61,12 @@ fn float(v: i64) -> f64 {
     v as f64 / BLOCK as f64
 }
 
+/// Держат ли тело две стенки, стоящие друг против друга.
+fn squeezed(list: &[Touch]) -> bool {
+    let near = || list.iter().filter(|t| t.gap < SKIN);
+    near().any(|a| near().any(|b| a.along(b) < -FACING))
+}
+
 fn is_up(t: &Touch) -> bool {
     t.normal[1] > ROT_ONE - 2000
 }
@@ -456,8 +462,8 @@ fn no_collision_is_missed() {
             if seen {
                 one_more(&ahead);
             }
-            // после шага углубление найдено всегда, а если заранее его видно не было — хотя бы на половину глубины
-            if worst >= -SKIN || !seen && float(worst) > -deep * 0.5 {
+            // после шага углубление найдено всегда, а если заранее его видно не было — хотя бы на половину глубины; в щели держат обе стены
+            if (worst >= -SKIN || !seen && float(worst) > -deep * 0.5) && !squeezed(&found) {
                 one_more(&missed);
                 eprintln!("пропуск: раунд {round}, случай {case}: глубина {deep:.4}, найдено {:.4}, касаний {}", float(worst), found.len());
             }
@@ -491,23 +497,23 @@ fn a_stuck_body_finds_the_way_out() {
             one_more(&total);
             let mut known = Vec::new();
             let mut before = pose(spot, m.rot);
-            let mut pushes = [[0.0; 3]; 2];
+            let mut held = Vec::new();
             for _ in 0..60 {
                 let place = pose(spot, m.rot);
                 let found = touches(&a, &v, &Relative::new(&place, &Frame::WORLD, &before, &Frame::WORLD), &b, &known);
                 before = place;
+                held.clone_from(&found);
                 let Some(worst) = found.iter().filter(|t| t.gap < -BLOCK / 10_000).min_by_key(|t| t.gap) else {
                     break;
                 };
                 known = remembered(&found);
                 let n = worst.normal.map(|c| c as f64 / ROT_ONE as f64);
                 let push = -float(worst.gap);
-                pushes = [pushes[1], n];
                 spot = add(spot, at(n[0] * push, n[1] * push, n[2] * push));
             }
             if deep(spot) > 0.02 {
-                // единственная причина не выйти — щель у́же тела: его толкают две стенки навстречу друг другу
-                assert!(dot(pushes[0], pushes[1]) < -0.9, "раунд {round}, случай {case}: застряло не в щели");
+                // единственная причина не выйти — щель у́же тела
+                assert!(squeezed(&held), "раунд {round}, случай {case}: застряло не в щели");
                 one_more(&jammed);
             }
         }
@@ -515,6 +521,44 @@ fn a_stuck_body_finds_the_way_out() {
     let (jammed, total) = (jammed.into_inner(), total.into_inner());
     eprintln!("застрявших {total}, зажато в щели {jammed}");
     assert!(total > 1500 && jammed * 300 < total);
+}
+
+/// Сосед сломан, и у блока открылись углы, которые уже внутри чужого тела. Пока идёт крушение, держит каждый; в спокойное время это
+/// чужой блок, поставленный внутрь корабля, и на него хватает одного касания.
+#[test]
+fn corners_opened_by_a_break_hold_while_things_break() {
+    let b = blocks();
+    let plate = ready(&brick([-4, 0, -4], [5, 2, 5], STONE), &b);
+    let left = ready(&brick([0, 0, 0], [3, 1, 1], STONE), &b);
+    let place = Relative::still(&pose(at(0.1, 0.7, 0.2), yaw(0.3)), &Frame::WORLD);
+    let deep = |fresh: bool| {
+        let mut out = Vec::new();
+        find(&plate, &left, &place, &b, &Limits { fresh, ..Limits::default() }, &[], &mut Scratch::default(), &mut out);
+        out.retain(|t| t.gap < -SKIN);
+        assert!(out.iter().all(|t| is_up(t) && (float(t.gap) + 0.3).abs() < 1e-3), "{out:?}");
+        out.len()
+    };
+    assert_eq!((deep(false), deep(true)), (1, 4));
+}
+
+/// Нижний угол закопан глубже, чем бывают касания, а выше него опереться не на что: наклонённое тело касается земли только им.
+#[test]
+fn a_buried_body_does_not_sink_through_the_ground() {
+    let b = blocks();
+    let ground = ready(&brick([-8, -12, -8], [8, 0, 8], STONE), &b);
+    let cube = ready(&brick([0, 0, 0], [3, 3, 3], STONE), &b);
+    let rot = turned([0.4, 0.2, 0.5]);
+    let low = pose([0; 3], rot).axes;
+    let lowest = (0..8).map(|i| low.apply_units([0, 1, 2].map(|k| (i >> k & 1) * 3 * UNITS))[1]).min().unwrap();
+    for deep in [0.3, 0.6, 1.4, 3.0, 5.5] {
+        let place = Relative::still(&pose([at(0.3, 0.0, 0.0)[0], -lowest - at(deep, 0.0, 0.0)[0], 0], rot), &Frame::WORLD);
+        let found = touches(&cube, &ground, &place, &b, &[]);
+        let worst = found.iter().min_by_key(|t| t.gap).unwrap_or_else(|| panic!("на глубине {deep} ничто не держит"));
+        assert!(is_up(worst) && (float(worst.gap) + deep).abs() < 0.01, "глубина {deep}: {worst:?}");
+    }
+    // рядом с землёй, но снаружи — ничего лишнего
+    let place = Relative::still(&pose([0, -lowest + at(0.3, 0.0, 0.0)[0], 0], rot), &Frame::WORLD);
+    assert!(touches(&cube, &ground, &place, &b, &[]).is_empty());
 }
 
 #[test]

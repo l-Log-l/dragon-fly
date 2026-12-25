@@ -74,9 +74,19 @@ final class Flood implements AutoCloseable {
 		level = (ClientLevel) construct.level();
 	}
 
-	/** Сменились её блоки или корпус. */
+	/** Сменились её блоки. */
 	void changed() {
 		panes.changed();
+	}
+
+	/** Сменился корпус. */
+	void refitted() {
+		panes.wrong();
+	}
+
+	/** Собрано ли всё, что сменилось. */
+	boolean fresh() {
+		return construct.rooms().cells().isEmpty() || panes.fresh();
 	}
 
 	/** Сменился свет её клеток. */

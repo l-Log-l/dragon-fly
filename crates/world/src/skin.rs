@@ -202,7 +202,7 @@ impl Skin {
     pub fn new(hull: Hull, blocks: &Blocks, center: Point) -> Skin {
         let mut skin = Skin { hull, center, posts: Vec::new(), faces: Vec::new(), clusters: Vec::new(), cabins: Vec::new(), deepest: 0.0, volume: 0.0 };
         let corner = skin.corner([0; 3]);
-        skin.cabins = skin.hull.rooms.iter().map(|r| Cabin::new(r, &corner)).collect();
+        skin.cabins = skin.hull.rooms.iter().map(|r| Cabin::new(r, &corner, skin.hull.axis)).collect();
         let sections = std::mem::take(&mut skin.hull.sections);
         let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
         for section in &sections {

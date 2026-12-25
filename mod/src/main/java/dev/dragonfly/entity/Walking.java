@@ -189,9 +189,9 @@ public class Walking {
 			return null;
 		}
 		ride = Ride.now(entity);
+		boolean own = own(entity), fresh = ride.unsure, touched = false;
 		ride.unsure = false;
 		describe(entity, ride);
-		boolean own = own(entity), touched = false;
 		double length = Math.min(motion.length(), FAR);
 		int parts = Math.max(Mth.ceil(length / STRIDE), 1);
 		Vec3 part = parts == 1 ? motion : motion.scale(length / motion.length() / parts);
@@ -221,8 +221,8 @@ public class Walking {
 			touched |= step(engine, entity, ride, part);
 		}
 		Vec3 way = way(entity, motion);
-		if (!own && tread.footing.on == 0) {
-			// место игрока пришло готовым, без падения: стоит ли он, видно, если опустить его ещё чуть-чуть
+		if ((!own || fresh) && tread.footing.on == 0) {
+			// место пришло готовым, без падения: стоит ли оно, видно, если опустить его ещё чуть-чуть
 			walker.feetX = tread.feetX;
 			walker.feetY = tread.feetY;
 			walker.feetZ = tread.feetZ;
@@ -1168,7 +1168,7 @@ public class Walking {
 		}
 	}
 
-	/** Конец тика: стоящие и плавающие в её воде давят весом. Спящую конструкцию будит только тот, кто перешёл на другое место. */
+	/** Конец тика: стоящие и плавающие в её воде давят весом. Под прежним весом спящая конструкция спит и дальше: движок помнит его. */
 	public void weigh(Orders orders) {
 		for (Entity entity : riders) {
 			Ride ride = Ride.of(entity);
@@ -1176,12 +1176,7 @@ public class Walking {
 			if (host == null || entity.isRemoved()) {
 				continue;
 			}
-			Vec3 at = entity.position();
-			Vec3 local = host.frame().in(at.x, at.y, at.z);
-			if (!host.asleep() || ride.pressed == null || ride.pressed.distanceToSqr(local) > 0.25) {
-				ride.pressed = local;
-				orders.push(host.id, 0, -Weight.laden(entity) * GRAVITY, 0, Pose.fixed(at.x), Pose.fixed(at.y), Pose.fixed(at.z));
-			}
+			orders.push(host.id, 0, -Weight.laden(entity) * GRAVITY, 0, Pose.fixed(entity.getX()), Pose.fixed(entity.getY()), Pose.fixed(entity.getZ()));
 		}
 	}
 

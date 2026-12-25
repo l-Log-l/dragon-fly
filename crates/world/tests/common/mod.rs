@@ -50,6 +50,14 @@ pub const LEAF: u32 = 22;
 /// Верхний полублок.
 pub const EAVE: u32 = 23;
 
+/// Настоящие порода и незерит, см. [`rocks`].
+pub const DIRT: u32 = 24;
+pub const ROCK: u32 = 25;
+pub const SLATE: u32 = 26;
+pub const BEDROCK: u32 = 27;
+pub const NETHERITE: u32 = 28;
+pub const LOG: u32 = 29;
+
 /// Поверхность воды над низом своей клетки.
 pub const SURFACE: f64 = 228.0 / 256.0;
 
@@ -97,6 +105,42 @@ pub fn scene_world(settings: Settings) -> World {
     w.set_material(4, Material { strength: 12.0, ..Material::default() });
     w.set_material(5, Material { strength: 100.0, ..Material::default() });
     w
+}
+
+/// Блоки с весом и прочностью, как у настоящих в игре.
+pub fn rocks(w: &mut World) {
+    let table = [(DIRT, 1500, 150.0), (ROCK, 2600, 1000.0), (SLATE, 2800, 1700.0), (BEDROCK, 3000, 1e9), (NETHERITE, 16_000, 60_000.0), (LOG, 600, 300.0)];
+    for (i, (state, kg, strength)) in table.into_iter().enumerate() {
+        let material = 10 + i as u16;
+        w.blocks_mut().set_state(state, Block { shape: CUBE, material, solid: true, ..Block::default() });
+        w.weights_mut().set(state, kg * PER_KILOGRAM, &Shape::from_boxes(&[[0, 0, 0, 256, 256, 256]]).unwrap());
+        w.set_material(material, Material { strength, ..Material::default() });
+    }
+}
+
+/// Земля до самого дна мира: поверхность на высоте 0, бедрок с рваным верхом — под −123, самый низ −128. `half` секций в каждую сторону.
+pub fn crust(w: &mut World, half: i32) {
+    let ragged = |x: i32, z: i32, y: i32| ((x * 7349 + z * 9151 + y * 31337) as u32).wrapping_mul(2_654_435_761) >> 24;
+    for x in -half..half {
+        for z in -half..half {
+            for y in -8..8 {
+                let state = |i: i32| {
+                    let (cx, cy, cz) = (x * 16 + (i & 15), y * 16 + (i >> 8), z * 16 + (i >> 4 & 15));
+                    match cy {
+                        -128 => BEDROCK,
+                        ..=-124 if ragged(cx, cz, cy) < 52 * (-123 - cy) as u32 => BEDROCK,
+                        ..=-65 => SLATE,
+                        ..=-5 => ROCK,
+                        ..=-1 => DIRT,
+                        _ => AIR,
+                    }
+                };
+                let states: Vec<u32> = (0..CELLS as i32).map(state).collect();
+                let s = section(w, &states);
+                w.put_terrain([x, y, z], s);
+            }
+        }
+    }
 }
 
 pub fn section(w: &World, states: &[u32]) -> Section {

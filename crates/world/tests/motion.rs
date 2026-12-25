@@ -33,6 +33,45 @@ fn block_lands_rests_and_sleeps() {
     }
 }
 
+/// Кто стоит на теле, давит на него каждый тик. Пока груз прежний, тело спит под ним, а перемену замечает: и прибавку, и уход.
+#[test]
+fn a_sleeper_minds_only_a_changed_load() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, STONE);
+    let b = body(&mut w, &brick([4, 1, 4], STONE), at(-2.0, 0.0, -2.0), Quat::IDENTITY);
+    let weight = w.body(b).unwrap().mass() * 10.0;
+    // тик с грузом у края: спало ли тело, пока его считали
+    let bear = |w: &mut World, loads: &[(f32, f64)]| {
+        for &(share, x) in loads {
+            assert!(w.push(b, [0.0, -weight * share, 0.0], at(x, 1.0, 0.0)));
+        }
+        run(w, 1);
+        w.stats().tally.solves == 0
+    };
+    let slept = |w: &mut World, loads: &[(f32, f64)]| (0..40).filter(|_| bear(w, loads)).count();
+    // секунда на то, чтобы лечь и уснуть, дальше ни одного решения
+    slept(&mut w, &[(0.1, 1.5)]);
+    assert!(w.body(b).unwrap().asleep(), "стоящий на теле не даёт ему уснуть");
+    assert_eq!(slept(&mut w, &[(0.1, 1.5)]), 40, "груз прежний");
+    assert_eq!(slept(&mut w, &[(0.1, 1.5), (0.0005, -1.5)]), 40, "курица сдвинула скалу");
+    let changed = [vec![(0.2, 1.5)], vec![(0.2, -1.5)], vec![]];
+    for loads in changed {
+        let still = slept(&mut w, &loads);
+        assert!((20..40).contains(&still), "груз стал {loads:?}, а тело спало {still} тиков из 40");
+        assert!(w.body(b).unwrap().asleep() && slept(&mut w, &loads) == 40);
+    }
+    // удар: слабый гасит опора, сильный будит
+    let mass = w.body(b).unwrap().mass();
+    assert!(w.strike(b, [0.01 * mass, 0.0, 0.0], center_of(&w, b)) && w.body(b).unwrap().asleep());
+    assert!(w.strike(b, [3.0 * mass, 0.0, 0.0], center_of(&w, b)) && !w.body(b).unwrap().asleep());
+    run(&mut w, 1);
+    assert!(speed(&w, b) > 2.0);
+}
+
+fn center_of(w: &World, id: Id) -> kernel::fixed::Point {
+    w.body(id).unwrap().center_in_world()
+}
+
 #[test]
 fn resting_body_does_not_creep() {
     let mut w = new_world();

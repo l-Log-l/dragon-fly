@@ -10,6 +10,7 @@ use crate::body::Body;
 use crate::group::{Ground, Material, Memory};
 use crate::joint::{Axis, Drive, End, Joint};
 use crate::medium::{Air, Liquid};
+use crate::rubble::Heap;
 use crate::slots::{Id, Slots};
 use crate::smash::Wear;
 use crate::world::{Settings, World};
@@ -209,6 +210,7 @@ fields! {
     // число потоков — дело машины, а не мира
     Settings { gravity, heights, laws, breaks, effort }
     Wear { taken, strength, when, state }
+    Heap { fresh, old, since }
     Fence { low, high }
     End { body, point, turn }
     Joint { a, b, axes, drives, collide, strength, turns, pushes, time, place, force, torque }
@@ -511,10 +513,14 @@ impl Whole<'_> {
         tape.pass(&mut ground.effort);
         tape.pass(&mut ground.laws);
         tape.pass(&mut ground.breaks);
+        ground.heights = self.settings.heights;
         tape.pass(&mut ground.fences);
         let mut wear: Vec<((Id, [i32; 3]), Wear)> = std::mem::take(&mut ground.wear).into_iter().collect();
         tape.pass(&mut wear);
         ground.wear = wear.into_iter().collect();
+        let mut rubble: Vec<((Id, [i32; 3]), Heap)> = std::mem::take(&mut ground.rubble.0).into_iter().collect();
+        tape.list(&mut rubble, || ((0, [0; 3]), Heap::default()), |one, tape| tape.pass(one));
+        ground.rubble.0 = rubble.into_iter().collect();
         let mut spared: Vec<((Id, [i32; 3]), Rows)> = std::mem::take(&mut ground.spared).into_iter().collect();
         tape.list(&mut spared, || ((0, [0; 3]), [0; ROWS]), |one, tape| tape.pass(one));
         ground.spared = spared.into_iter().collect();

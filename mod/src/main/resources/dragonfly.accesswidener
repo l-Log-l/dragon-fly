@@ -36,6 +36,7 @@ accessible field net/minecraft/world/entity/Entity deltaMovement Lnet/minecraft/
 accessible field net/minecraft/world/entity/Entity blockPosition Lnet/minecraft/core/BlockPos;
 accessible field net/minecraft/world/entity/Entity chunkPosition Lnet/minecraft/world/level/ChunkPos;
 accessible field net/minecraft/world/entity/Entity inBlockState Lnet/minecraft/world/level/block/state/BlockState;
+accessible field net/minecraft/world/level/entity/LevelEntityGetterAdapter sectionStorage Lnet/minecraft/world/level/entity/EntitySectionStorage;
 accessible field net/minecraft/world/entity/Entity levelCallback Lnet/minecraft/world/level/entity/EntityInLevelCallback;
 accessible field net/minecraft/world/entity/Entity movementThisTick Ljava/util/ArrayDeque;
 accessible class net/minecraft/world/entity/Entity$Movement

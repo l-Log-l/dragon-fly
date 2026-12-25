@@ -40,6 +40,7 @@
 		"RenderSectionMixin",
 		"RenderSectionRegionMixin",
 		"ShaderManagerMixin",
+		"SkyLightSectionStorageMixin",
 		"SoundBufferLibraryMixin",
 		"SoundEngineMixin",
 		"SubtitleOverlayMixin",

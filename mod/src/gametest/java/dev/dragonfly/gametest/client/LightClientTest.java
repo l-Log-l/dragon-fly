@@ -7,6 +7,7 @@ import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.gametest.Shipyard;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -55,8 +56,25 @@ public class LightClientTest implements FabricClientGameTest {
 		}
 	}
 
+	private void pin(boolean pinned) {
+		server.runOnServer(minecraft -> ServerConstructs.of(minecraft.overworld()).pin(Deck.of(minecraft.overworld()), pinned));
+	}
+
 	private Path shot(String name) {
 		return context.takeScreenshot("light-" + name);
+	}
+
+	/** Снимает с двух сторон: угол, которого не видно с одной, темнел у каждого корабля, и никто этого не замечал. */
+	private Path[] both(String name) {
+		Path front = shot(name);
+		Vec3 eye = context.computeOnClient(client -> client.player.position());
+		String back = context.computeOnClient(client -> String.format(Locale.ROOT, "tp @a %f %f %f %f %f", eye.x, eye.y, eye.z, client.player.getYRot(), client.player.getXRot()));
+		run("tp @a -7.5 -49.5 -7.5 -45 18");
+		context.waitTicks(15);
+		Path behind = shot(name + "-behind");
+		run(back);
+		context.waitTicks(5);
+		return new Path[] {front, behind};
 	}
 
 	/** Строит корабль, снимает его как постройку, спускает и снимает снова. */
@@ -68,19 +86,24 @@ public class LightClientTest implements FabricClientGameTest {
 		context.waitTicks(20);
 		context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
 		context.waitTicks(5);
-		Path world = shot(name + "-0-world");
+		Path[] world = both(name + "-0-world");
 		deck.launch(-3, -54, -3);
-		deck.steer(Vec3.ZERO, Vec3.ZERO, 15);
-		Path ship = shot(name + "-1-ship");
-		double little = Frames.changed(world, ship, 8, 6), much = Frames.changed(world, ship, 8, 20);
-		System.out.printf("СВЕТ %s: сменилось %.2f%% картинки больше чем на 6 из 255, %.2f%% — больше чем на 20%n", name, little * 100, much * 100);
+		// сползи корабль хоть на точку экрана — и кадры разойдутся по краям
+		pin(true);
+		context.waitTicks(15);
+		Path[] ship = both(name + "-1-ship");
+		pin(false);
+		for (int side = 0; side < 2; side++) {
+			double little = Frames.changed(world[side], ship[side], 8, 6), much = Frames.changed(world[side], ship[side], 8, 20);
+			System.out.printf("СВЕТ %s, сторона %d: сменилось %.2f%% картинки больше чем на 6 из 255, %.2f%% — больше чем на 20%n", name, side, little * 100, much * 100);
+			check(little < 0.04 && much < 0.002, "%s, сторона %s: корабль выглядит не так, как те же блоки в мире", name, side);
+		}
 		deck.steer(Vec3.ZERO, new Vec3(0, 1.5, 0), 12);
 		deck.steer(Vec3.ZERO, Vec3.ZERO, 3);
 		shot(name + "-2-turned");
 		deck.steer(Vec3.ZERO, new Vec3(3, 0, 0), 18);
 		deck.steer(Vec3.ZERO, Vec3.ZERO, 6);
 		shot(name + "-3-rolled");
-		check(little < 0.04 && much < 0.002, "%s: корабль выглядит не так, как те же блоки в мире", name);
 		server.runCommand("kill @e[type=!player]");
 		server.runOnServer(minecraft -> List.copyOf(ServerConstructs.of(minecraft.overworld()).all()).forEach(Shipyard::scrap));
 		context.waitFor(client -> ClientConstructs.of(client.level).isEmpty());

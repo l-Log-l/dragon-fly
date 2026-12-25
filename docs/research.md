@@ -439,3 +439,23 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
 ## Слух на кораблях
 
 Общие правила — [Sculk Sensor](https://minecraft.fandom.com/wiki/Sculk_Sensor). О том, как слышат датчики чужих модов с кораблями, ничего не нашлось.
+
+## Каким быть моду и его API
+
+- «Создать систему, из которой забавное выходит само», а не придумывать забавное по одному —
+  [авторы Tears of the Kingdom](https://www.denofgeek.com/games/tears-of-the-kingdoms-developers-share-a-lesson-more-developers-should-follow/).
+- Книга правил Mojang — [Minecraft Game Design](https://archive.org/stream/minecraft-game-design/Minecraft_Game_Design_-_Complete_Edition_djvu.txt):
+  «You are not wearing a HUD», у предмета лучше несколько применений, а мод должен ясно говорить, где и зачем он от правил отступает.
+- От простого к сложному одной дорогой, без переписывания — [так устроен Keras](https://keras.io/about). Отсюда три этажа API.
+- Чужие аддоны ломает смена API: [Valkyrien Skies 2.4](https://github.com/ValkyrienSkies/Valkyrien-Skies-2/blob/1.20.1/main/changelog.md)
+  потребовала обновить все сразу. У Fabric правило обратное — [совместимость назад](https://github.com/opekope2/fabric/blob/1.20.6/CONTRIBUTING.md).
+- Соседи: [Create Aeronautics](https://www.minecraft-guides.com/mod/create-aeronautics/) — для первого взлёта нужны сборочная линия и
+  185 блоков оболочки; тик с летящим самолётом [в одном отчёте](https://github.com/ryanhcode/sable/issues/1594) — 56 мс.
+  [Sails and Airships](https://modrinth.com/mod/sails-and-airships) — взрывы корабль в пути не ломают, редстоун стоит, собрать можно только
+  на плаву.
+- Больше всего игроков кораблей злит [потеря корабля вместе с добром](https://vaporlens.app/app/1931180/lost_skies), а из ветра — встречный:
+  [Wind Waker](https://zeldauniverse.net/2019/01/29/princess-zeldas-study-why-the-sail-in-wind-waker-wasnt-always-swift/),
+  [Valheim](https://steamcommunity.com/app/892970/discussions/0/3763354579688897255).
+- Раздача тяги винтам, стоящим где угодно, — задача наименьших квадратов с пределами:
+  [обзор и новый способ](https://arxiv.org/abs/2510.08119). Рядом [патент](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11912426)
+  на распределённое управление полётом: его формул не брать.

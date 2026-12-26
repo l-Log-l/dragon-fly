@@ -1,0 +1,94 @@
+import net.fabricmc.loom.task.prod.ClientProductionRunTask
+import net.fabricmc.loom.task.prod.ServerProductionRunTask
+
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}" apply false
+}
+
+// Код сцен один, игр две: Sable живёт на 1.21.1, Dragon Fly — на 1.21.11. Оба мода берутся готовыми файлами, как у игрока.
+subprojects {
+	apply plugin: 'net.fabricmc.fabric-loom-remap'
+
+	base.archivesName = "bench-${name}"
+	version = '1'
+
+	repositories {
+		exclusiveContent {
+			forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+			filter { includeGroup 'maven.modrinth' }
+		}
+	}
+
+	configurations {
+		// с чем запускается готовая игра
+		played { transitive = false }
+	}
+
+	dependencies {
+		minecraft "com.mojang:minecraft:${minecraft_version}"
+		mappings loom.officialMojangMappings()
+		modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+		modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+		played "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+	}
+
+	sourceSets.main {
+		java.srcDir "${rootDir}/common/java"
+		resources.srcDir "${rootDir}/common/resources"
+	}
+
+	tasks.withType(JavaCompile).configureEach {
+		options.release = 21
+		options.encoding = 'UTF-8'
+	}
+
+	def folder = "${rootDir}/run"
+	def settings = ['-Xms4G', '-Xmx4G', "-Djava.io.tmpdir=${rootDir.parentFile}/.cache/tmp", "-Dbench.scenes=${findProperty('scenes') ?: ''}", "-Dbench.out=${findProperty('out') ?: 'bench'}"]
+
+	tasks.register('server', ServerProductionRunTask) {
+		mods.from(tasks.named('remapJar'), configurations.played)
+		installerVersion = '1.1.2'
+		runDir = file("${folder}/${project.name}-server")
+		jvmArgs.addAll(settings)
+		outputs.upToDateWhen { false }
+	}
+
+	tasks.register('client', ClientProductionRunTask) {
+		mods.from(tasks.named('remapJar'), configurations.played)
+		runDir = file("${folder}/${project.name}-client")
+		jvmArgs.addAll(settings)
+		jvmArgs.add("-Dbench.film=${findProperty('film') ?: ''}")
+		programArgs.addAll('--quickPlaySingleplayer', 'bench', '--width', "${findProperty('width') ?: 1080}", '--height', "${findProperty('height') ?: 880}")
+		outputs.upToDateWhen { false }
+	}
+}
+
+project(':sable') {
+	dependencies {
+		modCompileOnly "maven.modrinth:sable:${rival_version}"
+		played "maven.modrinth:sable:${rival_version}"
+	}
+	// позы и коробки лежат у него во вложенном файле
+	def inner = file("${rootDir}/build/inner")
+	if (!inner.exists()) {
+		def sable = configurations.detachedConfiguration(dependencies.create("maven.modrinth:sable:${rival_version}@jar")).singleFile
+		copy {
+			from(zipTree(sable)) { include 'META-INF/jars/sable-companion*.jar' }
+			eachFile { path = 'sable-companion.jar' }
+			includeEmptyDirs = false
+			into inner
+		}
+	}
+	dependencies {
+		modCompileOnly files("${inner}/sable-companion.jar")
+	}
+}
+
+project(':dragonfly') {
+	// какой наш файл мерить: -Pfile=…; по умолчанию — последний собранный
+	def ours = findProperty('file') ?: "${rootDir}/../mod/build/libs/dragonfly-" + new File(rootDir, '../mod/gradle.properties').readLines().find { it.startsWith('version=') }.substring(8) + '.jar'
+	dependencies {
+		modCompileOnly files(ours)
+		played files(ours)
+	}
+}

@@ -7,3 +7,7 @@ __pycache__/
 
 # чужие модели и пробы: только на этой машине
 /local/
+/bench/run/
+/bench/build/
+/bench/*/build/
+/bench/.gradle/

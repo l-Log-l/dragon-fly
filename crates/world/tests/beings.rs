@@ -14,6 +14,10 @@ use world::World;
 
 /// Существо массой 70 кг: коробка `size`, клетка за клеткой. Нуль — её нижний угол.
 fn being(w: &mut World, size: [f64; 3], place: [f64; 3]) -> Id {
+    creature(w, 70.0, size, place)
+}
+
+fn creature(w: &mut World, kilos: f64, size: [f64; 3], place: [f64; 3]) -> Id {
     let id = w.add_body(Kind::Being, Pose { at: at(place[0], place[1], place[2]), rot: Quat::IDENTITY });
     let whole = size.map(|c| c.ceil() as i32);
     let mut cells = Vec::new();
@@ -21,7 +25,7 @@ fn being(w: &mut World, size: [f64; 3], place: [f64; 3]) -> Id {
         let part = [0, 1, 2].map(|i| ((size[i] - at[i] as f64).min(1.0) * 256.0).round() as i16);
         let shape = w.blocks_mut().add_shape(Shape::from_boxes(&[[0, 0, 0, part[0], part[1], part[2]]]).unwrap());
         let share = part.iter().map(|c| *c as f64 / 256.0).product::<f64>() / size.iter().product::<f64>();
-        cells.push((at, shape, (70.0 * share * PER_KILOGRAM as f64) as i64));
+        cells.push((at, shape, (kilos * share * PER_KILOGRAM as f64) as i64));
     }
     assert!(w.embody(id, &cells));
     id
@@ -302,4 +306,36 @@ fn beings_go_on_from_a_snapshot() {
     run(&mut two, 40);
     let poses = |w: &World| w.bodies().map(|(id, b)| (id, b.pose(), b.velocity.map(f32::to_bits))).collect::<Vec<_>>();
     assert_eq!(poses(&one), poses(&two));
+}
+
+/// Тяжёлый блок падает на голову в тысячу раз легче, которую держат намертво. Он ложится или соскальзывает, но не подпрыгивает: сила,
+/// накопленная в споре мотора с опорой, никуда его не бросает.
+#[test]
+fn a_strong_little_head_does_not_toss_a_block() {
+    let (mut highest, mut kicks) = (0.0f32, 0);
+    for i in 0..48 {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 2, STONE);
+        let limbs = [(8.0, [0.5, 0.7, 0.3], [-0.25, 0.7, -0.15]), (3.0, [0.5, 0.5, 0.5], [-0.25, 1.4, -0.25]), (1.0, [0.2, 0.7, 0.2], [-0.46, 0.7, -0.1]), (1.0, [0.2, 0.7, 0.2], [0.26, 0.7, -0.1])];
+        for (kilos, size, place) in limbs {
+            let id = creature(&mut w, kilos, size, place);
+            assert!(w.lead(id, Pose { at: at(place[0], place[1], place[2]), rot: Quat::IDENTITY }, [[0.0; 3]; 2], strong(5e6), None));
+        }
+        let (x, z) = ((i % 7) as f64 * 0.13 - 0.9, (i % 5) as f64 * 0.17 - 0.8);
+        let block = body(&mut w, &brick([1; 3], IRON), at(x, 3.0 + 0.11 * (i % 4) as f64, z), turned([0.1 * (i % 3) as f32, 1.0, 0.07 * (i % 5) as f32], 0.19 * i as f32 % 2.0));
+        w.body_mut(block).unwrap().velocity = [0.0, -8.0, 0.0];
+        let (mut hit, mut before) = (false, [0.0f32, -8.0, 0.0]);
+        for _ in 0..40 {
+            w.step(TICK);
+            let now = w.body(block).unwrap().velocity;
+            hit |= now[1] > before[1];
+            if hit {
+                highest = highest.max(now[1]);
+                kicks += (now[1] > 1.5) as u32;
+            }
+            before = now;
+        }
+    }
+    println!("после удара вверх не быстрее {highest:.2}");
+    assert!(kicks == 0, "подброшен: {highest}, тиков {kicks}");
 }

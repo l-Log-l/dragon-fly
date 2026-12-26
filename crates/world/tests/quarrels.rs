@@ -107,3 +107,36 @@ fn a_brawl_leaves_no_strain_behind() {
     assert!(asleep * 2 > rounds as u64, "уснули только {asleep} пар из {rounds}");
     assert!(left < 3.0, "в покое шарнир держит {left:.1} веса своих тел");
 }
+
+/// Ящики с разгона влетают в щели и колодцы ровно по своей ширине, как попало повёрнутые. Кто застрял — застрял, но сквозь пол и стены не
+/// проходит никто, и никто не трясётся.
+#[test]
+fn boxes_rammed_into_a_slot_stay_in_it() {
+    let bad = Mutex::new(Vec::new());
+    in_parallel(16, |round| {
+        let mut r = Random::new(500 + round as u64);
+        for case in 0..25 {
+            let mut w = new_world();
+            floor(&mut w, [0, 0], 2, STONE);
+            let (size, well) = (1 + (case % 3) as i32, r.chance(40));
+            let hole = |x: i32, z: i32| (0..size).contains(&x) && (!well || (0..size).contains(&z));
+            let walls = (0..5).flat_map(|y| (-4..5 + size).flat_map(move |x| (-6..7 + size).map(move |z| [x, y, z]))).filter(|[x, _, z]| !hole(*x, *z)).map(|at| (at, STONE));
+            build(&mut w, walls);
+            let turn = turned([r.signed() as f32, r.signed() as f32 * 3.0, r.signed() as f32], r.signed() as f32 * 0.4);
+            let id = body(&mut w, &brick([size; 3], STONE), at(r.signed() * 0.2, 6.5, r.signed() * 0.2), turn);
+            let fall = 5.0 + 35.0 * r.signed().abs() as f32;
+            w.body_mut(id).unwrap().velocity = [r.signed() as f32 * 3.0, -fall, r.signed() as f32 * 3.0];
+            let mut deepest = 0.0f32;
+            for _ in 0..100 {
+                w.step(TICK);
+                deepest = deepest.max(w.stats().tally.deepest);
+            }
+            let ([_, y, _], fast) = (center(&w, id), speed(&w, id));
+            if y < size as f64 * 0.5 - 0.05 || fast > 0.1 {
+                bad.lock().unwrap().push(format!("раунд {round}, случай {case}: ящик {size}, колодец {well}, падал на {fall:.0}: середина на {y:.3}, скорость {fast:.2}, входил на {deepest:.3}"));
+            }
+        }
+    });
+    let bad = bad.into_inner().unwrap();
+    assert!(bad.is_empty(), "{} из 400:\n{}", bad.len(), bad.join("\n"));
+}

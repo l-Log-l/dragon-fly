@@ -134,6 +134,14 @@ impl Tree {
         }
         worst
     }
+
+    /// Во сколько раз тело тяжелее того, на чём держится, — худшее из всех. Дерево — от последнего вызова [`Tree::burden`].
+    pub fn overload(&self, masses: &[f32]) -> f32 {
+        self.order.iter().map(|&body| (body as usize, self.parent[body as usize])).filter(|&(_, parent)| parent != ROOT).fold(0.0, |worst, (body, parent)| {
+            let ratio = masses[parent as usize] / masses[body];
+            worst.max(ratio * ratio)
+        })
+    }
 }
 
 #[cfg(test)]

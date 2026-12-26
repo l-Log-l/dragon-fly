@@ -145,7 +145,7 @@ pub(crate) struct Swift {
     /// То, с чем работает решатель: к моментам может быть добавлен отклик нагруженных шарниров.
     pub inertia: Inertia,
     /// Главные оси самого тела.
-    axes: [V3; 3],
+    pub axes: [V3; 3],
 }
 
 impl Body {
@@ -576,7 +576,7 @@ impl Body {
         turned(axes, &[0, 1, 2].map(|k| dot3(&axes[k], spin) * self.moments[k]))
     }
 
-    fn spin_from(&self, axes: &[V3; 3], momentum: &V3) -> V3 {
+    pub(crate) fn spin_from(&self, axes: &[V3; 3], momentum: &V3) -> V3 {
         turned(axes, &[0, 1, 2].map(|k| dot3(&axes[k], momentum) / self.moments[k]))
     }
 

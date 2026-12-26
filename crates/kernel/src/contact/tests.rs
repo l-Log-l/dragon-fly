@@ -475,6 +475,50 @@ fn no_collision_is_missed() {
     assert_eq!(missed, 0);
 }
 
+/// Тело входит в другое понемногу. Там, где углубление становится глубже кожи, касание не пропадает ни на миг.
+#[test]
+fn a_touch_does_not_vanish_on_the_way_in() {
+    let b = blocks();
+    let count = || std::sync::atomic::AtomicUsize::new(0);
+    let one_more = |c: &std::sync::atomic::AtomicUsize| c.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (lost, total) = (count(), count());
+    in_parallel(64, |round| {
+        let mut r = Random::new(40_000 + round as u64);
+        for case in 0..25 {
+            let m = meeting(&mut r, &b);
+            let (a, v) = (ready(&m.a, &b), ready(&m.b, &b));
+            let theirs = solids(&m.b, &b, &Frame::WORLD);
+            let step = 0.0008 + r.signed().abs() * 0.004;
+            let mut before = m.apart;
+            let mut known = Vec::new();
+            for n in 0..200 {
+                let spot = add(m.spot, at(m.toward[0] * step * n as f64, m.toward[1] * step * n as f64, m.toward[2] * step * n as f64));
+                let now = pose(spot, m.rot);
+                let deep = depth(&solids(&m.a, &b, &now), &theirs);
+                if deep > 0.02 {
+                    break;
+                }
+                let found = touches(&a, &v, &Relative::new(&now, &Frame::WORLD, &before, &Frame::WORLD), &b, &known);
+                // тоньше кожи тело вправе и не цепляться: на столько у́же проём, в который оно ещё проходит
+                if deep > float(SKIN) {
+                    one_more(&total);
+                    let worst = found.iter().map(|t| t.gap).min().unwrap_or(BLOCK);
+                    if worst > -SKIN / 4 && !squeezed(&found) {
+                        one_more(&lost);
+                        eprintln!("пропало: раунд {round}, случай {case}, шаг {n} по {step:.4}: глубина {deep:.4}, найдено {:.4}, касаний {}", float(worst), found.len());
+                    }
+                }
+                before = now;
+                known = remembered(&found);
+            }
+        }
+    });
+    let (lost, total) = (lost.into_inner(), total.into_inner());
+    eprintln!("шагов внутри {total}, касание пропало {lost}");
+    assert!(total > 5000);
+    assert_eq!(lost, 0);
+}
+
 #[test]
 fn a_stuck_body_finds_the_way_out() {
     // тело оказалось внутри другого без всякой истории: рядом поставили блок, загрузили мир, выключили столкновения
@@ -521,6 +565,32 @@ fn a_stuck_body_finds_the_way_out() {
     let (jammed, total) = (jammed.into_inner(), total.into_inner());
     eprintln!("застрявших {total}, зажато в щели {jammed}");
     assert!(total > 1500 && jammed * 300 < total);
+}
+
+/// В щели у́же тела каждая стена толкает не дальше, чем есть места у другой: иначе они перебрасывали бы тело друг другу.
+#[test]
+fn a_slot_pushes_no_farther_than_there_is_room() {
+    let b = blocks();
+    let walls: Cells = brick([-3, -3, -3], [0, 3, 3], STONE).into_iter().chain(brick([3, -3, -3], [6, 3, 3], STONE)).collect();
+    let walls = ready(&walls, &b);
+    // брус шириной 3 поворачивают, и поперёк щели он занимает всё больше: лишнего по `extra` с каждой стороны
+    let beam = ready(&brick([0, 0, 0], [3, 1, 1], STONE), &b);
+    let across = |angle: f64| 3.0 * angle.cos() + angle.sin();
+    let place = |angle: f64, shift: f64| pose(at((3.0 - across(angle)) / 2.0 + shift, 0.2, angle.sin() * 3.0), yaw(angle));
+    let wide = across(0.02);
+    for shift in [-0.02, -0.01, 0.0, 0.01, 0.02] {
+        let before = place(0.001, 0.0);
+        let known = remembered(&touches(&beam, &walls, &Relative::still(&before, &Frame::WORLD), &b, &[]));
+        let found = touches(&beam, &walls, &Relative::new(&place(0.02, shift), &Frame::WORLD, &before, &Frame::WORLD), &b, &known);
+        let side = |sign: i32| found.iter().filter(|t| t.normal[0] * sign > ROT_ONE / 2).map(|t| float(t.gap)).fold(f64::INFINITY, f64::min);
+        let extra = (wide - 3.0) / 2.0;
+        let (left, right) = (shift - extra, -shift - extra);
+        for (got, own, other) in [(side(1), left, right), (side(-1), right, left)] {
+            let room = other.max(0.0);
+            let want = if own < -float(SKIN) { own.max(-room) } else { own };
+            assert!((got - want).abs() < 1e-3, "сдвиг {shift}: стена толкает на {got:.4}, а должна на {want:.4}");
+        }
+    }
 }
 
 /// Сосед сломан, и у блока открылись углы, которые уже внутри чужого тела. Пока идёт крушение, держит каждый; в спокойное время это

@@ -85,7 +85,8 @@ pub fn judge(problem: &Problem, masses: &[f32], y: &[V6]) -> Verdict {
             }
         };
         match group.allowed {
-            Allowed::Contact { grip } => {
+            Allowed::Contact { .. } => {
+                let grip = group.allowed.grip();
                 verdict.miss = verdict.miss.max(bounded(0, rows[0].low as f64, rows[0].high as f64));
                 let (x, z) = (rows[1].push as f64, rows[2].push as f64);
                 let size = x.hypot(z);
@@ -126,7 +127,8 @@ pub fn outside(problem: &Problem) -> f64 {
         let rows = &problem.rows[group.first_row as usize..][..group.rows as usize];
         let size = rows.iter().map(|r| (r.push as f64).abs()).fold(1e-30, f64::max);
         match group.allowed {
-            Allowed::Contact { grip } => {
+            Allowed::Contact { .. } => {
+                let grip = group.allowed.grip();
                 worst = worst.max((rows[0].low as f64 - rows[0].push as f64) / size).max((rows[0].push as f64 - rows[0].high as f64) / size);
                 worst = worst.max(((rows[1].push as f64).hypot(rows[2].push as f64) - grip as f64) / size);
             }

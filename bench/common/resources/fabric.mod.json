@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "dragonfly-bench",
+  "version": "1",
+  "name": "Dragon Fly: замер",
+  "license": "LGPL-3.0-only",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.dragonfly.bench.Bench"],
+    "client": ["dev.dragonfly.bench.client.BenchClient"]
+  },
+  "mixins": [
+    "dragonfly-bench.mixins.json",
+    { "config": "dragonfly-bench.client.mixins.json", "environment": "client" }
+  ],
+  "depends": { "fabricloader": "*", "fabric-api": "*" }
+}

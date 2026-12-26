@@ -222,7 +222,8 @@ public class EchoTest {
 		allay.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.AMETHYST_SHARD));
 		allay.getInventory().addItem(new ItemStack(Items.AMETHYST_SHARD));
 		play(test, t -> {
-			steer(test, ship, new Vec3(0, t < 10 ? 0 : 2, 0), new Vec3(0, 0.3, 0));
+			// поднялись и зависли: за уходящим вверх кораблём тихоня может гнаться сколько угодно
+			steer(test, ship, new Vec3(0, t < 10 || t > 90 ? 0 : 2, 0), new Vec3(0, 0.3, 0));
 			player.connection.tick();
 			if (t == 5) {
 				level.getBlockState(note).attack(level, note, player);

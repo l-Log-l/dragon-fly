@@ -13,3 +13,4 @@ pub mod newton;
 pub mod plan;
 pub mod problem;
 pub mod small;
+pub mod sweep;

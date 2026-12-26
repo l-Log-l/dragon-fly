@@ -44,6 +44,63 @@ fn jumble(threads: usize) -> World {
     pile(threads, &[STONE, ICE, WOOL, SLAB])
 }
 
+/// Ящики 3×3×3 сыплются в загон 31×31 слоями по 36, каждый со своей скоростью: та же сцена, что в `bench/`.
+fn pen(threads: usize, count: i32) -> World {
+    let effort = if std::env::args().any(|a| a == "весь") { f32::INFINITY } else { Settings::default().effort };
+    let mut w = scene_world(Settings { threads, effort, ..Settings::default() });
+    for x in -2..3 {
+        for z in -2..3 {
+            let states = |y: i32| -> Vec<u32> {
+                (0..CELLS as i32).map(|i| (x * 16 + (i & 15), z * 16 + (i >> 4 & 15), y * 16 + (i >> 8))).map(|(x, z, y)| {
+                    let wall = x.abs().max(z.abs()) == 16 && (0..18).contains(&y);
+                    if y < 0 || wall { STONE } else { AIR }
+                }).collect()
+            };
+            for y in -1..5 {
+                let s = section(&w, &states(y));
+                w.put_terrain([x, y, z], s);
+            }
+        }
+    }
+    // свой счёт случайных чисел: на любой машине одни и те же
+    let mut seed = 7u32;
+    let mut any = |most: f32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * most
+    };
+    for i in 0..count {
+        let place = at((-14 + i % 6 * 5) as f64, (6 + i / 36 * 4) as f64, (-14 + i / 6 % 6 * 5) as f64);
+        let id = body(&mut w, &brick([3; 3], STONE), place, Quat::IDENTITY);
+        let b = w.body_mut(id).unwrap();
+        b.velocity = [any(4.0), any(4.0), any(4.0)];
+        b.spin = [any(2.0), any(2.0), any(2.0)];
+    }
+    w
+}
+
+/// Загон от падения до покоя: сколько стоит каждая секунда.
+fn pens(threads: usize) {
+    for count in [100, 200, 400].into_iter().filter(|c| std::env::args().skip(2).filter_map(|a| a.parse::<i32>().ok()).last().is_none_or(|only| only == *c)) {
+        let mut w = pen(threads, count);
+        let (mut line, mut all, mut worst, mut slowed) = (String::new(), 0.0, 0.0f64, 0);
+        for second in 0..15 {
+            let mut sum = 0.0;
+            for _ in 0..20 {
+                let start = Instant::now();
+                w.step(TICK);
+                let time = start.elapsed().as_secs_f64() * 1e3;
+                (sum, worst, slowed) = (sum + time, worst.max(time), slowed + w.stats().slowed.min(1));
+            }
+            all += sum;
+            line += &format!(" {:.1}", sum / 20.0);
+            if second == 14 {
+                let s = w.stats();
+                println!("загон {count}, потоков {threads}: в среднем {:.2} мс, худший тик {worst:.1}, замедлено тиков {slowed}, касаний {}, спят {}\n  по секундам:{line}", all / 300.0, s.tally.contacts, w.bodies().filter(|(_, b)| b.asleep()).count());
+            }
+        }
+    }
+}
+
 fn pile(threads: usize, states: &[u32]) -> World {
     let mut w = world(threads);
     floor(&mut w, [0, 0], 2, STONE);
@@ -225,6 +282,10 @@ fn main() {
     let only: Vec<String> = std::env::args().skip(1).collect();
     if only.is_empty() || only.iter().any(|o| o == "существо") {
         strolls();
+    }
+    if only.iter().any(|o| o == "загон") {
+        pens(8);
+        return;
     }
     if only.iter().any(|o| o == "удар") {
         for (size, speed, tilt) in [(16, 30.0, 5.0), (32, 40.0, 3.0), (40, 100.0, 5.0), (32, 300.0, 3.0), (32, 800.0, 3.0), (32, -60.0, 1.0)] {

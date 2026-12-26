@@ -9,7 +9,9 @@
 //! по настоящей форме: ничего не утоплено.
 //!
 //! **Память.** Углубление больше кожи засчитывается, только если при прошлом поиске этот угол был снаружи этой грани или уже
-//! упирался в неё. Иначе углубление на миллиметр в пол у края площадки приняли бы за удар о торец.
+//! упирался в неё. Иначе углубление на миллиметр в пол у края площадки приняли бы за удар о торец. И «ещё касается», и «был снаружи»
+//! решает одна и та же точка, сдвинутая от угла внутрь тела на кожу, а у рёбер — одна и та же глубина ([`hidden`]): между двумя разными
+//! мерами остался бы просвет, где угол не держит ничто. Рёбра, скрестившиеся самым кончиком, задели друг друга вскользь: это не вход.
 //!
 //! Если тела пересеклись, а память не признаёт ни одного касания (угол за шаг успел войти в одну грань и выйти в другую),
 //! берётся самое мелкое из отвергнутых, которое не толкает в уже найденную преграду.
@@ -281,7 +283,8 @@ pub fn find(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &
 fn search(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &Limits, known: &[Known], scratch: &mut Scratch, out: &mut Vec<Touch>) {
     out.clear();
     let (first, second) = (Side { volume: a, zero: [0; 3] }, Side { volume: b, zero: place.anchor });
-    let Some((space_a, space_b)) = near_sections(&first, &second, &place.now, limits.margin, &mut scratch.pairs) else {
+    let (now, before) = (Frame::WORLD.seen_from(&place.now), Frame::WORLD.seen_from(&place.before));
+    let Some((space_a, space_b)) = near_sections(&first, &second, &place.now, &now, limits.margin, &mut scratch.pairs) else {
         return;
     };
     let search = Search { blocks, limits, known };
@@ -289,7 +292,6 @@ fn search(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &Li
     let mut found = Found { out, refused: &mut scratch.refused, looked: &mut scratch.looked, buried: &mut scratch.buried };
 
     // углы второго тела — в осях первого, потом перевести в общие
-    let (now, before) = (Frame::WORLD.seen_from(&place.now), Frame::WORLD.seen_from(&place.before));
     unique(&scratch.pairs, false, &mut scratch.singles);
     search.corners(&second, &first, &now, &before, &space_a, &scratch.singles, true, &mut found);
     search.pads(&second, &first, &now, &space_a, &scratch.singles, true, &mut found);
@@ -451,7 +453,7 @@ fn unique(pairs: &[(u32, u32)], first: bool, out: &mut Vec<u32>) {
 }
 
 /// Пары секций, которые могут коснуться, и коробки, где они лежат: в осях первого тела и в осях второго.
-fn near_sections(a: &Side, b: &Side, now: &Frame, margin: i64, out: &mut Vec<(u32, u32)>) -> Option<(Space, Space)> {
+fn near_sections(a: &Side, b: &Side, now: &Frame, back: &Frame, margin: i64, out: &mut Vec<(u32, u32)>) -> Option<(Space, Space)> {
     out.clear();
     let (mut space_a, mut space_b) = (Space::NOTHING, Space::NOTHING);
     for (index, entry) in a.volume.entries().iter().enumerate() {
@@ -478,7 +480,11 @@ fn near_sections(a: &Side, b: &Side, now: &Frame, margin: i64, out: &mut Vec<(u3
                         continue;
                     };
                     let part = solid_part(b, near.at, solid);
-                    if seen.meets(&part.low, &part.high) {
+                    // повёрнутую коробку отсекает и взгляд с другой стороны: без него проверялись бы пары, стоящие углом друг к другу
+                    if seen.meets(&part.low, &part.high) && {
+                        let theirs = seen_space(back, b.units(near.at), solid).wider(margin);
+                        theirs.meets(&own.low, &own.high)
+                    } {
                         out.push((index as u32, other as u32));
                         space_a.include(&own);
                         space_b.include(&part);
@@ -601,7 +607,8 @@ impl Search<'_> {
                         let plane = surface.at as i64 + onto.zero[axis] as i64 * UNITS as i64;
                         let block_a = block_of(entry.at, corner.cell);
                         let touch = Touch { point, normal, gap, name, plane, kind, area: 0, block_a, block_b: surface.owner };
-                        if gap >= -SKIN {
+                        // внутри ли угол, решает точка, сдвинутая внутрь тела; был ли он снаружи — она же
+                        if gap >= -SKIN || if up { own[axis] >= at } else { own[axis] <= at } {
                             found.out.push(touch);
                             continue;
                         }
@@ -610,9 +617,11 @@ impl Search<'_> {
                         if !self.inside(onto, own) {
                             continue; // угол глубже грани, но самого тела там нет
                         }
+                        let skin = before.axes.apply_units(inset(solid))[axis];
+                        let out_before = gap_before + if up { skin } else { -skin };
                         // доля шага, прошедшая до пересечения грани; давно вдавленные — раньше всех
-                        let (part, whole) = if gap_before >= -SKIN {
-                            (gap_before + SKIN, gap_before - gap)
+                        let (part, whole) = if gap_before >= -SKIN || out_before >= 0 {
+                            ((gap_before + SKIN).max(0), (gap_before - gap).max(1))
                         } else if self.is_known(name, plane) {
                             (-1, 1)
                         } else {
@@ -934,7 +943,7 @@ impl Search<'_> {
         let half = gap >> 1;
         let point = [0, 1, 2].map(|i| on_a[i] - round_shift(half * partner.normal[i] as i64, ROT));
         let touch = Touch { point, normal: partner.normal, gap, name, plane: 0, kind, area: 0, block_a: mine.block, block_b: theirs.block };
-        if gap >= -SKIN {
+        if gap >= -SKIN || gap >= -hidden(partner, mine, skin) {
             found.out.push(touch);
             return;
         }
@@ -946,17 +955,24 @@ impl Search<'_> {
         in_b[v] += skin[1];
         in_b[partner.axis] += t;
         if self.inside(bodies.b, in_a) || self.inside(bodies.a, bodies.back.point(in_b)) {
-            if self.is_known(name, 0) || self.was_apart(bodies.place, partner, mine, &other, s, t) {
+            if self.is_known(name, 0) || self.was_apart(bodies.place, partner, mine, &other, s, t, hidden(partner, mine, skin)) {
                 found.out.push(touch);
-            } else {
+                return;
+            }
+            // Скрестились самым кончиком, ближе кожи, а дальше ребра и нет: тела задели друг друга вскользь, и выталкивать их некуда.
+            let past = |s: i64| bodies.back.point([0, 1, 2].map(|i| mine.own[i] + round_shift(s * mine.along[i], ROT)));
+            let beyond = |t: i64| [0, 1, 2].map(|i| if i == partner.axis { other[i] + t } else { in_b[i] });
+            let ends = [(s, bodies.a, past(-SKIN)), (mine.length - s, bodies.a, past(mine.length + SKIN)), (t, bodies.b, beyond(-SKIN)), (theirs.length - t, bodies.b, beyond(theirs.length + SKIN))];
+            if !ends.iter().any(|(left, body, beyond)| *left < SKIN && !self.inside(body, *beyond)) {
                 found.refused.push(touch);
             }
         }
     }
 
-    /// Расходились ли рёбра при прошлом поиске. Смотрим двумя способами, хватит любого: по расстоянию между прошлыми
-    /// прямыми и по тем же точкам вдоль нынешней нормали (прошлые прямые могли быть параллельны).
-    fn was_apart(&self, place: &Relative, partner: &Partner, mine: &Mine, other: &Point, s: i64, t: i64) -> bool {
+    /// Расходились ли рёбра при прошлом поиске: были ли они не глубже, чем `hidden`. Смотрим двумя способами, хватит любого: по
+    /// расстоянию между прошлыми прямыми и по тем же точкам вдоль нынешней нормали (прошлые прямые могли быть параллельны).
+    #[allow(clippy::too_many_arguments)]
+    fn was_apart(&self, place: &Relative, partner: &Partner, mine: &Mine, other: &Point, s: i64, t: i64, hidden: i64) -> bool {
         let (u, v) = others(partner.axis);
         let axes = &place.before.axes.m;
         let start = place.before.point_units(mine.local);
@@ -968,14 +984,14 @@ impl Search<'_> {
             let on_a = start[i] + round_shift(s * along[i], ROT);
             gap += partner.normal[i] as i128 * (on_a - on_b) as i128;
         }
-        if round_shift_wide(gap, ROT) >= -SKIN {
+        if round_shift_wide(gap, ROT) >= -hidden {
             return true;
         }
         match Flat::new(along[u], along[v]) {
             Some(flat) => {
                 let normal = flat.normal(partner.sign);
                 let same = normal[0] * partner.normal[u] as i64 + normal[1] * partner.normal[v] as i64 > 0;
-                same && gap_along(normal, start[u] - other[u], start[v] - other[v]) >= -SKIN
+                same && gap_along(normal, start[u] - other[u], start[v] - other[v]) >= -hidden
             }
             None => false,
         }
@@ -987,6 +1003,19 @@ impl Search<'_> {
         let spot = (p[1] >> UNIT_SHIFT) as i32;
         taken(&self.column(b, &line, spot >> UNIT_BITS), spot & (UNITS - 1))
     }
+}
+
+/// До какой глубины скрещённые рёбра ещё не считаются вошедшими друг в друга: точка одного, сдвинутая внутрь на кожу, до тела другого
+/// не достаёт. Ровно скрещённым хватает самой кожи, повёрнутым наискось нужно до полутора. `skin` — сдвиг второго ребра.
+fn hidden(partner: &Partner, mine: &Mine, skin: [i64; 2]) -> i64 {
+    let (u, v) = others(partner.axis);
+    let n = partner.normal.map(|c| c as i64);
+    let own: i64 = (0..3).map(|i| round_shift((mine.own[i] - mine.start[i]) * n[i], ROT)).sum();
+    let theirs = -round_shift(skin[0] * n[u], ROT) - round_shift(skin[1] * n[v], ROT);
+    // у каждого из двух клиньев своя, более крутая грань; считается тот, что положе
+    let steep = |sum: i64| (sum + isqrt((2 * SKIN * SKIN - sum * sum).max(0) as u64) as i64) / 2;
+    let least = steep(own).min(steep(theirs)).max(SKIN / 2);
+    (own + theirs - SKIN * SKIN / least).max(SKIN)
 }
 
 impl Line {
@@ -1090,10 +1119,16 @@ impl Facing {
                     facing.count[solid] += 1;
                 }
             }
-            facing.inward[solid] = now.axes.apply_units([0, 1, 2].map(|i| if solid >> i & 1 == 1 { SKIN_UNITS } else { -SKIN_UNITS }));
+            facing.inward[solid] = now.axes.apply_units(inset(solid));
         }
         facing
     }
+}
+
+/// Внутрь тела от угла вида `solid`, на толщину кожи.
+#[inline]
+fn inset(solid: usize) -> [i32; 3] {
+    [0, 1, 2].map(|i| if solid >> i & 1 == 1 { SKIN_UNITS } else { -SKIN_UNITS })
 }
 
 /// Направление ребра `a` в плоскости поперёк ребра `b`: единичный вектор (доли 2⁻³⁰) и величина, обратная его исходной длине

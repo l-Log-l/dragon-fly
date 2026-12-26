@@ -25,16 +25,28 @@ pub const MOST_ROWS: usize = 6;
 /// Какие импульсы разрешены связи.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Allowed {
-    /// Опора: строка 0 — нормаль, в пределах `low..high` (обычная только толкает); строки 1 и 2 — трение, вместе не больше `grip`.
-    Contact { grip: f32 },
+    /// Опора: строка 0 — нормаль, в пределах `low..high` (обычная только толкает); строки 1 и 2 — трение, вместе не больше
+    /// `hold + rub·press`. `press` — импульс вдоль нормали, по которому взят предел: точное решение его не меняет, а проходы ведут
+    /// вслед за найденным.
+    Contact { hold: f32, rub: f32, press: f32 },
     /// Каждая строка — в своих пределах `low..high`.
     Ranges,
 }
 
 impl Allowed {
-    /// Опора с пределом трения `grip`. Затухающий предел сам до нуля не доходит, а квадрат такого числа в `f32` не помещается.
+    /// Опора с заданным пределом трения.
     pub fn contact(grip: f32) -> Allowed {
-        Allowed::Contact { grip: if grip < NOTHING { 0.0 } else { grip } }
+        Allowed::Contact { hold: grip, rub: 0.0, press: 0.0 }
+    }
+
+    /// Предел трения; у остальных связей его нет.
+    #[inline]
+    pub fn grip(&self) -> f32 {
+        match *self {
+            // затухающий предел сам до нуля не доходит, а квадрат такого числа в `f32` не помещается
+            Allowed::Contact { hold, rub, press } => Some(hold + rub * press).filter(|grip| *grip >= NOTHING).unwrap_or(0.0),
+            Allowed::Ranges => 0.0,
+        }
     }
 }
 
@@ -278,7 +290,8 @@ const NOTHING: f32 = 1e-15;
 pub fn permitted(allowed: Allowed, rows: &[Row], wish: &[f32; MOST_ROWS]) -> [f32; MOST_ROWS] {
     let mut out = [0.0; MOST_ROWS];
     match allowed {
-        Allowed::Contact { grip } => {
+        Allowed::Contact { .. } => {
+            let grip = allowed.grip();
             // затухающий импульс не доходит до нуля сам, а его квадрат в `f32` уже не помещается
             let wish = [wish[0], wish[1], wish[2]].map(|p| if p.abs() < NOTHING { 0.0 } else { p });
             out[0] = wish[0].max(rows[0].low).min(rows[0].high);

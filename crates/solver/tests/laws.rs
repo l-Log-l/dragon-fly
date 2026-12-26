@@ -2,7 +2,6 @@
 
 use solver::laws::{judge, outside};
 use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE};
-use solver::plan::Plan;
 use solver::problem::{Allowed, Inertia, Problem, Row};
 use solver::small::{cross, dot3, V3, V6};
 
@@ -103,7 +102,7 @@ impl Scene {
         let side = Problem::felt_mass(&arms[n..2 * n]).min(Problem::felt_mass(&arms[2 * n..])) * FIRMNESS;
         let bodies: Vec<u32> = on.iter().map(|p| p.0).collect();
         let press = Row { low: 0.0, ..row(target, normal) };
-        self.problem.add(Allowed::Contact { grip }, &bodies, &[press, row(0.0, side), row(0.0, side)], &arms);
+        self.problem.add(Allowed::contact(grip), &bodies, &[press, row(0.0, side), row(0.0, side)], &arms);
         self.link(&bodies);
     }
 
@@ -134,13 +133,15 @@ impl Scene {
     }
 
     fn solve(&mut self) -> (Vec<V6>, Report) {
-        let mut plan = Plan::default();
-        plan.prepare(self.bodies.len(), &self.links);
+        self.solve_with(&Settings::default())
+    }
+
+    fn solve_with(&mut self, settings: &Settings) -> (Vec<V6>, Report) {
         let masses: Vec<f32> = self.bodies.iter().map(|b| b.mass).collect();
         let mut y = Vec::new();
         let mut solver = Solver::default();
-        solver.begin(&self.problem, &plan);
-        let report = solver.solve(&mut self.problem, &plan, &masses, &mut y, &Settings::default());
+        solver.begin(&self.problem, &self.links);
+        let report = solver.solve(&mut self.problem, &masses, &mut y, settings);
         (y, report)
     }
 
@@ -414,4 +415,108 @@ fn block_on_a_slope_obeys_coulomb() {
         println!("{degrees}°: скользит {slide:.5}, должно {want:.5}");
         assert!((slide - want).abs() < 2e-3);
     }
+}
+
+/// Куб из ящиков 5×5×5: каждый стоит на нижнем четырьмя углами и касается соседей боками. `kilos` — сколько весит ящик на этом этаже.
+fn crowd(r: &mut Random, kilos: impl Fn(usize, &mut Random) -> f32, rush: f32) -> Scene {
+    let mut s = Scene::new();
+    let place = |x: usize, y: usize, z: usize| (y * 25 + z * 5 + x) as u32;
+    for i in 0..125 {
+        let (v, w) = (r.vector(rush), r.vector(rush * 0.5));
+        s.body(brick(kilos(i / 25, r), [1.0; 3]), [v[0], v[1] + DOWN, v[2]], w);
+    }
+    for (x, y, z) in (0..125).map(|i| (i % 5, i / 25, i / 5 % 5)) {
+        let me = place(x, y, z);
+        for (a, b) in corners(0.5) {
+            let mut on = vec![(me, [a, -0.5, b])];
+            if y > 0 {
+                on.push((place(x, y - 1, z), [a, 0.5, b]));
+            }
+            s.contact(&on, [0.0, 1.0, 0.0], 0.0, 0.0);
+        }
+        for half in [-0.5, 0.5] {
+            if x > 0 {
+                s.contact(&[(me, [-0.5, half, 0.0]), (place(x - 1, y, z), [0.5, half, 0.0])], [1.0, 0.0, 0.0], 0.0, 0.0);
+            }
+            if z > 0 {
+                s.contact(&[(me, [0.0, half, -0.5]), (place(x, y, z - 1), [0.0, half, 0.5])], [0.0, 0.0, 1.0], 0.0, 0.0);
+            }
+        }
+    }
+    // трение — за прижатием, каким бы оно ни вышло
+    for group in &mut s.problem.groups {
+        group.allowed = Allowed::Contact { hold: 0.0, rub: 0.6, press: 0.0 };
+    }
+    s
+}
+
+/// Сколько держит земля.
+fn load(s: &Scene) -> f32 {
+    s.problem.groups.iter().filter(|g| g.count == 1).map(|g| s.problem.rows[g.first_row as usize].push).sum()
+}
+
+/// Большую кучу решают приближённо, но честно: скорости отвечают импульсам, импульсы разрешены, а нарушена худшая связь не больше чем
+/// вдвое против обещанного.
+#[test]
+fn a_crowd_is_solved_roughly_but_honestly() {
+    let mut r = Random(5);
+    let mut worst = 0.0f64;
+    for round in 0..40 {
+        let rush = [0.0, 0.05, 1.0, 10.0][round % 4];
+        // во второй половине тяжёлое вперемешку с лёгким
+        let mut s = crowd(&mut r, |_, r| if round < 20 { 1000.0 + 2000.0 * r.unit() } else { 10f32.powf(1.0 + 3.5 * r.unit()) }, rush);
+        let (y, report) = s.solve();
+        assert!(report.solved && report.loose, "{report:?}");
+        assert_eq!(report.guesses > 0, round >= 20, "раунд {round}: {report:?}");
+        let masses: Vec<f32> = s.bodies.iter().map(|b| b.mass).collect();
+        let verdict = judge(&s.problem, &masses, &y);
+        assert!(outside(&s.problem) < 1e-6 && verdict.imbalance < 8.0 * verdict.grain, "раунд {round}: {verdict:?}");
+        assert!(verdict.miss < 2.0 * report.error as f64 + 8.0 * verdict.grain, "раунд {round}: {verdict:?}, {report:?}");
+        assert!(verdict.energy_after <= verdict.energy_before * (1.0 + 1e-5) + 1e-3, "раунд {round}: {verdict:?}");
+        worst = worst.max(verdict.miss / (report.error as f64).max(1e-6));
+    }
+    println!("нарушено не больше {worst:.2} от обещанного");
+}
+
+/// Дать проходам время — и ответ точный.
+#[test]
+fn patient_passes_reach_the_exact_answer() {
+    let mut r = Random(6);
+    for rush in [0.0, 0.3, 5.0] {
+        let mut s = crowd(&mut r, |_, r| 1000.0 + 2000.0 * r.unit(), rush);
+        let (y, report) = s.solve_with(&Settings { loose: 1e-4, passes: 20_000, ..Settings::default() });
+        println!("скорости до {rush}: {report:?}");
+        assert!(report.loose && report.sweeps < 20_000);
+        // за тысячи проходов копится и округление
+        s.check(&y, 1e-3);
+        if rush == 0.0 {
+            let weight: f32 = s.bodies.iter().map(|b| -DOWN / (b.mass * b.mass)).sum();
+            assert!((load(&s) / weight - 1.0).abs() < 0.01, "земля держит {}, нужно {weight}", load(&s));
+        }
+    }
+}
+
+/// Тяжёлый верх на лёгком низе, и поначалу ничто его не держит. Одни проходы не донесли бы нагрузку до земли и за сотню подшагов, с
+/// точными шагами хватает нескольких.
+#[test]
+fn a_heavy_top_on_a_light_crowd_is_held() {
+    let weight = 25.0 * (30_000.0 + 400.0) * -DOWN;
+    let held = |lifts: u32| {
+        let mut s = crowd(&mut Random(7), |floor, _| if floor == 4 { 30_000.0 } else { 100.0 }, 0.0);
+        let mut steps = Vec::new();
+        for _ in 0..8 {
+            let (y, _) = s.solve_with(&Settings { lifts, loose: 0.003, passes: 16, ..Settings::default() });
+            steps.push((load(&s) / weight, s.speed(112, &y).0[1]));
+            s.problem.accept(GIVE);
+            for ((free, now), body) in s.problem.free.iter_mut().zip(&y).zip(&s.bodies) {
+                let falls = body.pack(&[0.0, DOWN, 0.0], &[0.0; 3]);
+                *free = [0, 1, 2, 3, 4, 5].map(|i| now[i] + falls[i]);
+            }
+        }
+        println!("точных шагов {lifts}: доля веса и скорость верха по подшагам {steps:.3?}");
+        steps
+    };
+    let (without, with) = (held(0), held(Settings::default().lifts));
+    assert!(without[7].0 < 0.7 && without[7].1 < -0.5, "{without:?}");
+    assert!(with[4..].iter().all(|(held, speed)| (held - 1.0).abs() < 0.15 && speed.abs() < 0.02), "{with:?}");
 }

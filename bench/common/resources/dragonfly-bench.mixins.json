@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.dragonfly.bench.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["MinecraftServerMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

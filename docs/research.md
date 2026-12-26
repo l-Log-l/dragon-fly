@@ -20,6 +20,32 @@
 | Активные множества для трения Кулона | [Hüeber, Stadler, Wohlmuth](https://cims.nyu.edu/~stadler/papers/friction3d.pdf) | Режим связи решается по силе с её же уступкой | Так и устроена догадка |
 | Правка множителя вместо нового разложения | [блочный поворот, Lefebvre](https://espace.etsmtl.ca/2697/7/LEFEBVRE_Nicolas-web.pdf) | Одна связь сменила режим — матрица правится, а не раскладывается | Не взяли: за догадку их меняются десятки. Вернуться, если останутся догадки с одной-двумя |
 
+## Большие кучи
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Проходы с разгоном | [негладкие сопряжённые градиенты, Silcowitz, Niebe, Erleben, 2010](https://erleben.github.io/pubs/2010/silcowitz.ea10d/silcowitz.ea10d.pdf) | Между проходами ответ сдвигается туда, куда вели прошлые. Нагрузка доходит до низа вдвое-втрое быстрее |
+| Проходы вперемежку с точным шагом | [те же авторы](https://www.scitepress.org/Papers/2010/28307/28307.pdf) | Какие связи держат, находят проходы, а нагрузку на них — одно точное решение |
+| Тёплый старт | [сыпучее](https://arxiv.org/pdf/1509.04042) | Недоделанное одним подшагом доделывает следующий |
+| Тяжёлое на лёгком | [разбиение по разнице масс](https://diglib7.eg.org/bitstream/handle/10.2312/egs20221036/073-076.pdf), [ADMM и разница масс](https://arxiv.org/pdf/2405.17020), [петли](https://arxiv.org/pdf/2504.19771), [дробление масс](https://dx.doi.org/10.1145/2185520.2185601), [спор в OimoPhysics](https://github.com/saharan/OimoPhysics/issues/60) | Простые проходы здесь не помогают никому. У нас такую кучу узнаёт оценка нагрузки и отдаёт точным шагам |
+| Связь, которая не уступает | [SAP](https://arxiv.org/pdf/2110.10107), [Lodos-v2](https://arxiv.org/pdf/2611.08868), [сравнение моделей касания](https://arxiv.org/pdf/2304.06372) | Предел трения берётся по силе прижатия из того же прохода |
+| Ньютон с сопряжёнными градиентами | [2407.00046](https://arxiv.org/html/2407.00046v1), [IPC-PNCG](https://arxiv.org/pdf/2604.19892), [MERL](https://shadow.merl.com/publications/docs/TR2018-120.pdf), [QPALM](https://arxiv.org/pdf/1911.02934), [негладкий Ньютон](https://arxiv.org/pdf/1907.04587.pdf) | Проверено и отброшено: при массах, разнящихся в сто раз, не сходится за разумное число шагов |
+| Одна связь за раз, большими пачками | [SIMD в Box2D](https://box2d.org/posts/2024/08/simd-matters/), [Box2D 3.0](https://box2d.org/posts/2024/08/releasing-box2d-3.0), [SIMD для столкновений](https://box2d.org/posts/2026/07/simd-for-collision/), [Solver2D](https://box2d.org/posts/2024/02/solver2d/), [AVBD](https://graphics.cs.utah.edu/research/projects/avbd/Augmented_VBD-SIGGRAPH25_RTL.pdf), [тела с аффинной формой](https://arxiv.org/pdf/2609.02675) | Опоры обходятся слоями, где все тела разные. По восемь сразу — следующий шаг |
+| Касания, которые можно не искать заново | [Box3D](https://github.com/erincatto/box3d), [его описание](https://box2d.org/documentation3d/group__collision.html) | В очереди: между подшагами тело почти не сдвинулось |
+| Когда пора спать | [Roblox](https://about.roblox.com/newsroom/2020/07/roblox-physics-building-better-sleep-system) | У них — по истории места, у нас — по скорости и по силам, которые остались |
+| Трение качения | [Box2D 3.1](https://box2d.org/posts/2025/04/box2d-3.1), [PhysX](https://forums.developer.nvidia.com/t/torsion-friction-and-rolling-friction-physx-backend/192764) | Ящик на двух углах перестаёт качаться |
+
+Патенты рядом, их формул не брать: US 11170143, US 9613449, US 7079145, US 10614257, US 11210833.
+
+## Сравнение движков
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Честный замер | [SimBenchmark](https://leggedrobotics.github.io/SimBenchmark), [Erez и др., 2015](https://homes.cs.washington.edu/%7Etodorov/papers/ErezICRA15.pdf), [задачи с точным ответом](https://arxiv.org/pdf/2603.14634v1), [GAUGE](https://arxiv.org/pdf/2608.05948), [четыре движка в Godot](https://godot.rapier.rs/blog/v0-35-0) | Скорость без точности ничего не значит: рядом с миллисекундами всегда стоит, на сколько разъехалась башня и вошла ли плита в пол |
+| Быстрые тела у Rapier | [CCD](https://rapier.rs/docs/user_guides/rust/rigid_body_ccd/), [список изменений](https://github.com/dimforge/rapier/blob/master/CHANGELOG.md) | Проверять стрельбой по стене |
+
+Условия и итоги — в [bench/README.md](../bench/README.md).
+
 ## Потоки
 
 - Группы независимы — считаются одновременно (`pool.rs`). Так же устроены острова в
@@ -119,9 +145,16 @@
 - Чего не хватает игрокам в Create Aeronautics, видно по дополнениям: [бросаемое крепление](https://www.curseforge.com/minecraft/mc-mods/create-aeronautics-throwable-rope-connector),
   [слабина](https://www.curseforge.com/minecraft/mc-mods/create-aeronautics-rope-extension), [крюки](https://www.curseforge.com/minecraft/mc-mods/create-grappling-hooks),
   [буксир](https://modrinth.com/mod/create-towed).
-- Рисование кручёных прядей на гладком цилиндре: [VMV 2022](https://diglib7.eg.org/bitstream/handle/10.2312/vmv20221213/135-143.pdf).
+- Рисование кручёных прядей на гладком цилиндре: [VMV 2022](https://diglib7.eg.org/bitstream/handle/10.2312/vmv20221213/135-143.pdf),
+  [ткань до волокна](https://people.csail.mit.edu/kuiwu/RTFR/rtfr.pdf), [модель по прядям](https://arxiv.org/html/2401.12724v2),
+  [пряди на лету](https://sites.cs.ucsb.edu/~lingqi/publications/paper_cvm24yarn.pdf).
+- Далёкая верёвка тоньше точки экрана мерцает: [толщину держат в одну точку, а остальное отдают прозрачности](https://www.humus.name/Articles/Persson_GraphicsGemsForGames.pdf).
+- Провисание на клиенте: [Верле](https://hugonyberg.github.io/RopePhysics.html), предел растяжения сразу до крепления —
+  [Long Range Attachments](https://matthias-research.github.io/pages/publications/sca2012cloth.pdf) и
+  [Constraints](https://matthias-research.github.io/pages/publications/LongRangeConstraintsSCA.pdf).
+- Соседи: [Create: Towed](https://modrinth.com/project/create-towed), [Create: Tow & Haul](https://modrinth.com/mod/create-tow-haul).
 - **Патенты.** Поиск показал патенты на «cable joint» ([US 11068626](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11068626),
-  [US 11487919](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11487919)) и на вариант жёсткости от натяжения с
+  [US 11487919](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11487919), US 11853659) и на вариант жёсткости от натяжения с
   подбираемым затуханием ([US 10713400](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10713400)). Их формулы не
   брать. Прежде чем продавать мод, спросить юриста: здесь юридической проверки не было.
 

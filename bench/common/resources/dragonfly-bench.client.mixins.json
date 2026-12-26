@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.dragonfly.bench.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["GameRendererMixin", "WindowMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

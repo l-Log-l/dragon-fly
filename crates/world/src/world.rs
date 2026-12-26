@@ -954,7 +954,6 @@ impl World {
                 }
             }
         }
-        meetings.sort_unstable();
         // верёвка связывает тех, за кого закреплена, и тех, мимо кого идёт
         let mut lines = Vec::with_capacity(self.cords.len());
         let mut strays = Vec::with_capacity(self.cords.len());
@@ -974,6 +973,28 @@ impl World {
             strays.push(gone);
         }
         self.cords.iter_mut().zip(strays).for_each(|((_, cord), gone)| cord.stray = gone);
+        // Спящую кучу могут разбудить посреди тика. Тогда её телам сразу понадобятся соседи — и те, что тоже спали.
+        let live: BTreeSet<usize> = (0..active.len()).filter(|&i| active[i]).chain((0..lines.len()).filter(|&c| lines[c].3).map(|c| ids.len() + c)).map(|i| find(&mut root, i)).collect();
+        let light: Vec<bool> = self.bodies.iter().enumerate().map(|(i, (_, b))| b.asleep() && live.contains(&find(&mut root, i))).collect();
+        if light.contains(&true) {
+            // дальше, чем на этот запас, каждое из двух за тик не уйдёт
+            let both = 2.0 * SPARE;
+            for (n, &i) in order.iter().enumerate() {
+                let Some(mine) = spaces[i].map(|space| wider(space, fine(both))) else { continue };
+                for &k in &order[n + 1..] {
+                    let Some(other) = &spaces[k] else { continue };
+                    if other[0][0] > mine[1][0] {
+                        break;
+                    }
+                    let close = || girths[i].zip(girths[k]).is_some_and(|(a, b)| a.wider(both).meets(&b));
+                    if (light[i] || light[k]) && !active[i] && !active[k] && meet(&mine, other) && !strangers(i, k) && close() && !apart.contains(&(i.min(k), i.max(k))) {
+                        meetings.push((i.min(k), i.max(k)));
+                        join(&mut root, i, k);
+                    }
+                }
+            }
+        }
+        meetings.sort_unstable();
 
         let mut groups: Vec<Group> = Vec::new();
         let mut group_of: BTreeMap<usize, usize> = BTreeMap::new();
@@ -1013,9 +1034,10 @@ impl World {
                 group.pairs.push(Pair { a: group.members.len(), b: None, memory, hits: [None; 2] });
             }
             let group = &mut groups[g];
-            // подшаг не длиннее, чем позволяет самое быстрое тело группы
+            // подшаг не длиннее, чем позволяет самое быстрое тело группы; тот, кто ждёт мира, стоит, с какой бы скоростью ни летел
             let spin = dot3(&body.spin, &body.spin).sqrt() * time;
-            let count = (spin / SWING).ceil().max(if solid { routes[i].strides(STRIDE) } else { 0.0 }).min(MOST as f32) as u32;
+            let count = if waits { 0.0 } else { (spin / SWING).ceil().max(if solid { routes[i].strides(STRIDE) } else { 0.0 }) };
+            let count = count.min(MOST as f32) as u32;
             group.substeps = group.substeps.max(count).max(if solid { LEAST } else { 2 });
             group.members.push(Member { id, body, waits, route: routes[i].spared(SPARE), meets: solid, wet, sea: Sea::default(), island: u32::MAX });
         }
@@ -1028,8 +1050,8 @@ impl World {
             let (a, b) = if len_b < len_a { (b, a) } else { (a, b) };
             let memory = self.memory.remove(&(group.members[a].id, group.members[b].id)).unwrap_or_default();
             group.pairs.push(Pair { a, b: Some(b), memory, hits: [None; 2] });
-            let count = routes[i].strides(STRIDE).max(routes[k].strides(STRIDE)).min(MOST as f32) as u32;
-            group.substeps = group.substeps.max(count).max(LEAST);
+            let count = [(i, seat[i].1), (k, seat[k].1)].map(|(i, seat)| if group.members[seat].waits { 0.0 } else { routes[i].strides(STRIDE) });
+            group.substeps = group.substeps.max(count[0].max(count[1]).min(MOST as f32) as u32).max(LEAST);
             group.members[a].meets = true;
             group.members[b].meets = true;
         }
@@ -1147,7 +1169,7 @@ impl World {
                 *slot = member.body;
             }
         }
-        for pair in group.pairs {
+        for pair in group.pairs.into_iter().filter(|pair| !pair.memory.known.is_empty()) {
             self.memory.insert((ids[pair.a], pair.b.map_or(0, |b| ids[b])), pair.memory);
         }
         for link in group.links {

@@ -103,11 +103,11 @@ public class RainClientTest implements FabricClientGameTest {
 			shot("13-snow-door");
 
 			System.out.printf("ДОЖДЬ: на чёрной стене снаружи дождя %.2f%% и %.2f%%, внутри %.3f%%; снега внутри %.3f%%%n", wall * 100, tiltedWall * 100, inside * 100, snow * 100);
-			check(wall > 0.02 && tiltedWall > 0.02, "на палубе дождя почти не видно: %.2f%% и %.2f%%", wall * 100, tiltedWall * 100);
-			check(inside < 0.0005, "в каюте дождь: %.3f%%", inside * 100);
-			check(snow < 0.0005, "в каюте снег: %.3f%%", snow * 100);
+			Chosen.looks(wall > 0.02 && tiltedWall > 0.02, "на палубе дождя почти не видно: %.2f%% и %.2f%%", wall * 100, tiltedWall * 100);
+			Chosen.looks(inside < 0.0005, "в каюте дождь: %.3f%%", inside * 100);
+			Chosen.looks(snow < 0.0005, "в каюте снег: %.3f%%", snow * 100);
 			check(before != after && Math.abs(ARGB.red(after) - ARGB.red(ground)) <= 6 && Math.abs(ARGB.green(after) - ARGB.green(ground)) <= 6, "трава над болотом %s, а должна быть %s", Integer.toHexString(after), Integer.toHexString(ground));
-			check(plains[1] - swamp[1] > 20, "на снимке трава не сменила цвет");
+			Chosen.looks(plains[1] - swamp[1] > 20, "на снимке трава не сменила цвет");
 		}
 	}
 

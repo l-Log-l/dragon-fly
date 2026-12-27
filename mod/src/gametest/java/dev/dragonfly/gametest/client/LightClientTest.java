@@ -96,7 +96,7 @@ public class LightClientTest implements FabricClientGameTest {
 		for (int side = 0; side < 2; side++) {
 			double little = Frames.changed(world[side], ship[side], 8, 6), much = Frames.changed(world[side], ship[side], 8, 20);
 			System.out.printf("СВЕТ %s, сторона %d: сменилось %.2f%% картинки больше чем на 6 из 255, %.2f%% — больше чем на 20%n", name, side, little * 100, much * 100);
-			check(little < 0.04 && much < 0.002, "%s, сторона %s: корабль выглядит не так, как те же блоки в мире", name, side);
+			Chosen.looks(little < 0.04 && much < 0.002, "%s, сторона %s: корабль выглядит не так, как те же блоки в мире", name, side);
 		}
 		deck.steer(Vec3.ZERO, new Vec3(0, 1.5, 0), 12);
 		deck.steer(Vec3.ZERO, Vec3.ZERO, 3);

@@ -1,5 +1,7 @@
 package dev.dragonfly.client.sodium;
 
+import dev.dragonfly.client.iris.PackInk;
+import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.render.Piece;
 import dev.dragonfly.client.render.Sheet;
 import java.util.ArrayList;
@@ -19,16 +21,17 @@ import net.caffeinemc.mods.sodium.client.render.chunk.translucent_sorting.data.S
 import net.caffeinemc.mods.sodium.client.render.chunk.vertex.format.ChunkVertexEncoder;
 import net.caffeinemc.mods.sodium.client.render.chunk.vertex.format.ChunkVertexType;
 import net.caffeinemc.mods.sodium.client.util.NativeBuffer;
-import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.VisibilitySet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.material.Fluid;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryUtil;
 
 /** Вода трюма у Sodium: у каждой её секции своё {@link Berth место}, и пока вода в ней есть, оно за ней. */
 final class FleetSheet extends Sheet {
-	private record Key(ChunkSectionLayer layer, SectionPos at) {
+	private record Key(Fluid fluid, SectionPos at) {
 	}
 
 	private record Part(int x, int y, int z, Berth shown) implements Piece {
@@ -49,7 +52,7 @@ final class FleetSheet extends Sheet {
 		Map<Key, Berth> next = new HashMap<>();
 		List<Part> parts = new ArrayList<>(batches.size());
 		for (Batch batch : batches) {
-			Key key = new Key(batch.layer, SectionPos.of(zero.offset(batch.x, batch.y, batch.z)));
+			Key key = new Key(batch.fluid, SectionPos.of(zero.offset(batch.x, batch.y, batch.z)));
 			Berth berth = berths.remove(key);
 			if (berth == null) {
 				berth = fleet.moor(key.at);
@@ -67,7 +70,8 @@ final class FleetSheet extends Sheet {
 		Material material = DefaultMaterials.forChunkLayer(batch.layer);
 		ChunkVertexType type = fleet.vertices();
 		NativeBuffer bytes = new NativeBuffer(batch.quads() * 4 * type.getVertexFormat().getStride());
-		batch.trace(new Brush(type.getEncoder(), MemoryUtil.memAddress(bytes.getDirectBuffer()), material.bits(), berth.getSectionIndex()));
+		batch.trace(new Brush(type.getEncoder(), MemoryUtil.memAddress(bytes.getDirectBuffer()), material.bits(), berth.getSectionIndex(),
+				ShaderPack.on() ? new PackInk(batch.fluid.defaultFluidState().createLegacyBlock()) : null));
 
 		// с какой стороны на неё ни смотри, она нужна вся
 		int[] sides = ChunkBuildBuffers.makeVertexSegments();
@@ -90,10 +94,13 @@ final class FleetSheet extends Sheet {
 		private final ChunkVertexEncoder encoder;
 		private final int material, index;
 		private final ChunkVertexEncoder.Vertex[] quad = ChunkVertexEncoder.Vertex.uninitializedQuad();
+		private final @Nullable PackInk ink;
 		private long to;
 		private int done;
 
-		Brush(ChunkVertexEncoder encoder, long to, int material, int index) {
+		/** @param ink что ещё рассказать шейдер-паку, если рисует он */
+		Brush(ChunkVertexEncoder encoder, long to, int material, int index, @Nullable PackInk ink) {
+			this.ink = ink;
 			this.encoder = encoder;
 			this.to = to;
 			this.material = material;
@@ -104,8 +111,11 @@ final class FleetSheet extends Sheet {
 		public void vertex(float x, float y, float z, int color, float u, float v, int light, float normalX, float normalY, float normalZ) {
 			ChunkVertexEncoder.Vertex.writeVertex(quad[done++], x, y, z, ColorARGB.toABGR(color), 1, u, v, light);
 			if (done == quad.length) {
+				if (ink != null) {
+					ink.mark(quad);
+				}
 				// она уже затенена так, как лежит в мире
-				int mark = SodiumLight.mark(ModelQuadFacing.fromDirection(Direction.getApproximateNearest(normalX, normalY, normalZ)), false);
+				int mark = SodiumLight.mark(ModelQuadFacing.fromDirection(Direction.getApproximateNearest(normalX, normalY, normalZ)), false, false);
 				to = encoder.write(to, material | mark, quad, index);
 				done = 0;
 			}

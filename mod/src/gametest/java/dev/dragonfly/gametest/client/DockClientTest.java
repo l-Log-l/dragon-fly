@@ -106,7 +106,7 @@ public class DockClientTest implements FabricClientGameTest {
 				if (landed && last != null) {
 					double changed = Frames.changed(last, now);
 					worst = Math.max(worst, changed);
-					check(changed < 0.04, "через %d тиков после посадки сменилось %.1f%% картинки", after, changed * 100);
+					Chosen.looks(changed < 0.04, "через %d тиков после посадки сменилось %.1f%% картинки", after, changed * 100);
 				}
 				after += landed ? 1 : 0;
 				last = now;

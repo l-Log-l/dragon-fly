@@ -25,6 +25,7 @@
 		"HeavyParticlesMixin",
 		"ItemInHandLayerMixin",
 		"ItemInHandRendererMixin",
+		"KeyMappingMixin",
 		"LevelChunkMixin",
 		"LevelEventHandlerMixin",
 		"LevelLoadTrackerMixin",

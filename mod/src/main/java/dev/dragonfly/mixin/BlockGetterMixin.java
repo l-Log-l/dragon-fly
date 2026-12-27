@@ -1,11 +1,16 @@
 package dev.dragonfly.mixin;
 
 import dev.dragonfly.construct.Sight;
+import dev.dragonfly.yard.Yard;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipBlockStateContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -32,6 +37,17 @@ interface BlockGetterMixin {
 			if (hit != null) {
 				result.setReturnValue(hit);
 			}
+		}
+	}
+
+	/**
+	 * Между двором и миром тридцать миллионов блоков, и луч, который туда пустил чужой мод мимо {@code clip}, шёл бы по ним, пока не
+	 * повиснет сервер. Смотреть там не на что.
+	 */
+	@Inject(method = "traverseBlocks", at = @At("HEAD"), cancellable = true)
+	private static <T, C> void dragonfly$nowhere(Vec3 from, Vec3 to, C context, BiFunction<C, BlockPos, T> visit, Function<C, T> miss, CallbackInfoReturnable<T> result) {
+		if (Yard.apart(from.x, from.z, to.x, to.z)) {
+			result.setReturnValue(miss.apply(context));
 		}
 	}
 }

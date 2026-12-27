@@ -1,12 +1,11 @@
 package dev.dragonfly.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.dragonfly.construct.Blast;
-import dev.dragonfly.construct.Construct;
-import dev.dragonfly.construct.Constructs;
-import dev.dragonfly.construct.Rooms;
+import dev.dragonfly.construct.Burst;
 import dev.dragonfly.entity.Aboard;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,14 +24,9 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ServerExplosion.class)
 abstract class ServerExplosionMixin {
-	/** Луч взрыва слабеет даже в пустоте и дальше этого не дойдёт, радиусов. */
-	@Unique
-	private static final double dragonfly$REACH = 1.8;
-
 	@Shadow
 	@Final
 	private ServerLevel level;
@@ -52,8 +46,9 @@ abstract class ServerExplosionMixin {
 	@Final
 	private ExplosionDamageCalculator damageCalculator;
 
+	/** Сколько клеток задел взрыв, если лучи прошли мы. */
 	@Unique
-	private List<? extends Construct> dragonfly$near = List.of();
+	private int dragonfly$broken = -1;
 
 	/** Рамки и картины конструкций взрыв срывает, как и любые другие. */
 	@ModifyExpressionValue(method = "hurtEntities", at = @At(value = "INVOKE",
@@ -71,26 +66,17 @@ abstract class ServerExplosionMixin {
 		Blast.push(level, center, radius, source == null ? 1 : damageCalculator.getKnockbackMultiplier(source));
 	}
 
-	@Inject(method = "calculateExplodedPositions", at = @At("HEAD"))
-	private void dragonfly$whoIsNear(CallbackInfoReturnable<List<BlockPos>> result) {
-		double reach = radius * dragonfly$REACH * 2;
-		dragonfly$near = Constructs.of(level).near(AABB.ofSize(center, reach, reach, reach));
+	/** Луч взрыва идёт и сквозь мир, и сквозь конструкции: блок двора в этой точке встречает его так же, как блок мира. */
+	@WrapMethod(method = "calculateExplodedPositions")
+	private List<BlockPos> dragonfly$through(Operation<List<BlockPos>> original) {
+		List<BlockPos> broken = Burst.broken((ServerExplosion) (Object) this, level, fire, damageCalculator);
+		dragonfly$broken = broken == null ? -1 : broken.size();
+		return broken == null ? original.call() : broken;
 	}
 
-	/** Луч взрыва идёт и сквозь мир, и сквозь конструкции: блок двора в этой точке встречает его так же, как блок мира. */
-	@WrapOperation(method = "calculateExplodedPositions", at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;containing(DDD)Lnet/minecraft/core/BlockPos;"))
-	private BlockPos dragonfly$through(double x, double y, double z, Operation<BlockPos> original) {
-		BlockPos here = original.call(x, y, z);
-		if (!dragonfly$near.isEmpty() && !level.getBlockState(here).blocksMotion()) {
-			boolean sea = !level.getFluidState(here).isEmpty();
-			for (Construct construct : dragonfly$near) {
-				BlockPos there = BlockPos.containing(construct.toYard(x, y, z));
-				// в трюме моря нет, и гасить взрыв там нечему
-				if (!level.getBlockState(there).isAir() || sea && construct.room(there) != Rooms.OUT || fire && level.getBlockState(there.below()).isSolidRender()) {
-					return there;
-				}
-			}
-		}
-		return here;
+	/** По этому числу игрок видит, сколько летит обломков. Другой мод мог вести свой счёт, а наших лучей в нём нет. */
+	@ModifyReturnValue(method = "explode", at = @At("RETURN"))
+	private int dragonfly$count(int count) {
+		return dragonfly$broken < 0 ? count : dragonfly$broken;
 	}
 }

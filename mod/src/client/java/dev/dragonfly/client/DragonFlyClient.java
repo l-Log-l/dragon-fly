@@ -2,6 +2,7 @@ package dev.dragonfly.client;
 
 import dev.dragonfly.DragonFly;
 import dev.dragonfly.block.Materials;
+import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.rubble.Rubble;
 import dev.dragonfly.client.rubble.RubbleView;
 import dev.dragonfly.client.sound.Studio;
@@ -89,7 +90,17 @@ public final class DragonFlyClient implements ClientModInitializer {
 		KeyBindingHelper.registerKeyBinding(GunView.TURN);
 		ClientPlayNetworking.registerGlobalReceiver(GripPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).grip(payload));
 		ClientTickEvents.END_CLIENT_TICK.register(gun::tick);
-		WorldRenderEvents.END_MAIN.register(context -> gun.draw(Minecraft.getInstance(), context.worldState().cameraRenderState));
+		// шейдер-пак рисует луч как маяк, а маяки — это ещё до всего прозрачного
+		WorldRenderEvents.AFTER_ENTITIES.register(context -> {
+			if (ShaderPack.on()) {
+				gun.draw(Minecraft.getInstance(), context.worldState().cameraRenderState);
+			}
+		});
+		WorldRenderEvents.END_MAIN.register(context -> {
+			if (!ShaderPack.on()) {
+				gun.draw(Minecraft.getInstance(), context.worldState().cameraRenderState);
+			}
+		});
 		ClientPreAttackCallback.EVENT.register(gun::hit);
 		UseItemCallback.EVENT.register((player, level, hand) -> gun.wonder(player, hand));
 	}

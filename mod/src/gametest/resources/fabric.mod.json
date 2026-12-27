@@ -23,6 +23,7 @@
 			"dev.dragonfly.gametest.EchoTest",
 			"dev.dragonfly.gametest.RailTest",
 			"dev.dragonfly.gametest.BorderTest",
+			"dev.dragonfly.gametest.DetourTest",
 			"dev.dragonfly.gametest.GripTest"],
 		"fabric-client-gametest": ["dev.dragonfly.gametest.client.ShowTest", "dev.dragonfly.gametest.client.BoardTest", "dev.dragonfly.gametest.client.HandsTest", "dev.dragonfly.gametest.client.PartTest", "dev.dragonfly.gametest.client.BlowClientTest",
 			"dev.dragonfly.gametest.client.SaveClientTest",
@@ -41,7 +42,9 @@
 			"dev.dragonfly.gametest.client.QuakeClientTest",
 			"dev.dragonfly.gametest.client.DustClientTest",
 			"dev.dragonfly.gametest.client.LateClientTest",
-			"dev.dragonfly.gametest.client.NetClientTest"]
+			"dev.dragonfly.gametest.client.NetClientTest",
+			"dev.dragonfly.gametest.client.DriverClientTest"],
+		"client": ["dev.dragonfly.gametest.client.DriverClientTest"]
 	},
 	"mixins": ["dragonfly-test.mixins.json"],
 	"depends": {

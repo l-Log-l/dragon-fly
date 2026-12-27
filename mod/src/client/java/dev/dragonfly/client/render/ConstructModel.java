@@ -3,8 +3,9 @@ package dev.dragonfly.client.render;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.Ripple;
-import dev.dragonfly.client.light.ShipShader;
+import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.light.Shine;
+import dev.dragonfly.client.light.ShipShader;
 import dev.dragonfly.construct.Frame;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
@@ -165,8 +166,21 @@ public final class ConstructModel implements AutoCloseable {
 		}
 		for (SectionModel section : seen) {
 			if (section.mesh() != null) {
-				section.ride(ours && ripple() != null, sections.size() > MOST_LOOSE);
+				section.ride(ours && ripple() != null, ShaderPack.on() || sections.size() > MOST_LOOSE);
 				pieces.add(section);
+			}
+		}
+		return pieces;
+	}
+
+	/** Всё, от чего на свету будет тень: то же самое, но без перемен — собирать и двигать им будет глаз. */
+	List<Piece> shadows() {
+		List<Piece> pieces = new ArrayList<>(seen);
+		for (Sheet sheet : flood.sheets()) {
+			for (Piece part : sheet.parts()) {
+				if (sees(part)) {
+					pieces.add(part);
+				}
 			}
 		}
 		return pieces;
@@ -268,18 +282,21 @@ public final class ConstructModel implements AutoCloseable {
 		return construct.ripple() != null && ShipShader.waves() ? construct.ripple() : null;
 	}
 
-	/** Пока по ней идёт волна, ближним секциям нужны {@link Loose рыхлые сетки}; когда они есть, волна трогается. */
+	/**
+	 * Пока по ней идёт волна, ближним секциям нужны {@link Loose рыхлые сетки}; когда они есть, волна трогается. Шейдер-пак рисует только то,
+	 * что собрал Sodium, и с ним вся она идёт гладкой рябью.
+	 */
 	void loosen(MeshBuilder builder, double now) {
 		Ripple ripple = ripple();
 		if (ripple == null || fading) {
 			return;
 		}
-		boolean ready = construct.whole() && dirty.isEmpty();
+		boolean ready = construct.whole() && dirty.isEmpty(), smooth = ShaderPack.on();
 		for (SectionModel section : near()) {
-			if (section.loosened != section.version && !section.dirty && !section.busy() && builder.ready()) {
+			if (!smooth && section.loosened != section.version && !section.dirty && !section.busy() && builder.ready()) {
 				builder.loosen(section, yardEye, yardBox(), () -> construct.ripple() != null);
 			}
-			ready &= section.loosened == section.version && !section.busy();
+			ready &= (smooth || section.loosened == section.version) && !section.busy();
 		}
 		if (hidden) {
 			ripple.postpone(now);
@@ -316,6 +333,8 @@ public final class ConstructModel implements AutoCloseable {
 		if (section != null && section.wave() == Shine.LOOSE) {
 			Leap leap = leaps.computeIfAbsent(pos.asLong(), at -> Leap.of(construct.level(), BlockPos.of(at), yardBox()));
 			ripple.move(poses, pos.subtract(construct.zero), leap.from().subtract(construct.zero), leap.way(), now);
+		} else if (section != null && section.wave() == Shine.SMOOTH) {
+			ripple.sway(poses, pos.subtract(construct.zero), now);
 		}
 	}
 

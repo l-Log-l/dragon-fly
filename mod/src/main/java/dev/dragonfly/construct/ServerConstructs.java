@@ -16,6 +16,7 @@ import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Stance;
 import dev.dragonfly.entity.Walking;
+import dev.dragonfly.lithium.Sleepers;
 import dev.dragonfly.mixin.LevelAccessor;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.yard.Broom;
@@ -39,6 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ChunkMap;
@@ -63,6 +65,7 @@ import org.slf4j.LoggerFactory;
 /** Конструкции измерения на сервере: рождение, загрузка вместе с местностью, физика, рассылка игрокам. */
 public final class ServerConstructs extends Constructs<ServerConstruct> implements AutoCloseable {
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/yard");
+	private static final boolean LITHIUM = FabricLoader.getInstance().isModLoaded("lithium");
 	/** Раз во сколько тиков смотреть, кто кому нужен. */
 	private static final int LOOK = 20;
 	/** Конструкция поднимается с диска чуть раньше, чем покажется на глаза, а ложится на диск чуть позже, чем скроется: блоков. */
@@ -612,6 +615,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (physics != null && runs()) {
 			walking.weigh(physics.orders(), flesh);
 			flesh.lead(physics.orders());
+		}
+		if (LITHIUM && level.getGameTime() % Sleepers.EVERY == 0) {
+			all().forEach(construct -> Sleepers.rouse(level, construct.bounds().inflate(1)));
 		}
 		if (record && level.getGameTime() % LOOK == 0 && !level.noSave()) {
 			// сами блоки игра пишет через секунды после перемены, а такие записи — раз в пять минут: упади сервер, и корабль бы пропал

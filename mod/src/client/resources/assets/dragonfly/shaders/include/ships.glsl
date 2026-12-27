@@ -1,4 +1,5 @@
 // Конструкции рядом и их свет. Точки мира отсчитаны от угла той секции, в которой глаз.
+#moj_import <dragonfly:turn.glsl>
 
 struct DragonflyShip {
     vec4 turn;       // поворот
@@ -24,14 +25,6 @@ uniform samplerBuffer DragonflyLight;
 const float DRAGONFLY_FULL = 240.0 / 255.0;
 const vec4 DRAGONFLY_OUTSIDE = vec4(0.0, DRAGONFLY_FULL, DRAGONFLY_FULL, 0.0);
 const int DRAGONFLY_DRY = 128, DRAGONFLY_SOLID = 255;
-
-vec3 dragonfly_turn(vec4 turn, vec3 v) {
-    return v + 2.0 * cross(turn.xyz, cross(turn.xyz, v) + turn.w * v);
-}
-
-vec3 dragonfly_back(vec4 turn, vec3 v) {
-    return dragonfly_turn(vec4(-turn.xyz, turn.w), v);
-}
 
 // Насколько светла грань, которая смотрит туда: так её затеняет сама игра.
 float dragonfly_shade(vec3 normal) {

@@ -25,7 +25,7 @@ bool dragonfly_ride(DragonflyShip it, vec3 at, vec3 normal, inout vec3 open) {
         // издали отдельных блоков не видно: вся секция идёт одной гладкой рябью
         float since = dragonfly_since(it, at);
         vec3 away = at - it.heart.xyz;
-        dragonfly_position += away / max(length(away), 1.0) * 0.5 * dragonfly_hop(since);
+        dragonfly_position += away / max(length(away), 1.0) * DRAGONFLY_SWAY * dragonfly_hop(since);
         dragonfly_rim = vec3(dragonfly_face(normal, at), dragonfly_heat(since));
         return false;
     }
@@ -38,7 +38,7 @@ bool dragonfly_ride(DragonflyShip it, vec3 at, vec3 normal, inout vec3 open) {
     dragonfly_light = UV2 & 255;
     dragonfly_position += dragonfly_leap(it, middle, up, at - middle, since);
     dragonfly_rim = vec3(dragonfly_face(normal, at), way > 5 ? 0.0 : dragonfly_heat(since));
-    if (dragonfly_light.x <= 240) {
+    if (dragonfly_light.x < 254) {
         return false;
     }
 
@@ -102,8 +102,10 @@ void dragonfly_prepare() {
         around = dragonfly_sample(open, it.around, it.aroundSize, vec4(it.low.w, it.high.w, 0.0, 0.0)).xy;
     }
     dragonfly_at = at;
-    if (dragonfly_light.x >= 240 && dragonfly_light.y >= 240) {
-        return; // светится сам
+    // светится сам: у конструкции такие грани помечены, а в мире их не отличить от лампы под открытым небом
+    if (owner > 0 ? dragonfly_light.x > 240 : min(dragonfly_light.x, dragonfly_light.y) >= 240) {
+        dragonfly_light = ivec2(240);
+        return;
     }
 
     around = dragonfly_shine(around, open, DragonflyNear);

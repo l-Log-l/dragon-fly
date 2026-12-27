@@ -67,6 +67,11 @@ final class Frames {
 		return share(shot, left, top, right, bottom, (red, green, blue) -> green > red + 10 && green > blue + 10);
 	}
 
+	/** Доля точек цвета лавы. */
+	static double lava(Path shot, double left, double top, double right, double bottom) {
+		return share(shot, left, top, right, bottom, (red, green, blue) -> red > 120 && red > blue + 60);
+	}
+
 	/** Доля светлых точек. */
 	static double bright(Path shot, double left, double top, double right, double bottom) {
 		return share(shot, left, top, right, bottom, (red, green, blue) -> blue > 90);

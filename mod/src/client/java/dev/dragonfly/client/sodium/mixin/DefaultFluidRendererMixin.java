@@ -21,6 +21,6 @@ abstract class DefaultFluidRendererMixin {
 			@Local(argsOnly = true) boolean back) {
 		// без стороны только наклонная поверхность
 		ModelQuadFacing side = !facing.isAligned() ? ModelQuadFacing.POS_Y : back ? facing.getOpposite() : facing;
-		buffer.push(quad, material.bits() | SodiumLight.mark(side, side != ModelQuadFacing.NEG_Y));
+		buffer.push(quad, material.bits() | SodiumLight.mark(side, side != ModelQuadFacing.NEG_Y, false));
 	}
 }

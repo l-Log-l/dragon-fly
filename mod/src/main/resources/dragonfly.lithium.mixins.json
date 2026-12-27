@@ -1,0 +1,19 @@
+{
+	"required": true,
+	"package": "dev.dragonfly.lithium.mixin",
+	"plugin": "dev.dragonfly.Friends",
+	"compatibilityLevel": "JAVA_21",
+	"mixins": [
+		"EntityMixin",
+		"FlyNodeEvaluatorMixin",
+		"HopperBlockEntityMixin",
+		"LevelMixin",
+		"OldMinecartBehaviorMixin",
+		"PoiManagerMixin",
+		"ServerExplosionMixin",
+		"WalkNodeEvaluatorMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

@@ -1246,6 +1246,12 @@ public class Walking {
 
 	// что нужно игре
 
+	/** Свободно ли это место от блоков конструкций. Блоки мира игра проверяет сама, а в чужом для нас мире конструкций нет. */
+	public static boolean free(Level level, @Nullable Entity entity, AABB box) {
+		Walking walking = Constructs.of(level).walking();
+		return walking == null || (entity == null ? walking.fits(box) : walking.fits(entity, box));
+	}
+
 	/** Уместится ли существо в этой коробке мира, не задев блоков конструкций. Для каждой оно встаёт прямо в её осях, а форму блоков называет игра. */
 	public boolean fits(Entity entity, AABB box) {
 		return fits(entity, box, null);

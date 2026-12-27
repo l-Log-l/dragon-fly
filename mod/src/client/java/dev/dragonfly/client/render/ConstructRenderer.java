@@ -5,8 +5,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
-import dev.dragonfly.client.light.ShipShader;
 import dev.dragonfly.client.light.Shine;
+import dev.dragonfly.client.light.ShipShader;
 import dev.dragonfly.client.mixin.BlockEntityRenderDispatcherAccessor;
 import dev.dragonfly.client.sodium.SodiumTerrain;
 import dev.dragonfly.construct.Frame;
@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.SortedSet;
+import java.util.function.Predicate;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.PrioritizeChunkUpdates;
@@ -38,6 +39,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -113,8 +115,30 @@ public final class ConstructRenderer {
 		ghosts.forEach(ghost -> ghost.start(terrain));
 	}
 
+	/**
+	 * Тени, если их рисует шейдер-пак: солнце смотрит на мир раньше глаза, ещё до {@link #start}. И мир, и конструкции оно видит с теми
+	 * сетками, что показал прошлый кадр, но стоят они уже так, как в этом.
+	 */
+	public void shade(ClientLevel level, Camera camera, Frustum sun) {
+		gather(level, camera, sun, ClientConstructs.of(level).ghosts());
+		meshes.muster(true);
+		for (ConstructModel model : models) {
+			if (model.shines) {
+				for (Piece piece : model.shadows()) {
+					meshes.show(new Shown(piece, model.frame, model.construct.zero, model.eye, 0, 0));
+				}
+			}
+		}
+		meshes.send();
+	}
+
 	/** Позы, глаз, что попало в кадр. */
 	public void look(ClientLevel level, Camera camera, Frustum frustum) {
+		gather(level, camera, frustum, ghosts);
+		models.sort(Comparator.comparingDouble(model -> model.distance));
+	}
+
+	private void gather(ClientLevel level, Camera camera, Frustum frustum, List<Ghost> ghosts) {
 		Meshes next = Terrain.SODIUM ? SodiumTerrain.meshes(builder) : builder;
 		if (next != meshes) {
 			meshes = next;
@@ -129,7 +153,6 @@ public final class ConstructRenderer {
 			ghost.look(camera.position(), frustum);
 			models.add(ghost.construct.model);
 		}
-		models.sort(Comparator.comparingDouble(model -> model.distance));
 	}
 
 	/** Мир показал досчитанные сетки, а новых ещё не заказал. */
@@ -160,7 +183,7 @@ public final class ConstructRenderer {
 
 	/** Добавляет секции конструкций к секциям мира, которые сейчас будут нарисованы, и отдаёт нашему шейдеру те, до которых достаёт их свет. */
 	public ChunkSectionsToRender draw(ClientLevel level, ChunkSectionsToRender world, Matrix4fc view, Vec3 camera, List<SectionRenderDispatcher.RenderSection> visible) {
-		meshes.muster();
+		meshes.muster(false);
 		List<ConstructModel> here = models.stream().filter(model -> model.shines).toList();
 		if (here.isEmpty()) {
 			Shine.rest();
@@ -275,7 +298,8 @@ public final class ConstructRenderer {
 		}
 	}
 
-	public void submitBlockEntities(BlockEntityRenderDispatcher dispatcher, PoseStack poses, SubmitNodeCollector nodes, CameraRenderState camera) {
+	/** @param which какие из них нужны */
+	public void submitBlockEntities(BlockEntityRenderDispatcher dispatcher, PoseStack poses, SubmitNodeCollector nodes, CameraRenderState camera, Predicate<BlockEntityRenderState> which) {
 		for (ConstructModel model : models) {
 			if (model.blockEntities.isEmpty()) {
 				continue;
@@ -284,6 +308,9 @@ public final class ConstructRenderer {
 			poses.pushPose();
 			enter(poses, model.frame, camera.pos);
 			for (BlockEntityRenderState state : model.blockEntities) {
+				if (!which.test(state)) {
+					continue;
+				}
 				BlockPos at = state.blockPos;
 				poses.pushPose();
 				poses.translate(at.getX() - model.construct.zero.getX(), at.getY() - model.construct.zero.getY(), at.getZ() - model.construct.zero.getZ());
@@ -323,12 +350,30 @@ public final class ConstructRenderer {
 
 	// существа двора
 
+	public interface Sight {
+		boolean sees(double x, double y, double z);
+	}
+
+	/** Далеко ли до жителя двора, игра меряет от глаза, а тот в мире. */
+	public static boolean near(@Nullable ClientLevel level, Entity entity, double x, double y, double z, Sight sight) {
+		if (level == null || !Yard.contains(entity.getX())) {
+			return sight.sees(x, y, z);
+		}
+		ClientConstruct construct = ClientConstructs.of(level).at(entity.blockPosition().getX(), entity.blockPosition().getZ());
+		if (construct == null) {
+			return false;
+		}
+		Vec3 eye = construct.toYard(x, y, z);
+		return sight.sees(eye.x, eye.y, eye.z);
+	}
+
 	public interface Draw {
 		void draw(CameraRenderState camera, double x, double y, double z);
 	}
 
 	/** Рамка на корабле рисуется в его осях, узел поводка и спящий — в мире, но с креном корабля. */
-	public static void submitEntity(@Nullable ClientConstruct construct, EntityRenderState state, PoseStack poses, CameraRenderState camera, Draw draw) {
+	public static void submitEntity(@Nullable ClientLevel level, EntityRenderState state, PoseStack poses, CameraRenderState camera, Draw draw) {
+		ClientConstruct construct = level != null && Yard.contains(state.x) ? ClientConstructs.of(level).at(Mth.floor(state.x), Mth.floor(state.z)) : null;
 		Quaternionf lean = Lean.of(state);
 		if (construct != null) {
 			BlockPos zero = construct.zero;

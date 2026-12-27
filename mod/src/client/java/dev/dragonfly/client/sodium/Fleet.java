@@ -1,5 +1,6 @@
 package dev.dragonfly.client.sodium;
 
+import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.render.Meshes;
 import dev.dragonfly.client.render.SectionModel;
 import dev.dragonfly.client.render.Sheet;
@@ -58,7 +59,9 @@ public final class Fleet implements Meshes, AutoCloseable {
 	final SortBehavior sorting;
 
 	private final List<Pack> packs = new ArrayList<>();
-	private final Muster muster = new Muster();
+	/** Что видно глазу и что — солнцу: по второму шейдер-пак рисует тени. Называют сейчас того, кто в {@code muster}. */
+	private final Muster sight = new Muster(false), shade = new Muster(true);
+	private Muster muster = sight;
 	private final Queue<Done> ready = new ConcurrentLinkedQueue<>();
 	/** Сколько заказано и ещё не пришло. */
 	private int waiting;
@@ -280,7 +283,8 @@ public final class Fleet implements Meshes, AutoCloseable {
 	// кадр
 
 	@Override
-	public void muster() {
+	public void muster(boolean sun) {
+		muster = sun ? shade : sight;
 		muster.clear();
 	}
 
@@ -306,7 +310,7 @@ public final class Fleet implements Meshes, AutoCloseable {
 	/** Sodium нарисовал этим слоем мир — теперь им же то, что собрал смотр. */
 	void draw(Painter painter, ChunkRenderMatrices matrices, CommandList commands, TerrainRenderPass pass, boolean sorted) {
 		if (painter == this.painter) {
-			muster.draw(painter, matrices, commands, pass, sorted);
+			(ShaderPack.shadows() ? shade : sight).draw(painter, matrices, commands, pass, sorted);
 		}
 	}
 
@@ -326,6 +330,7 @@ public final class Fleet implements Meshes, AutoCloseable {
 			packs.forEach(pack -> pack.delete(commands));
 		}
 		packs.clear();
-		muster.close();
+		sight.close();
+		shade.close();
 	}
 }

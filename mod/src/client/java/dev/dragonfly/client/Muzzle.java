@@ -1,6 +1,7 @@
 package dev.dragonfly.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.mixin.GameRendererAccessor;
 import java.util.HashMap;
 import java.util.Map;
@@ -46,7 +47,10 @@ public final class Muzzle {
 
 	/** Игрока с пушкой рисуют со стороны. */
 	public static void seen(int player, PoseStack.Pose hand, boolean left) {
-		OTHERS.put(player, tip(hand, SEEN, left));
+		// в тенях на него смотрят не из камеры
+		if (!ShaderPack.shadows()) {
+			OTHERS.put(player, tip(hand, SEEN, left));
+		}
 	}
 
 	/** Игра взялась за руки от первого лица. */

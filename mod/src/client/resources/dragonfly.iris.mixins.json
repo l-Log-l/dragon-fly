@@ -1,0 +1,15 @@
+{
+	"required": true,
+	"package": "dev.dragonfly.client.iris.mixin",
+	"plugin": "dev.dragonfly.Friends",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"ShadowFrustumMixin",
+		"ShadowRendererMixin",
+		"SodiumProgramsMixin",
+		"XHFPTerrainVertexMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

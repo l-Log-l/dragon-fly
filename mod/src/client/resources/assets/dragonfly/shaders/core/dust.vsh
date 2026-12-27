@@ -14,6 +14,9 @@ in ivec2 UV1;     // который кадр, в 1/256, с пометкой «к
 in ivec2 UV2;     // сколько здесь света
 in vec3 Normal;   // куда в мире смотрит правый край картинки
 
+#ifdef DRAGONFLY_CANVAS
+out vec4 seen; // где это место на экране
+#endif
 out vec3 place;
 out vec4 spot;
 flat out float between;
@@ -32,6 +35,13 @@ vec3 turned(vec3 way, vec3 side, vec3 top, vec3 face) {
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
+#ifdef DRAGONFLY_CANVAS
+    // рисуется она в свою клетку холста: где та, счётом по 16 точек, и какой величины, записано вместо света лампы
+    seen = gl_Position;
+    int corner = gl_VertexID & 3;
+    vec2 cell = vec2(UV2.x & 127, UV2.x >> 7 & 127) + float(1 << (UV2.x >> 14 & 3)) * vec2(corner == 1 || corner == 2, corner > 1);
+    gl_Position = vec4(cell * 32.0 / float(DRAGONFLY_CANVAS) - 1.0, 0.0, 1.0);
+#endif
     place = Position;
 
     marks = vec4(float(UV1.y & 255) / 255.0, float(UV1.y >> 11 & 15) / 4.0, float(UV1.y >> 9 & 1), float(UV1.y >> 10 & 1));
@@ -44,7 +54,11 @@ void main() {
     }
 
     ink = Color;
+#ifdef DRAGONFLY_CANVAS
+    lamp = vec3(1.0); // лампы и тень мира на неё положит шейдер-пак
+#else
     lamp = texelFetch(Sampler2, UV2 / 16, 0).rgb;
+#endif
     open = float(UV2.y) / 240.0;
 
     vec3 face = TextureMat[2].xyz, side = normalize(Normal), top = cross(face, side) * ((UV1.y & 256) != 0 ? -1.0 : 1.0);

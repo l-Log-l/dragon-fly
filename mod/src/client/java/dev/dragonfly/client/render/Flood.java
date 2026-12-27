@@ -220,7 +220,7 @@ final class Flood implements AutoCloseable {
 					if (slice.corners < 3) {
 						continue;
 					}
-					Sheet.Batch batch = surfaces.batch(ItemBlockRenderTypes.getRenderLayer(fill.fluid().defaultFluidState()), cell[0], cell[1], cell[2]);
+					Sheet.Batch batch = surfaces.batch(fill.fluid(), cell[0], cell[1], cell[2]);
 					paint(batch, sprite, cell, two, one, false, 1, up.scale(0.5), color, light(cell[0], cell[1], cell[2]), true);
 				}
 			}
@@ -289,7 +289,7 @@ final class Flood implements AutoCloseable {
 		float shade = (float) (out.x * out.x * level.getShade(Direction.EAST, true) + out.y * out.y * level.getShade(out.y > 0 ? Direction.UP : Direction.DOWN, true)
 				+ out.z * out.z * level.getShade(Direction.SOUTH, true));
 		TextureAtlasSprite[] sprites = look(fluid).getFluidSprites(level, null, fluid.defaultFluidState());
-		Sheet.Batch batch = sides.batch(ItemBlockRenderTypes.getRenderLayer(fluid.defaultFluidState()), pane.x(), pane.y(), pane.z());
+		Sheet.Batch batch = sides.batch(fluid, pane.x(), pane.y(), pane.z());
 		int color = ARGB.scaleRGB(tint(fluid), shade), light = light(pane.x(), pane.y(), pane.z());
 		Vec3 back = way.getUnitVec3().scale(-0.5);
 		if (Math.abs(out.y) > 0.7) {

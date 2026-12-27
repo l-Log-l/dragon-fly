@@ -11,6 +11,7 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.dragonfly.DragonFly;
+import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.construct.Patch;
 import java.util.List;
 import java.util.function.UnaryOperator;
@@ -52,12 +53,13 @@ public final class GlueFilm {
 
 	private static final RenderPipeline SEEN = pipeline("glue").withSampler("Sampler0").withDepthTestFunction(DepthTestFunction.LEQUAL_DEPTH_TEST).build();
 	private static final RenderPipeline BEHIND = pipeline("glue_behind").withShaderDefine("DRAGONFLY_BEHIND").withDepthTestFunction(DepthTestFunction.GREATER_DEPTH_TEST).build();
-	/** Сначала то, что позади. */
-	private static final List<RenderType> PASSES = List.of(
-			RenderType.create("dragonfly_glue_behind", RenderSetup.builder(BEHIND).createRenderSetup()),
-			// картинка — настоящий мёд из атласа блоков, каким его нарисовал ресурс-пак; где он там лежит, говорит матрица картинки
-			RenderType.create("dragonfly_glue", RenderSetup.builder(SEEN).withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS, () -> RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true))
-					.setTextureTransform(new TextureTransform("dragonfly_honey", () -> sprite(HONEY))).createRenderSetup()));
+	private static final RenderPipeline BEHIND_HAND = Overlay.pastHand(pipeline("glue_behind_hand").withShaderDefine("DRAGONFLY_BEHIND").withDepthTestFunction(DepthTestFunction.GREATER_DEPTH_TEST)).build();
+	// картинка — настоящий мёд из атласа блоков, каким его нарисовал ресурс-пак; где он там лежит, говорит матрица картинки
+	private static final RenderType FILM = RenderType.create("dragonfly_glue", RenderSetup.builder(SEEN).withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS, () -> RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true))
+			.setTextureTransform(new TextureTransform("dragonfly_honey", () -> sprite(HONEY))).createRenderSetup());
+	/** Сначала то, что позади. Отдельно — на случай, когда рука уже нарисована. */
+	private static final List<RenderType> PASSES = List.of(RenderType.create("dragonfly_glue_behind", RenderSetup.builder(BEHIND).createRenderSetup()), FILM),
+			PACK_PASSES = List.of(RenderType.create("dragonfly_glue_behind_hand", RenderSetup.builder(BEHIND_HAND).withTexture("DepthSampler", SceneDepth.ID).createRenderSetup()), FILM);
 
 	private GlueFilm() {
 	}
@@ -82,6 +84,9 @@ public final class GlueFilm {
 	public static void prepare() {
 		RenderSystem.getDevice().precompilePipeline(SEEN);
 		RenderSystem.getDevice().precompilePipeline(BEHIND);
+		if (ShaderPack.possible()) {
+			RenderSystem.getDevice().precompilePipeline(BEHIND_HAND);
+		}
 	}
 
 	/** @param camera глаз: вершины считаются от него, а поворот к нему уже стоит в матрице вида */
@@ -89,13 +94,16 @@ public final class GlueFilm {
 		if (coats.isEmpty()) {
 			return;
 		}
-		for (RenderType pass : PASSES) {
-			BufferBuilder to = Tesselator.getInstance().begin(pass.mode(), pass.format());
-			for (Coat coat : coats) {
-				pour(coat, camera, to);
+		List<RenderType> passes = ShaderPack.on() ? PACK_PASSES : PASSES;
+		Overlay.draw(() -> {
+			for (RenderType pass : passes) {
+				BufferBuilder to = Tesselator.getInstance().begin(pass.mode(), pass.format());
+				for (Coat coat : coats) {
+					pour(coat, camera, to);
+				}
+				pass.draw(to.buildOrThrow());
 			}
-			pass.draw(to.buildOrThrow());
-		}
+		});
 	}
 
 	private static void pour(Coat coat, Vec3 camera, BufferBuilder to) {

@@ -74,11 +74,11 @@ public class RoomClientTest implements FabricClientGameTest {
 			double wreck = sky(shot("2-wreck"));
 			System.out.printf(Locale.ROOT, "КОМНАТА: травы сквозь пол %.2f%%, без пола %.2f%%; дыр в земле %.1f%% и %.1f%%; секций комнаты у обломков %d%n", through * 100, grown * 100,
 					holes * 100, wreck * 100, rooms);
-			check(through < 0.0005, "сквозь пол видно траву: %.2f%%", through * 100);
-			check(grown > 0.01, "в доме без пола травы не видно: %.2f%%", grown * 100);
-			check(holes < 0.002, "в доме без пола земля дырявая: %.1f%%", holes * 100);
+			Chosen.looks(through < 0.0005, "сквозь пол видно траву: %.2f%%", through * 100);
+			Chosen.looks(grown > 0.01, "в доме без пола травы не видно: %.2f%%", grown * 100);
+			Chosen.looks(holes < 0.002, "в доме без пола земля дырявая: %.1f%%", holes * 100);
 			check(rooms == 0, "дома больше нет, а комната осталась");
-			check(wreck < 0.002, "под обломками земля дырявая: %.1f%%", wreck * 100);
+			Chosen.looks(wreck < 0.002, "под обломками земля дырявая: %.1f%%", wreck * 100);
 		}
 	}
 

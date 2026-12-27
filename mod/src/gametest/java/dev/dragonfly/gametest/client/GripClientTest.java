@@ -2,6 +2,7 @@ package dev.dragonfly.gametest.client;
 
 import static dev.dragonfly.gametest.client.Deck.check;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.client.GunView;
@@ -21,6 +22,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.client.CameraType;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.phys.Vec3;
@@ -93,7 +95,8 @@ public class GripClientTest implements FabricClientGameTest {
 			check(context.computeOnClient(client -> client.player.getInventory().getSelectedSlot()) == 0, "колесо сменило слот");
 			input.scroll(-4);
 
-			// мышь с клавишей поворота: голова стоит, ноша крутится
+			// мышь с клавишей поворота: голова стоит, ноша крутится, а чужое на той же клавише молчит
+			KeyMapping same = context.computeOnClient(client -> new KeyMapping("key.dragonfly-test.same", InputConstants.KEY_R, KeyMapping.Category.MISC));
 			float yaw = context.computeOnClient(client -> client.player.getYRot());
 			input.holdKey(GunView.TURN);
 			context.waitTicks(2);
@@ -101,6 +104,7 @@ public class GripClientTest implements FabricClientGameTest {
 			context.takeScreenshot("grip-4-turning");
 			move(0, 8);
 			context.waitTicks(30);
+			check(context.computeOnClient(client -> !same.isDown() && !same.consumeClick()), "клавиша поворота досталась и чужому");
 			input.releaseKey(GunView.TURN);
 			check(context.computeOnClient(client -> client.player.getYRot()) == yaw, "вместе с ношей повернулась и голова");
 			context.takeScreenshot("grip-5-turned");
@@ -148,14 +152,21 @@ public class GripClientTest implements FabricClientGameTest {
 			input.holdKeyFor(options -> options.keyUse, 15);
 			context.waitTicks(4);
 			check(!held() && !on(ServerConstruct::pinned), "отпустил кнопку, а ноша в руке");
+			// без ноши клавиша снова общая; но если ношу отпустили, не отпустив её, игра ещё долго повторяет нажатия, и чужому они не нужны
+			input.pressKey(GunView.TURN);
+			check(context.computeOnClient(client -> same.consumeClick() && !same.consumeClick()), "без ноши клавиша поворота чужому не досталась");
 
 			// бросить
 			context.waitTicks(2);
 			input.pressKey(options -> options.keyUse);
 			context.waitTicks(10);
 			check(held(), "падающая не взялась");
+			input.holdKey(GunView.TURN);
 			input.pressKey(options -> options.keyAttack);
 			context.waitTicks(2);
+			context.runOnClient(client -> KeyMapping.click(InputConstants.Type.KEYSYM.getOrCreate(InputConstants.KEY_R)));
+			check(context.computeOnClient(client -> GunView.get().held() == null && !same.consumeClick()), "клавишу ещё не отпустили, а она уже чужая");
+			input.releaseKey(GunView.TURN);
 			context.takeScreenshot("grip-11-thrown");
 			check(!held() && on(raft -> raft.velocity().length()) > 10, "не бросилась");
 			System.out.println("ГРАВИ-ПУШКА: кнопки работают");

@@ -36,7 +36,7 @@ public class WaveClientTest implements FabricClientGameTest {
 			boat.build();
 			boat.run("tp @a -4.5 -52.5 10.5 -135 18");
 			context.waitTicks(20);
-			game.getClientWorld().waitForChunksRender();
+			Drawn.await(context);
 			Path built = context.takeScreenshot("wave-0-built");
 
 			boat.press();
@@ -45,14 +45,14 @@ public class WaveClientTest implements FabricClientGameTest {
 			context.waitTicks(20);
 			Path afloat = context.takeScreenshot("wave-1-afloat");
 			double last = Frames.changed(built, afloat);
-			check(last < 0.05, "волна прошла, а сменилось %.1f%% картинки", last * 100);
+			Chosen.looks(last < 0.05, "волна прошла, а сменилось %.1f%% картинки", last * 100);
 			check(place().distanceTo(place) < 0.05, "после волны корабль сдвинулся на %.3f", place().distanceTo(place));
 			boat.press();
 			List<Film.Shot> down = boat.film("down", 26, 3);
 			check(boat.wave() == -1, "не сел");
 			Boat.same(built, down.stream().filter(shot -> shot.time() < 0).toList());
 			double landed = Frames.changed(built, context.takeScreenshot("wave-2-landed"));
-			check(landed < 0.02, "после посадки сменилось %.1f%% картинки", landed * 100);
+			Chosen.looks(landed < 0.02, "после посадки сменилось %.1f%% картинки", landed * 100);
 			System.out.printf("ВОЛНА: после неё сменилось %.2f%% картинки, после посадки — %.2f%%%n", last * 100, landed * 100);
 
 			// ночью, с палубы

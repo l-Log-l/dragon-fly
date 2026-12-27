@@ -35,7 +35,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Смотр: что из {@link Fleet флота} видно в этом кадре. Где стоит каждая секция, видеокарта узнаёт разом и для всех, поэтому
- * {@link Pack пачка} рисуется одной командой, чьи бы секции в ней ни были и как бы ни повернулись.
+ * {@link Pack пачка} рисуется одной командой, чьи бы секции в ней ни были и как бы ни повернулись. С шейдер-паком смотров за кадр два:
+ * первый — для теней.
  */
 final class Muster implements AutoCloseable {
 	/** Записей о секции по 16 байт — в том порядке, в каком их читает {@code sodium.vsh}, — и сколько байт занимают все 256. */
@@ -52,10 +53,16 @@ final class Muster implements AutoCloseable {
 	private record Sailor(Crew crew, Berth berth, Shown part) {
 	}
 
+	/** Смотрит не глаз, а солнце. */
+	private final boolean sun;
 	/** Сначала те, что ближе. */
 	private final Map<Pack, Crew> crews = new LinkedHashMap<>();
 	private final MultiDrawBatch batch = new MultiDrawBatch(COMMANDS);
 	private @Nullable MappableRingBuffer places;
+
+	Muster(boolean sun) {
+		this.sun = sun;
+	}
 
 	void clear() {
 		crews.clear();
@@ -64,7 +71,7 @@ final class Muster implements AutoCloseable {
 	/** @return {@code false} — у Sodium такой нет */
 	boolean show(Shown part) {
 		// пока по секции идёт волна, рисуют её рыхлую сетку, но картинки на ней те же
-		if ((part.piece() instanceof SectionModel section ? section.mesh() : part.piece().shown()) instanceof Berth berth) {
+		if (!sun && (part.piece() instanceof SectionModel section ? section.mesh() : part.piece().shown()) instanceof Berth berth) {
 			enliven(berth);
 		}
 		if (!(part.piece().shown() instanceof Berth berth)) {
@@ -101,19 +108,17 @@ final class Muster implements AutoCloseable {
 				room *= 2;
 			}
 			release();
-			places = new MappableRingBuffer(() -> "Dragon Fly parts", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, room);
+			places = new MappableRingBuffer(() -> sun ? "Dragon Fly shadows" : "Dragon Fly parts", GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_MAP_WRITE, room);
 		} else {
 			places.rotate();
 		}
-		GpuBuffer buffer = places.currentBuffer();
-		try (GpuBuffer.MappedView view = RenderSystem.getDevice().createCommandEncoder().mapBuffer(buffer.slice(0, size), false, true)) {
+		try (GpuBuffer.MappedView view = RenderSystem.getDevice().createCommandEncoder().mapBuffer(places.currentBuffer().slice(0, size), false, true)) {
 			for (Crew crew : crews.values()) {
 				for (Sailor sailor : crew.sailors) {
 					write(sailor.part, view.data(), (crew.first + sailor.berth.getSectionIndex() * RECORDS) * RECORD);
 				}
 			}
 		}
-		SodiumLight.parts(buffer);
 	}
 
 	/**
@@ -133,12 +138,13 @@ final class Muster implements AutoCloseable {
 
 	/** @param sorted упорядочены ли прозрачные грани */
 	void draw(Painter painter, ChunkRenderMatrices matrices, CommandList commands, TerrainRenderPass pass, boolean sorted) {
-		if (crews.isEmpty()) {
+		if (crews.isEmpty() || places == null) {
 			return;
 		}
+		boolean whole = SodiumLight.ships(places.currentBuffer());
 		if (!pass.isTranslucent()) {
 			for (Crew crew : crews.values()) {
-				draw(painter, matrices, commands, pass, sorted, crew, crew.sailors);
+				draw(painter, matrices, commands, pass, sorted, whole, crew, crew.sailors);
 			}
 			return;
 		}
@@ -158,12 +164,16 @@ final class Muster implements AutoCloseable {
 			while (to < all.size() && all.get(to).crew == crew) {
 				to++;
 			}
-			draw(painter, matrices, commands, pass, sorted, crew, all.subList(from, to));
+			draw(painter, matrices, commands, pass, sorted, whole, crew, all.subList(from, to));
 		}
 	}
 
-	/** Рисует этих из одной пачки. */
-	private void draw(Painter painter, ChunkRenderMatrices matrices, CommandList commands, TerrainRenderPass pass, boolean sorted, Crew crew, List<Sailor> sailors) {
+	/**
+	 * Рисует этих из одной пачки.
+	 *
+	 * @param whole знает ли шейдер места секций. Наш мог и не собраться, а чужой их не знает, и каждую ставит своя матрица
+	 */
+	private void draw(Painter painter, ChunkRenderMatrices matrices, CommandList commands, TerrainRenderPass pass, boolean sorted, boolean whole, Crew crew, List<Sailor> sailors) {
 		SectionRenderDataStorage storage = crew.pack.getStorage(pass);
 		RenderRegion.DeviceResources resources = crew.pack.getResources();
 		if (storage == null || resources == null) {
@@ -171,8 +181,8 @@ final class Muster implements AutoCloseable {
 		}
 		ChunkShaderInterface shader = painter.dragonfly$shader();
 		shader.setChunkData(resources.prepareChunkData(commands), 0);
-		boolean whole = SodiumLight.ships(crew.first);
 		if (whole) {
+			SodiumLight.crew(crew.first);
 			shader.setRegionOffset(0, 0, 0);
 		}
 		batch.clear();
@@ -184,7 +194,6 @@ final class Muster implements AutoCloseable {
 			}
 			painter.dragonfly$add(batch, mesh, faces, sorted);
 			if (!whole) {
-				// наш шейдер не собрался: чужой о местах секций не знает, и каждую ставит своя матрица
 				place(shader, matrices, sailor);
 				painter.dragonfly$draw(commands, resources, batch, sorted);
 				batch.clear();
@@ -198,9 +207,9 @@ final class Muster implements AutoCloseable {
 		}
 	}
 
-	/** Какие стороны секции видны из того места, где глаз. */
-	private static int faces(Shown part) {
-		if (!SodiumClientMod.options().performance.useBlockFaceCulling) {
+	/** Какие стороны секции видны из того места, где глаз. Солнцу нужны все: тень бросают и те, что от него отвёрнуты. */
+	private int faces(Shown part) {
+		if (sun || !SodiumClientMod.options().performance.useBlockFaceCulling) {
 			return ModelQuadFacing.ALL;
 		}
 		Vec3 eye = part.eye();
@@ -220,7 +229,6 @@ final class Muster implements AutoCloseable {
 
 	private void release() {
 		if (places != null) {
-			SodiumLight.parts(null);
 			places.close();
 			places = null;
 		}

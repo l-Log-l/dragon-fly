@@ -5,6 +5,7 @@ import static dev.dragonfly.gametest.client.Deck.check;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.gametest.Shipyard;
 import java.nio.file.Path;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -19,7 +20,7 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.MixinEnvironment;
 
-/** Вода глазами игрока: в сухом трюме моря не видно, а натёкшее видно, и поверхность у него ровная при любом крене. */
+/** Вода и лава глазами игрока: в сухом трюме моря не видно, а натёкшее видно, и поверхность у него ровная при любом крене. */
 public class WaterClientTest implements FabricClientGameTest {
 	/** Глаза наблюдателя выше его ног, блоков. */
 	private static final double EYES = 1.62;
@@ -121,8 +122,25 @@ public class WaterClientTest implements FabricClientGameTest {
 			hold(2);
 			look(6, 10, 0.5, 90, 38);
 			shot("b-sponge");
-			check(dry < 0.02, "в сухом трюме синего %.1f%%: видно море", dry * 100);
-			check(wet > 0.6, "в залитом трюме синего всего %.1f%%", wet * 100);
+
+			// лава непрозрачна и рисуется вместе с камнем, поэтому прячут её отдельно
+			server.runOnServer(minecraft -> Shipyard.scrap(Deck.of(minecraft.overworld())));
+			context.waitFor(client -> ClientConstructs.of(client.level).isEmpty());
+			run("fill 26 -60 -14 54 -53 14 stone_bricks", "fill 27 -60 -13 53 -53 13 lava", "fill 27 -53 -13 53 -53 13 air",
+					"fill 36 -57 -3 44 -52 3 stone_bricks", "fill 37 -56 -2 43 -52 2 air", "tp @a 40.5 -46 7.5 180 60");
+			context.waitTicks(20);
+			Drawn.await(context);
+			server.runCommand("construct launch 36 -57 -3");
+			context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty());
+			hold(15);
+			look(0.5, 13, 7.5, 180, 60);
+			Path lake = shot("c-lava");
+			double inside = Frames.lava(lake, 0.42, 0.36, 0.58, 0.46), outside = Frames.lava(lake, 0.1, 0.65, 0.2, 0.75);
+			System.out.printf("ЛАВА: в трюме %.1f%%, за бортом %.1f%%%n", inside * 100, outside * 100);
+			Chosen.looks(outside > 0.9, "лавы за бортом всего %.1f%%", outside * 100);
+			Chosen.looks(inside < 0.02, "в сухом трюме %.1f%% лавы", inside * 100);
+			Chosen.looks(dry < 0.02, "в сухом трюме синего %.1f%%: видно море", dry * 100);
+			Chosen.looks(wet > 0.6, "в залитом трюме синего всего %.1f%%", wet * 100);
 		}
 	}
 

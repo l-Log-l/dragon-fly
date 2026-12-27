@@ -41,19 +41,31 @@ public final class SodiumLight {
 	private record Kind(ChunkShaderOptions options, int hold) {
 	}
 
+	/**
+	 * Что из нашего нашлось в программе.
+	 *
+	 * @param region где у неё лежит область, которую она рисует; −1 — программа не наша
+	 * @param lit    нужен ли ей свет конструкций: теням — нет
+	 */
+	private record Met(int region, boolean lit) {
+	}
+
+	/** Место метки среди битов вершины: см. {@link #mark}. */
+	public static final int MARK = 31 << 3;
+
 	/** Что вставить в шейдер, который Sodium сейчас собирает; {@code null} — ничего. */
 	private static @Nullable Kind inserting;
-	/** Где у нынешней программы лежит область, которую она рисует; −1 — программа не наша. */
-	private static int region = -1;
+	/** Чем сейчас рисуют. */
+	private static Met met = new Met(-1, false);
 
 	/** Свет конструкций и места их секций: как буферы, которые шейдер читает, будто картинку. */
 	private static final Window LIGHT_WINDOW = new Window(LIGHT, GL11C.GL_RGBA8), PARTS_WINDOW = new Window(PARTS, GL30C.GL_RGBA32I);
-	private static @Nullable GpuBuffer parts;
 
 	private final Function<ChunkShaderOptions, GlProgram<ChunkShaderInterface>> sodium;
 	/** {@code null} — такая не собралась. */
 	private final Map<Kind, @Nullable GlProgram<ChunkShaderInterface>> programs = new HashMap<>();
-	private final Map<GlProgram<?>, Integer> regions = new WeakHashMap<>();
+	/** Программы, с которыми уже знакомы: и свои, и шейдер-пака. */
+	private final Map<GlProgram<?>, Met> known = new WeakHashMap<>();
 
 	/** @param sodium собирает программу так, как сам Sodium */
 	public SodiumLight(Function<ChunkShaderOptions, GlProgram<ChunkShaderInterface>> sodium) {
@@ -89,34 +101,40 @@ public final class SodiumLight {
 		if (kind == null || type == ShaderType.FRAGMENT && kind.hold == 0) {
 			return shader;
 		}
-		boolean vertex = type == ShaderType.VERTEX;
-		String ours = Minecraft.getInstance().getShaderManager().getShader(ShipShader.SODIUM, vertex ? com.mojang.blaze3d.shaders.ShaderType.VERTEX : com.mojang.blaze3d.shaders.ShaderType.FRAGMENT);
-		if (ours != null) {
-			StringBuilder numbers = new StringBuilder();
-			Ripple.numbers().forEach((name, value) -> numbers.append("#define ").append(name).append(' ').append(value.floatValue()).append('\n'));
-			if (kind.hold != 0) {
-				numbers.append("#define DRAGONFLY_HOLD ").append(kind.hold).append("\n#define DRAGONFLY_FLUID ").append(ShipLight.FLUID).append('\n');
-			}
-			ours = numbers + ours;
-		}
-		String text = ShipShader.insert(shader.src(), ours, "Sodium, " + type);
+		String text = insert(shader.src(), type == ShaderType.VERTEX ? com.mojang.blaze3d.shaders.ShaderType.VERTEX : com.mojang.blaze3d.shaders.ShaderType.FRAGMENT, kind.hold, "");
 		if (text == null) {
 			throw new IllegalStateException("Наш свет в шейдер Sodium не вставился");
 		}
 		return new ShaderParser.ParsedShader(text, shader.includeIds());
 	}
 
+	/**
+	 * Вставляет наше в шейдер мира, который рисует секции Sodium, — его самого или шейдер-пака.
+	 *
+	 * @param hold  как у {@link Kind}
+	 * @param marks что ещё объявить перед нашим текстом
+	 * @return {@code null} — вставить некуда или нечего
+	 */
+	public static @Nullable String insert(@Nullable String theirs, com.mojang.blaze3d.shaders.ShaderType type, int hold, String marks) {
+		String ours = Minecraft.getInstance().getShaderManager().getShader(ShipShader.SODIUM, type);
+		if (ours != null) {
+			StringBuilder all = new StringBuilder(marks);
+			Ripple.numbers().forEach((name, value) -> all.append("#define ").append(name).append(' ').append(value.floatValue()).append('\n'));
+			if (hold != 0) {
+				all.append("#define DRAGONFLY_HOLD ").append(hold).append("\n#define DRAGONFLY_FLUID ").append(ShipLight.FLUID).append('\n');
+			}
+			ours = all + ours;
+		}
+		return ShipShader.insert(theirs, ours, "Sodium, " + type.getName());
+	}
+
 	/** Этой программой сейчас будут рисовать. */
 	public void use(GlProgram<?> program) {
-		region = regions.computeIfAbsent(program, SodiumLight::meet);
-		if (region < 0) {
-			return;
+		met = known.computeIfAbsent(program, SodiumLight::meet);
+		if (met.lit) {
+			GL31C.glBindBufferBase(GL31C.GL_UNIFORM_BUFFER, POINT, ((GlBuffer) Shine.get().fleet()).handle);
+			LIGHT_WINDOW.open(Shine.get().light());
 		}
-		GL31C.glBindBufferBase(GL31C.GL_UNIFORM_BUFFER, POINT, ((GlBuffer) Shine.get().fleet()).handle);
-		// игра помнит, что привязала сама, и об этом ей знать незачем: её место возвращается на место
-		LIGHT_WINDOW.open(Shine.get().light());
-		PARTS_WINDOW.open(parts);
-		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + GlStateManager.activeTexture);
 	}
 
 	/** Буфер, который шейдер читает, будто картинку. */
@@ -130,6 +148,7 @@ public final class SodiumLight {
 			this.format = format;
 		}
 
+		/** @param buffer {@code null} — показывать пока нечего, и никто сюда не посмотрит */
 		void open(@Nullable GpuBuffer buffer) {
 			if (buffer == null) {
 				return;
@@ -143,45 +162,52 @@ public final class SodiumLight {
 				GL31C.glTexBuffer(GL31C.GL_TEXTURE_BUFFER, format, ((GlBuffer) buffer).handle);
 				shown = buffer;
 			}
+			// игра помнит, что привязала сама, и об этом ей знать незачем: её место возвращается на место
+			GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + GlStateManager.activeTexture);
 		}
 	}
 
-	/** Узнаёт, есть ли в программе наш свет, и говорит ей, где его брать. */
-	private static int meet(GlProgram<?> program) {
+	/** Узнаёт, есть ли в программе наше, и говорит ей, где это брать. */
+	private static Met meet(GlProgram<?> program) {
 		int place = GL20C.glGetUniformLocation(program.handle(), "DragonflyRegion"), ships = GL31C.glGetUniformBlockIndex(program.handle(), "DragonflyShips");
-		if (place < 0 || ships < 0) {
-			return -1;
+		if (place < 0) {
+			return new Met(-1, false);
+		}
+		GL20C.glUniform1i(GL20C.glGetUniformLocation(program.handle(), "DragonflyParts"), PARTS);
+		if (ships < 0) {
+			return new Met(place, false);
 		}
 		GL31C.glUniformBlockBinding(program.handle(), ships, POINT);
 		GL20C.glUniform1i(GL20C.glGetUniformLocation(program.handle(), "DragonflyLight"), LIGHT);
-		GL20C.glUniform1i(GL20C.glGetUniformLocation(program.handle(), "DragonflyParts"), PARTS);
-		return place;
+		return new Met(place, true);
 	}
 
 	/** Дальше она рисует эту область: вот её угол в мире. */
 	public static void region(int x, int y, int z) {
-		if (region >= 0) {
-			Shine.get().region(region, x, y, z);
+		if (met.lit) {
+			Shine.get().region(met.region, x, y, z);
+		} else if (met.region >= 0) {
+			GL20C.glUniform4i(met.region, 0, 0, 0, -1);
 		}
-	}
-
-	/** Где в этом кадре стоят секции конструкций; {@code null} — буфера больше нет. */
-	static void parts(@Nullable GpuBuffer places) {
-		parts = places;
 	}
 
 	/**
 	 * Дальше она рисует секции конструкций.
 	 *
-	 * @param first где начинаются записи о них
+	 * @param places записи обо всех, кого видно
 	 * @return {@code false} — программа не наша, и мест их не знает
 	 */
-	static boolean ships(int first) {
-		if (region < 0) {
+	static boolean ships(GpuBuffer places) {
+		if (met.region < 0) {
 			return false;
 		}
-		GL20C.glUniform4i(region, first, 0, 0, -2);
+		PARTS_WINDOW.open(places);
 		return true;
+	}
+
+	/** Дальше — те из них, чьи записи начинаются здесь. */
+	static void crew(int first) {
+		GL20C.glUniform4i(met.region, first, 0, 0, -2);
 	}
 
 	/**
@@ -189,9 +215,10 @@ public final class SodiumLight {
 	 *
 	 * @param side   куда смотрит грань
 	 * @param shaded затенена ли она по этой стороне
+	 * @param glows  светится ли она сама, как магма: по свету этого не узнать, у светокамня под открытым небом он такой же
 	 */
-	public static int mark(ModelQuadFacing side, boolean shaded) {
-		return (side == ModelQuadFacing.UNASSIGNED ? 0 : side.ordinal() + 1) << 3 | (shaded ? 0 : 64);
+	public static int mark(ModelQuadFacing side, boolean shaded, boolean glows) {
+		return (side == ModelQuadFacing.UNASSIGNED ? 0 : side.ordinal() + 1) << 3 | (shaded ? 0 : 64) | (glows ? 128 : 0);
 	}
 
 	/** Sodium собирает всё заново. */
@@ -202,6 +229,6 @@ public final class SodiumLight {
 			}
 		}
 		programs.clear();
-		regions.clear();
+		known.clear();
 	}
 }

@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.BlockModelPart;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
@@ -19,14 +20,17 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * Помечает в готовой сетке грани, которые игра не затеняет: факелы, цветы, огонь. Остальные шейдер затеняет заново — по тому, куда они
- * смотрят в мире, — а у этих и поворачивать нечего. Метка — нормаль вдвое короче.
+ * Помечает в готовой сетке особые грани. Одних игра не затеняет: это факелы, цветы, огонь. Остальные шейдер затеняет заново — по тому, куда
+ * они смотрят в мире, — а у этих и поворачивать нечего. Другие светятся сами, как магма, и чужой свет им безразличен.
  */
 final class Flat {
 	private static final VertexFormat FORMAT = DefaultVertexFormat.BLOCK;
-	private static final int STRIDE = FORMAT.getVertexSize(), NORMAL = FORMAT.getOffset(VertexFormatElement.NORMAL);
-	/** По состоянию блока: стороны, грани которых у его модели не затеняются. */
+	private static final int STRIDE = FORMAT.getVertexSize(), NORMAL = FORMAT.getOffset(VertexFormatElement.NORMAL), LIGHT = FORMAT.getOffset(VertexFormatElement.UV2);
+	/** Лампа у грани, которая светится сама. Настоящая ярче 240 не бывает. */
+	private static final int GLOWS = 250;
+	/** По состоянию блока: стороны, грани которых у его модели не затеняются, и на {@link #SELF} бит выше — те, что светятся сами. */
 	private static final Map<BlockState, Integer> SIDES = new ConcurrentHashMap<>();
+	private static final int SELF = 6;
 
 	private Flat() {
 	}
@@ -43,11 +47,20 @@ final class Flat {
 			for (int quad = 0; quad < mesh.drawState().vertexCount() / 4; quad++) {
 				int one = bytes.position() + quad * 4 * STRIDE;
 				Direction side = cell(bytes, one, section, at);
-				int sides = section.x() == at.getX() >> 4 && section.y() == at.getY() >> 4 && section.z() == at.getZ() >> 4 ? sides(region.getBlockState(at)) : 0;
-				if ((sides >> side.ordinal() & 1) != 0) {
+				if (section.x() != at.getX() >> 4 || section.y() != at.getY() >> 4 || section.z() != at.getZ() >> 4) {
+					continue;
+				}
+				BlockState state = region.getBlockState(at);
+				int sides = sides(state) >> side.ordinal();
+				if ((sides & 1) != 0) {
 					for (int i = 0; i < 12; i++) {
 						int part = one + i / 3 * STRIDE + NORMAL + i % 3;
 						bytes.put(part, (byte) (bytes.get(part) / 2));
+					}
+				}
+				for (int light = one + LIGHT; light < one + 4 * STRIDE; light += STRIDE) {
+					if (bytes.getInt(light) == LightTexture.FULL_BRIGHT && ((sides >> SELF & 1) != 0 || state.emissiveRendering(region, at))) {
+						bytes.putShort(light, (short) GLOWS);
 					}
 				}
 			}
@@ -77,7 +90,7 @@ final class Flat {
 			for (BlockModelPart part : Minecraft.getInstance().getBlockRenderer().getBlockModel(state).collectParts(RandomSource.create(0))) {
 				for (int side = 0; side <= 6; side++) {
 					for (BakedQuad quad : part.getQuads(side == 6 ? null : Direction.values()[side])) {
-						known |= quad.shade() ? 0 : 1 << quad.direction().ordinal();
+						known |= ((quad.shade() ? 0 : 1) | (quad.lightEmission() == LightTexture.block(LightTexture.FULL_BRIGHT) ? 1 << SELF : 0)) << quad.direction().ordinal();
 					}
 				}
 			}

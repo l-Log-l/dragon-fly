@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.UnaryOperator;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -129,6 +130,8 @@ public final class GunView {
 	/** Сколько тиков нажата клавиша поворота и крутил ли он ношу. */
 	private int turning;
 	private boolean turned;
+	/** Досталась ли она одной пушке. */
+	private boolean seized;
 
 	private Map<ClientConstruct, Hold> holds = Map.of();
 
@@ -356,6 +359,18 @@ public final class GunView {
 	private void turn(Vec3 axis, double angle) {
 		stance(stance().premul(new Quaterniond().rotationAxis(angle, axis.x, axis.y, axis.z)));
 		turned = changed = true;
+	}
+
+	/**
+	 * Клавишу нажали или держат дальше. {@code true} — другим о ней знать не надо: клавиша поворота, нажатая с ношей в луче, — только для пушки, и
+	 * останется её, пока не отпустят. У Iris та же R перечитывает шейдеры, и от каждого поворота игра бы замирала.
+	 */
+	public boolean seizes(InputConstants.Key key) {
+		if (!key.equals(KeyBindingHelper.getBoundKeyOf(TURN))) {
+			return false;
+		}
+		seized = held != null || seized && TURN.isDown();
+		return seized;
 	}
 
 	/** Клавиша поворота, нажатая коротко: наклонённую ношу выравнивает по блокам того, на чём он стоит, а ровную поворачивает на четверть. */

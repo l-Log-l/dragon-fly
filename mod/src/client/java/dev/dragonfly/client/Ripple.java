@@ -19,6 +19,8 @@ public final class Ripple {
 	private static final double HEIGHT = 0.3, TILT = 0.16;
 	/** Приземлившись, он приседает и отскакивает ровно раз; с такой скоростью эта дрожь затухает, 1/с. */
 	private static final double SPRING = 2 * Math.PI / Wave.SETTLE, DAMP = 12;
+	/** Гладкая рябь, которой идут далёкие секции, выше прыжка одного блока во столько раз. */
+	private static final double SWAY = 0.5;
 	/** Меньше единицы — волна у сердца не спешит, а к краям разгоняется. */
 	private static final double EASE = 0.75;
 	/** Дольше этого картинку не ждёт, тиков: корабль вот-вот поедет. */
@@ -47,7 +49,7 @@ public final class Ripple {
 	/** Те же числа — шейдеру. */
 	public static Map<String, Double> numbers() {
 		return Map.of("DRAGONFLY_HOP", Wave.HOP, "DRAGONFLY_SETTLE", Wave.SETTLE, "DRAGONFLY_JITTER", Wave.JITTER, "DRAGONFLY_HEIGHT", HEIGHT,
-				"DRAGONFLY_TILT", TILT, "DRAGONFLY_SPRING", SPRING, "DRAGONFLY_DAMP", DAMP, "DRAGONFLY_EASE", EASE);
+				"DRAGONFLY_TILT", TILT, "DRAGONFLY_SPRING", SPRING, "DRAGONFLY_DAMP", DAMP, "DRAGONFLY_EASE", EASE, "DRAGONFLY_SWAY", SWAY);
 	}
 
 	// часы
@@ -80,13 +82,18 @@ public final class Ripple {
 
 	// блоки
 
-	/** Через сколько секунд она дойдёт до этой клетки, считая от нуля конструкции. */
+	/** Через сколько секунд она дойдёт до этой точки. */
+	private double delay(Vec3 at) {
+		double far = Math.min(heart.distanceTo(at) / wave.reach(), 1);
+		return wave.spread() * Math.pow(wave.landing() ? 1 - far : far, EASE);
+	}
+
+	/** Через сколько секунд за ней пойдёт блок этой клетки, считая от нуля конструкции. */
 	double delay(int x, int y, int z, int way) {
-		double far = Math.min(heart.distanceTo(new Vec3(x + 0.5, y + 0.5, z + 0.5)) / wave.reach(), 1);
 		// столб неполных блоков прыгает целиком, поэтому высота ему жребия не меняет
 		int lot = x * 73856093 ^ (way == Direction.UP.ordinal() ? 0 : y) * 19349663 ^ z * 83492791;
 		lot = (lot ^ lot >>> 13) * 1274126177;
-		return wave.spread() * Math.pow(wave.landing() ? 1 - far : far, EASE) + Wave.JITTER / 255 * (lot >>> 24);
+		return delay(new Vec3(x + 0.5, y + 0.5, z + 0.5)) + Wave.JITTER / 255 * (lot >>> 24);
 	}
 
 	/** На сколько блоков он сошёл с места через столько секунд после того, как она до него дошла; меньше нуля — присел. */
@@ -96,6 +103,13 @@ public final class Ripple {
 		}
 		double part = since / Wave.HOP, after = since - Wave.HOP;
 		return part < 1 ? 4 * HEIGHT * part * (1 - part) : -4 * HEIGHT / (Wave.HOP * SPRING) * Math.sin(SPRING * after) * Math.exp(-DAMP * after);
+	}
+
+	/** Дальше рисуют там, куда эту клетку отнесла гладкая рябь: она уносит всё от своего сердца. */
+	public void sway(PoseStack poses, BlockPos cell, double now) {
+		Vec3 middle = Vec3.atCenterOf(cell), away = middle.subtract(heart);
+		double much = SWAY * hop(time(now) - delay(middle)) / Math.max(away.length(), 1);
+		poses.translate(away.x * much, away.y * much, away.z * much);
 	}
 
 	/**

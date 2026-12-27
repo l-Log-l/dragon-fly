@@ -4,13 +4,15 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.material.Fluid;
 import org.jspecify.annotations.Nullable;
 
 /** Сетка, которую пересобирают на ходу: грани в ней разложены по секциям, чтобы встать на место среди остального прозрачного. */
@@ -23,8 +25,9 @@ public abstract class Sheet implements AutoCloseable {
 		void vertex(float x, float y, float z, int color, float u, float v, int light, float normalX, float normalY, float normalZ);
 	}
 
-	/** Грани одной секции и одного слоя. */
+	/** Грани одной жидкости в одной секции. */
 	public static final class Batch {
+		public final Fluid fluid;
 		public final ChunkSectionLayer layer;
 		/** Угол секции от нуля конструкции. */
 		public final int x, y, z;
@@ -35,8 +38,9 @@ public abstract class Sheet implements AutoCloseable {
 		private int[] looks = new int[16 * 2];
 		private int vertices;
 
-		private Batch(ChunkSectionLayer layer, int x, int y, int z) {
-			this.layer = layer;
+		private Batch(Fluid fluid, int x, int y, int z) {
+			this.fluid = fluid;
+			layer = ItemBlockRenderTypes.getRenderLayer(fluid.defaultFluidState());
 			this.x = x;
 			this.y = y;
 			this.z = z;
@@ -78,7 +82,7 @@ public abstract class Sheet implements AutoCloseable {
 
 	private @Nullable Object key;
 	private List<? extends Piece> parts = List.of();
-	private final Map<ChunkSectionLayer, Long2ObjectOpenHashMap<Batch>> batches = new EnumMap<>(ChunkSectionLayer.class);
+	private final Map<Fluid, Long2ObjectOpenHashMap<Batch>> batches = new HashMap<>();
 
 	/** Пора ли собирать заново: из чего она собрана, теперь другое. */
 	boolean stale(Object next) {
@@ -93,10 +97,10 @@ public abstract class Sheet implements AutoCloseable {
 		return parts;
 	}
 
-	/** Куда складывать грани этой клетки. */
-	Batch batch(ChunkSectionLayer layer, int cellX, int cellY, int cellZ) {
-		return batches.computeIfAbsent(layer, ignored -> new Long2ObjectOpenHashMap<>()).computeIfAbsent(SectionPos.asLong(cellX >> 4, cellY >> 4, cellZ >> 4),
-				ignored -> new Batch(layer, cellX & ~15, cellY & ~15, cellZ & ~15));
+	/** Куда складывать грани жидкости в этой клетке. */
+	Batch batch(Fluid fluid, int cellX, int cellY, int cellZ) {
+		return batches.computeIfAbsent(fluid, ignored -> new Long2ObjectOpenHashMap<>()).computeIfAbsent(SectionPos.asLong(cellX >> 4, cellY >> 4, cellZ >> 4),
+				ignored -> new Batch(fluid, cellX & ~15, cellY & ~15, cellZ & ~15));
 	}
 
 	/** Всё сложено. */

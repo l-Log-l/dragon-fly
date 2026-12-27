@@ -1,4 +1,4 @@
-package dev.dragonfly.client;
+package dev.dragonfly;
 
 import java.util.List;
 import java.util.Set;

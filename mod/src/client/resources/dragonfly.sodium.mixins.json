@@ -1,7 +1,7 @@
 {
 	"required": true,
 	"package": "dev.dragonfly.client.sodium.mixin",
-	"plugin": "dev.dragonfly.client.Friends",
+	"plugin": "dev.dragonfly.Friends",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
 		"BlockRendererMixin",

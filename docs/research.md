@@ -550,6 +550,19 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
 - **Что ломалось у них и проверяется у нас:** тени кораблей (отбросить, принять, самому на себя), светящиеся блоки, качание травы, мобы в свете
   корабельных ламп, соединённые текстуры, непросвечивающее стекло, люки и поршни на ходу, мигание света от скорости, оживлённые текстуры,
   сундуки и таблички, вылет сразу после сборки, туман, пропавшие существа, [Distant Horizons](https://gitlab.com/distant-horizons-team/distant-horizons/-/work_items/541).
+- **Эффекты под паками.** Вид — свой, на холсте, а свет на нём — от пака. Так дым DOOM 2016 светят отдельно от рисования: [слайды id Tech 6](https://www.advances.realtimerendering.com/s2016/Siggraph2016_idTech6.pdf),
+  [разбор кадра](https://www.adriancourreges.com/blog/2016/09/09/doom-2016-graphics-study/). Кайма у кромок, когда точка холста крупнее точки экрана: [NVIDIA](https://docs.nvidia.com/gameworks/content/gameworkslibrary/graphicssamples/opengl_samples/particleupsamplingsample.htm),
+  [по глубине](https://pixelmager.github.io/depth_aware_upsampling/upsampling), [GPU Gems 3](https://developer.nvidia.com/gpugems/GPUGems3/gpugems3_ch23.html). Дым, освещённый с шести сторон: [Unity](https://unity.com/blog/engine-platform/realistic-smoke-with-6-way-lighting-in-vfx-graph),
+  [как считать его на лету](https://arxiv.org/html/2604.03748v1).
+- Паки смешивают прозрачное в линейном свете, и одна и та же прозрачность там [видна плотнее](https://lomont.org/posts/2023/correctalphagammaforimages/). Порог прозрачности без ступеньки — рассеивание по точкам; у NVIDIA на
+  своё [патент US 10417813](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10417813), его формул не брать.
+- Как Iris раскладывает частицы по проходам: [разбор](https://gist.github.com/LaidBackSloth/b95c9543c59ccf70793898372bd1dd82); с чем в паках мучились другие: [Colorwheel](https://modrinth.com/mod/colorwheel), [Iris Veil Compat](https://modrinth.com/mod/iris-veil-compat).
+- **Одна команда на все корабли.** Шейдер узнаёт секцию по номеру: [без `gl_DrawID`](https://www.g-truc.net/post-0518.html), [почти без драйвера](https://fr2.slideshare.net/CassEveritt/approaching-zero-driver-overhead). По `gl_VertexID` её
+  искать нельзя: [у Intel он отсчитывался иначе](https://lists.freedesktop.org/archives/mesa-dev/2014-June/062043.html).
+- **Тающий дым** не рассеивают по точкам, а съедают по его же густоте: сначала края, потом просветы — [выедание по прозрачности](https://vfxdoc.readthedocs.io/en/latest/shaders/alpha-erosion/),
+  [у художников эффектов](https://realtimevfx.com/t/unity-particle-alpha-dissolve-shaderforge/1789). Рассеивание оставлено только на кромке, его узор — [последовательность R2](https://blog.demofox.org/2022/02/01/two-low-discrepancy-grids-plus-shaped-sampling-ldg-and-r2-ldg/).
+- **Lithium.** Чужого опыта с движущимися кораблями почти нет. Свой официальный способ не ссориться — [закрыть раздел в своём `fabric.mod.json`](https://awesome.ecosyste.ms/projects/github.com%2Fcaffeinemc%2Fmixin-config),
+  но тогда игрок теряет его выигрыш везде, а не только у кораблей. Моды, которые перестают тикать дальнее, ломают корабли и у Sable: [LetSableTick](https://www.curseforge.com/minecraft/mc-mods/letsabletick).
 - Свет кубов: [как считает его Roblox](https://medium.com/@zeuxcg/the-future-is-bright-updating-lighting-systems-in-roblox-27dcc85cc391). Патенты US 9245376 и US 9582924 — рядом, их приёмов не брать.
 
 ## Счёт на видеокарте

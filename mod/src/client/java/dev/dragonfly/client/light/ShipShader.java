@@ -146,7 +146,7 @@ public final class ShipShader {
 			return null;
 		}
 		String[] halves = LINE.split(insert, 2);
-		return world.substring(0, main.start()) + clean(halves[0]) + world.substring(main.start()) + (halves.length < 2 ? "" : clean(halves[1]));
+		return world.substring(0, main.start()) + '\n' + clean(halves[0]) + world.substring(main.start()) + (halves.length < 2 ? "" : '\n' + clean(halves[1]));
 	}
 
 	/** Русские буквы не все видеокарты терпят даже в комментариях. */

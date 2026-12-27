@@ -3,6 +3,7 @@ package dev.dragonfly.client.rubble;
 import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.DepthTestFunction;
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.shaders.UniformType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
@@ -12,11 +13,13 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.dragonfly.DragonFly;
+import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.render.SceneDepth;
 import dev.dragonfly.client.rubble.Look.Shape;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
@@ -28,6 +31,7 @@ import net.minecraft.client.renderer.state.SkyRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -42,7 +46,7 @@ import org.joml.Vector3f;
  */
 public final class RubbleView {
 	/** Пометки у вершины, в одном числе с тем, сколько уже растаяло, и с тем, на сколько четвертей блока мягок край. */
-	private static final int MIRRORED = 1 << 8, PLAIN = 1 << 9, GLOWS = 1 << 10, SOFT_SHIFT = 11, SOFT_MOST = 15;
+	static final int MIRRORED = 1 << 8, PLAIN = 1 << 9, GLOWS = 1 << 10, SOFT_SHIFT = 11, SOFT_MOST = 15;
 	/** Долей в кадре картинки. */
 	private static final int PARTS = 256;
 	/** Пометка в одном числе с кадром: клуб крупный, и точки у него нужны мельче. */
@@ -51,34 +55,56 @@ public final class RubbleView {
 	private static final float SOFTNESS = 0.7f;
 	/** Больше стольких экранов, положенных друг на друга, пыль не закрашивает: иначе слабая видеокарта захлебнулась бы в первом же облаке. */
 	private static final float SCREENS = 14;
+	/** С шейдер-паком — не больше стольких: каждую точку он освещает сам, а это куда дороже. */
+	private static final float PACK_SCREENS = 7;
 	/** За такую долю всех клубов лишний пропадает постепенно. */
 	private static final float FADES = 0.15f;
 	/** Насколько солнце сильнее луны. */
 	private static final float MOON = 0.35f;
+	private static final Identifier WHITE = DragonFly.id("textures/effect/white.png");
 
-	private static final RenderPipeline PIPELINE = pipeline();
+	private static final RenderPipeline PIPELINE = pipeline("dust").withSampler("Sampler2").withBlend(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA).withDepthTestFunction(DepthTestFunction.LEQUAL_DEPTH_TEST).build();
+	/** То же, но на холст: см. {@link DustSheet}. */
+	private static final RenderPipeline CANVAS = pipeline("dust_canvas").withShaderDefine("DRAGONFLY_CANVAS", DustSheet.SIDE).withoutBlend().withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST).build();
 	/** Свет этого кадра: откуда и какого цвета, и куда смотрит глаз. Шейдер получает его на месте матрицы картинки. */
 	private static final Matrix4f SKY = new Matrix4f();
-	private static final RenderType TYPE = RenderType.create("dragonfly_dust", RenderSetup.builder(PIPELINE).withTexture("Sampler0", DustPicture.ID).withTexture("DepthSampler", SceneDepth.ID)
-			.useLightmap().setTextureTransform(new TextureTransform("dragonfly_sky", () -> SKY)).createRenderSetup());
+	private static final RenderType TYPE = RenderType.create("dragonfly_dust", setup(PIPELINE).useLightmap().createRenderSetup());
+	/** Что видит глаз: доля тика, куда он смотрит, где у него право и верх и сколько точек экрана занимает блок, если до него блок. */
+	private record Gaze(Vec3 eye, float part, Vector3f ahead, Vector3f right, Vector3f up, float scale) {
+		/** Сколько точек займёт такая ширина на таком месте. */
+		float pixels(float wide, float x, float y, float z) {
+			return wide * scale / Math.max(x * ahead.x + y * ahead.y + z * ahead.z, 0.1f);
+		}
+	}
 
 	private RubbleView() {
 	}
 
-	private static RenderPipeline pipeline() {
-		RenderPipeline.Builder pipeline = RenderPipeline.builder().withLocation(DragonFly.id("pipeline/dust")).withVertexShader(DragonFly.id("core/dust")).withFragmentShader(DragonFly.id("core/dust"))
-				.withShaderDefine("DRAGONFLY_FRAMES", Puff.FRAMES).withSampler("Sampler0").withSampler("Sampler2").withSampler("DepthSampler")
-				.withVertexFormat(DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS).withBlend(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA).withCull(false).withDepthWrite(false)
-				.withDepthTestFunction(DepthTestFunction.LEQUAL_DEPTH_TEST);
+	private static RenderPipeline.Builder pipeline(String name) {
+		RenderPipeline.Builder pipeline = RenderPipeline.builder().withLocation(DragonFly.id("pipeline/" + name)).withVertexShader(DragonFly.id("core/dust")).withFragmentShader(DragonFly.id("core/dust"))
+				.withShaderDefine("DRAGONFLY_FRAMES", Puff.FRAMES).withSampler("Sampler0").withSampler("DepthSampler")
+				.withVertexFormat(DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS).withCull(false).withDepthWrite(false);
 		for (String uniform : new String[] {"DynamicTransforms", "Projection", "Fog", "Globals"}) {
 			pipeline.withUniform(uniform, UniformType.UNIFORM_BUFFER);
 		}
-		return pipeline.build();
+		return pipeline;
+	}
+
+	private static RenderSetup.RenderSetupBuilder setup(RenderPipeline pipeline) {
+		return RenderSetup.builder(pipeline).withTexture("Sampler0", DustPicture.ID).withTexture("DepthSampler", SceneDepth.ID).setTextureTransform(new TextureTransform("dragonfly_sky", () -> SKY));
+	}
+
+	/** Отдельно, чтобы без шейдер-паков холст никто и не заводил. */
+	private static final class Pack {
+		private static final RenderType INK = DustSheet.type(setup(CANVAS));
 	}
 
 	/** Собирает шейдер и читает картинку заранее, вместе с остальными. */
 	public static void prepare() {
 		RenderSystem.getDevice().precompilePipeline(PIPELINE);
+		if (ShaderPack.possible()) {
+			RenderSystem.getDevice().precompilePipeline(CANVAS);
+		}
 		DustPicture.prepare();
 		Crumb.forget();
 	}
@@ -86,6 +112,9 @@ public final class RubbleView {
 	// осколки
 
 	public static void solid(MultiBufferSource to, Vec3 eye, float part) {
+		if (ShaderPack.on()) {
+			glow(Rubble.get().sparks(), eye, part);
+		}
 		List<Chip> chips = Rubble.get().chips();
 		if (chips.isEmpty()) {
 			return;
@@ -126,6 +155,23 @@ public final class RubbleView {
 		}
 	}
 
+	/**
+	 * Искры при шейдер-паке: он рисует их как луч маяка — светящимися и вместе с существами, а пыль ложится уже поверх. Погаснуть наполовину такая
+	 * не может, поэтому под конец она тает в размере.
+	 */
+	private static void glow(List<Spark> sparks, Vec3 eye, float part) {
+		if (sparks.isEmpty()) {
+			return;
+		}
+		RenderType type = RenderTypes.beaconBeam(WHITE, false);
+		BufferBuilder to = Tesselator.getInstance().begin(type.mode(), type.format());
+		for (Spark spark : sparks) {
+			int color = ARGB.opaque(spark.color(part));
+			streak(spark, eye, part, spark.film(part), (corner, x, y, z) -> to.addVertex(x, y, z).setColor(color).setUv(0.5f, 0.5f).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 1, 0));
+		}
+		type.draw(to.buildOrThrow());
+	}
+
 	// пыль, стекло и искры
 
 	public static void clear(LevelRenderState world, float part) {
@@ -137,8 +183,11 @@ public final class RubbleView {
 		long[] order = new long[puffs.size() + sparks.size() + chips.size()];
 		int count = 0;
 		float screens = 0;
-		Vector3f ahead = world.cameraRenderState.orientation.transform(new Vector3f(0, 0, -1));
-		float high = (float) Math.tan(Math.toRadians(Minecraft.getInstance().options.fov().get()) / 2), wide = high * Minecraft.getInstance().getWindow().getWidth() / Minecraft.getInstance().getWindow().getHeight();
+		Window window = Minecraft.getInstance().getWindow();
+		float high = (float) Math.tan(Math.toRadians(Minecraft.getInstance().options.fov().get()) / 2), wide = high * window.getWidth() / window.getHeight();
+		Quaternionf stands = world.cameraRenderState.orientation;
+		Gaze gaze = new Gaze(eye, part, stands.transform(new Vector3f(0, 0, -1)), stands.transform(new Vector3f(1, 0, 0)), stands.transform(new Vector3f(0, 1, 0)), window.getHeight() / (2 * high));
+		Vector3f ahead = gaze.ahead;
 		for (int i = 0; i < puffs.size(); i++) {
 			Puff puff = puffs.get(i);
 			float x = (float) (puff.x - eye.x), y = (float) (puff.y - eye.y), z = (float) (puff.z - eye.z), far = x * ahead.x + y * ahead.y + z * ahead.z;
@@ -149,13 +198,14 @@ public final class RubbleView {
 				screens += aside > far * Mth.sqrt(high * high + wide * wide) ? 0 : Math.min(puff.size / (far * high), 1) * Math.min(puff.size / (far * wide), 1);
 			}
 		}
-		float keeps = SCREENS / Math.max(screens, SCREENS);
+		boolean pack = ShaderPack.on();
+		float most = pack ? PACK_SCREENS : SCREENS, keeps = most / Math.max(screens, most);
 		for (int i = 0; i < chips.size(); i++) {
 			if (chips.get(i).of.look.shape() == Shape.PLATE) {
 				order[count++] = key(chips.get(i), eye, 1, i);
 			}
 		}
-		for (int i = 0; i < sparks.size(); i++) {
+		for (int i = 0; i < sparks.size() && !pack; i++) {
 			order[count++] = key(sparks.get(i), eye, 2, i);
 		}
 		if (count == 0 || !SceneDepth.take()) {
@@ -163,19 +213,39 @@ public final class RubbleView {
 		}
 		Arrays.sort(order, 0, count);
 		Vector3f sun = sky(world);
-		BufferBuilder to = Tesselator.getInstance().begin(TYPE.mode(), TYPE.format());
-		Vector3f right = world.cameraRenderState.orientation.transform(new Vector3f(1, 0, 0)), up = world.cameraRenderState.orientation.transform(new Vector3f(0, 1, 0));
+		Ink to = pack ? new DustSheet(Pack.INK) : new Straight(Tesselator.getInstance().begin(TYPE.mode(), TYPE.format()));
 		for (int i = 0; i < count; i++) {
 			int kind = (int) (order[i] >> 24 & 3), index = (int) (order[i] & 0xffffff);
 			switch (kind) {
-				case 0 -> puff(puffs.get(index), eye, right, up, part, keeps, to);
-				case 1 -> plate(chips.get(index), eye, sun, part, to);
-				default -> streak(sparks.get(index), eye, part, to);
+				case 0 -> puff(puffs.get(index), gaze, keeps, to);
+				case 1 -> plate(chips.get(index), gaze, sun, to);
+				default -> {
+					Spark spark = sparks.get(index);
+					int color = ARGB.color(spark.film(part), spark.color(part));
+					streak(spark, eye, part, 1, (corner, x, y, z) -> to.corner(corner, x, y, z, color, 0.5f, 0.5f, 0, PLAIN | GLOWS | 1 << SOFT_SHIFT, spark.light, 0, 1, 0));
+				}
 			}
 		}
-		MeshData quads = to.build();
-		if (quads != null) {
-			TYPE.draw(quads);
+		to.draw();
+	}
+
+	/** Прямо в мир, одной сеткой. */
+	private record Straight(BufferBuilder to) implements Ink {
+		@Override
+		public void next(float pixels, boolean fine) {
+		}
+
+		@Override
+		public void corner(int corner, float x, float y, float z, int color, float u, float v, int frame, int marks, int light, float normalX, float normalY, float normalZ) {
+			to.addVertex(x, y, z).setColor(color).setUv(u, v).setUv1(frame, marks).setLight(light).setNormal(normalX, normalY, normalZ);
+		}
+
+		@Override
+		public void draw() {
+			MeshData quads = to.build();
+			if (quads != null) {
+				TYPE.draw(quads);
+			}
 		}
 	}
 
@@ -203,7 +273,10 @@ public final class RubbleView {
 	}
 
 	/** @param keeps какой доле клубов есть место на экране */
-	private static void puff(Puff puff, Vec3 eye, Vector3f right, Vector3f up, float part, float keeps, BufferBuilder to) {
+	private static void puff(Puff puff, Gaze gaze, float keeps, Ink to) {
+		float part = gaze.part;
+		Vec3 eye = gaze.eye;
+		Vector3f right = gaze.right, up = gaze.up;
 		float film = puff.film(part) * (keeps == 1 ? 1 : Mth.clamp((keeps * (1 + FADES) - puff.rank) / FADES, 0, 1));
 		if (film <= 0) {
 			return;
@@ -215,42 +288,54 @@ public final class RubbleView {
 		float bx = (up.x * cos - right.x * sin) * flip, by = (up.y * cos - right.y * sin) * flip, bz = (up.z * cos - right.z * sin) * flip;
 		int color = ARGB.color(Math.min(film, 1), puff.color), frame = Math.round((Puff.FRAMES - 1) * (float) Math.pow(puff.gone(part), 0.8) * PARTS) | (puff.large() ? LARGE : 0);
 		int marks = Math.round(puff.melts(part) * 255) | (puff.mirrored ? MIRRORED : 0) | Mth.clamp(Math.round(SOFTNESS * size * 4), 1, SOFT_MOST) << SOFT_SHIFT;
+		to.next(gaze.pixels(2 * size, x, y, z), puff.large());
 		for (int corner = 0; corner < 4; corner++) {
 			float a = corner == 1 || corner == 2 ? size : -size, b = corner > 1 ? size : -size;
-			to.addVertex(x + ax * a + bx * b, y + ay * a + by * b, z + az * a + bz * b).setColor(color).setUv(a > 0 ? 1 : 0, (puff.kind + (b > 0 ? 0 : 1)) / (float) Puff.KINDS).setUv1(frame, marks)
-					.setLight(puff.light).setNormal(ax, ay, az);
+			to.corner(corner, x + ax * a + bx * b, y + ay * a + by * b, z + az * a + bz * b, color, a > 0 ? 1 : 0, (puff.kind + (b > 0 ? 0 : 1)) / (float) Puff.KINDS, frame, marks, puff.light, ax, ay, az);
 		}
 	}
 
 	/** Кусок стекла: светлый край, а середина почти не видна, пока он не повернётся к солнцу и не вспыхнет. */
-	private static void plate(Chip chip, Vec3 eye, Vector3f sun, float part, BufferBuilder to) {
+	private static void plate(Chip chip, Gaze gaze, Vector3f sun, Ink to) {
+		float part = gaze.part;
+		Vec3 eye = gaze.eye;
 		float x = (float) (Mth.lerp(part, chip.oldX, chip.x) - eye.x), y = (float) (Mth.lerp(part, chip.oldY, chip.y) - eye.y), z = (float) (Mth.lerp(part, chip.oldZ, chip.z) - eye.z), left = chip.left(part);
 		Quaternionf turn = chip.old.nlerp(chip.turn, part, new Quaternionf());
 		Vector3f along = turn.transform(new Vector3f(chip.wide * left, 0, 0)), across = turn.transform(new Vector3f(0, 0, chip.deep * left)), out = turn.transform(new Vector3f(0, 1, 0));
 		Vector3f half = new Vector3f(-x, -y, -z).normalize().add(sun).normalize();
 		float shine = (float) Math.pow(Math.abs(out.dot(half)), 24);
 		int color = ARGB.color(0.3f + 0.7f * shine, ARGB.srgbLerp(0.3f + 0.7f * shine, chip.of.dust, 0xffffffff));
+		to.next(gaze.pixels(2 * Math.max(chip.wide, chip.deep) * left, x, y, z), false);
 		for (int corner = 0; corner < 4; corner++) {
 			float a = corner == 1 || corner == 2 ? 1 : -1, b = corner > 1 ? 1 : -0.45f;
 			// осколок — не прямоугольник: один угол у него срезан
 			float cut = corner == 3 ? 0.35f : 1;
-			to.addVertex(x + along.x * a * cut + across.x * b, y + along.y * a * cut + across.y * b, z + along.z * a * cut + across.z * b).setColor(color).setUv(a > 0 ? 1 : 0, b > 0 ? 1 : 0).setUv1(0, PLAIN | 1 << SOFT_SHIFT)
-					.setLight(chip.light).setNormal(out.x, out.y, out.z);
+			to.corner(corner, x + along.x * a * cut + across.x * b, y + along.y * a * cut + across.y * b, z + along.z * a * cut + across.z * b, color, a > 0 ? 1 : 0, b > 0 ? 1 : 0, 0, PLAIN | 1 << SOFT_SHIFT, chip.light,
+					out.x, out.y, out.z);
 		}
 	}
 
-	/** Искра — чёрточка вдоль своего пути: такой её и видит глаз. */
-	private static void streak(Spark spark, Vec3 eye, float part, BufferBuilder to) {
+	/** Угол искры, от глаза. */
+	private interface Point {
+		void at(int corner, float x, float y, float z);
+	}
+
+	/**
+	 * Искра — чёрточка вдоль своего пути: такой её и видит глаз.
+	 *
+	 * @param left какая доля её осталась
+	 */
+	private static void streak(Spark spark, Vec3 eye, float part, float left, Point to) {
 		float x = (float) (Mth.lerp(part, spark.oldX, spark.x) - eye.x), y = (float) (Mth.lerp(part, spark.oldY, spark.y) - eye.y), z = (float) (Mth.lerp(part, spark.oldZ, spark.z) - eye.z);
-		Vector3f tail = new Vector3f((float) spark.wayX, (float) spark.wayY, (float) spark.wayZ).mul(-0.7f);
+		Vector3f tail = new Vector3f((float) spark.wayX, (float) spark.wayY, (float) spark.wayZ).mul(-0.7f * left);
 		// вдали она тоньше точки экрана и пропадала бы через раз
-		float thick = Math.max(spark.thick, 0.0012f * Mth.sqrt(x * x + y * y + z * z));
+		float thick = Math.max(spark.thick, 0.0012f * Mth.sqrt(x * x + y * y + z * z)) * left;
 		Vector3f side = new Vector3f(tail).cross(x, y, z);
 		side = side.lengthSquared() < 1e-10f ? new Vector3f(thick, 0, 0) : side.normalize(thick);
-		int color = ARGB.color(spark.film(part), spark.color(part));
 		for (int corner = 0; corner < 4; corner++) {
-			float a = corner == 1 || corner == 2 ? 1 : -1, b = corner > 1 ? 1 : 0;
-			to.addVertex(x + tail.x * b + side.x * a, y + tail.y * b + side.y * a, z + tail.z * b + side.z * a).setColor(color).setUv(0.5f, 0.5f).setUv1(0, PLAIN | GLOWS | 1 << SOFT_SHIFT).setLight(spark.light).setNormal(0, 1, 0);
+			// от глаза грань обходят против часовой стрелки
+			float a = corner == 1 || corner == 2 ? -1 : 1, b = corner > 1 ? 1 : 0;
+			to.at(corner, x + tail.x * b + side.x * a, y + tail.y * b + side.y * a, z + tail.z * b + side.z * a);
 		}
 	}
 }

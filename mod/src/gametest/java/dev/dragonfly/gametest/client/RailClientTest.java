@@ -62,7 +62,7 @@ public class RailClientTest implements FabricClientGameTest {
 			Path ship = shot("1-ship");
 			double changed = Frames.changed(world, ship, 8, 20);
 			System.out.printf("РЕЛЬСЫ: после спуска сменилось %.2f%% картинки%n", changed * 100);
-			check(changed < 0.02, "на корабле вагонетки выглядят не так, как в мире: сменилось %.1f%% картинки", changed * 100);
+			Chosen.looks(changed < 0.02, "на корабле вагонетки выглядят не так, как в мире: сменилось %.1f%% картинки", changed * 100);
 
 			// крен: вагонетки стоят на своих рельсах, а не висят над ними отвесно
 			sail(new Vec3(0.4, 1.5, 0), 0.3, 40);

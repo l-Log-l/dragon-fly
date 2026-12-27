@@ -7,13 +7,18 @@ import com.mojang.blaze3d.shaders.UniformType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
 import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import dev.dragonfly.DragonFly;
+import dev.dragonfly.client.iris.ShaderPack;
 import java.util.List;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.client.renderer.rendertype.TextureTransform;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.resources.Identifier;
@@ -49,7 +54,7 @@ public final class Beam {
 
 	private static final RenderPipeline SEEN = pipeline("beam").withDepthTestFunction(DepthTestFunction.LEQUAL_DEPTH_TEST).build();
 	private static final RenderPipeline BEHIND = pipeline("beam_behind").withShaderDefine("DRAGONFLY_BEHIND").withDepthTestFunction(DepthTestFunction.GREATER_DEPTH_TEST).build();
-	private static final List<RenderType> PASSES = List.of(type("dragonfly_beam_behind", BEHIND), type("dragonfly_beam", SEEN));
+	private static final List<RenderType> PASSES = List.of(RenderType.create("dragonfly_beam_behind", setup(BEHIND).createRenderSetup()), RenderType.create("dragonfly_beam", setup(SEEN).createRenderSetup()));
 
 	private Beam() {
 	}
@@ -65,32 +70,108 @@ public final class Beam {
 		return pipeline;
 	}
 
-	private static RenderType type(String name, RenderPipeline pipeline) {
-		return RenderType.create(name, RenderSetup.builder(pipeline).withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS, () -> RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true))
-				.setTextureTransform(new TextureTransform("dragonfly_amethyst", () -> GlueFilm.sprite(AMETHYST))).createRenderSetup());
+	private static RenderSetup.RenderSetupBuilder setup(RenderPipeline pipeline) {
+		return RenderSetup.builder(pipeline).withTexture("Sampler0", TextureAtlas.LOCATION_BLOCKS, () -> RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true))
+				.setTextureTransform(new TextureTransform("dragonfly_amethyst", () -> GlueFilm.sprite(AMETHYST)));
 	}
 
 	/** Собирает шейдер заранее, вместе с остальными. */
 	public static void prepare() {
 		RenderSystem.getDevice().precompilePipeline(SEEN);
 		RenderSystem.getDevice().precompilePipeline(BEHIND);
+		if (ShaderPack.possible()) {
+			Pack.prepare();
+		}
 	}
 
 	/**
+	 * С шейдер-паком это надо делать вместе с существами, а без него — после всего прозрачного.
+	 *
 	 * @param now   который тик
 	 * @param pixel сколько блоков закрывает точка экрана, если до неё блок
 	 */
 	public static void draw(List<Ray> rays, double now, double pixel) {
+		if (ShaderPack.on()) {
+			Pack.draw(rays, now, pixel);
+			Overlay.draw(() -> draw(Pack.BEHIND, rays, now, pixel));
+			return;
+		}
 		for (RenderType pass : PASSES) {
-			BufferBuilder to = Tesselator.getInstance().begin(pass.mode(), pass.format());
-			for (Ray ray : rays) {
-				stretch(ray, now, pixel, to);
-			}
-			pass.draw(to.buildOrThrow());
+			draw(pass, rays, now, pixel);
 		}
 	}
 
-	private static void stretch(Ray ray, double now, double pixel, BufferBuilder to) {
+	private static void draw(RenderType pass, List<Ray> rays, double now, double pixel) {
+		BufferBuilder to = Tesselator.getInstance().begin(pass.mode(), pass.format());
+		for (Ray ray : rays) {
+			stretch(ray, now, pixel, (at, face, end, along, length, core) -> skin(at, face, end, along, core, to).setColor(-1).setUv2(places(along), places(length - along)));
+		}
+		pass.draw(to.buildOrThrow());
+	}
+
+	/** Угол грани: место, кусок аметиста на нём и сердцевина ли это. */
+	private static VertexConsumer skin(Vec3 at, int face, int end, double along, boolean core, BufferBuilder to) {
+		return to.addVertex((float) at.x, (float) at.y, (float) at.z).setUv((face * 5 + end * 2) / 16f, (float) along).setNormal(core ? 1 : 0, 0, 0);
+	}
+
+	/**
+	 * Луч при шейдер-паке. Наш шейдер рисует развёртку луча на холсте, у каждого — свою полосу, а в мир идёт такая же трубка с этой картинкой,
+	 * и рисуют её тем же, чем игра рисует маяк, и тогда же, до всего прозрачного: такой её пак и освещает. Прозрачное иные паки в этот миг
+	 * отбрасывают, поэтому сердцевина плотная.
+	 */
+	private static final class Pack {
+		/** Полоса — это сердцевина и оболочка, у каждой четыре грани по две точки. Вдоль — по 16 точек на блок, а у самых длинных меньше. */
+		private static final int WIDE = 256, HIGH = 2048, STRIP = 16, OUTER = 8, DENSE = 16;
+		/** Место поперёк полосы всегда чётное, а вдоль нужны и доли точки: в вершине оно целое. */
+		private static final int ACROSS = 2, PARTS = 8;
+		private static final Canvas CANVAS = new Canvas("beam", WIDE, HIGH);
+
+		private static final RenderPipeline INK = pipeline("beam_canvas").withShaderDefine("DRAGONFLY_CANVAS").withShaderDefine("DRAGONFLY_WIDE", (float) WIDE / ACROSS).withShaderDefine("DRAGONFLY_HIGH", (float) HIGH * PARTS)
+				.withoutBlend().withCull(false).withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST).build();
+		private static final RenderPipeline BEHIND_HAND = Overlay.pastHand(pipeline("beam_behind_hand").withShaderDefine("DRAGONFLY_BEHIND").withDepthTestFunction(DepthTestFunction.GREATER_DEPTH_TEST)).build();
+		private static final RenderType SHEET = RenderType.create("dragonfly_beam_canvas", setup(INK).setOutputTarget(CANVAS.target).createRenderSetup());
+		private static final RenderType SOLID = RenderTypes.beaconBeam(CANVAS.id, false), CLEAR = RenderTypes.beaconBeam(CANVAS.id, true);
+		static final RenderType BEHIND = RenderType.create("dragonfly_beam_behind_hand", setup(BEHIND_HAND).withTexture("DepthSampler", SceneDepth.ID).createRenderSetup());
+		/** Память под сердцевины и оболочки: пишутся они вместе с холстом. */
+		private static final ByteBufferBuilder CORES = new ByteBufferBuilder(1 << 16), SHELLS = new ByteBufferBuilder(1 << 16);
+
+		static void prepare() {
+			RenderSystem.getDevice().precompilePipeline(INK);
+			RenderSystem.getDevice().precompilePipeline(BEHIND_HAND);
+		}
+
+		static void draw(List<Ray> rays, double now, double pixel) {
+			CANVAS.open();
+			BufferBuilder[] sheet = new BufferBuilder[1];
+			ShaderPack.own(() -> sheet[0] = Tesselator.getInstance().begin(SHEET.mode(), SHEET.format()));
+			BufferBuilder solid = new BufferBuilder(CORES, SOLID.mode(), SOLID.format()), clear = new BufferBuilder(SHELLS, CLEAR.mode(), CLEAR.format());
+			for (int i = 0; i < Math.min(rays.size(), WIDE / STRIP); i++) {
+				int strip = i * STRIP;
+				stretch(rays.get(i), now, pixel, (at, face, end, along, length, core) -> {
+					int x = strip + (core ? 0 : OUTER) + (face + end) * 2;
+					double y = along * Math.min(DENSE, (HIGH - 1) / length);
+					skin(at, face, end, along, core, sheet[0]).setColor(x / ACROSS, 0, 0, 255).setUv2(places(along), (int) Math.round(y * PARTS));
+					(core ? solid : clear).addVertex((float) at.x, (float) at.y, (float) at.z).setColor(-1).setUv((float) x / WIDE, (float) (y / HIGH)).setLight(LightTexture.FULL_BRIGHT).setNormal(0, 1, 0);
+				});
+			}
+			ShaderPack.own(() -> SHEET.draw(sheet[0].buildOrThrow()));
+			SOLID.draw(solid.buildOrThrow());
+			CLEAR.draw(clear.buildOrThrow());
+		}
+	}
+
+	/** Куда идут углы граней. */
+	private interface Pen {
+		/**
+		 * @param face   которая из четырёх граней
+		 * @param end    какой у неё край: 0 или 1
+		 * @param along  сколько блоков от дула
+		 * @param length сколько их во всём луче
+		 */
+		void corner(Vec3 at, int face, int end, double along, double length, boolean core);
+	}
+
+	private static void stretch(Ray ray, double now, double pixel, Pen to) {
 		Vec3 span = ray.to.subtract(ray.from), way = span.normalize();
 		double length = span.length();
 		int parts = Mth.clamp(Mth.ceil(length * 2), 8, 48);
@@ -117,7 +198,7 @@ public final class Beam {
 		tube(spine, sides, ups, along, SHELL, SHELL_PIXELS * pixel, false, to);
 	}
 
-	private static void tube(Vec3[] spine, Vec3[] sides, Vec3[] ups, double[] along, double thick, double least, boolean core, BufferBuilder to) {
+	private static void tube(Vec3[] spine, Vec3[] sides, Vec3[] ups, double[] along, double thick, double least, boolean core, Pen to) {
 		int last = spine.length - 1;
 		double length = along[last];
 		double[] wide = new double[last + 1];
@@ -129,11 +210,9 @@ public final class Beam {
 			for (int face = 0; face < 4; face++) {
 				for (int corner = 0; corner < 4; corner++) {
 					// снаружи грань обходят против часовой стрелки
-					int at = corner < 2 ? i + 1 : i, edge = face + (corner == 1 || corner == 2 ? 1 : 0);
+					int at = corner < 2 ? i + 1 : i, end = corner == 1 || corner == 2 ? 1 : 0, edge = face + end;
 					double x = (edge & 3) == 0 || (edge & 3) == 3 ? wide[at] : -wide[at], y = (edge & 3) < 2 ? wide[at] : -wide[at];
-					Vec3 place = spine[at].add(sides[at].scale(x)).add(ups[at].scale(y));
-					to.addVertex((float) place.x, (float) place.y, (float) place.z).setColor(255, 255, 255, 255).setUv((face * 5 + (edge - face) * 2) / 16f, (float) along[at])
-							.setUv2(places(along[at]), places(length - along[at])).setNormal(core ? 1 : 0, 0, 0);
+					to.corner(spine[at].add(sides[at].scale(x)).add(ups[at].scale(y)), face, end, along[at], length, core);
 				}
 			}
 		}

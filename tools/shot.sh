@@ -5,12 +5,12 @@
 #   ENGINE=.cache/was   движок не нынешний, а из этого рабочего дерева git: если в crates незаконченная работа
 #   FROM=.cache/was     и мод оттуда же: проверка последнего коммита
 #   LOCAL=1             вместе с папкой local
-# Снимок делит с проектом кэши через junction .cache/{cargo,gradle}: убирая папку, сначала снять их `cmd /c rmdir`.
+# Снимок делит с проектом кэши через junction .cache/{cargo,gradle,packs}: убирая папку, сначала снять их `cmd /c rmdir`.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd); name=${SHOT:-shot}; snap=$root/.cache/$name; engine=${ENGINE:-.}; from=${FROM:-.}
 windows=$(cygpath -w "$root")
-mkdir -p "$snap/.cache/out"
-for shared in cargo gradle; do
+mkdir -p "$snap/.cache/out" "$root/.cache/packs"
+for shared in cargo gradle packs; do
 	[ -e "$snap/.cache/$shared" ] || MSYS_NO_PATHCONV=1 cmd /c mklink /J "$windows\\.cache\\$name\\.cache\\$shared" "$windows\\.cache\\$shared" > /dev/null
 done
 set +e

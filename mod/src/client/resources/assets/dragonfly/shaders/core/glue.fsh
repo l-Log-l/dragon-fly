@@ -7,6 +7,9 @@
 #moj_import <minecraft:dynamictransforms.glsl>
 
 uniform sampler2D Sampler0;
+#ifdef DRAGONFLY_HAND
+uniform sampler2D DepthSampler; // то, что уже нарисовано
+#endif
 
 in vec3 place;
 in vec2 spot;
@@ -17,6 +20,12 @@ flat in vec2 style;
 out vec4 fragColor;
 
 void main() {
+#ifdef DRAGONFLY_HAND
+    // рука уже нарисована, и просвечивать сквозь неё нечему
+    if (texelFetch(DepthSampler, ivec2(gl_FragCoord.xy), 0).r < DRAGONFLY_HAND) {
+        discard;
+    }
+#endif
     float time = GameTime * 1200.0;
     vec2 wide = max(fwidth(spot), 0.0001);
 

@@ -31,8 +31,12 @@ public interface Meshes {
 	/** @param zero нуль конструкции во дворе */
 	Sheet sheet(BlockPos zero);
 
-	/** Новый смотр: дальше называют всё, что видно в этом кадре. */
-	default void muster() {
+	/**
+	 * Новый смотр: дальше называют всё, что видно в этом кадре.
+	 *
+	 * @param sun видно солнцу, а не глазу: это тени, которые рисует шейдер-пак
+	 */
+	default void muster(boolean sun) {
 	}
 
 	/** @return {@code false} — рисовать это не ему: у него такого нет */

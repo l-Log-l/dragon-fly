@@ -5,14 +5,17 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.client.Preview;
+import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.light.Glow;
 import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.ConstructRenderer;
+import dev.dragonfly.client.render.Overlay;
 import dev.dragonfly.client.render.Terrain;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.yard.Yard;
@@ -40,6 +43,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
@@ -115,11 +119,17 @@ abstract class LevelRendererMixin {
 
 	@Inject(method = "cullTerrain", at = @At("HEAD"))
 	private void dragonfly$start(Camera camera, Frustum frustum, boolean spectator, CallbackInfo call) {
-		ConstructRenderer.get().start(level, camera, Terrain.of(viewArea));
+		if (!ShaderPack.shadows()) {
+			ConstructRenderer.get().start(level, camera, Terrain.of(viewArea));
+		}
 	}
 
 	@Inject(method = "cullTerrain", at = @At("RETURN"))
 	private void dragonfly$look(Camera camera, Frustum frustum, boolean spectator, CallbackInfo call) {
+		if (ShaderPack.shadows()) {
+			ConstructRenderer.get().shade(level, camera, frustum);
+			return;
+		}
 		ConstructRenderer.get().look(level, camera, frustum);
 		Preview.get().frame();
 	}
@@ -127,6 +137,12 @@ abstract class LevelRendererMixin {
 	@Inject(method = "compileSections", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/renderer/chunk/SectionRenderDispatcher;uploadAllPendingUploads()V", shift = At.Shift.AFTER))
 	private void dragonfly$settle(Camera camera, CallbackInfo call) {
 		ConstructRenderer.get().settle();
+	}
+
+	/** Картинка готова и у шейдер-пака, если он есть: теперь поверх неё можно класть своё. */
+	@Inject(method = "renderLevel", at = @At("RETURN"))
+	private void dragonfly$over(CallbackInfo call, @Local(argsOnly = true, ordinal = 0) Matrix4f view, @Local(argsOnly = true) GpuBufferSlice fog) {
+		Overlay.finish(view, fog);
 	}
 
 	@Inject(method = "compileSections", at = @At("RETURN"))
@@ -148,7 +164,7 @@ abstract class LevelRendererMixin {
 
 	@Inject(method = "submitBlockEntities", at = @At("RETURN"))
 	private void dragonfly$submitBlockEntities(PoseStack poses, LevelRenderState state, SubmitNodeStorage nodes, CallbackInfo call) {
-		ConstructRenderer.get().submitBlockEntities(blockEntityRenderDispatcher, poses, nodes, state.cameraRenderState);
+		ConstructRenderer.get().submitBlockEntities(blockEntityRenderDispatcher, poses, nodes, state.cameraRenderState, one -> true);
 	}
 
 	@Unique
@@ -158,19 +174,10 @@ abstract class LevelRendererMixin {
 
 	// рамки, картины и другие жители двора
 
-	/** Далеко ли до них, игра меряет от глаза, а они во дворе. */
 	@WrapOperation(method = "extractVisibleEntities", at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;shouldRender(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/client/renderer/culling/Frustum;DDD)Z"))
 	private boolean dragonfly$isNear(EntityRenderDispatcher dispatcher, Entity entity, Frustum frustum, double x, double y, double z, Operation<Boolean> original) {
-		if (!Yard.contains(entity.getX())) {
-			return original.call(dispatcher, entity, frustum, x, y, z);
-		}
-		ClientConstruct construct = dragonfly$construct(entity.blockPosition());
-		if (construct == null) {
-			return false;
-		}
-		Vec3 eye = construct.toYard(x, y, z);
-		return original.call(dispatcher, entity, frustum, eye.x, eye.y, eye.z);
+		return ConstructRenderer.near(level, entity, x, y, z, (eyeX, eyeY, eyeZ) -> original.call(dispatcher, entity, frustum, eyeX, eyeY, eyeZ));
 	}
 
 	/** Секции двора собирает не игра, и ждать их ей не надо. */
@@ -184,7 +191,7 @@ abstract class LevelRendererMixin {
 	@WrapOperation(method = "submitEntities", at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;submit(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;Lnet/minecraft/client/renderer/state/CameraRenderState;DDDLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V"))
 	private void dragonfly$submit(EntityRenderDispatcher dispatcher, EntityRenderState state, CameraRenderState camera, double x, double y, double z, PoseStack poses, SubmitNodeCollector nodes, Operation<Void> original) {
-		ConstructRenderer.submitEntity(dragonfly$construct(BlockPos.containing(state.x, state.y, state.z)), state, poses, camera,
+		ConstructRenderer.submitEntity(level, state, poses, camera,
 				(eye, atX, atY, atZ) -> original.call(dispatcher, state, eye, atX, atY, atZ, poses, nodes));
 	}
 

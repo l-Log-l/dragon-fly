@@ -1,5 +1,6 @@
 package dev.dragonfly.gametest.client;
 
+import dev.dragonfly.client.iris.ShaderPack;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 
@@ -10,6 +11,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 record Hush(ClientGameTestContext context, TestServerContext server) implements AutoCloseable {
 	@Override
 	public void close() {
+		Deck.check(context.computeOnClient(client -> ShaderPack.on()) != Chosen.PACK.isEmpty(), "шейдер-пак «%s» не тот или не включился", Chosen.PACK);
 		server.runCommand("tick freeze");
 		context.waitTicks(3);
 	}

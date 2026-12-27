@@ -15,7 +15,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public record Shown(Piece piece, Frame frame, BlockPos zero, Vec3 eye, int ship, int near) {
 	/** Квадрат расстояния от глаза до её середины. */
-	double distance() {
+	public double distance() {
 		return eye.distanceToSqr(piece.x() + 8, piece.y() + 8, piece.z() + 8);
 	}
 }

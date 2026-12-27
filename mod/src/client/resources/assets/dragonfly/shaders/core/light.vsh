@@ -15,10 +15,6 @@ vec2 dragonfly_uv;
 ivec2 dragonfly_light;
 vec4 dragonfly_color;
 
-float dragonfly_shade(vec3 normal) {
-    return dot(normal * normal, vec3(DragonflyShade.x, normal.y > 0.0 ? DragonflyShade.y : DragonflyShade.w, DragonflyShade.z));
-}
-
 #ifdef DRAGONFLY_WAVE
 // Двигает вершину вместе с волной.
 //   at   — где она от нуля конструкции, normal — куда смотрит её грань;

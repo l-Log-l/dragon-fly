@@ -33,6 +33,11 @@ vec3 dragonfly_back(vec4 turn, vec3 v) {
     return dragonfly_turn(vec4(-turn.xyz, turn.w), v);
 }
 
+// Насколько светла грань, которая смотрит туда: так её затеняет сама игра.
+float dragonfly_shade(vec3 normal) {
+    return dot(normal * normal, vec3(DragonflyShade.x, normal.y > 0.0 ? DragonflyShade.y : DragonflyShade.w, DragonflyShade.z));
+}
+
 // Клетка: лампа, небо, открытость, род — 1 у непрозрачной, около половины внутри корпуса. Все роды — в ShipLight.java.
 vec4 dragonfly_cell(ivec3 cell, ivec4 low, ivec4 size, vec4 none) {
     ivec3 section = (cell >> 4) - low.xyz;

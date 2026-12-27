@@ -5,8 +5,10 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
+import dev.dragonfly.client.light.ShipShader;
 import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.mixin.BlockEntityRenderDispatcherAccessor;
+import dev.dragonfly.client.sodium.SodiumTerrain;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -113,6 +115,11 @@ public final class ConstructRenderer {
 
 	/** Позы, глаз, что попало в кадр. */
 	public void look(ClientLevel level, Camera camera, Frustum frustum) {
+		Meshes next = Terrain.SODIUM ? SodiumTerrain.meshes(builder) : builder;
+		if (next != meshes) {
+			meshes = next;
+			reset(level);
+		}
 		models.clear();
 		for (ClientConstruct construct : ClientConstructs.of(level).all()) {
 			construct.model.look(camera.position(), frustum);
@@ -165,6 +172,7 @@ public final class ConstructRenderer {
 		// сначала всё записывается, потом одним куском уходит на видеокарту, и только тогда известно, что подставлять при рисовании
 		SectionQueue queue = new SectionQueue(Terrain.SODIUM ? SectionQueue.nothing(world.textureView()) : world, shine);
 		queue.world(visible, camera);
+		boolean works = ShipShader.works();
 		List<Shown> rest = new ArrayList<>();
 		IntArrayList lights = new IntArrayList();
 		List<DynamicUniforms.ChunkSectionInfo> infos = new ArrayList<>();
@@ -175,7 +183,7 @@ public final class ConstructRenderer {
 				Shown part = new Shown(piece, model.frame, model.construct.zero, model.eye, number, number == 0 ? model.ambient() : shine.near(number, piece));
 				if (!meshes.show(part)) {
 					rest.add(part);
-					lights.add(number == 0 ? -1 : shine.own(part));
+					lights.add(number == 0 || !works ? -1 : shine.own(part));
 					infos.add(place(part, view, camera, world.textureView().getWidth(0), world.textureView().getHeight(0)));
 				}
 			}

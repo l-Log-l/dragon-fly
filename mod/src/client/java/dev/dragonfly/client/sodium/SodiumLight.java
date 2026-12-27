@@ -3,6 +3,7 @@ package dev.dragonfly.client.sodium;
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.opengl.GlBuffer;
 import com.mojang.blaze3d.opengl.GlStateManager;
+import dev.dragonfly.client.Ripple;
 import dev.dragonfly.client.light.ShipLight;
 import dev.dragonfly.client.light.ShipShader;
 import dev.dragonfly.client.light.Shine;
@@ -13,6 +14,7 @@ import java.util.function.Function;
 import net.caffeinemc.mods.sodium.client.gl.shader.GlProgram;
 import net.caffeinemc.mods.sodium.client.gl.shader.ShaderParser;
 import net.caffeinemc.mods.sodium.client.gl.shader.ShaderType;
+import net.caffeinemc.mods.sodium.client.model.quad.properties.ModelQuadFacing;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderInterface;
 import net.caffeinemc.mods.sodium.client.render.chunk.shader.ChunkShaderOptions;
 import net.caffeinemc.mods.sodium.client.render.chunk.terrain.DefaultTerrainRenderPasses;
@@ -21,18 +23,19 @@ import org.jspecify.annotations.Nullable;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL20C;
+import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL31C;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Свет конструкций в мире, который рисует Sodium. Программы собирает он сам и из своих шейдеров, а мод только вставляет в них свет и маску
- * воды. Рисуют ими, лишь пока в кадре есть конструкции.
+ * Свет конструкций в мире, который рисует Sodium. Программы собирает он сам и из своих шейдеров, а мод только вставляет в них свет, маску
+ * воды и места секций самих конструкций. Рисуют ими, лишь пока в кадре есть конструкции.
  */
 public final class SodiumLight {
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/light");
 	/** Последние места, какие есть у видеокарты: первые заняты игрой, Sodium и шейдер-паками. */
-	private static final int UNIT = GL11C.glGetInteger(GL20C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS) - 1, POINT = GL11C.glGetInteger(GL31C.GL_MAX_UNIFORM_BUFFER_BINDINGS) - 1;
+	private static final int LIGHT = GL11C.glGetInteger(GL20C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS) - 1, PARTS = LIGHT - 1, POINT = GL11C.glGetInteger(GL31C.GL_MAX_UNIFORM_BUFFER_BINDINGS) - 1;
 
 	/** @param hold чего из этого слоя не видно внутри корпуса: как у {@link ShipShader} */
 	private record Kind(ChunkShaderOptions options, int hold) {
@@ -43,8 +46,9 @@ public final class SodiumLight {
 	/** Где у нынешней программы лежит область, которую она рисует; −1 — программа не наша. */
 	private static int region = -1;
 
-	private static int texture;
-	private static @Nullable GpuBuffer shown;
+	/** Свет конструкций и места их секций: как буферы, которые шейдер читает, будто картинку. */
+	private static final Window LIGHT_WINDOW = new Window(LIGHT, GL11C.GL_RGBA8), PARTS_WINDOW = new Window(PARTS, GL30C.GL_RGBA32I);
+	private static @Nullable GpuBuffer parts;
 
 	private final Function<ChunkShaderOptions, GlProgram<ChunkShaderInterface>> sodium;
 	/** {@code null} — такая не собралась. */
@@ -87,8 +91,13 @@ public final class SodiumLight {
 		}
 		boolean vertex = type == ShaderType.VERTEX;
 		String ours = Minecraft.getInstance().getShaderManager().getShader(ShipShader.SODIUM, vertex ? com.mojang.blaze3d.shaders.ShaderType.VERTEX : com.mojang.blaze3d.shaders.ShaderType.FRAGMENT);
-		if (ours != null && kind.hold != 0) {
-			ours = "#define DRAGONFLY_HOLD " + kind.hold + "\n#define DRAGONFLY_FLUID " + ShipLight.FLUID + '\n' + ours;
+		if (ours != null) {
+			StringBuilder numbers = new StringBuilder();
+			Ripple.numbers().forEach((name, value) -> numbers.append("#define ").append(name).append(' ').append(value.floatValue()).append('\n'));
+			if (kind.hold != 0) {
+				numbers.append("#define DRAGONFLY_HOLD ").append(kind.hold).append("\n#define DRAGONFLY_FLUID ").append(ShipLight.FLUID).append('\n');
+			}
+			ours = numbers + ours;
 		}
 		String text = ShipShader.insert(shader.src(), ours, "Sodium, " + type);
 		if (text == null) {
@@ -103,19 +112,38 @@ public final class SodiumLight {
 		if (region < 0) {
 			return;
 		}
-		GpuBuffer light = Shine.get().light();
 		GL31C.glBindBufferBase(GL31C.GL_UNIFORM_BUFFER, POINT, ((GlBuffer) Shine.get().fleet()).handle);
-		if (texture == 0) {
-			texture = GL11C.glGenTextures();
-		}
 		// игра помнит, что привязала сама, и об этом ей знать незачем: её место возвращается на место
-		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + UNIT);
-		GL11C.glBindTexture(GL31C.GL_TEXTURE_BUFFER, texture);
-		if (shown != light) {
-			GL31C.glTexBuffer(GL31C.GL_TEXTURE_BUFFER, GL11C.GL_RGBA8, ((GlBuffer) light).handle);
-			shown = light;
-		}
+		LIGHT_WINDOW.open(Shine.get().light());
+		PARTS_WINDOW.open(parts);
 		GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + GlStateManager.activeTexture);
+	}
+
+	/** Буфер, который шейдер читает, будто картинку. */
+	private static final class Window {
+		private final int unit, format;
+		private int texture;
+		private @Nullable GpuBuffer shown;
+
+		Window(int unit, int format) {
+			this.unit = unit;
+			this.format = format;
+		}
+
+		void open(@Nullable GpuBuffer buffer) {
+			if (buffer == null) {
+				return;
+			}
+			if (texture == 0) {
+				texture = GL11C.glGenTextures();
+			}
+			GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
+			GL11C.glBindTexture(GL31C.GL_TEXTURE_BUFFER, texture);
+			if (shown != buffer) {
+				GL31C.glTexBuffer(GL31C.GL_TEXTURE_BUFFER, format, ((GlBuffer) buffer).handle);
+				shown = buffer;
+			}
+		}
 	}
 
 	/** Узнаёт, есть ли в программе наш свет, и говорит ей, где его брать. */
@@ -125,7 +153,8 @@ public final class SodiumLight {
 			return -1;
 		}
 		GL31C.glUniformBlockBinding(program.handle(), ships, POINT);
-		GL20C.glUniform1i(GL20C.glGetUniformLocation(program.handle(), "DragonflyLight"), UNIT);
+		GL20C.glUniform1i(GL20C.glGetUniformLocation(program.handle(), "DragonflyLight"), LIGHT);
+		GL20C.glUniform1i(GL20C.glGetUniformLocation(program.handle(), "DragonflyParts"), PARTS);
 		return place;
 	}
 
@@ -134,6 +163,35 @@ public final class SodiumLight {
 		if (region >= 0) {
 			Shine.get().region(region, x, y, z);
 		}
+	}
+
+	/** Где в этом кадре стоят секции конструкций; {@code null} — буфера больше нет. */
+	static void parts(@Nullable GpuBuffer places) {
+		parts = places;
+	}
+
+	/**
+	 * Дальше она рисует секции конструкций.
+	 *
+	 * @param first где начинаются записи о них
+	 * @return {@code false} — программа не наша, и мест их не знает
+	 */
+	static boolean ships(int first) {
+		if (region < 0) {
+			return false;
+		}
+		GL20C.glUniform4i(region, first, 0, 0, -2);
+		return true;
+	}
+
+	/**
+	 * Метка для шейдера в тех битах вершины, которых Sodium не читает.
+	 *
+	 * @param side   куда смотрит грань
+	 * @param shaded затенена ли она по этой стороне
+	 */
+	public static int mark(ModelQuadFacing side, boolean shaded) {
+		return (side == ModelQuadFacing.UNASSIGNED ? 0 : side.ordinal() + 1) << 3 | (shaded ? 0 : 64);
 	}
 
 	/** Sodium собирает всё заново. */

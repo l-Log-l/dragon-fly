@@ -3,6 +3,7 @@
 # tools/gradle.sh runGameTest
 #   ONLINE=1           с сетью: один раз, когда сменилась версия зависимости
 #   WITH=sodium,iris   игра запускается вместе с этими модами: так же и через shot.sh, scenes.sh, part.sh, all.sh
+#   FLEET=false        с Sodium конструкции рисует всё-таки сама игра: сверить картинку
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 export GRADLE_USER_HOME=$engine_native/.cache/gradle
-cd "$engine_root/mod" && ./gradlew $([ -n "${ONLINE:-}" ] || echo --offline) --console=plain ${WITH:+"-Pwith=$WITH"} "$@"
+cd "$engine_root/mod" && ./gradlew $([ -n "${ONLINE:-}" ] || echo --offline) --console=plain ${WITH:+"-Pwith=$WITH"} ${FLEET:+"-Pfleet=$FLEET"} "$@"

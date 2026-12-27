@@ -4,8 +4,11 @@
 	"plugin": "dev.dragonfly.client.Friends",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
+		"BlockRendererMixin",
 		"ChunkTrackerMixin",
 		"DefaultChunkRendererMixin",
+		"DefaultFluidRendererMixin",
+		"LevelSliceMixin",
 		"RenderSectionManagerAccessor",
 		"RenderSectionManagerMixin",
 		"RenderSectionMixin",

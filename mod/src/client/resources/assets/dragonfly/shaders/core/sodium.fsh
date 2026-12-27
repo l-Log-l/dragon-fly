@@ -2,6 +2,7 @@
 #moj_import <dragonfly:ships.glsl>
 
 in vec3 dragonfly_at;
+flat in vec3 dragonfly_side;
 flat in ivec4 dragonfly_near;
 
 #define main dragonfly_main
@@ -9,10 +10,11 @@ flat in ivec4 dragonfly_near;
 #undef main
 
 void main() {
-    // куда смотрит грань, Sodium не хранит, но видно её только с лица
+    // чья грань, на которой нет метки, видно только по ней самой: лицом она к нам
     vec3 side = cross(dFdx(dragonfly_at), dFdy(dragonfly_at));
+    side = dragonfly_side == vec3(0.0) ? side / max(length(side), 1e-12) : dragonfly_side;
     dragonfly_main();
-    if (dragonfly_held(dragonfly_at, side / max(length(side), 1e-12), dragonfly_near)) {
+    if (dragonfly_held(dragonfly_at, side, dragonfly_near)) {
         discard;
     }
 }

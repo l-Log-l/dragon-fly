@@ -61,10 +61,11 @@ record Deck(ClientGameTestContext context, TestServerContext server) {
 
 	/** Держит её на месте, пока картинка не догонит игру: на занятой машине свет и сетки готовы не сразу. */
 	void settle() {
-		int left = 400;
+		int left = 400, calm = 0;
 		do {
 			steer(Vec3.ZERO, Vec3.ZERO, 2);
-		} while (left-- > 0 && !context.computeOnClient(client -> of(client).light.fresh() && of(client).model.fresh() && client.levelRenderer.hasRenderedAllSections()));
+			calm = context.computeOnClient(client -> of(client).light.fresh() && of(client).model.fresh() && Drawn.now(client)) ? calm + 1 : 0;
+		} while (left-- > 0 && calm < 5);
 		check(left > 0, "картинка так и не готова");
 	}
 

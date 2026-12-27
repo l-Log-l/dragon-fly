@@ -2,9 +2,13 @@ package dev.dragonfly.client.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import dev.dragonfly.client.render.Ground;
+import dev.dragonfly.client.render.Holders;
 import dev.dragonfly.client.render.Swap;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
+import net.minecraft.client.renderer.chunk.RenderRegionCache;
 import net.minecraft.client.renderer.chunk.SectionMesh;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import org.jspecify.annotations.Nullable;
@@ -22,19 +26,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * главный поток, а тот, что её считал.
  */
 @Mixin(SectionRenderDispatcher.RenderSection.class)
-abstract class RenderSectionMixin implements Swap.Held {
-	/** Дольше этого подряд её не держат, тиков: там, где корабли собирают один за другим, она бы замерла насовсем. */
-	@Unique
-	private static final int DRAGONFLY$MOST = 100;
-
+abstract class RenderSectionMixin implements Ground {
 	/** Кто её держит: {@code null} — никто. */
 	@Unique
-	private @Nullable List<Swap> dragonfly$holders;
-	@Unique
-	private double dragonfly$since;
+	private @Nullable Holders dragonfly$holders;
 	/** Что она собрала за это время, по порядку. */
 	@Unique
 	private @Nullable List<SectionMesh> dragonfly$waiting;
+	@Unique
+	private int dragonfly$showed;
 
 	@Shadow
 	public abstract SectionMesh getSectionMesh();
@@ -42,22 +42,69 @@ abstract class RenderSectionMixin implements Swap.Held {
 	@Shadow
 	protected abstract void setSectionMesh(SectionMesh mesh);
 
+	@Shadow
+	public abstract long getSectionNode();
+
+	@Shadow
+	public abstract boolean isDirty();
+
+	@Shadow
+	public abstract void setNotDirty();
+
+	@Shadow
+	public abstract void rebuildSectionAsync(RenderRegionCache cache);
+
+	@Override
+	public long dragonfly$node() {
+		return getSectionNode();
+	}
+
+	@Override
+	public boolean dragonfly$shows() {
+		SectionMesh mesh = getSectionMesh();
+		return mesh.hasRenderableLayers() || !mesh.getRenderableBlockEntities().isEmpty();
+	}
+
+	@Override
+	public boolean dragonfly$dirty() {
+		return isDirty();
+	}
+
+	@Override
+	public void dragonfly$order(Supplier<RenderRegionCache> cache) {
+		rebuildSectionAsync(cache.get());
+		setNotDirty();
+	}
+
+	@Override
+	public int dragonfly$built() {
+		synchronized (this) {
+			return dragonfly$waiting == null ? dragonfly$showed : dragonfly$showed + dragonfly$waiting.size();
+		}
+	}
+
+	@Override
+	public int dragonfly$shown() {
+		synchronized (this) {
+			return dragonfly$showed;
+		}
+	}
+
 	@Override
 	public boolean dragonfly$hold(Swap swap, double now) {
 		synchronized (this) {
 			if (dragonfly$holders == null) {
-				dragonfly$holders = new ArrayList<>();
+				dragonfly$holders = new Holders(now);
 				dragonfly$waiting = new ArrayList<>();
-				dragonfly$since = now;
 			}
-			return now - dragonfly$since < DRAGONFLY$MOST && dragonfly$holders.add(swap);
+			return dragonfly$holders.add(swap, now);
 		}
 	}
 
 	@Override
 	public void dragonfly$show(Swap swap) {
 		synchronized (this) {
-			if (dragonfly$holders != null && dragonfly$holders.remove(swap) && dragonfly$holders.isEmpty()) {
+			if (dragonfly$holders != null && dragonfly$holders.remove(swap)) {
 				List<SectionMesh> waiting = dragonfly$waiting;
 				dragonfly$holders = null;
 				dragonfly$waiting = null;
@@ -68,18 +115,12 @@ abstract class RenderSectionMixin implements Swap.Held {
 		}
 	}
 
-	@Override
-	public SectionMesh dragonfly$last() {
-		synchronized (this) {
-			return dragonfly$waiting == null || dragonfly$waiting.isEmpty() ? getSectionMesh() : dragonfly$waiting.getLast();
-		}
-	}
-
 	@WrapMethod(method = "setSectionMesh")
 	private void dragonfly$wait(SectionMesh mesh, Operation<Void> original) {
 		synchronized (this) {
 			if (dragonfly$waiting == null) {
 				original.call(mesh);
+				dragonfly$showed++;
 			} else {
 				dragonfly$waiting.add(mesh);
 			}

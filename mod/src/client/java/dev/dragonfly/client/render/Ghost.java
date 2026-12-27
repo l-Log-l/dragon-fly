@@ -1,7 +1,6 @@
 package dev.dragonfly.client.render;
 
 import dev.dragonfly.client.ClientConstruct;
-import dev.dragonfly.client.mixin.ViewAreaAccessor;
 import dev.dragonfly.construct.Placement;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -9,13 +8,12 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import net.minecraft.client.renderer.ViewArea;
-import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -38,24 +36,30 @@ public final class Ghost implements AutoCloseable {
 		construct.model.fading = true;
 	}
 
-	/** Новый кадр. */
-	void look(Vec3 camera, Frustum frustum, ViewArea area) {
-		this.frustum = frustum;
+	/** Начало кадра: мир ещё не заказывал и не показывал того, что в нём сменилось с прошлого. */
+	void start(Terrain terrain) {
 		if (all == null) {
-			find((ViewAreaAccessor) area);
+			find(terrain);
+		} else {
+			all.forEach(Wait::look);
 		}
+	}
+
+	/** Что от неё видно. */
+	void look(Vec3 camera, Frustum frustum) {
+		this.frustum = frustum;
 		construct.model.look(camera, frustum);
 	}
 
 	/** Находит секции мира, которые ещё не показывают переехавшие блоки. */
-	private void find(ViewAreaAccessor area) {
+	private void find(Terrain terrain) {
 		Long2ObjectOpenHashMap<Wait> found = new Long2ObjectOpenHashMap<>();
 		for (SectionModel section : construct.model.sections()) {
 			List<Wait> its = new ArrayList<>();
 			for (long node : landed(section)) {
-				SectionRenderDispatcher.RenderSection there = area.dragonfly$section(node);
-				if (there != null && there.isDirty()) {
-					its.add(found.computeIfAbsent(node, ignored -> new Wait(there, there::getSectionMesh)));
+				Ground there = terrain.at(node);
+				if (there != null && there.dragonfly$dirty()) {
+					its.add(found.computeIfAbsent(node, ignored -> new Wait(there, true)));
 				}
 			}
 			waits.put(section, its);
@@ -85,7 +89,12 @@ public final class Ghost implements AutoCloseable {
 	void settle() {
 		all.forEach(Wait::look);
 		construct.model.shines &= !over();
-		construct.model.seen.removeIf(section -> waits.getOrDefault(section, List.of()).stream().noneMatch(wait -> !wait.over() && frustum.isVisible(wait.section.getBoundingBox())));
+		construct.model.seen.removeIf(section -> waits.getOrDefault(section, List.of()).stream().noneMatch(wait -> !wait.over() && frustum.isVisible(box(wait.node))));
+	}
+
+	private static AABB box(long node) {
+		SectionPos at = SectionPos.of(node);
+		return new AABB(at.minBlockX(), at.minBlockY(), at.minBlockZ(), at.minBlockX() + 16, at.minBlockY() + 16, at.minBlockZ() + 16);
 	}
 
 	/** Весь ли корабль уже показывает мир. */

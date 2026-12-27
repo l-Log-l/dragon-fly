@@ -223,7 +223,11 @@ public class GripClientTest implements FabricClientGameTest {
 			context.waitTicks(3);
 			check(!held(), "не отпустилась");
 
-			// на плывущей и поворачивающей палубе ноша не отстаёт и поворачивается с ней вместе
+			// на плывущей и поворачивающей палубе ноша не отстаёт и поворачивается с ней вместе; парящий её мог бы и не коснуться
+			context.runOnClient(client -> {
+				client.player.getAbilities().flying = false;
+				client.player.onUpdateAbilities();
+			});
 			boat.run("fill 20 -60 20 26 -60 26 oak_planks", "fill 22 -60 30 24 -60 32 spruce_planks", "construct assemble 22 -60 30 24 -60 32", "tp @a 23.5 -59 23.5 0 10", "construct assemble 20 -60 20 26 -60 26");
 			context.waitTicks(20);
 			boat.look(new Vec3(23.5, -59.2, 30.2));
@@ -251,11 +255,7 @@ public class GripClientTest implements FabricClientGameTest {
 			input.pressKey(options -> options.keyUse);
 
 			// своя палуба: висит, пока он смотрит туда, где взялся, а отвёл взгляд — летит за ним вместе с хозяином
-			context.runOnClient(client -> {
-				client.player.setXRot(60);
-				client.player.getAbilities().flying = false;
-				client.player.onUpdateAbilities();
-			});
+			context.runOnClient(client -> client.player.setXRot(60));
 			for (int i = 0; i < 5; i++) {
 				sail(Vec3.ZERO, Vec3.ZERO);
 			}

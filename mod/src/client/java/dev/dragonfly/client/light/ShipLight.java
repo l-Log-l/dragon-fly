@@ -23,7 +23,7 @@ public final class ShipLight {
 	 */
 	static final byte SOLID = (byte) 255, DRY = (byte) 128, FLOORED = (byte) 129;
 	/** Род клетки мира вокруг: в ней жидкость; в ней ничего твёрдого — корпус проходит сквозь всё, что здесь нарисовано. Бывает и то и другое. */
-	static final byte FLUID = 1, SOFT = 2;
+	public static final byte FLUID = 1, SOFT = 2;
 	/** На таком расстоянии от коробки блоков их тень сходит на нет. */
 	static final double REACH = 15;
 

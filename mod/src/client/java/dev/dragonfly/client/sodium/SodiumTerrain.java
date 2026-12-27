@@ -1,0 +1,75 @@
+package dev.dragonfly.client.sodium;
+
+import dev.dragonfly.client.render.Ground;
+import dev.dragonfly.client.sodium.mixin.RenderSectionManagerAccessor;
+import dev.dragonfly.client.sodium.mixin.SodiumWorldRendererAccessor;
+import java.util.ArrayList;
+import java.util.List;
+import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
+import net.caffeinemc.mods.sodium.client.render.chunk.RenderSection;
+import net.caffeinemc.mods.sodium.client.render.chunk.RenderSectionManager;
+import net.caffeinemc.mods.sodium.client.render.chunk.compile.BuilderTaskOutput;
+import net.caffeinemc.mods.sodium.client.render.chunk.compile.ChunkBuildOutput;
+import net.caffeinemc.mods.sodium.client.render.chunk.compile.estimation.UnlimitedResourceBudget;
+import net.caffeinemc.mods.sodium.client.render.chunk.compile.executor.ChunkJobCollector;
+import org.jspecify.annotations.Nullable;
+
+/** Секции мира, когда его рисует Sodium. */
+public final class SodiumTerrain {
+	/** Секция, которая, пока её держат, показывает прежнее. */
+	public interface Section extends Ground {
+		/** Пришло готовое. {@code true} — показывать это пока нельзя. */
+		boolean dragonfly$keep(BuilderTaskOutput ready);
+
+		/** Сейчас покажет эту сетку. */
+		void dragonfly$showing(ChunkBuildOutput mesh);
+	}
+
+	/** Сетки, которые только что отпустили. */
+	private static final List<ChunkBuildOutput> RELEASED = new ArrayList<>();
+	/** Сколько раз Sodium забирал готовое: это бывает раз в кадр. */
+	private static int frame;
+
+	private SodiumTerrain() {
+	}
+
+	private static @Nullable RenderSectionManager manager() {
+		SodiumWorldRenderer world = SodiumWorldRenderer.instanceNullable();
+		return world == null ? null : ((SodiumWorldRendererAccessor) world).dragonfly$manager();
+	}
+
+	/** Секция этого места; {@code null} — его не рисуют. */
+	public static @Nullable Ground at(long node) {
+		RenderSectionManager manager = manager();
+		return manager == null ? null : (Ground) ((RenderSectionManagerAccessor) manager).dragonfly$sections().get(node);
+	}
+
+	/** Заказывает сетку. Вторую, пока не пришла первая, не заказывают: по их порядку видно, что в них успело попасть. */
+	public static void order(RenderSection section) {
+		RenderSectionManager manager = manager();
+		if (manager != null && section.getRunningJob() == null) {
+			RenderSectionManagerAccessor access = (RenderSectionManagerAccessor) manager;
+			access.dragonfly$order(new ChunkJobCollector(access.dragonfly$ready()::add), section, section.getPendingUpdate(), UnlimitedResourceBudget.INSTANCE, false);
+		}
+	}
+
+	/** Больше эту сетку не держат: Sodium получит её вместе с остальными в этом же кадре. */
+	public static void release(ChunkBuildOutput mesh) {
+		RELEASED.add(mesh);
+	}
+
+	/** Sodium забрал всё готовое и ещё ничего не показал. */
+	public static void sift(List<BuilderTaskOutput> ready) {
+		frame++;
+		ready.removeIf(one -> ((Section) one.render).dragonfly$keep(one));
+		for (ChunkBuildOutput mesh : RELEASED) {
+			((Section) mesh.render).dragonfly$showing(mesh);
+			ready.add(mesh);
+		}
+		RELEASED.clear();
+	}
+
+	public static int frame() {
+		return frame;
+	}
+}

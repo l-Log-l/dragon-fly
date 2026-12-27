@@ -47,7 +47,7 @@ public class WaterClientTest implements FabricClientGameTest {
 					"fill -2 -55 3 2 -54 3 glass", "fill 4 -55 -1 4 -54 1 blue_stained_glass",
 					"setblock -3 -56 -2 glowstone", "setblock 3 -56 -2 oak_fence", "setblock 3 -56 2 oak_slab", "tp @a 0.5 -46 7.5 180 60");
 			context.waitTicks(20);
-			context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
+			Drawn.await(context);
 			server.runCommand("construct launch -4 -57 -3");
 			context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty());
 			hold(15);

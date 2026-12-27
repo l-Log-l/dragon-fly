@@ -9,7 +9,10 @@ import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.client.Ripple;
 import dev.dragonfly.client.render.Piece;
+import dev.dragonfly.client.render.Terrain;
 import dev.dragonfly.construct.Frame;
+import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -28,6 +31,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniondc;
 import org.jspecify.annotations.Nullable;
+import org.lwjgl.opengl.GL20C;
 
 /**
  * Один свет на всех: мир освещает конструкции, их лампы — мир и друг друга, а под ними лежит тень. Свет, как и у игры, считается в
@@ -53,6 +57,8 @@ public final class Shine implements AutoCloseable {
 	private static final double FAR = 160;
 	/** Больше секций мира вокруг одной конструкции не бывает. */
 	private static final int WIDE = 4096;
+	/** Столько секций мира Sodium рисует за раз: 8×4×8. */
+	private static final int REGION = 256;
 
 	/** Что нужно знать шейдеру о секции. */
 	private record Place(int x, int y, int z, int owner, int near) implements DynamicUniformStorage.DynamicUniform {
@@ -77,6 +83,8 @@ public final class Shine implements AutoCloseable {
 	private final List<Ship> ships = new ArrayList<>();
 	/** Секции мира, до которых достаёт свет конструкций: до четырёх их номеров, по байту на каждый. */
 	private final Long2IntOpenHashMap near = new Long2IntOpenHashMap();
+	/** Области мира, которые рисует Sodium, если рядом есть конструкции, и таблицы: какие — у каждой секции. Сначала ближние. */
+	private final Long2IntLinkedOpenHashMap regions = new Long2IntLinkedOpenHashMap();
 	private final List<Place> places = new ArrayList<>();
 	private int baseX, baseY, baseZ;
 	private boolean molten, waving;
@@ -100,7 +108,7 @@ public final class Shine implements AutoCloseable {
 	public static void leave() {
 		if (instance != null) {
 			instance.surroundings.close(instance.buffer);
-			instance.ships.clear();
+			instance.clear();
 		}
 	}
 
@@ -111,16 +119,33 @@ public final class Shine implements AutoCloseable {
 		}
 	}
 
-	/** Начинает кадр. {@code false} — видеокарта так не умеет: рисовать по-старому. */
-	public boolean start(Vec3 camera) {
+	/** В этом кадре конструкций нет. */
+	public static void rest() {
+		if (instance != null) {
+			instance.clear();
+		}
+	}
+
+	/** Есть ли они в этом кадре. */
+	public static boolean glows() {
+		return instance != null && !instance.ships.isEmpty();
+	}
+
+	private void clear() {
 		ships.clear();
 		near.clear();
+		regions.clear();
 		places.clear();
+		molten = waving = false;
+	}
+
+	/** Начинает кадр. {@code false} — видеокарта так не умеет: рисовать по-старому. */
+	public boolean start(Vec3 camera) {
+		clear();
 		if (!buffer.works() || !ShipShader.works()) {
 			return false;
 		}
 		surroundings.next(buffer);
-		molten = waving = false;
 		places.add(new Place(0, 0, 0, 0, 0));
 		baseX = Mth.floor(camera.x) & ~15;
 		baseY = Mth.floor(camera.y) & ~15;
@@ -147,6 +172,7 @@ public final class Shine implements AutoCloseable {
 				for (int z = Mth.floor(reach.minZ) >> 4; z <= Mth.floor(reach.maxZ) >> 4; z++) {
 					long section = SectionPos.asLong(x, y, z);
 					near.put(section, join(near.get(section), number));
+					regions.putIfAbsent(SectionPos.asLong(x >> 3, y >> 2, z >> 3), -1);
 				}
 			}
 		}
@@ -164,7 +190,7 @@ public final class Shine implements AutoCloseable {
 	}
 
 	/** Стоит ли чей-нибудь корпус в лаве или другой непрозрачной жидкости. */
-	boolean molten() {
+	public boolean molten() {
 		return molten;
 	}
 
@@ -212,8 +238,25 @@ public final class Shine implements AutoCloseable {
 				write(level, ship, to);
 			}
 		}
+		if (Terrain.SODIUM) {
+			writeRegions();
+		}
 		shown = buffer.show();
 		return storage.writeUniforms(places.toArray(Place[]::new));
+	}
+
+	/** Секции в таблице стоят в том же порядке, в каком их считает Sodium. */
+	private void writeRegions() {
+		for (Long2IntMap.Entry region : regions.long2IntEntrySet()) {
+			region.setValue(buffer.blank(REGION));
+		}
+		for (Long2IntMap.Entry one : near.long2IntEntrySet()) {
+			int x = SectionPos.x(one.getLongKey()), y = SectionPos.y(one.getLongKey()), z = SectionPos.z(one.getLongKey());
+			int table = regions.get(SectionPos.asLong(x >> 3, y >> 2, z >> 3));
+			if (table >= 0) {
+				buffer.entry(table + ((x & 7) << 5 | (z & 7) << 2 | y & 3), one.getIntValue());
+			}
+		}
 	}
 
 	private void write(ClientLevel level, Ship ship, Std140Builder to) {
@@ -269,6 +312,21 @@ public final class Shine implements AutoCloseable {
 				}
 			}
 		}
+	}
+
+	/** Говорит программе Sodium, какую область она сейчас рисует: где угол от угла секции, в которой глаз, и где таблица конструкций рядом. */
+	public void region(int uniform, int x, int y, int z) {
+		GL20C.glUniform4i(uniform, x - baseX, y - baseY, z - baseZ, regions.getOrDefault(SectionPos.asLong(x >> 7, y >> 6, z >> 7), -1));
+	}
+
+	/** Все конструкции кадра. */
+	public GpuBuffer fleet() {
+		return fleet.currentBuffer();
+	}
+
+	/** Их свет, свет мира вокруг них и все таблицы. */
+	public GpuBuffer light() {
+		return shown;
 	}
 
 	/** Готовит проход: дальше рисуют конвейерами {@link ShipShader}. */

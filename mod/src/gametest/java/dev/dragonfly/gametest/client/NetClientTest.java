@@ -194,13 +194,15 @@ public class NetClientTest implements FabricClientGameTest {
 		int moved = teleports();
 		double from = context.computeOnClient(client -> client.player.getX());
 		int[] t = {0};
+		wire.blows.clear();
 		until("удар", () -> {
 			deck.steer(new Vec3(Math.min(++t[0] * 2, 20.7), 0, 0), Vec3.ZERO);
 			return context.computeOnClient(client -> client.player.getX()) > from + 0.01;
 		});
 		deck.steer(Vec3.ZERO, Vec3.ZERO, 30 + echo);
 		float lost = 20 - server.computeOnServer(minecraft -> guest(minecraft.overworld()).getHealth());
-		check(lost == 6, "стена отняла %.1f, а должна 6", lost);
+		check(lost == 6, "стена отняла %.1f, а должна 6; клиент сказал об ударах на %s блоков/с", lost,
+				wire.blows.stream().map(blow -> "%.2f".formatted(blow.closing() * 20)).toList());
 		check(teleports() == moved, "сбитого стеной сервер переставлял %d раз", teleports() - moved);
 		check(apart(false) < 0.05, "сбитый стоит у себя и на сервере в %.2f блока друг от друга", apart(false));
 		clear();

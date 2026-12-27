@@ -1,17 +1,14 @@
 package dev.dragonfly.client.render;
 
 import dev.dragonfly.client.ClientConstruct;
-import dev.dragonfly.client.mixin.ViewAreaAccessor;
 import dev.dragonfly.construct.Patch;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.chunk.RenderRegionCache;
-import net.minecraft.client.renderer.chunk.SectionMesh;
-import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -20,24 +17,12 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Подмена картинки, когда блоки мира становятся конструкцией. Новые сетки и мир, и она собирают в фоне, каждый за своё время, и несколько
- * кадров на её месте не было бы ничего. Поэтому секции мира вокруг {@link Held держат} прежнюю картинку, пока не готовы все, а потом всё
+ * кадров на её месте не было бы ничего. Поэтому секции мира вокруг {@link Ground держат} прежнюю картинку, пока не готовы все, а потом всё
  * сменяется в одном кадре. Обратную дорогу бережёт {@link Ghost}.
  *
  * <p>До тех пор прежний и свет мира: движок света не знает, что ламп здесь больше нет. Иначе сундук погас бы раньше фонаря над ним.
  */
 public final class Swap {
-	/** Секция мира. Пока её держат, новые сетки она собирает, но не показывает. */
-	public interface Held {
-		/** @return {@code false} — её держат так давно, что пора показать хоть что-нибудь новое */
-		boolean dragonfly$hold(Swap swap, double now);
-
-		/** Больше её не держит. Отпустили все — показывает последнее, что собрала. */
-		void dragonfly$show(Swap swap);
-
-		/** Её последняя сетка, показана она или нет. */
-		SectionMesh dragonfly$last();
-	}
-
 	/** Дальше этого от её прежних блоков картинка мира не сменится, блоков: рядом открылись грани и ушли тени из углов. */
 	private static final int REACH = 1;
 	/** Дольше этого не ждёт, тиков: ничего — и света с соседними секциями мира, когда она уже поехала, а прежняя картинка осталась. */
@@ -113,27 +98,28 @@ public final class Swap {
 
 	// кадр
 
-	/** Начало кадра. В самом первом мир ещё не успел показать, что блоков здесь больше нет. */
-	void look(ViewArea area, double now) {
+	/**
+	 * Начало кадра. В самом первом мир ещё не успел показать, что блоков здесь больше нет.
+	 *
+	 * @param eye секция, в которой глаз, и на сколько таких вокруг видно
+	 */
+	void start(Terrain terrain, SectionPos eye, int far, double now) {
 		if (waits == null) {
-			hold(area, now);
+			hold(terrain, eye, far, now);
 		} else {
 			settle();
 		}
 	}
 
-	private void hold(ViewArea area, double now) {
+	private void hold(Terrain terrain, SectionPos eye, int far, double now) {
 		List<Wait> found = waits = new ArrayList<>();
-		SectionPos eye = area.getCameraSectionPos();
-		int far = area.getViewDistance();
 		SectionPos low = SectionPos.of(box.low().offset(-REACH, -REACH, -REACH)), high = SectionPos.of(box.high().offset(REACH, REACH, REACH));
 		SectionPos.betweenClosedStream(Math.max(low.x(), eye.x() - far), low.y(), Math.max(low.z(), eye.z() - far),
 				Math.min(high.x(), eye.x() + far), high.y(), Math.min(high.z(), eye.z() + far)).forEach(at -> {
-					SectionRenderDispatcher.RenderSection section = ((ViewAreaAccessor) area).dragonfly$section(at.asLong());
+					Ground section = terrain.at(at.asLong());
 					// где показывать было нечего, там и держать нечего
-					if (section != null && (section.getSectionMesh().hasRenderableLayers() || !section.getSectionMesh().getRenderableBlockEntities().isEmpty())
-							&& ((Held) section).dragonfly$hold(this, now)) {
-						found.add(new Wait(section, ((Held) section)::dragonfly$last));
+					if (section != null && section.dragonfly$shows() && section.dragonfly$hold(this, now)) {
+						found.add(new Wait(section, false));
 					}
 				});
 	}
@@ -144,12 +130,11 @@ public final class Swap {
 	}
 
 	/** Заказывает сетки секций, которых не видно: игра о них и не вспомнит, а стоит повернуть голову — мелькнули бы прежние. */
-	void build(RenderRegionCache cache, long deadline) {
+	void build(Supplier<RenderRegionCache> cache, long deadline) {
 		ships.forEach(ship -> ship.model.prepare());
 		for (Wait wait : waits) {
-			if (!wait.over() && wait.section.isDirty() && System.nanoTime() < deadline) {
-				wait.section.rebuildSectionAsync(cache);
-				wait.section.setNotDirty();
+			if (!wait.over() && wait.section.dragonfly$dirty() && System.nanoTime() < deadline) {
+				wait.section.dragonfly$order(cache);
 			}
 		}
 	}
@@ -195,7 +180,7 @@ public final class Swap {
 			relight();
 		}
 		if (waits != null) {
-			waits.forEach(wait -> ((Held) wait.section).dragonfly$show(this));
+			waits.forEach(wait -> wait.section.dragonfly$show(this));
 		}
 		ships.forEach(ship -> ship.model.reveal());
 	}

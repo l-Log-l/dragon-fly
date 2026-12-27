@@ -19,11 +19,6 @@ layout(std140) uniform DragonflyShips {
     DragonflyShip DragonflyFleet[64];
 };
 
-layout(std140) uniform DragonflySection {
-    ivec4 DragonflyCorner; // угол секции, у конструкции — от её нуля; w — чья она, считая с единицы; ещё 256 или 512 — её движет волна
-    ivec4 DragonflyNear;   // конструкции рядом, считая с единицы; 0 — больше нет
-};
-
 uniform samplerBuffer DragonflyLight;
 
 const float DRAGONFLY_FULL = 240.0 / 255.0;
@@ -75,3 +70,39 @@ vec4 dragonfly_sample(vec3 at, ivec4 low, ivec4 size, vec4 none) {
     }
     return total > 0.001 ? sum / total : vec4(0.0);
 }
+
+// Свет этого места вместе с конструкциями рядом: их лампы добавляют своё, а корпуса заслоняют небо.
+//   ships — чьи номера, считая с единицы; 0 — больше нет
+vec2 dragonfly_shine(vec2 light, vec3 at, ivec4 ships) {
+    for (int i = 0; i < 4 && ships[i] > 0; i++) {
+        DragonflyShip it = DragonflyFleet[ships[i] - 1];
+        vec3 local = dragonfly_back(it.turn, at - it.zero.xyz);
+        float away = length(max(max(it.low.xyz - local, local - it.high.xyz), 0.0)) / 15.0;
+        if (away < 1.0) {
+            vec4 its = dragonfly_sample(local, it.own, it.ownSize, DRAGONFLY_OUTSIDE);
+            light = vec2(max(light.x, its.x), min(light.y, mix(its.y, DRAGONFLY_FULL, away)));
+        }
+    }
+    return light;
+}
+
+#ifdef DRAGONFLY_HOLD
+// Внутри ли корпуса это место мира и из того ли, чего там не видно: ни моря, ни травы, которая проросла бы сквозь пол. Твёрдое остаётся на
+// месте всегда: корпус сквозь него не проходит, а пол дома без пола лежит ровно на краю его комнаты.
+//   side — куда смотрит грань: чья она, видно по клетке сразу за ней
+bool dragonfly_held(vec3 at, vec3 side, ivec4 ships) {
+    for (int i = 0; i < 4 && ships[i] > 0; i++) {
+        DragonflyShip it = DragonflyFleet[ships[i] - 1];
+        int room = dragonfly_kind(ivec3(floor(dragonfly_back(it.turn, at - it.zero.xyz))), it.own, it.ownSize, 0);
+        if (room < DRAGONFLY_DRY || room == DRAGONFLY_SOLID) {
+            continue;
+        }
+        // далеко вокруг корпуса о клетках ничего не известно: там прячем только жидкость
+        int owner = dragonfly_kind(ivec3(floor(at - 0.0005 * side)), it.around, it.aroundSize, DRAGONFLY_FLUID);
+        if (owner != DRAGONFLY_SOLID && (owner & DRAGONFLY_HOLD) != 0 && (DRAGONFLY_HOLD == DRAGONFLY_FLUID || room > DRAGONFLY_DRY)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif

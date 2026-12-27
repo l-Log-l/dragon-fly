@@ -1,5 +1,6 @@
 // Вставка в вершинный шейдер мира: своими словами — в docs/minecraft.md. До черты — перед его main, после — в самый конец.
 #moj_import <dragonfly:ships.glsl>
+#moj_import <dragonfly:section.glsl>
 #ifdef DRAGONFLY_WAVE
 #moj_import <dragonfly:wave.glsl>
 
@@ -109,15 +110,7 @@ void dragonfly_prepare() {
         return; // светится сам
     }
 
-    for (int i = 0; i < 4 && DragonflyNear[i] > 0; i++) {
-        DragonflyShip it = DragonflyFleet[DragonflyNear[i] - 1];
-        vec3 local = dragonfly_back(it.turn, open - it.zero.xyz);
-        float away = length(max(max(it.low.xyz - local, local - it.high.xyz), 0.0)) / 15.0;
-        if (away < 1.0) {
-            vec4 its = dragonfly_sample(local, it.own, it.ownSize, DRAGONFLY_OUTSIDE);
-            around = vec2(max(around.x, its.x), min(around.y, mix(its.y, DRAGONFLY_FULL, away)));
-        }
-    }
+    around = dragonfly_shine(around, open, DragonflyNear);
     vec2 light = owner > 0 ? vec2(max(own.x, min(around.x, own.z)), min(own.y, around.y)) : around;
     dragonfly_light = ivec2(light * 255.0 + 0.5);
 }

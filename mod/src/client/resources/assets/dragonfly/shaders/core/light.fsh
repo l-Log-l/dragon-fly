@@ -1,6 +1,6 @@
-// Вставка в шейдер точек мира: внутри корпуса не видно ни моря, ни травы, которая проросла бы сквозь пол, а блоки, по которым идёт волна, горят
-// по кромкам. Твёрдое остаётся на месте всегда: корпус сквозь него не проходит, а пол дома без пола лежит ровно на краю его комнаты.
+// Вставка в шейдер точек мира: внутри корпуса не видно ни моря, ни травы, а блоки, по которым идёт волна, горят по кромкам.
 #moj_import <dragonfly:ships.glsl>
+#moj_import <dragonfly:section.glsl>
 
 in vec3 dragonfly_at;
 flat in vec3 dragonfly_side;
@@ -21,24 +21,6 @@ float dragonfly_edge(vec2 at, vec2 wide) {
 }
 #endif
 
-void dragonfly_prepare() {
-#ifdef DRAGONFLY_HOLD
-    for (int i = 0; i < 4 && DragonflyCorner.w == 0 && DragonflyNear[i] > 0; i++) {
-        DragonflyShip it = DragonflyFleet[DragonflyNear[i] - 1];
-        ivec3 cell = ivec3(floor(dragonfly_back(it.turn, dragonfly_at - it.zero.xyz)));
-        int room = dragonfly_kind(cell, it.own, it.ownSize, 0);
-        if (room < DRAGONFLY_DRY || room == DRAGONFLY_SOLID) {
-            continue;
-        }
-        // чья это грань, видно по клетке сразу за ней. Далеко вокруг корпуса о клетках ничего не известно: там прячем только жидкость
-        int owner = dragonfly_kind(ivec3(floor(dragonfly_at - 0.0005 * dragonfly_side)), it.around, it.aroundSize, DRAGONFLY_FLUID);
-        if (owner != DRAGONFLY_SOLID && (owner & DRAGONFLY_HOLD) != 0 && (DRAGONFLY_HOLD == DRAGONFLY_FLUID || room > DRAGONFLY_DRY)) {
-            discard;
-        }
-    }
-#endif
-}
-
 #define main dragonfly_main
 //---
 #undef main
@@ -47,8 +29,12 @@ void main() {
 #ifdef DRAGONFLY_WAVE
     vec2 wide = max(fwidth(dragonfly_rim.xy), 0.001);
 #endif
-    dragonfly_prepare();
     dragonfly_main();
+#ifdef DRAGONFLY_HOLD
+    if (DragonflyCorner.w == 0 && dragonfly_held(dragonfly_at, dragonfly_side, DragonflyNear)) {
+        discard; // только теперь: после него видеокарта уже не знает, какой взять размер картинки
+    }
+#endif
 #ifdef DRAGONFLY_WAVE
     if (dragonfly_rim.z > 0.0) {
         vec3 ember = DragonflyFleet[(DragonflyCorner.w & 255) - 1].wave.w > 0.5 ? vec3(1.0, 0.76, 0.20) : vec3(1.0, 0.55, 0.30);

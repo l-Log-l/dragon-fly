@@ -49,7 +49,7 @@ public class RailClientTest implements FabricClientGameTest {
 			context.waitTicks(30);
 			// дальние чанки приходят позже и сдвигают горизонт
 			game.getClientWorld().waitForChunksRender();
-			context.waitTicks(5);
+			Drawn.await(context);
 
 			Path world = shot("0-world");
 			run("construct launch 0 -61 0");

@@ -32,8 +32,9 @@ public final class ShipShader {
 
 	/** Шейдер, которого нет в ресурсах: его текст собирает {@link #source}. */
 	private static final Identifier SHADER = DragonFly.id("core/terrain");
-	/** Наша вставка: до черты — перед {@code main} игры, после — в конец. */
+	/** Наши вставки в шейдер мира игры и в шейдер мира Sodium: до черты — перед {@code main}, после — в конец. */
 	private static final Identifier INSERT = DragonFly.id("core/light");
+	public static final Identifier SODIUM = DragonFly.id("core/sodium");
 	private static final Pattern MAIN = Pattern.compile("void\\s+main\\s*\\(\\s*(?:void)?\\s*\\)"), LINE = Pattern.compile("(?m)^//---.*$"), COMMENT = Pattern.compile("//.*");
 
 	/**
@@ -126,7 +127,7 @@ public final class ShipShader {
 	 * @return {@code null} — такого нет, или вставить наш свет некуда
 	 */
 	public static @Nullable String source(Identifier id, ShaderType type, @Nullable String known, BiFunction<Identifier, ShaderType, @Nullable String> sources) {
-		if (!id.getNamespace().equals(DragonFly.ID) || id.equals(INSERT)) {
+		if (!id.getNamespace().equals(DragonFly.ID) || id.equals(INSERT) || id.equals(SODIUM)) {
 			return known;
 		}
 		if (!id.equals(SHADER)) {
@@ -134,14 +135,18 @@ public final class ShipShader {
 		}
 		RenderPipeline game = ChunkSectionLayer.SOLID.pipeline();
 		String world = sources.apply(type == ShaderType.VERTEX ? game.getVertexShader() : game.getFragmentShader(), type);
-		String insert = sources.apply(INSERT, type);
+		return insert(world, sources.apply(INSERT, type), type.getName());
+	}
+
+	/** Вставляет в шейдер мира наш свет. {@code null} — некуда. */
+	public static @Nullable String insert(@Nullable String world, @Nullable String insert, String type) {
 		Matcher main = world == null ? null : MAIN.matcher(world);
 		if (insert == null || main == null || !main.find()) {
-			LOG.error("В шейдер мира ({}) не вставить свет конструкций: в нём нет main", type.getName());
+			LOG.error("В шейдер мира ({}) не вставить свет конструкций: в нём нет main", type);
 			return null;
 		}
 		String[] halves = LINE.split(insert, 2);
-		return world.substring(0, main.start()) + clean(halves[0]) + world.substring(main.start()) + clean(halves[1]);
+		return world.substring(0, main.start()) + clean(halves[0]) + world.substring(main.start()) + (halves.length < 2 ? "" : clean(halves[1]));
 	}
 
 	/** Русские буквы не все видеокарты терпят даже в комментариях. */

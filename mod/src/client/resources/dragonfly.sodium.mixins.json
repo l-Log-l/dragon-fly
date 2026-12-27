@@ -1,0 +1,20 @@
+{
+	"required": true,
+	"package": "dev.dragonfly.client.sodium.mixin",
+	"plugin": "dev.dragonfly.client.Friends",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"ChunkTrackerMixin",
+		"DefaultChunkRendererMixin",
+		"RenderSectionManagerAccessor",
+		"RenderSectionManagerMixin",
+		"RenderSectionMixin",
+		"ShaderChunkRendererMixin",
+		"ShaderLoaderMixin",
+		"SodiumWorldRendererAccessor",
+		"SodiumWorldRendererMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

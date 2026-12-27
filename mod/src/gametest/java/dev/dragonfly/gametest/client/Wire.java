@@ -1,5 +1,6 @@
 package dev.dragonfly.gametest.client;
 
+import dev.dragonfly.net.BlowPayload;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
 import io.netty.channel.ChannelHandlerContext;
@@ -8,6 +9,7 @@ import java.util.ArrayDeque;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Random;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.network.protocol.BundlePacket;
@@ -24,6 +26,8 @@ public final class Wire {
 
 	/** Сколько каких пакетов мода прошло в обе стороны. */
 	final Map<String, Integer> passed = new ConcurrentSkipListMap<>();
+	/** О каких ударах сказал клиент. */
+	final Queue<BlowPayload> blows = new ConcurrentLinkedQueue<>();
 	private final AtomicLong now = new AtomicLong();
 	private volatile int lag, jitter;
 	private volatile @Nullable Strand strand;
@@ -58,6 +62,9 @@ public final class Wire {
 		};
 		if (payload != null && payload.type().id().getNamespace().equals("dragonfly")) {
 			passed.merge(payload.type().id().getPath(), 1, Integer::sum);
+		}
+		if (payload instanceof BlowPayload blow) {
+			blows.add(blow);
 		}
 	}
 

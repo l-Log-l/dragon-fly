@@ -46,7 +46,7 @@ public class RainClientTest implements FabricClientGameTest {
 					"fill 3 -55 -5 5 -55 -5 oak_slab", "setblock 5 -55 0 campfire",
 					"fillbiome 28 -60 -20 60 -40 20 minecraft:swamp", "tp @a 0.5 -46 12.5 180 45");
 			context.waitTicks(20);
-			context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
+			Drawn.await(context);
 			server.runCommand("construct launch 0 -56 0");
 			context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty());
 			// грунт при сборке остаётся на земле, поэтому трава появляется уже на палубе

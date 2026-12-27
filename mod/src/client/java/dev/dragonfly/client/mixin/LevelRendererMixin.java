@@ -13,6 +13,7 @@ import dev.dragonfly.client.Preview;
 import dev.dragonfly.client.light.Glow;
 import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.ConstructRenderer;
+import dev.dragonfly.client.render.Terrain;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -112,9 +113,14 @@ abstract class LevelRendererMixin {
 
 	// кадр
 
+	@Inject(method = "cullTerrain", at = @At("HEAD"))
+	private void dragonfly$start(Camera camera, Frustum frustum, boolean spectator, CallbackInfo call) {
+		ConstructRenderer.get().start(level, camera, Terrain.of(viewArea));
+	}
+
 	@Inject(method = "cullTerrain", at = @At("RETURN"))
 	private void dragonfly$look(Camera camera, Frustum frustum, boolean spectator, CallbackInfo call) {
-		ConstructRenderer.get().look(level, camera, frustum, viewArea);
+		ConstructRenderer.get().look(level, camera, frustum);
 		Preview.get().frame();
 	}
 
@@ -133,8 +139,10 @@ abstract class LevelRendererMixin {
 		result.setReturnValue(ConstructRenderer.get().draw(level, result.getReturnValue(), view, new Vec3(camX, camY, camZ), visibleSections));
 	}
 
-	@Inject(method = "extractVisibleBlockEntities", at = @At("RETURN"))
-	private void dragonfly$extractBlockEntities(Camera camera, float part, LevelRenderState state, CallbackInfo call) {
+	/** Оборачивает целиком: Sodium собирает свои сам, а до тела метода уже не доходит. */
+	@WrapMethod(method = "extractVisibleBlockEntities")
+	private void dragonfly$extractBlockEntities(Camera camera, float part, LevelRenderState state, Operation<Void> original) {
+		original.call(camera, part, state);
 		ConstructRenderer.get().extractBlockEntities(level, blockEntityRenderDispatcher, part, destructionProgress);
 	}
 

@@ -2,6 +2,7 @@ package dev.dragonfly.client.render;
 
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.systems.RenderPass;
+import com.mojang.blaze3d.textures.GpuTextureView;
 import dev.dragonfly.client.light.Lit;
 import dev.dragonfly.client.light.Shine;
 import java.util.ArrayList;
@@ -20,7 +21,13 @@ import org.jspecify.annotations.Nullable;
  * Непрозрачные наши собраны в конец слоя, чтобы конвейер менялся один раз; прозрачные идут по расстоянию, и там наши — все от первой до
  * последней.
  */
-final class SectionQueue {
+public final class SectionQueue {
+	/** Секции мира, у которых есть продолжение: приписан к {@link ChunkSectionsToRender}. */
+	public interface Holder {
+		/** Сразу за каждым слоем этих секций рисовать тот же слой тех. */
+		void dragonfly$then(ChunkSectionsToRender more);
+	}
+
 	private static final ChunkSectionLayer[] LAYERS = ChunkSectionLayer.values();
 
 	/** @param light место её света в {@link Shine}; меньше нуля — её рисует игра */
@@ -55,6 +62,15 @@ final class SectionQueue {
 		for (ChunkSectionLayer layer : LAYERS) {
 			ours.put(layer, new ArrayList<>());
 		}
+	}
+
+	/** Ни одной секции мира: их рисует кто-то другой. */
+	static ChunkSectionsToRender nothing(GpuTextureView atlas) {
+		EnumMap<ChunkSectionLayer, List<RenderPass.Draw<GpuBufferSlice[]>>> draws = new EnumMap<>(ChunkSectionLayer.class);
+		for (ChunkSectionLayer layer : LAYERS) {
+			draws.put(layer, new ArrayList<>());
+		}
+		return new ChunkSectionsToRender(atlas, draws, 0, new GpuBufferSlice[0]);
 	}
 
 	/** Забирает у игры секции мира рядом с конструкциями, а прозрачные — все: среди них нужно место конструкциям. */

@@ -46,7 +46,7 @@ public class RoomClientTest implements FabricClientGameTest {
 					"setblock 10 -61 1 grass_block", "setblock 10 -60 1 tall_grass[half=lower]", "setblock 10 -59 1 tall_grass[half=upper]",
 					"fill -3 -60 -3 3 -56 3 oak_planks", "fill -2 -59 -2 2 -57 2 air", "setblock 0 -56 0 glowstone", "tp @a -1.6 -58 -1.6 -45 50");
 			context.waitTicks(20);
-			context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
+			Drawn.await(context);
 			deck.launch(-3, -60, -3);
 			context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty() && Deck.of(client).rooms().count() == 1);
 			deck.steer(new Vec3(6, 0, 0), Vec3.ZERO, AWAY * 20 / 6);

@@ -35,7 +35,7 @@ public class GlueClientTest implements FabricClientGameTest {
 			});
 			boat.run("tp @a -6 -52 13.5 -140 24");
 			context.waitTicks(20);
-			context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
+			Drawn.await(context);
 			context.takeScreenshot("glue-0-film");
 			boat.run("time set 18000");
 			context.waitTicks(5);

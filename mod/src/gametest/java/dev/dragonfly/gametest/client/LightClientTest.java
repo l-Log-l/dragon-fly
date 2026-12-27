@@ -84,7 +84,7 @@ public class LightClientTest implements FabricClientGameTest {
 				"setblock -1 -53 -2 redstone_torch", "summon armor_stand 1.5 -53 -0.5 {NoGravity:1b}", "setblock -2 -53 0 oak_wall_sign[facing=east]{front_text:{messages:['Свет','','','']}}");
 		run(more);
 		context.waitTicks(20);
-		context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
+		Drawn.await(context);
 		context.waitTicks(5);
 		Path[] world = both(name + "-0-world");
 		deck.launch(-3, -54, -3);

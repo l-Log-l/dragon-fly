@@ -13,7 +13,8 @@
 	},
 	"mixins": [
 		"dragonfly.mixins.json",
-		{"config": "dragonfly.client.mixins.json", "environment": "client"}
+		{"config": "dragonfly.client.mixins.json", "environment": "client"},
+		{"config": "dragonfly.sodium.mixins.json", "environment": "client"}
 	],
 	"accessWidener": "dragonfly.accesswidener",
 	"depends": {
@@ -23,7 +24,8 @@
 		"fabric-api": "*"
 	},
 	"breaks": {
-		"sodium": "*",
+		"sodium": ["<0.8.14", ">=0.9.0-"],
+		"iris": "<1.10.8",
 		"lithium": "*"
 	}
 }

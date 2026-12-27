@@ -91,7 +91,7 @@ public class WaveClientTest implements FabricClientGameTest {
 		}
 		boat.run("fill 0 -44 0 79 -44 23 oak_fence", "fill 1 -44 1 78 -44 22 air", "fill 40 -44 10 41 -20 11 stripped_spruce_log", "fill 41 -40 0 41 -22 23 white_wool", "setblock 4 -55 4 dragonfly:keel");
 		context.waitTicks(20);
-		context.waitFor(client -> client.levelRenderer.hasRenderedAllSections());
+		Drawn.await(context);
 		Path built = context.takeScreenshot("wave-5-big");
 		double before = frame();
 		boat.press(Contents.KEEL, new BlockPos(4, -55, 4));

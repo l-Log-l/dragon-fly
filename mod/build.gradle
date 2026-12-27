@@ -7,6 +7,11 @@ base.archivesName = 'dragonfly'
 // Движок лежит в корне проекта, рядом с модом.
 def engine = rootDir.parentFile
 
+// С этими модами Dragon Fly работает вместе. Для сборки нужны только их классы, в сам мод из них ничего не попадает. В игру их зовут по имени:
+// -Pwith=sodium,iris. Номера версий — с Modrinth: 0.8.14, 1.10.8 и 0.21.4.
+def friends = [sodium: 'rkdTcxoT', iris: 'ka9PDlsN', lithium: 'Ow7wA0kG']
+def invited = (findProperty('with') ?: '').split(',').findAll()
+
 loom {
 	splitEnvironmentSourceSets()
 	accessWidenerPath = file('src/main/resources/dragonfly.accesswidener')
@@ -45,7 +50,18 @@ fabricApi {
 	}
 }
 
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+		filter { includeGroup 'maven.modrinth' }
+	}
+}
+
 dependencies {
+	modClientCompileOnly "maven.modrinth:sodium:${friends.sodium}"
+	modClientCompileOnly "maven.modrinth:iris:${friends.iris}"
+	invited.each { modLocalRuntime "maven.modrinth:${it.contains(':') ? it : it + ':' + friends[it]}" }
+
 	testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testImplementation sourceSets.client.output

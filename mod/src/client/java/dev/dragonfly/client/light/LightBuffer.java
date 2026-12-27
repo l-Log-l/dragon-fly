@@ -86,6 +86,15 @@ final class LightBuffer implements AutoCloseable {
 		return filled - size;
 	}
 
+	/** Место новой таблицы, где пока одни нули; −1 — не поместилась. */
+	int blank(int size) {
+		int at = table(size);
+		if (at >= 0) {
+			Arrays.fill(tables, at, at + size, 0);
+		}
+		return at;
+	}
+
 	void entry(int at, int slot) {
 		tables[at] = slot;
 	}
@@ -100,7 +109,7 @@ final class LightBuffer implements AutoCloseable {
 			}
 			bytes.clear();
 			for (int i = from; i < to; i++) {
-				bytes.put((byte) tables[i]).put((byte) (tables[i] >> 8)).put((byte) (tables[i] >> 16)).put((byte) 0);
+				bytes.put((byte) tables[i]).put((byte) (tables[i] >> 8)).put((byte) (tables[i] >> 16)).put((byte) (tables[i] >> 24));
 			}
 			RenderSystem.getDevice().createCommandEncoder().writeToBuffer(buffer.slice(from * 4L, (to - from) * 4L), bytes.flip());
 			System.arraycopy(tables, from, shown, from, to - from);

@@ -22,7 +22,6 @@ import net.minecraft.client.PrioritizeChunkUpdates;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DynamicUniforms;
 import net.minecraft.client.renderer.SubmitNodeCollector;
-import net.minecraft.client.renderer.ViewArea;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
@@ -36,6 +35,7 @@ import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
 import net.minecraft.client.renderer.state.CameraRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -47,7 +47,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Показывает конструкции в одном проходе с миром. В этой версии игры у каждой секции своя матрица, поэтому повёрнутая секция
- * рисуется той же командой, что и обычная: общие шейдеры, туман и порядок прозрачного.
+ * рисуется той же командой, что и обычная: общие шейдеры, туман и порядок прозрачного. Sodium рисует мир сам, и там конструкции идут сразу
+ * следом за каждым его слоем.
  */
 public final class ConstructRenderer {
 	/** Сколько времени кадра можно потратить на сборку секций на месте, нс. */
@@ -95,19 +96,30 @@ public final class ConstructRenderer {
 
 	// кадр
 
-	/** Начало кадра: позы, глаз, что попало в кадр. */
-	public void look(ClientLevel level, Camera camera, Frustum frustum, ViewArea area) {
+	/**
+	 * Начало кадра: мир ещё не решил, что в нём покажет. Картинку меняют здесь, раньше него, — тогда и блоки, и ставшая из них конструкция
+	 * сменятся в одном кадре, кто бы мир ни рисовал.
+	 */
+	public void start(ClientLevel level, Camera camera, Terrain terrain) {
 		now = ClientConstructs.of(level).now();
 		swaps = ClientConstructs.of(level).swaps();
-		swaps.forEach(swap -> swap.look(area, now));
+		swaps.finish(now);
+		SectionPos eye = SectionPos.of(camera.position());
+		int far = minecraft.options.getEffectiveRenderDistance();
+		swaps.forEach(swap -> swap.start(terrain, eye, far, now));
+		ghosts = ClientConstructs.of(level).ghosts();
+		ghosts.forEach(ghost -> ghost.start(terrain));
+	}
+
+	/** Позы, глаз, что попало в кадр. */
+	public void look(ClientLevel level, Camera camera, Frustum frustum) {
 		models.clear();
 		for (ClientConstruct construct : ClientConstructs.of(level).all()) {
 			construct.model.look(camera.position(), frustum);
 			models.add(construct.model);
 		}
-		ghosts = ClientConstructs.of(level).ghosts();
 		for (Ghost ghost : ghosts) {
-			ghost.look(camera.position(), frustum, area);
+			ghost.look(camera.position(), frustum);
 			models.add(ghost.construct.model);
 		}
 		models.sort(Comparator.comparingDouble(model -> model.distance));
@@ -134,21 +146,21 @@ public final class ConstructRenderer {
 			model.sort(builder);
 		}
 		builder.start();
-		swaps.forEach(swap -> swap.build(cache.get(), deadline));
-		swaps.finish(now);
+		swaps.forEach(swap -> swap.build(cache, deadline));
 	}
 
 	/** Добавляет секции конструкций к секциям мира, которые сейчас будут нарисованы, и отдаёт нашему шейдеру те, до которых достаёт их свет. */
 	public ChunkSectionsToRender draw(ClientLevel level, ChunkSectionsToRender world, Matrix4fc view, Vec3 camera, List<SectionRenderDispatcher.RenderSection> visible) {
 		List<ConstructModel> here = models.stream().filter(model -> model.shines).toList();
 		if (here.isEmpty()) {
+			Shine.rest();
 			return world;
 		}
 		Shine shine = Shine.get().start(camera) ? Shine.get() : null;
 		int[] numbers = here.stream().mapToInt(model -> shine == null ? 0 : shine.add(model.construct)).toArray();
 
 		// сначала всё записывается, потом одним куском уходит на видеокарту, и только тогда известно, что подставлять при рисовании
-		SectionQueue queue = new SectionQueue(world, shine);
+		SectionQueue queue = new SectionQueue(Terrain.SODIUM ? SectionQueue.nothing(world.textureView()) : world, shine);
 		queue.world(visible, camera);
 		List<Shown> shown = new ArrayList<>();
 		List<DynamicUniforms.ChunkSectionInfo> infos = new ArrayList<>();
@@ -164,7 +176,12 @@ public final class ConstructRenderer {
 		for (int i = 0; i < shown.size(); i++) {
 			queue.add(shown.get(i).piece, placed[i], shown.get(i).light, shown.get(i).distance);
 		}
-		return queue.finish(lit);
+		ChunkSectionsToRender all = queue.finish(lit);
+		if (!Terrain.SODIUM) {
+			return all;
+		}
+		((SectionQueue.Holder) (Object) world).dragonfly$then(all);
+		return world;
 	}
 
 	/** @param light место её света в {@link Shine} */

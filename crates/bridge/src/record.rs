@@ -5,13 +5,15 @@
 
 use crate::protocol::{Order, stamp};
 use crate::space::Space;
-use crate::wire::Reader;
+use crate::wire::{Broken, Reader, Wire};
 use std::mem::take;
 use std::time::{Duration, Instant};
+use world::{Cut, Limit};
 
-const HEAD: &[u8; 8] = b"DFREC\0\0\x01";
+const HEAD: &[u8; 8] = b"DFREC\0\0\x02";
 const SNAPSHOT: u8 = 1;
 const ORDERS: u8 = 2;
+/// Шаг: сколько секунд и отпечаток мира после него; если шёл по часам — ещё и где кого остановили.
 const STEP: u8 = 3;
 /// Снимок по просьбе игры: он чуть меняет мир, поэтому повтор должен сделать его там же.
 const SAVED: u8 = 4;
@@ -54,9 +56,18 @@ impl Recorder {
         part(&mut self.now, ASKED, &[question]);
     }
 
-    /// Записывает шаг. `true` — пора начинать новый кусок: см. [`Recorder::turn`].
-    pub fn step(&mut self, time: f32, print: u64) -> bool {
-        part(&mut self.now, STEP, &[&time.to_le_bytes(), &print.to_le_bytes()]);
+    /// Записывает шаг; `cuts` — если он шёл по часам. `true` — пора начинать новый кусок: см. [`Recorder::turn`].
+    pub fn step(&mut self, time: f32, print: u64, cuts: Option<&[Cut]>) -> bool {
+        let mut data = Vec::new();
+        time.write(&mut data);
+        print.write(&mut data);
+        cuts.is_some().write(&mut data);
+        for cut in cuts.unwrap_or_default() {
+            cut.group.write(&mut data);
+            cut.substeps.write(&mut data);
+            cut.round.write(&mut data);
+        }
+        part(&mut self.now, STEP, &[&data]);
         self.steps += 1;
         self.steps >= self.every
     }
@@ -114,6 +125,17 @@ impl<'a> Pieces<'a> {
     }
 }
 
+/// Записанный шаг: секунды, отпечаток мира после него и предел, с которым он повторится.
+fn step(data: &[u8]) -> Result<(f32, u64, Limit), Broken> {
+    let mut from = Reader::new(data);
+    let (time, print, clocked) = (f32::read(&mut from)?, u64::read(&mut from)?, bool::read(&mut from)?);
+    let mut cuts = Vec::new();
+    while !from.is_empty() {
+        cuts.push(Cut { group: u64::read(&mut from)?, substeps: u32::read(&mut from)?, round: u32::read(&mut from)? });
+    }
+    Ok((time, print, if clocked { Limit::Replay(cuts) } else { Limit::Count }))
+}
+
 /// Приказы записи: перед каким шагом и какой. Что не читается, пропускается.
 pub fn orders(file: &[u8], mut each: impl FnMut(u32, Order)) -> Result<(), String> {
     let (mut pieces, mut step) = (Pieces::new(file)?, 1);
@@ -155,12 +177,12 @@ pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32, 
             }
             (SAVED, Some(space)) => drop(space.save()),
             (ASKED, Some(space)) => space.ask(data, &mut Vec::new()).map_err(|_| "вопрос в записи не читается")?,
-            (STEP, Some(space)) if data.len() == 12 => {
-                let time = f32::from_le_bytes([data[0], data[1], data[2], data[3]]);
-                space.step(time);
+            (STEP, Some(space)) => {
+                let (time, print, limit) = step(data).map_err(|_| "шаг в записи не читается")?;
+                space.step(time, limit);
                 spent.step = start.elapsed();
                 played.steps += 1;
-                if space.print().to_le_bytes() != data[4..] {
+                if space.print() != print {
                     played.parted.get_or_insert(played.steps);
                 }
                 watch(space, played.steps, take(&mut spent));

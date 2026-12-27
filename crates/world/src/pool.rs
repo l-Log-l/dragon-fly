@@ -4,36 +4,60 @@
 //! считает и кладёт обратно. Рельеф на время тика тоже отдаётся заданию, и все читают его вместе. Ответ не зависит ни от
 //! числа потоков, ни от того, кому какая группа досталась.
 //!
-//! Одна куча из сотен тел — одна группа, и остальным потокам нечего делать. Тогда они помогают ей искать касания: пары делятся на
-//! доли, а найденное складывается в прежнем порядке ([`Team::hunt`]).
+//! Сотни тел рядом — одна группа, и остальным потокам нечего делать. Тогда они помогают ей. Поиск касаний делится по парам, решение — по
+//! кучам, а найденное раздаётся в прежнем порядке ([`Team::share`]). Большой куче помогают ещё и внутри ([`solver::crew`]).
 
-use crate::group::{Desk, Game, Ground, Group, Part, Tools};
+use crate::group::{Desk, Ground, Group, Tools};
+use solver::crew::{Crew, Work};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
-use std::thread::{Builder, JoinHandle};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, TryLockError};
+use std::thread::{yield_now, Builder, JoinHandle};
+use std::time::{Duration, Instant};
 
 /// Работы меньше этой другому потоку не отдают: разбудить его дольше, чем посчитать самому. Единица — тело за подшаг.
 const WORTH: usize = 40;
+/// Столько помощник ещё поглядывает на доску, прежде чем уснуть. За одной работой большой кучи сразу идёт следующая, а разбудить поток
+/// стоит десятки микросекунд — как раз столько она и длится.
+const LINGER: Duration = Duration::from_micros(100);
 
 struct Batch {
     /// Рельеф. Пустое место — задание уже закончено.
     ground: RwLock<Option<Ground>>,
     groups: Vec<Mutex<Group>>,
-    /// Порядок, в котором группы разбирают: от тяжёлых к лёгким.
-    order: Vec<usize>,
+    /// Порядок, в котором группы разбирают, и какая доля оставшегося времени положена каждой.
+    order: Vec<(usize, f32)>,
     next: AtomicUsize,
     /// Сколько групп ещё не досчитано.
     left: AtomicUsize,
 }
 
-/// Поиск касаний одной группы, поделённый на доли.
-struct Hunt {
-    batch: Arc<Batch>,
-    /// На что смотреть. Пустое место — поиск уже закончен.
-    game: RwLock<Option<Game>>,
-    parts: Vec<Mutex<Part>>,
+/// Дело одной группы, которое делится на доли. За работу само оно не меняется, всё найденное — в долях.
+pub(crate) trait Chore: Send + Sync + 'static {
+    type Part: Send + Default + 'static;
+    /// Считает долю. `crew` — кого позвать, если и она велика.
+    fn act(&self, part: &mut Self::Part, ground: &Ground, tools: &mut Tools, crew: Option<&dyn Crew>);
+}
+
+/// Дело, пока его делают.
+struct Errand<C: Chore> {
+    team: Team,
+    /// Пустое место — уже сделано.
+    chore: RwLock<Option<C>>,
+    parts: Vec<Mutex<C::Part>>,
     next: AtomicUsize,
+}
+
+/// Дело глазами помощника.
+trait Aided: Send + Sync {
+    fn help(&self, tools: &mut Tools);
+}
+
+/// Чем помочь большой группе.
+#[derive(Clone)]
+enum Aid {
+    Chore(Arc<dyn Aided>),
+    Heap(Arc<dyn Work>),
 }
 
 #[derive(Default)]
@@ -42,7 +66,9 @@ struct Board {
     /// Скольким потокам ещё взяться за это задание.
     calls: usize,
     /// Группы, которым нужна помощь, и сколько ещё помощников им нужно.
-    hunts: Vec<(Arc<Hunt>, usize)>,
+    aids: Vec<(Aid, usize)>,
+    /// Сколько потоков ждёт звонка.
+    asleep: usize,
     closed: bool,
 }
 
@@ -52,6 +78,10 @@ struct Shared {
     bell: Condvar,
     /// Сколько потоков, кроме того, кто зовёт.
     hands: usize,
+    /// Сколько раз на доску что-то вешали. Меняется под её замком.
+    news: AtomicU32,
+    /// Сколько потоков поглядывает на доску не засыпая.
+    awake: AtomicUsize,
 }
 
 pub(crate) struct Pool {
@@ -72,9 +102,52 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
-    /// Зовёт стольких помощников.
-    fn call(&self, count: usize) {
-        (0..count).for_each(|_| self.bell.notify_one());
+    /// Вешает работу на доску и зовёт стольких помощников. Кто не спит, увидит её сам, звонят только остальным.
+    fn call(&self, count: usize, put: impl FnOnce(&mut Board)) {
+        let mut board = lock(&self.board);
+        put(&mut board);
+        self.news.fetch_add(1, Ordering::Release);
+        let rings = count.saturating_sub(self.awake.load(Ordering::Relaxed)).min(board.asleep);
+        drop(board);
+        (0..rings).for_each(|_| self.bell.notify_one());
+    }
+
+    /// Зовёт стольких помочь большой группе.
+    fn invite(&self, aid: Aid, count: usize) {
+        self.call(count, |board| board.aids.push((aid, count)));
+    }
+
+    /// Ждёт звонка.
+    fn sleep<'a>(&self, mut board: MutexGuard<'a, Board>) -> MutexGuard<'a, Board> {
+        board.asleep += 1;
+        board = self.bell.wait(board).unwrap_or_else(PoisonError::into_inner);
+        board.asleep -= 1;
+        board
+    }
+
+    /// Ждёт работы: сначала поглядывает на доску, потом засыпает.
+    fn rest<'a>(&'a self, board: MutexGuard<'a, Board>) -> MutexGuard<'a, Board> {
+        let seen = self.news.load(Ordering::Relaxed);
+        drop(board);
+        self.awake.fetch_add(1, Ordering::Relaxed);
+        let start = Instant::now();
+        while self.news.load(Ordering::Acquire) == seen && start.elapsed() < LINGER {
+            // своё место уступает всякому, кому оно нужно
+            yield_now();
+        }
+        self.awake.fetch_sub(1, Ordering::Relaxed);
+        let board = lock(&self.board);
+        // работу вешают под замком: если новостей нет и теперь, звонок мимо не пройдёт
+        if self.news.load(Ordering::Relaxed) == seen && !board.closed { self.sleep(board) } else { board }
+    }
+}
+
+impl Aid {
+    fn help(&self, tools: &mut Tools) {
+        match self {
+            Aid::Chore(chore) => chore.help(tools),
+            Aid::Heap(heap) => heap.help(),
+        }
     }
 }
 
@@ -84,9 +157,10 @@ impl Batch {
         // пока держим рельеф, задание не закончится
         let ground = self.ground.read().unwrap_or_else(PoisonError::into_inner);
         let Some(ground) = ground.as_ref() else { return };
-        while let Some(&i) = self.order.get(self.next.fetch_add(1, Ordering::Relaxed)) {
+        while let Some(&(i, share)) = self.order.get(self.next.fetch_add(1, Ordering::Relaxed)) {
             let mut group = lock(&self.groups[i]);
             let group = &mut *group;
+            group.clock = ground.limit.clock(share);
             desk.team = (shared.hands > 0).then(|| Team { shared: shared.clone(), batch: self.clone() });
             // ошибка в расчёте одной кучи не должна останавливать игру
             if catch_unwind(AssertUnwindSafe(|| group.run(ground, desk))).is_err() {
@@ -103,21 +177,22 @@ impl Batch {
     }
 }
 
-impl Hunt {
+impl<C: Chore> Errand<C> {
     /// Разбирает доли, пока они есть.
     fn work(&self, ground: &Ground, tools: &mut Tools) {
-        let game = self.game.read().unwrap_or_else(PoisonError::into_inner);
-        let Some(game) = game.as_ref() else { return };
+        let chore = self.chore.read().unwrap_or_else(PoisonError::into_inner);
+        let Some(chore) = chore.as_ref() else { return };
         while let Some(part) = self.parts.get(self.next.fetch_add(1, Ordering::Relaxed)) {
-            game.search(&mut lock(part), ground, tools);
+            chore.act(&mut lock(part), ground, tools, Some(&self.team));
         }
     }
+}
 
-    /// То же со стороны.
+impl<C: Chore> Aided for Errand<C> {
     fn help(&self, tools: &mut Tools) {
-        // пока поиск не закончен, не закончена и группа, а с ней и всё задание: рельеф на месте и ждать его некому
-        if self.next.load(Ordering::Relaxed) < self.parts.len() && self.game.read().is_ok_and(|game| game.is_some()) {
-            let ground = self.batch.ground.read().unwrap_or_else(PoisonError::into_inner);
+        // пока дело не закончено, не закончена и группа, а с ней и всё задание: рельеф на месте и ждать его некому
+        if self.next.load(Ordering::Relaxed) < self.parts.len() && self.chore.read().is_ok_and(|chore| chore.is_some()) {
+            let ground = self.team.batch.ground.read().unwrap_or_else(PoisonError::into_inner);
             let Some(ground) = ground.as_ref() else { return };
             // о брошенной доле узнает сама группа
             if catch_unwind(AssertUnwindSafe(|| self.work(ground, tools))).is_err() {
@@ -128,31 +203,55 @@ impl Hunt {
 }
 
 impl Team {
-    /// Ищет касания вместе с теми, кто свободен. Возвращает всё, что ей дали: доли в прежнем порядке, а недосчитанная так и
-    /// останется недосчитанной.
-    pub fn hunt(&self, game: Game, parts: Vec<Part>, ground: &Ground, tools: &mut Tools) -> (Game, Vec<Part>) {
-        let hunt = Arc::new(Hunt { batch: self.batch.clone(), game: RwLock::new(Some(game)), parts: parts.into_iter().map(Mutex::new).collect(), next: AtomicUsize::new(0) });
-        let calls = self.shared.hands.min(hunt.parts.len() - 1);
-        lock(&self.shared.board).hunts.push((hunt.clone(), calls));
-        self.shared.call(calls);
-        // даже если поиск оборвётся, тела надо вернуть
-        if catch_unwind(AssertUnwindSafe(|| hunt.work(ground, tools))).is_err() {
+    /// Делает дело вместе с теми, кто свободен. Возвращает всё, что ей дали: доли в прежнем порядке, а недосчитанная так и останется
+    /// недосчитанной.
+    pub fn share<C: Chore>(&self, chore: C, parts: Vec<C::Part>, ground: &Ground, tools: &mut Tools) -> (C, Vec<C::Part>) {
+        let errand = Arc::new(Errand { team: self.clone(), chore: RwLock::new(Some(chore)), parts: parts.into_iter().map(Mutex::new).collect(), next: AtomicUsize::new(0) });
+        let aided: Arc<dyn Aided> = errand.clone();
+        self.shared.invite(Aid::Chore(aided.clone()), self.shared.hands.min(errand.parts.len() - 1));
+        // даже если работа оборвётся, тела надо вернуть
+        if catch_unwind(AssertUnwindSafe(|| errand.work(ground, tools))).is_err() {
             *tools = Tools::default();
         }
-        lock(&self.shared.board).hunts.retain(|(other, _)| !Arc::ptr_eq(other, &hunt));
-        // долей больше нет; кто досчитывает последние, ещё смотрит на тела — здесь его и ждём
-        let game = hunt.game.write().unwrap_or_else(PoisonError::into_inner).take();
-        let parts = hunt.parts.iter().map(|part| std::mem::take(&mut *lock(part))).collect();
-        (game.expect("тела забирает только этот вызов"), parts)
+        lock(&self.shared.board).aids.retain(|(aid, _)| !matches!(aid, Aid::Chore(other) if Arc::ptr_eq(other, &aided)));
+        // Долей больше нет, но кто-то ещё досчитывает последние и смотрит на тела. Ждём, а если помощь нужна ему самому — помогаем.
+        let chore = loop {
+            match errand.chore.try_write() {
+                Ok(mut chore) => break chore.take(),
+                Err(TryLockError::Poisoned(chore)) => break chore.into_inner().take(),
+                Err(TryLockError::WouldBlock) => {}
+            }
+            let aid = lock(&self.shared.board).aid();
+            match aid {
+                Some(aid) => aid.help(tools),
+                None => yield_now(),
+            }
+        };
+        let parts = errand.parts.iter().map(|part| std::mem::take(&mut *lock(part))).collect();
+        (chore.expect("тела забирает только этот вызов"), parts)
+    }
+}
+
+impl Crew for Team {
+    fn hands(&self) -> usize {
+        self.shared.hands
+    }
+
+    fn call(&self, work: Arc<dyn Work>, hands: usize) {
+        self.shared.invite(Aid::Heap(work), hands);
+    }
+
+    fn dismiss(&self, work: &Arc<dyn Work>) {
+        lock(&self.shared.board).aids.retain(|(aid, _)| !matches!(aid, Aid::Heap(other) if Arc::ptr_eq(other, work)));
     }
 }
 
 impl Board {
     /// Кому помочь.
-    fn hunt(&mut self) -> Option<Arc<Hunt>> {
-        let (hunt, calls) = self.hunts.iter_mut().find(|(_, calls)| *calls > 0)?;
+    fn aid(&mut self) -> Option<Aid> {
+        let (aid, calls) = self.aids.iter_mut().find(|(_, calls)| *calls > 0)?;
         *calls -= 1;
-        Some(hunt.clone())
+        Some(aid.clone())
     }
 }
 
@@ -176,10 +275,9 @@ impl Pool {
     /// Считает все группы и возвращает их в том же порядке вместе с рельефом.
     pub fn run(&self, ground: Ground, groups: Vec<Group>, desk: &mut Desk) -> (Ground, Vec<Group>) {
         let costs: Vec<usize> = groups.iter().map(|g| g.substeps as usize * (g.members.len() + 1)).collect();
-        let mut order: Vec<usize> = (0..groups.len()).collect();
-        order.sort_by_key(|&i| (std::cmp::Reverse(costs[i]), i));
+        let order = queue(&costs, self.threads());
         // тяжёлой группе помощник не нужен: её считает один поток, остальным хватит того, что рядом
-        let rest = costs.iter().sum::<usize>() - order.first().map_or(0, |&i| costs[i]);
+        let rest = costs.iter().sum::<usize>() - order.first().map_or(0, |&(i, _)| costs[i]);
         let calls = self.hands.len().min(rest.div_ceil(WORTH)).min(groups.len().saturating_sub(1));
         let batch = Arc::new(Batch {
             ground: RwLock::new(Some(ground)),
@@ -189,22 +287,18 @@ impl Pool {
             next: AtomicUsize::new(0),
         });
         if calls > 0 {
-            let mut board = lock(&self.shared.board);
-            board.batch = Some(batch.clone());
-            board.calls = calls;
-            drop(board);
-            self.shared.call(calls);
+            self.shared.call(calls, |board| (board.batch, board.calls) = (Some(batch.clone()), calls));
         }
         batch.work(&self.shared, desk);
         // групп больше нет, но кто-то ещё считает последние: поможем
         let mut board = lock(&self.shared.board);
         while batch.left.load(Ordering::Acquire) > 0 {
-            if let Some(hunt) = board.hunt() {
+            if let Some(aid) = board.aid() {
                 drop(board);
-                hunt.help(&mut desk.tools);
+                aid.help(&mut desk.tools);
                 board = lock(&self.shared.board);
             } else {
-                board = self.shared.bell.wait(board).unwrap_or_else(PoisonError::into_inner);
+                board = self.shared.sleep(board);
             }
         }
         board.batch = None;
@@ -213,6 +307,20 @@ impl Pool {
         let groups = batch.groups.iter().map(|g| std::mem::take(&mut *lock(g))).collect();
         (ground.expect("рельеф забирает только этот вызов"), groups)
     }
+}
+
+/// От тяжёлых к лёгким. Тяжёлых бывает больше, чем потоков, и если первые возьмут всё время до конца, последним его не достанется. Поэтому
+/// остаток времени делится на столько частей, за сколько кругов потоки обойдут эту группу и всех, кто за ней.
+fn queue(costs: &[usize], threads: usize) -> Vec<(usize, f32)> {
+    let mut order: Vec<_> = (0..costs.len()).collect();
+    order.sort_by_key(|&i| (std::cmp::Reverse(costs[i]), i));
+    let mut rest = costs.iter().sum::<usize>();
+    let share = |i: usize| {
+        let rounds = rest.div_ceil((threads * costs[i]).max(1)).max(1);
+        rest -= costs[i];
+        (i, 1.0 / rounds as f32)
+    };
+    order.into_iter().map(share).collect()
 }
 
 fn serve(shared: &Arc<Shared>) {
@@ -227,11 +335,11 @@ fn serve(shared: &Arc<Shared>) {
             board.calls -= 1;
             drop(board);
             batch.work(shared, &mut desk);
-        } else if let Some(hunt) = board.hunt() {
+        } else if let Some(aid) = board.aid() {
             drop(board);
-            hunt.help(&mut desk.tools);
+            aid.help(&mut desk.tools);
         } else {
-            board = shared.bell.wait(board).unwrap_or_else(PoisonError::into_inner);
+            board = shared.rest(board);
             continue;
         }
         board = lock(&shared.board);
@@ -251,7 +359,7 @@ impl Drop for Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::group::Pair;
+    use crate::group::{Game, Pair, Part};
 
     /// Ошибка в одной группе не трогает остальные, и рельеф возвращается.
     #[test]
@@ -281,6 +389,31 @@ mod tests {
         drop(std::panic::take_hook());
     }
 
+    /// Сколько времени получила бы каждая группа, если ему конец через 1, а нужно каждой больше.
+    fn dealt(costs: &[usize], needs: &[f32], threads: usize) -> Vec<f32> {
+        let (mut free, mut got) = (vec![0.0f32; threads], vec![0.0; costs.len()]);
+        for (i, share) in queue(costs, threads) {
+            let thread = (0..threads).min_by(|&a, &b| free[a].total_cmp(&free[b])).unwrap();
+            got[i] = needs[i].min((1.0 - free[thread]).max(0.0) * share);
+            free[thread] += got[i];
+        }
+        got
+    }
+
+    /// Тяжёлым группам времени достаётся примерно поровну, сколько бы их ни было, а одна среди лёгких получает его целиком.
+    #[test]
+    fn nobody_is_left_without_time() {
+        for (count, threads) in [(8, 8), (9, 8), (12, 8), (20, 8), (100, 8), (3, 2), (50, 1)] {
+            let got = dealt(&vec![500; count], &vec![9.0; count], threads);
+            let fair = (threads as f32 / count as f32).min(1.0);
+            assert!(got.iter().all(|got| *got > fair * 0.55), "{count} групп, потоков {threads}: {got:?}");
+        }
+        let (mut costs, mut needs) = (vec![4; 200], vec![0.001; 200]);
+        (costs[77], needs[77]) = (30_000, 9.0);
+        assert_eq!(dealt(&costs, &needs, 8)[77], 1.0);
+        assert!(queue(&[], 8).is_empty());
+    }
+
     /// Поиск сорвался у помощника или у самой группы: всё, что она отдала, вернётся, а о брошенной доле скажет она сама.
     #[test]
     fn a_broken_hunt_gives_everything_back() {
@@ -295,7 +428,7 @@ mod tests {
             // пары с таким номером нет
             parts[round % 40].list = vec![round];
             parts[round % 40].memories = vec![Default::default()];
-            let (game, parts) = team.hunt(game, parts, &Ground::default(), &mut Tools::default());
+            let (game, parts) = team.share(game, parts, &Ground::default(), &mut Tools::default());
             assert_eq!((game.spaces.len(), parts.len()), (5, 40));
             // дальше сорвавшейся могли и не дойти: группа всё равно не досчитана
             assert!(parts[..round % 40].iter().all(|part| part.done) && !parts[round % 40].done, "раунд {round}");

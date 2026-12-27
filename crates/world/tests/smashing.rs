@@ -4,8 +4,9 @@ mod common;
 use common::*;
 use kernel::rot::Quat;
 use kernel::shape::Shape;
+use std::time::{Duration, Instant};
 use world::slots::Id;
-use world::{Settings, World};
+use world::{Limit, Settings, World};
 
 /// Пустота без тяжести: движение меняют только удары. Стена — плоскость `x = 20`.
 fn range(wall: impl IntoIterator<Item = ([i32; 3], u32)>) -> World {
@@ -520,6 +521,46 @@ fn a_huge_crash_is_shown_in_slow_motion() {
         }
     }
     panic!("холм так и не лёг: {:?}, {:?}", w.stats(), w.body(hill).unwrap().velocity);
+}
+
+/// Предел по часам. Тяжёлую группу останавливают там, где её застало время, а лёгкую не трогают: в том, что времени нет, виновата не она.
+/// По списку остановок всё повторяется до бита, даже если потоков уже не столько.
+#[test]
+fn clocks_stop_the_heavy_ones_and_it_all_can_be_repeated() {
+    let scene = |threads: usize| {
+        let mut w = scene_world(Settings { threads, ..Settings::default() });
+        floor(&mut w, [0, 0], 6, AIR);
+        build(&mut w, (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-16..0).map(move |y| ([x, y, z], if y < -12 { STONE } else { BRICK })))));
+        let hill = body(&mut w, &brick([14, 14, 14], STONE), at(-7.0, 1.0, -7.0), turned([1.0, 0.2, 0.3], 4.0));
+        w.body_mut(hill).unwrap().velocity = [0.0, -80.0, 0.0];
+        // а здесь крушить нечего: вся работа — касания и силы
+        build(&mut w, (-90..-50).flat_map(|x| (-20..20).map(move |z| ([x, -1, z], STONE))));
+        let pile: Vec<_> = (0..125).map(|i| [i % 5, i / 25, i / 5 % 5].map(|n| n as f64 * 3.3)).collect();
+        let pile = pile.iter().enumerate().map(|(i, p)| body(&mut w, &brick([3; 3], STONE), at(p[0] - 78.0, p[1] + 0.5, p[2] - 8.0), turned([1.0, 0.2, 0.3], i as f32))).collect::<Vec<_>>();
+        let toy = body(&mut w, &brick([2, 2, 2], WOOL), at(60.0, 40.0, 60.0), turned([1.0, 0.2, 0.3], 30.0));
+        (w, [vec![hill], pile].concat(), toy)
+    };
+    let (mut w, heavy, toy) = scene(4);
+    let mut cuts = Vec::new();
+    for tick in 0..80 {
+        // времени то нет вовсе, то чуть-чуть, то почти вдоволь
+        w.step_within(TICK, Limit::Clock(Instant::now() + Duration::from_micros([0, 200, 1000, 5000][tick % 4])));
+        cuts.push(w.cuts().to_vec());
+        assert_eq!(w.stats().slowed as usize, w.cuts().len());
+    }
+    let all = || cuts.iter().flatten();
+    let (between, inside) = (all().filter(|cut| cut.round == 0).count(), all().filter(|cut| cut.round > 0).count());
+    println!("остановок между подшагами {between}, посреди поломок {inside}");
+    assert!(between > 3 && inside > 3 && all().all(|cut| heavy.contains(&cut.group)));
+    for threads in [1, 3] {
+        let (mut again, _, _) = scene(threads);
+        cuts.iter().for_each(|cuts| again.step_within(TICK, Limit::Replay(cuts.clone())));
+        assert!(w.save() == again.save(), "потоков {threads}");
+    }
+    // игрушка прожила всё это так, будто холма и нет
+    let (mut free, _, _) = scene(2);
+    (0..80).for_each(|_| free.step_within(TICK, Limit::Replay(Vec::new())));
+    assert_eq!(center(&w, toy), center(&free, toy));
 }
 
 /// Огромный незеритовый куб роет яму до бедрока и там встаёт. Касаний у него на все ряды блоков, что он встречает за подшаг, не хватает,

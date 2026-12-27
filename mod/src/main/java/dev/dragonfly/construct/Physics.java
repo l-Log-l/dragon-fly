@@ -20,8 +20,11 @@ import dev.dragonfly.engine.protocol.Torn;
 import dev.dragonfly.terrain.Terrain;
 import java.nio.ByteBuffer;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.util.Util;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.border.WorldBorder;
@@ -39,6 +42,19 @@ public final class Physics implements AutoCloseable {
 	private static final float AIR = 1.225f, THINNING = 0.00012f;
 	/** Последний край мира: по сторонам — там же, где и у игры, а вверх и вниз — откуда она возвращает игроков. */
 	private static final int EDGE = (int) WorldBorder.MAX_CENTER_COORDINATE, HIGHEST = Level.MAX_ENTITY_SPAWN_Y;
+
+	/**
+	 * Шагу есть время до следующего тика: игра в это время всё равно его ждёт. Без часов предел считается в операциях, и каждый запуск
+	 * одинаков: {@code -Ddragonfly.clock=false}.
+	 */
+	private static final boolean CLOCK = !"false".equals(System.getProperty("dragonfly.clock"));
+	/** Столько наносекунд уходит на то, чтобы дожить последний подшаг и сложить отчёт. */
+	private static final long TAIL = 2_000_000;
+	/** Даже когда сама игра не успевает, у шага есть такая доля тика. */
+	private static final double LEAST = 0.2;
+
+	/** Сколько потоков считают в каждом измерении; 0 — решает движок. */
+	private static volatile int threads;
 
 	private final ServerLevel level;
 	private final ServerConstructs constructs;
@@ -86,6 +102,7 @@ public final class Physics implements AutoCloseable {
 		settings.top = level.getMaxSectionY() + 1;
 		settings.laws = FabricLoader.getInstance().isDevelopmentEnvironment();
 		settings.breaks = level.getGameRules().get(Rules.BREAK_BLOCKS);
+		settings.threads = threads;
 		world = new EngineWorld(settings, this::introduce);
 		introduce();
 	}
@@ -192,7 +209,29 @@ public final class Physics implements AutoCloseable {
 			walls = now;
 			world.orders().border(0, now.lowX, Integer.MIN_VALUE, now.lowZ, now.highX, Integer.MAX_VALUE, now.highZ);
 		}
-		world.start(TICK);
+		world.start(TICK, span());
+	}
+
+	/** Сколько настоящих секунд есть у шага; 0 — часы не в счёт. */
+	private float span() {
+		MinecraftServer server = level.getServer();
+		if (!CLOCK || server.tickRateManager().isSprinting() || server instanceof GameTestServer) {
+			return 0;
+		}
+		long tick = server.tickRateManager().nanosecondsPerTick();
+		long left = server.getNextTickTime() - Util.getNanos() - TAIL;
+		return (float) (Math.clamp(left, (long) (tick * LEAST), tick) / 1e9);
+	}
+
+	/** Во сколько потоков считать дальше, до конца игры; 0 — пусть решает движок. Числа от этого не меняются, только скорость. */
+	public static void threads(MinecraftServer server, int count) {
+		threads = count;
+		for (ServerLevel level : server.getAllLevels()) {
+			Physics physics = ServerConstructs.of(level).physics();
+			if (physics != null) {
+				physics.world.threads(count);
+			}
+		}
 	}
 
 	void unloaded(ChunkPos chunk) {

@@ -6,28 +6,28 @@
 
 use crate::body::{Being, Body, Swift};
 use crate::cord::{Strung, Tug};
-use crate::joint::{Axis, Drive, Joint};
+use crate::joint::Joint;
 use crate::math::{blocks, blocks3, columns, turned};
 use crate::medium::{Media, Place, Sea, Wade};
-use crate::pool::Team;
+use crate::heap::{Bench, Heaps, Lot, Strut};
+use crate::pool::{Chore, Team};
 use crate::route::Route;
 use crate::rubble::Rubble;
 use crate::slots::{Id, WALL};
 use crate::smash::{Scene, Smashed, Wear, CRUMBLE, ROUNDS};
 use crate::taut::Loom;
-use crate::world::{wider, CALM, REST};
+use crate::world::{wider, CALM};
 use kernel::contact::{find, hold, Fence, Known, Limits, Relative, Scratch, Touch, SKIN};
 use kernel::fixed::{add, from_block, sub, Point, BLOCK, UNITS};
 use kernel::mass::Weights;
 use kernel::rot::{Frame, Quat};
 use kernel::section::{cell, Blocks, Rows};
-use kernel::support::{Spot, Support, DEPTH, FAR, PLACE};
 use kernel::volume::Volume;
-use solver::laws::{judge, outside};
-use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE};
-use solver::problem::{Allowed, Problem, Row};
+use solver::crew::Crew;
+use solver::problem::Allowed;
 use solver::small::{add3, cross, dot3, length, scaled, sub3, V3, V6};
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 /// Блок такой прочности, кДж, не сломает ничто: бедрок, барьер.
 pub const FOREVER: f32 = 1e9;
@@ -55,6 +55,39 @@ impl Default for Material {
 /// Стена границы мира: вдоль неё скользят, как и существа.
 const SMOOTH: Material = Material { friction: 0.0, bounce: 0.0, stick: 0.0, strength: f32::INFINITY };
 
+/// Когда остановить группу, которой не хватило тика. Она прожила только его начало: крушение идёт медленнее, зато игра вокруг не ждёт.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Limit {
+    /// По счёту операций, см. [`crate::Settings::effort`]: на любой машине одинаково.
+    #[default]
+    Count,
+    /// По часам: к этому мгновению группам пора закончить. Сколько машина успеет, столько и посчитает, а кого где остановили, говорит
+    /// [`crate::World::cuts`].
+    Clock(Instant),
+    /// Там же, где в прошлый раз. Кого в списке нет, тот живёт весь тик.
+    Replay(Vec<Cut>),
+}
+
+impl Limit {
+    /// Часы группы, которой положена такая доля оставшегося времени, см. [`Group::clock`].
+    pub(crate) fn clock(&self, share: f32) -> Option<[Instant; 2]> {
+        let Limit::Clock(end) = self else { return None };
+        let now = Instant::now();
+        Some([now, now + end.saturating_duration_since(now).mul_f32(share)])
+    }
+}
+
+/// Где группу остановили.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cut {
+    /// Её первое тело.
+    pub group: Id,
+    /// Сколько подшагов она прожила.
+    pub substeps: u32,
+    /// Сколько раз ломалось в том, который бросили посреди; 0 — остановилась между подшагами.
+    pub round: u32,
+}
+
 /// Общее для всех групп; за тик не меняется.
 #[derive(Default)]
 pub(crate) struct Ground {
@@ -68,6 +101,7 @@ pub(crate) struct Ground {
     pub gravity: f32,
     /// Как [`crate::Settings::effort`].
     pub effort: f32,
+    pub limit: Limit,
     /// Проверять законы после каждого решения.
     pub laws: bool,
     /// Ломаются ли блоки от ударов.
@@ -120,10 +154,10 @@ pub(crate) const STRIDE: f32 = 0.25;
 /// Поворот за подшаг, радиан.
 pub(crate) const SWING: f32 = 0.5;
 /// Доля ошибки положения, исправляемая за подшаг, и наибольшая скорость исправления.
-const MEND: f32 = 0.25;
-const MEND_SPEED: f32 = 4.0;
+pub(crate) const MEND: f32 = 0.25;
+pub(crate) const MEND_SPEED: f32 = 4.0;
 /// Ближе этого тела касаются.
-const NEAR: f32 = 1.0 / 1024.0;
+pub(crate) const NEAR: f32 = 1.0 / 1024.0;
 /// Столько раз за подшаг касания ищутся заново, если что-то сломалось. Дальше сломанное только выбывает, а то, что за ним открылось, тело
 /// встретит в следующем подшаге. Во что оно за этот подшаг успеет войти наполовину, то сломает [`Group::plow`].
 const SEARCHES: u32 = 3;
@@ -131,19 +165,6 @@ const SEARCHES: u32 = 3;
 pub(crate) const HARD: f32 = 1.0;
 /// Ускорение, при котором плавающее тело ещё не в покое, блоков/с²: в крайней точке качки скорость тоже ноль.
 const SWAY: f32 = 0.01;
-/// Точность связей при сдвиге, блоков в секунду. За подшаг это меньше 1/1000 блока, и следующий подшаг это исправит: место
-/// тела меряется заново, а нагрузку связь уже помнит.
-const SLACK: f32 = 0.05;
-/// Столько касаний с одной нормалью решаются все: искать среди них лишние дороже.
-const FEW: usize = 4;
-/// Столько раз уточняется, какой силой прижато трение.
-const PRESSES: u32 = 2;
-/// Доля импульса, которую связь помнит дальше, когда группе пора ослабить связи: раз в [`crate::world::FADES`] тиков.
-///
-/// Шарнир и опора могут давить друг на друга сколь угодно сильно: пара сил равна нулю, тело стоит, и сама она не пройдёт.
-/// Остаётся такая пара от удара. Нужный импульс решение тут же вернёт, а лишний уйдёт за секунду.
-const FADE: f32 = 0.25;
-
 /// Мёд подтягивает схваченное, пока между ними видна щель: за секунду она становится меньше во столько раз, что её не видно. Доля в секунду.
 const DRAW: f32 = 8.0;
 /// Коснувшись липкого углом или ребром, а не гранью, вещь держится за пятно такой площади, блоков²: восьмушка на восьмушку.
@@ -152,15 +173,11 @@ const SPECK: f32 = 1.0 / 64.0;
 const REACH: f32 = 1.0 / 8.0;
 const STRETCH: f32 = 3.0 / 16.0;
 
+/// Часы не останавливают группу, пока её работа меньше такой доли [`crate::Settings::effort`]: в том, что тик занят, виновата не она.
+const SHARE: f32 = 0.1;
+
 /// Трение качения: момент на единицу силы прижатия, в долях плеча. Столько же у автомобильной шины.
 const ROLL: f32 = 0.01;
-/// Большую кучу не решают точнее, чем до стольких блоков в секунду, а когда в среднем она медленнее [`SLOW`] — ложится, — проходов
-/// дают вдвое больше.
-const LOOSE: f32 = 0.003;
-const SLOW: f32 = 0.03;
-/// Точных шагов на такую кучу при сдвиге: ошибку в положении всё равно исправит следующий подшаг, см. [`SLACK`].
-const SHIFTS: u32 = 2;
-
 /// Цена работы, наносекунды быстрого ядра.
 ///
 /// Предел на тик меряется операциями, а не часами: иначе повтор на другой машине разошёлся бы. Цены сняты на падающих холмах, кучах и
@@ -306,6 +323,10 @@ pub(crate) struct Group {
     pub dents: BTreeMap<(Id, [i32; 3]), Wear>,
     /// Сколько уже посчитано за тик, в ценах [`price`].
     pub effort: u64,
+    /// Когда её проверяли в последний раз и к какому мгновению ей закончить, если предел — по часам.
+    pub clock: Option<[Instant; 2]>,
+    /// Где её остановили: как в [`Cut`].
+    pub cut: Option<(u32, u32)>,
     pub tally: Tally,
     /// Расчёт оборвался на ошибке: тела остались, где были.
     pub failed: bool,
@@ -320,19 +341,19 @@ pub(crate) struct Contact {
     /// Не рельеф, а стена границы мира.
     pub wall: bool,
     /// Номер нормали и отскока у этой пары: из касаний с одним номером держат только крайние. Липкие — со своим номером.
-    way: usize,
+    pub way: usize,
     pub normal: V3,
     /// Две оси поперёк неё.
     pub side: [V3; 2],
     pub point: Point,
     pub blocks: [[i32; 3]; 2],
     pub gap: f32,
-    friction: f32,
-    bounce: f32,
+    pub friction: f32,
+    pub bounce: f32,
     /// Сила, с которой держит липкое, Н. 0 — обычное касание.
-    glue: f32,
+    pub glue: f32,
     /// Липкое схватило. Налетевшее быстро оно не ловит: сперва удар.
-    stuck: bool,
+    pub stuck: bool,
     /// Ближе этого липкое к себе уже не тянет: щели не видно.
     film: f32,
     /// Скорость сближения до подшага.
@@ -346,29 +367,15 @@ pub(crate) struct Contact {
     /// Скользит, а сила такая, что блоку под этой точкой её одному не вынести.
     pub grinds: bool,
     /// Импульс прошлого подшага.
-    start: V3,
+    pub start: V3,
     /// Он же, а после решения — нынешний.
-    push: V3,
+    pub push: V3,
     /// Его доля вдоль нормали.
     pub load: f32,
     /// Импульс трения за этот подшаг.
     pub drag: V3,
-    known: bool,
-    /// Сила прижатия, по которой взят предел трения.
-    press: f32,
+    pub known: bool,
     pub touches: bool,
-}
-
-/// Строка шарнира в задаче.
-#[derive(Clone, Copy)]
-struct Strut {
-    link: usize,
-    /// Замок, нижний предел, верхний предел, привод; ось.
-    kind: usize,
-    axis: usize,
-    row: usize,
-    /// Насколько ось не на месте или сколько осталось до предела.
-    error: f32,
 }
 
 /// Рабочее место потока: списки не освобождаются между группами.
@@ -386,38 +393,20 @@ pub(crate) struct Desk {
     bends: Vec<[f32; 6]>,
     pub contacts: Vec<Contact>,
     /// Что пары помнили до подшага и у каких пар это уже сохранено: подшаг, где что-то сломалось, считается заново.
-    olds: Vec<Memory>,
+    pub olds: Vec<Memory>,
     kept: Vec<bool>,
-    order: Vec<usize>,
     pub loom: Loom,
-    /// Строки верёвок в этой задаче и найденные для всех верёвок импульсы.
-    pub tugs: Vec<Tug>,
+    /// Найденные импульсы: верёвок, моторов существ и всех строк шарниров — от какого считать дальше и какой передан за подшаг.
     pub tugged: Vec<(Tug, f32)>,
-    /// Моторы существ в этой задаче — кто и первая из трёх строк — и найденные для всех импульсы.
-    wills: Vec<(usize, usize)>,
-    willed: Vec<(usize, V3)>,
+    pub willed: Vec<(usize, V3)>,
+    pub held: Vec<(Strut, f32, f32)>,
     /// Импульс, с которым мир за тик надавил на каждое тело, если это существо, и сколько энергии в него вложили налетевшие.
     pressed: Vec<V3>,
     bruises: Vec<Bruise>,
-    support: Support,
-    spots: Vec<Spot>,
-    chosen: Vec<u32>,
+    /// Корень кучи каждого тела; [`u32::MAX`] — тело не движется.
     pub root: Vec<u32>,
-    heaps: Heaps,
-    /// Место тела в нынешней задаче; [`u32::MAX`] — его в ней нет.
-    pub seat: Vec<u32>,
-    /// Тела нынешней задачи: их места в `heaps.bodies`.
-    crew: std::ops::Range<usize>,
-    pub ties: Vec<(u32, u32)>,
-    struts: Vec<Strut>,
-    /// Найденное для строк всех шарниров: импульс, от которого считать дальше, и переданный за подшаг.
-    held: Vec<(Strut, f32, f32)>,
-    masses: Vec<f32>,
-    arms: Vec<V6>,
-    rows: Vec<Row>,
-    speeds: Vec<f32>,
-    /// Точки отсчёта до первого решения.
-    before: Vec<f32>,
+    pub heaps: Heaps,
+    pub lots: Vec<Lot>,
     /// Первый ли это подшаг тика.
     pub first: bool,
     /// Скорости, с которыми тела проживут подшаг.
@@ -426,9 +415,6 @@ pub(crate) struct Desk {
     /// Какими стали бы скорости без касаний и шарниров.
     pub loose: Vec<(V3, V3)>,
     pub scene: Scene,
-    y: Vec<V6>,
-    pub problem: Problem,
-    solver: Solver,
 }
 
 /// Энергия, вложенная за тик в существо: вся и та, что от самого тяжёлого из ударов, — и от кого он.
@@ -439,36 +425,19 @@ struct Bruise {
     by: Option<Id>,
 }
 
-/// Что в какой куче: корень кучи и номер — тела, шарниры, верёвки, а у касаний — отрезок касаний одной пары.
-#[derive(Default)]
-struct Heaps {
-    bodies: Vec<(u32, u32)>,
-    links: Vec<(u32, u32)>,
-    cords: Vec<(u32, u32)>,
-    contacts: Vec<(u32, (u32, u32))>,
-}
-
-/// Где в списке, собранном по кучам, лежит эта.
-fn of_heap<T>(list: &[(u32, T)], heap: u32) -> std::ops::Range<usize> {
-    let from = list.partition_point(|(root, _)| *root < heap);
-    from..from + list[from..].partition_point(|(root, _)| *root == heap)
-}
-
 impl Group {
-    /// Проживает тик. Если работы в нём больше, чем [`Ground::effort`], проживает только его начало: крушение идёт медленнее, зато
-    /// игра вокруг не ждёт.
+    /// Проживает тик, а если работы в нём слишком много — сколько успеет, см. [`Limit`].
     pub fn run(&mut self, ground: &Ground, desk: &mut Desk) {
         let time = self.time / self.substeps as f32;
-        let limit = (ground.effort * self.time * 1e9) as u64;
         let first: Vec<_> = self.members.iter().map(|m| (m.body.velocity, m.body.spin)).collect();
         desk.pressed.clear();
         desk.pressed.resize(self.members.len(), [0.0; 3]);
         desk.bruises.clear();
         desk.bruises.resize(self.members.len(), Bruise::default());
         let mut done = 0;
-        while done < self.substeps && (done == 0 || self.effort < limit) {
+        while done < self.substeps && (done == 0 || !self.over(ground, done, 0)) {
             desk.first = done == 0;
-            if !self.substep(ground, desk, time, limit) {
+            if !self.substep(ground, desk, time, done) {
                 break;
             }
             done += 1;
@@ -539,9 +508,30 @@ impl Group {
         }
     }
 
-    /// `false` — работы оказалось больше `limit`, и тела остались, где были. Потерь нет: сломанное сломано, работа на это у скоростей
-    /// уже отнята, а такой подшаг и так считается заново.
-    fn substep(&mut self, ground: &Ground, desk: &mut Desk, time: f32, limit: u64) -> bool {
+    /// Пора ли остановиться: прожито `done` подшагов, а в нынешнем уже `round` раз ломалось.
+    fn over(&mut self, ground: &Ground, done: u32, round: u32) -> bool {
+        let beyond = |effort: f32| self.effort >= (effort * self.time * 1e9) as u64;
+        let mut late = || {
+            let Some([last, end]) = &mut self.clock else { return false };
+            let now = Instant::now();
+            // дальше уйдёт примерно столько же, сколько с прошлой проверки: если в срок не войдёт и половина, то уже пора
+            let half = (now - std::mem::replace(last, now)) / 2;
+            now + half >= *end
+        };
+        let over = match &ground.limit {
+            Limit::Count => beyond(ground.effort),
+            Limit::Clock(_) => late() && beyond(ground.effort * SHARE),
+            Limit::Replay(cuts) => cuts.contains(&Cut { group: self.members.first().map_or(0, |m| m.id), substeps: done, round }),
+        };
+        if over {
+            self.cut = Some((done, round));
+        }
+        over
+    }
+
+    /// Подшаг после `done` прожитых. `false` — его пришлось бросить, и тела остались, где были. Потерь нет: сломанное сломано, работа на
+    /// это у скоростей уже отнята, а такой подшаг и так считается заново.
+    fn substep(&mut self, ground: &Ground, desk: &mut Desk, time: f32, done: u32) -> bool {
         desk.frames.clear();
         desk.frames.extend(self.members.iter().map(|m| m.body.frame()));
         desk.kept.clear();
@@ -569,7 +559,7 @@ impl Group {
                 self.collide(ground, desk, time);
                 break;
             }
-            if self.effort >= limit {
+            if self.over(ground, done, round) {
                 // касания пары помнят прежними: новых импульсов ещё нет
                 for (p, pair) in self.pairs.iter_mut().enumerate().filter(|(p, _)| desk.kept[*p]) {
                     std::mem::swap(&mut pair.memory, &mut desk.olds[p]);
@@ -621,10 +611,7 @@ impl Group {
             desk.moves.push((add3(&speed.0, &drift.0), add3(&speed.1, &drift.1)));
         }
         desk.loose.clone_from(&desk.settled);
-        let islands = desk.root.iter().enumerate().filter(|(i, r)| **r == *i as u32).map(|(i, _)| i as u32).collect::<Vec<_>>();
-        for island in islands {
-            self.solve(ground, desk, island, time);
-        }
+        self.resolve(ground, desk, time);
     }
 
     /// Запоминает найденное: импульсы касаний, удары, нагрузку шарниров.
@@ -820,7 +807,7 @@ impl Group {
                 terrain: self.terrain.take(),
                 time,
             };
-            let (game, found) = team.hunt(game, parts, ground, &mut desk.tools);
+            let (game, found) = team.share(game, parts, ground, &mut desk.tools);
             (self.members, self.pairs, desk.olds, desk.frames, self.terrain) = (game.members, game.pairs, game.olds, game.frames, game.terrain);
             parts = found;
             parts.extend(spare);
@@ -853,440 +840,6 @@ impl Group {
         assert!(parts[..used].iter().all(|part| part.done), "поиск касаний оборвался");
         desk.parts = parts;
         woken
-    }
-
-    /// Собирает тела, связанные касаниями и шарнирами, в кучи. Корень кучи — её первое тело.
-    fn islands(&mut self, desk: &mut Desk) {
-        fn root(of: &mut [u32], mut i: u32) -> u32 {
-            while of[i as usize] != i {
-                of[i as usize] = of[of[i as usize] as usize];
-                i = of[i as usize];
-            }
-            i
-        }
-        desk.root.clear();
-        desk.root.extend((0..self.members.len()).map(|i| if self.members[i].moves() { i as u32 } else { u32::MAX }));
-        let ties = desk.contacts.iter().map(|c| (Some(c.a), c.b)).chain(self.links.iter().filter(|l| !l.broken).map(|l| (l.a, l.b)));
-        for tie in ties {
-            if let (Some(a), Some(b)) = tie {
-                if self.members[a].moves() && self.members[b].moves() {
-                    let (a, b) = (root(&mut desk.root, a as u32), root(&mut desk.root, b as u32));
-                    desk.root[a.max(b) as usize] = a.min(b);
-                }
-            }
-        }
-        for strung in &self.cords {
-            let mut first = None;
-            for i in strung.ties().filter(|&i| self.members[i].moves()) {
-                let (a, b) = (root(&mut desk.root, *first.get_or_insert(i) as u32), root(&mut desk.root, i as u32));
-                desk.root[a.max(b) as usize] = a.min(b);
-            }
-        }
-        for i in 0..self.members.len() {
-            if desk.root[i] != u32::MAX {
-                desk.root[i] = root(&mut desk.root, i as u32);
-            }
-            self.members[i].island = desk.root[i];
-        }
-
-        // куч в группе бывают сотни, и каждая должна сразу знать своё
-        let Desk { root, heaps, contacts, .. } = desk;
-        let whose = |ends: &mut dyn Iterator<Item = usize>| ends.map(|i| root[i]).find(|r| *r != u32::MAX);
-        heaps.bodies.clear();
-        heaps.bodies.extend(root.iter().enumerate().filter(|(_, r)| **r != u32::MAX).map(|(i, r)| (*r, i as u32)));
-        heaps.links.clear();
-        let links = self.links.iter().enumerate().filter(|(_, l)| !l.broken);
-        heaps.links.extend(links.filter_map(|(i, l)| Some((whose(&mut [l.a, l.b].into_iter().flatten())?, i as u32))));
-        heaps.cords.clear();
-        heaps.cords.extend(self.cords.iter().enumerate().filter_map(|(i, s)| Some((whose(&mut s.ties())?, i as u32))));
-        heaps.contacts.clear();
-        let mut from = 0;
-        for same in contacts.chunk_by(|a, b| a.pair == b.pair) {
-            let to = from + same.len();
-            if let Some(root) = whose(&mut std::iter::once(same[0].a).chain(same[0].b)) {
-                heaps.contacts.push((root, (from as u32, to as u32)));
-            }
-            from = to;
-        }
-        heaps.bodies.sort_unstable();
-        heaps.links.sort_unstable();
-        heaps.cords.sort_unstable();
-        heaps.contacts.sort_unstable();
-        desk.seat.clear();
-        desk.seat.resize(self.members.len(), u32::MAX);
-        desk.crew = 0..0;
-    }
-
-    fn solve(&mut self, ground: &Ground, desk: &mut Desk, island: u32, time: f32) {
-        for n in std::mem::replace(&mut desk.crew, of_heap(&desk.heaps.bodies, island)) {
-            desk.seat[desk.heaps.bodies[n].1 as usize] = u32::MAX;
-        }
-        desk.problem.clear();
-        desk.masses.clear();
-        desk.ties.clear();
-        desk.struts.clear();
-        desk.tugs.clear();
-        desk.wills.clear();
-        for n in desk.crew.clone() {
-            let i = desk.heaps.bodies[n].1 as usize;
-            desk.seat[i] = desk.masses.len() as u32;
-            let (velocity, spin) = &desk.moves[i];
-            desk.problem.free.push(desk.swift[i].inertia.pack(velocity, spin));
-            desk.masses.push(desk.swift[i].inertia.mass);
-        }
-        let mut mine = Vec::new();
-        for n in of_heap(&desk.heaps.contacts, island) {
-            let (from, to) = desk.heaps.contacts[n].1;
-            self.choose(desk, from as usize..to as usize, time, &mut mine);
-        }
-        for &i in &mine {
-            self.tally.deepest = self.tally.deepest.max(-desk.contacts[i].gap);
-            self.contact_rows(desk, i, time);
-        }
-        for n in of_heap(&desk.heaps.links, island) {
-            self.link_rows(desk, desk.heaps.links[n].1 as usize, time);
-        }
-        for n in of_heap(&desk.heaps.cords, island) {
-            self.cord_rows(desk, desk.heaps.cords[n].1 as usize, time);
-        }
-        if desk.problem.rows.is_empty() {
-            return;
-        }
-        for n in desk.crew.clone() {
-            self.will_rows(desk, desk.heaps.bodies[n].1 as usize, time);
-        }
-        desk.ties.sort_unstable();
-        desk.ties.dedup();
-        desk.solver.begin(&desk.problem, &desk.ties);
-        // в этот тик куча уснёт: силы, с которыми она пролежит, ищутся заново и точнее обычного
-        let quiet = desk.heaps.bodies[desk.crew.clone()].iter().map(|&(_, i)| self.members[i as usize].body.quiet).fold(f32::INFINITY, f32::min);
-        let rests = quiet + self.time >= REST;
-        let plain = if desk.solver.thick() { self.haste(desk) } else { Settings::default() };
-        let settings = match rests && desk.first {
-            true => Settings { give: GIVE * 0.02, most_rounds: 32, loose: LOOSE * 0.3, passes: 100, ..plain },
-            false => plain,
-        };
-        let fade = match desk.first {
-            // Одни касания лишней силы не накопят, а без памяти зажатое тело соскользнёт, и куча вздрагивала бы каждый раз, как соберётся
-            // уснуть. Большая же забытого за несколько проходов не вернёт.
-            true if desk.struts.is_empty() && desk.tugs.is_empty() || desk.solver.thick() => 1.0,
-            true if rests => 0.0,
-            // замершую не трогаем: она вздрагивала бы раз в несколько тиков и никогда бы не уснула
-            true if self.fades && quiet <= 0.0 => FADE,
-            _ => 1.0,
-        };
-        desk.before.clear();
-        for row in &mut desk.problem.rows {
-            row.impulse *= fade;
-            desk.before.push(row.impulse);
-        }
-
-        self.effort += desk.problem.rows.len() as u64 * price::ROW;
-        self.answer(ground, desk, &Settings { give: SLACK, lifts: SHIFTS, ..plain });
-        self.take(desk, true);
-
-        // после сдвига видно, кто коснулся: им держать, остальным не мешать
-        desk.problem.speeds(&desk.y, &mut desk.speeds);
-        // Исправление положения — не сила, дальше его импульсы не идут. Шарнир может тянуть тела туда, куда не пускает касание,
-        // и пара «шарнир — опора» накручивала бы силу с каждым подшагом.
-        for (row, before) in desk.problem.rows.iter_mut().zip(&desk.before) {
-            row.impulse = *before;
-        }
-        for n in desk.crew.clone() {
-            let i = desk.heaps.bodies[n].1 as usize;
-            desk.problem.free[desk.seat[i] as usize] = desk.swift[i].inertia.pack(&desk.settled[i].0, &desk.settled[i].1);
-        }
-        for (k, &i) in mine.iter().enumerate() {
-            let c = &mut desk.contacts[i];
-            let row = desk.problem.groups[k].first_row as usize;
-            // у заданных скоростей своя доля уже в желаемой скорости строки
-            let shift = desk.problem.rows[row].target - c.wanted(time);
-            // прилипшее касается, пока не оторвётся: отпускает его только предел силы
-            c.touches = c.stuck || c.gap + (desk.speeds[row] - shift) * time <= NEAR;
-            let bounce = if c.approach > HARD { c.bounce * c.approach } else { 0.0 };
-            desk.problem.rows[row].target = if c.touches { bounce + shift } else { -1e6 };
-            if !c.known {
-                c.press = desk.problem.rows[row].push;
-            }
-        }
-        for strut in &desk.struts {
-            let row = &mut desk.problem.rows[strut.row];
-            let shift = row.target - strut.wanted(time);
-            match strut.kind {
-                0 => row.target = shift,
-                1 | 2 => row.target = if strut.error + (desk.speeds[strut.row] - shift) * time <= NEAR { shift } else { -1e6 },
-                _ => {}
-            }
-        }
-        for _ in 0..PRESSES {
-            for (k, &i) in mine.iter().enumerate() {
-                let c = &desk.contacts[i];
-                desk.problem.groups[k].allowed = if c.touches { c.rubs(time) } else { Allowed::contact(0.0) };
-            }
-            let loose = self.answer(ground, desk, &settings);
-            // предел трения взят по силе прижатия; если она вышла другой — ещё раз
-            let mut off = 0.0f32;
-            for (k, &i) in mine.iter().enumerate() {
-                let c = &mut desk.contacts[i];
-                let group = &desk.problem.groups[k];
-                let press = desk.problem.rows[group.first_row as usize].push;
-                let arms = &desk.problem.arms[group.first_arm as usize..][..group.count as usize];
-                off = off.max(c.friction * (press - c.press).abs() / Problem::felt_mass(arms));
-                c.press = press;
-            }
-            // точка отсчёта — и для следующего подшага
-            desk.problem.accept(GIVE);
-            if off < 5e-3 || loose {
-                break;
-            }
-        }
-        self.take(desk, false);
-
-        for (k, &i) in mine.iter().enumerate() {
-            let c = &mut desk.contacts[i];
-            let row = desk.problem.groups[k].first_row as usize;
-            let rows = &desk.problem.rows[row..row + 3];
-            c.push = add3(&scaled(&c.normal, rows[0].impulse), &add3(&scaled(&c.side[0], rows[1].impulse), &scaled(&c.side[1], rows[2].impulse)));
-            c.load = rows[0].push;
-            c.drag = add3(&scaled(&c.side[0], rows[1].push), &scaled(&c.side[1], rows[2].push));
-            c.grinds = c.touches && c.slip > HARD && c.load > c.bears * CRUMBLE * time;
-        }
-        let rows = &desk.problem.rows;
-        // мотор и пружина помнят саму силу, остальные — точку отсчёта
-        desk.held.extend(desk.struts.iter().map(|s| (*s, if s.kind == 3 { rows[s.row].push } else { rows[s.row].impulse }, rows[s.row].push)));
-        desk.tugged.extend(desk.tugs.iter().map(|t| (*t, rows[t.row].push)));
-        desk.willed.extend(desk.wills.iter().map(|&(i, row)| (i, [0, 1, 2].map(|k| rows[row + k].push))));
-    }
-
-    /// Насколько точно решать большую кучу: чем медленнее она движется, тем заметнее ошибка.
-    fn haste(&self, desk: &Desk) -> Settings {
-        let bodies = desk.heaps.bodies[desk.crew.clone()].iter().map(|&(_, i)| &self.members[i as usize].body);
-        // улетающие по одному о куче ничего не говорят
-        let pace = bodies.map(|body| body.pace(&body.velocity, &body.spin).min(1.0)).sum::<f32>() / desk.masses.len() as f32;
-        let usual = Settings::default();
-        Settings { loose: (pace * 0.1).clamp(LOOSE, usual.loose), passes: if pace < SLOW { usual.passes * 2 } else { usual.passes }, ..usual }
-    }
-
-    /// Мотор существа: держит его скорость, пока хватает сил.
-    fn will_rows(&self, desk: &mut Desk, i: usize, time: f32) {
-        let body = &self.members[i].body;
-        if !body.is_being() {
-            return;
-        }
-        let Being { might, way, turn, pull, .. } = body.being;
-        // скорость центра масс, а не нуля
-        let way = add3(&way, &cross(&turn, &blocks3(body.rot.matrix().apply(body.center()))));
-        let arms = [0, 1, 2].map(|k| desk.swift[i].inertia.row(&[0, 1, 2].map(|n| (n == k) as u8 as f32), &[0.0; 3]));
-        let rows = [0, 1, 2].map(|k| {
-            let [low, high] = [might[0][k] * time, might[1][k] * time];
-            Row::rigid(way[k], body.mass() * FIRMNESS, (pull[k] * time).clamp(low, high), low, high)
-        });
-        desk.wills.push((i, desk.problem.rows.len()));
-        desk.problem.add(Allowed::Ranges, &[desk.seat[i]], &rows, &arms);
-    }
-
-    /// Записывает в `mine`, какие из касаний одной пары решать: остальные из них следуют, см. [`kernel::support`].
-    fn choose(&mut self, desk: &mut Desk, of: std::ops::Range<usize>, time: f32, mine: &mut Vec<usize>) {
-        for c in &mut desk.contacts[of.clone()] {
-            (c.push, c.load, c.drag, c.touches, c.grinds) = ([0.0; 3], 0.0, [0.0; 3], false, false);
-        }
-        let from = mine.len();
-        if of.len() <= FEW {
-            mine.extend(of);
-        } else {
-            self.effort += of.len() as u64 * price::CHOOSE;
-            let contacts = &desk.contacts;
-            desk.order.clear();
-            desk.order.extend(of);
-            desk.order.sort_unstable_by_key(|&i| (contacts[i].way, i));
-            for same in desk.order.chunk_by(|&a, &b| contacts[a].way == contacts[b].way) {
-                let first = &contacts[same[0]];
-                // липкое ещё и держит, поэтому оно всегда нужно
-                if same.len() <= FEW || first.glue > 0.0 {
-                    mine.extend(same);
-                    continue;
-                }
-                desk.spots.clear();
-                desk.spots.extend(same.iter().map(|&i| {
-                    let c = &contacts[i];
-                    let r = blocks3(sub(c.point, first.point));
-                    // вместо зазора — путь, на который строка пускает: из углубления тело выходит постепенно
-                    let gap = -c.wanted(time) * time;
-                    Spot { at: first.side.map(|side| (dot3(&r, &side) * PLACE).clamp(-FAR, FAR) as i32), gap: (gap * DEPTH) as i32 }
-                }));
-                desk.support.find(&desk.spots, &mut desk.chosen);
-                mine.extend(desk.chosen.iter().map(|&n| same[n as usize]));
-            }
-            mine[from..].sort_unstable();
-        }
-        for &i in &mine[from..] {
-            desk.contacts[i].push = desk.contacts[i].start;
-        }
-    }
-
-    /// Решает задачу и проверяет ответ. `true` — ответ приближённый, зато предел трения в нём уже отвечает найденной силе прижатия.
-    fn answer(&mut self, ground: &Ground, desk: &mut Desk, settings: &Settings) -> bool {
-        let report: Report = desk.solver.solve(&mut desk.problem, &desk.masses, &mut desk.y, settings);
-        self.tally.solves += 1;
-        self.tally.factorings += report.factorings;
-        self.tally.guesses += report.guesses;
-        self.tally.sweeps += report.sweeps;
-        self.effort += report.effort(desk.problem.rows.len(), desk.masses.len());
-        let finite = desk.y.iter().flatten().all(|c| c.is_finite());
-        self.tally.unsolved += !(report.solved && finite) as u32;
-        if !finite {
-            // числа не поместились в `f32`: тела замирают на подшаг, толчки забываются
-            desk.y.iter_mut().for_each(|y| *y = [0.0; 6]);
-            for row in &mut desk.problem.rows {
-                (row.push, row.impulse) = (0.0, 0.0);
-            }
-        }
-        if ground.laws {
-            let verdict = judge(&desk.problem, &desk.masses, &desk.y);
-            // большую кучу решают приближённо, но нарушена она не больше чем вдвое против обещанного
-            let promised = if report.loose { 2.0 * report.error as f64 } else { 0.0 };
-            let error = verdict.imbalance.max(verdict.miss - promised) - 8.0 * verdict.grain;
-            self.tally.worst = self.tally.worst.max(error);
-            self.tally.broken += (error > 1e-3 || outside(&desk.problem) > 1e-6) as u32;
-        }
-        report.loose
-    }
-
-    /// Раздаёт телам найденные скорости: для сдвига или насовсем.
-    fn take(&self, desk: &mut Desk, moving: bool) {
-        for n in desk.crew.clone() {
-            let i = desk.heaps.bodies[n].1 as usize;
-            let speed = desk.swift[i].inertia.unpack(&desk.y[desk.seat[i] as usize]);
-            if moving {
-                desk.moves[i] = speed;
-            } else {
-                desk.settled[i] = speed;
-            }
-        }
-    }
-
-    /// Строки «вдоль `linear` в точке плюс вокруг `angular`» для второго конца минус первый. Тела, которые движет игра, входят
-    /// своей скоростью: она возвращается отдельно, от каждой строки её надо отнять.
-    fn arms(&self, desk: &mut Desk, ends: [Option<usize>; 2], signs: [f32; 2], point: Point, lines: &[(V3, V3)]) -> ([u32; 2], usize, [f32; 6]) {
-        let mut seats = [u32::MAX; 2];
-        let mut count = 0;
-        let mut own = [0.0; 6];
-        let mut parts = [(0usize, 0.0f32); 2];
-        for (end, sign) in ends.into_iter().zip(signs) {
-            let Some(i) = end else { continue };
-            if desk.seat[i] != u32::MAX {
-                seats[count] = desk.seat[i];
-                parts[count] = (i, sign);
-                count += 1;
-            } else {
-                let (velocity, spin) = self.members[i].own_speed();
-                let arm = blocks3(sub(point, self.members[i].body.at));
-                for (k, (linear, angular)) in lines.iter().enumerate() {
-                    own[k] += sign * (dot3(linear, &add3(&velocity, &cross(&spin, &arm))) + dot3(angular, &spin));
-                }
-            }
-        }
-        desk.arms.clear();
-        for (linear, angular) in lines {
-            for &(i, sign) in &parts[..count] {
-                let arm = blocks3(sub(point, self.members[i].body.at));
-                let row = desk.swift[i].inertia.row(linear, &add3(&cross(&arm, linear), angular));
-                desk.arms.push(row.map(|c| c * sign));
-            }
-        }
-        if count == 2 {
-            desk.ties.push((seats[0].min(seats[1]), seats[0].max(seats[1])));
-        }
-        (seats, count, own)
-    }
-
-    fn contact_rows(&self, desk: &mut Desk, index: usize, time: f32) {
-        let c = &desk.contacts[index];
-        let (ends, point, still) = ([Some(c.a), c.b], c.point, [0.0; 3]);
-        let lines = [(c.normal, still), (c.side[0], still), (c.side[1], still)];
-        let (seats, count, own) = self.arms(desk, ends, [1.0, -1.0], point, &lines);
-        let memory = &desk.olds[desk.contacts[index].pair];
-        // импульс прошлого подшага — на длину нынешнего
-        let scale = if memory.time > 0.0 { time / memory.time } else { 0.0 };
-        let c = &mut desk.contacts[index];
-        let push = scaled(&c.push, scale);
-        let felt = |k: usize| Problem::felt_mass(&desk.arms[k * count..][..count]) * FIRMNESS;
-        let side = felt(1).min(felt(2));
-        let row = |target: f32, stiffness: f32, impulse: f32, own: f32, low: f32| Row::rigid(target - own, stiffness, impulse, low, f32::INFINITY);
-        let least = -c.grip() * time;
-        c.press = dot3(&push, &c.normal).max(least);
-        let free = f32::NEG_INFINITY;
-        let rows = [
-            row(c.wanted(time), felt(0), c.press, own[0], least),
-            row(0.0, side, dot3(&push, &c.side[0]), own[1], free),
-            row(0.0, side, dot3(&push, &c.side[1]), own[2], free),
-        ];
-        // сдвиг исправляет углубления, и эта сила трения не прибавляет: иначе зажатое между двух углов само себя бы и держало
-        desk.problem.add(Allowed::contact(c.rubs(time).grip()), &seats[..count], &rows, &desk.arms);
-    }
-
-    fn link_rows(&mut self, desk: &mut Desk, index: usize, time: f32) {
-        const STILL: Quat = Quat::IDENTITY;
-        let link = &mut self.links[index];
-        let (a, b) = (link.a, link.b);
-        let side = |end: Option<usize>| end.map_or((&Frame::WORLD, &STILL), |i| (&desk.frames[i], &self.members[i].body.rot));
-        let stance = link.joint.stance(side(a), side(b));
-        let joint = link.joint;
-        let scale = if joint.time > 0.0 { time / joint.time } else { 0.0 };
-        let mut lines = Vec::new();
-        let mut wishes = Vec::new();
-        for axis in 0..6 {
-            let up = stance.axes[axis % 3];
-            let line = |sign: f32| if axis < 3 { (scaled(&up, sign), [0.0; 3]) } else { ([0.0; 3], scaled(&up, sign)) };
-            let place = stance.place[axis];
-            let strut = |kind: usize, error: f32| Strut { link: index, kind, axis, row: 0, error };
-            let (free, most) = (f32::NEG_INFINITY..f32::INFINITY, f32::INFINITY);
-            match joint.axes[axis] {
-                Axis::Locked => {
-                    lines.push(line(1.0));
-                    wishes.push((strut(0, place), free.clone(), None));
-                }
-                Axis::Range { low, high } => {
-                    // предел только толкает: у нижнего — вверх, у верхнего — вниз
-                    lines.push(line(1.0));
-                    wishes.push((strut(1, place - low), 0.0..most, None));
-                    lines.push(line(-1.0));
-                    wishes.push((strut(2, high - place), 0.0..most, None));
-                }
-                Axis::Free => {}
-            }
-            if joint.axes[axis] != Axis::Locked {
-                match joint.drives[axis] {
-                    Some(Drive::Speed { speed, most }) => {
-                        lines.push(line(1.0));
-                        wishes.push((strut(3, 0.0), -most * time..most * time, Some((speed, 0.0))));
-                    }
-                    Some(Drive::Spring { to, stiffness, damping, most }) => {
-                        // неявная пружина: сила берётся там, где тело окажется, поэтому она устойчива при любой жёсткости
-                        let firm = (time * time * stiffness + time * damping).max(f32::MIN_POSITIVE);
-                        lines.push(line(1.0));
-                        wishes.push((strut(3, 0.0), -most * time..most * time, Some((time * stiffness * (to - place) / firm, firm))));
-                    }
-                    None => {}
-                }
-            }
-        }
-        for (lines, wishes) in lines.chunks(6).zip(wishes.chunks(6)) {
-            let (seats, count, own) = self.arms(desk, [a, b], [-1.0, 1.0], stance.point, lines);
-            desk.rows.clear();
-            for (k, (strut, range, drive)) in wishes.iter().enumerate() {
-                let felt = Problem::felt_mass(&desk.arms[k * count..][..count]) * FIRMNESS;
-                let last = joint.pushes[strut.kind][strut.axis] * scale;
-                let (low, high) = (range.start, range.end);
-                desk.rows.push(match drive {
-                    Some((speed, firm)) if *firm > 0.0 => Row::spring(speed - own[k], *firm, felt, last, low, high),
-                    Some((speed, _)) => Row::rigid(speed - own[k], felt, last, low, high),
-                    None => Row::rigid(strut.wanted(time) - own[k], felt, last, low, high),
-                });
-                desk.struts.push(Strut { row: desk.problem.rows.len() + k, ..*strut });
-            }
-            desk.problem.add(Allowed::Ranges, &seats[..count], &desk.rows, &desk.arms);
-        }
     }
 
     /// Записывает, чем нагружены шарниры, и ломает перегруженные.
@@ -1402,13 +955,18 @@ impl Contact {
 
     /// Скорость вдоль нормали, медленнее которой строка держит: до касания можно подойти, из углубления надо выйти. Прилипшее же мёд
     /// держит, где схватил, и не спеша подтягивает, пока видно щель.
-    fn wanted(&self, time: f32) -> f32 {
+    pub fn wanted(&self, time: f32) -> f32 {
         if self.stuck && self.gap > 0.0 { -(self.gap - self.film).max(0.0) * DRAW } else { wanted(self.gap, time) }
     }
 
-    /// Предел трения. Липкое само прижимает тело к себе, поэтому держит и на стене.
-    fn rubs(&self, time: f32) -> Allowed {
-        Allowed::Contact { hold: self.friction * self.grip() * time, rub: self.friction, press: self.press }
+    /// Предел трения, если прижато с импульсом `press`. Липкое само прижимает тело к себе, поэтому держит и на стене.
+    pub fn rubs(&self, press: f32, time: f32) -> Allowed {
+        Allowed::Contact { hold: self.friction * self.grip() * time, rub: self.friction, press }
+    }
+
+    /// Скользит под грузом `load`, который блоку в этой точке одному не вынести.
+    pub fn overbears(&self, load: f32, time: f32) -> bool {
+        self.slip > HARD && load > self.bears * CRUMBLE * time
     }
 
     /// Схватило ли его липкое: пока щель есть, а сходятся быстро, — нет, сперва будет удар.
@@ -1417,22 +975,12 @@ impl Contact {
     }
 
     /// С какой силой его держит липкое.
-    fn grip(&self) -> f32 {
+    pub fn grip(&self) -> f32 {
         if self.stuck { self.glue } else { 0.0 }
     }
 }
 
-impl Strut {
-    fn wanted(&self, time: f32) -> f32 {
-        match self.kind {
-            0 => (-self.error * MEND / time).clamp(-MEND_SPEED, MEND_SPEED),
-            1 | 2 => wanted(self.error, time),
-            _ => 0.0,
-        }
-    }
-}
-
-fn wanted(gap: f32, time: f32) -> f32 {
+pub(crate) fn wanted(gap: f32, time: f32) -> f32 {
     if gap >= 0.0 {
         -gap / time
     } else {
@@ -1443,9 +991,10 @@ fn wanted(gap: f32, time: f32) -> f32 {
 /// Пар в одной доле поиска: меньше раздавать незачем — разбудить поток дольше.
 const PART: usize = 32;
 
-/// Списки, которые нужны для поиска одной пары.
+/// Рабочее место помощника: списки для поиска одной пары и место для одной кучи.
 #[derive(Default)]
 pub(crate) struct Tools {
+    pub bench: Bench,
     scratch: Scratch,
     touches: Vec<Touch>,
     order: Vec<usize>,
@@ -1478,8 +1027,10 @@ pub(crate) struct Game {
     time: f32,
 }
 
-impl Game {
-    pub fn search(&self, part: &mut Part, ground: &Ground, tools: &mut Tools) {
+impl Chore for Game {
+    type Part = Part;
+
+    fn act(&self, part: &mut Part, ground: &Ground, tools: &mut Tools, _: Option<&dyn Crew>) {
         let Game { members, pairs, olds, frames, spaces, terrain, time } = self;
         let land = terrain.as_ref().unwrap_or(&ground.terrain);
         Near { members, pairs, olds, frames, spaces, land, ground, time: *time }.search(part, tools);
@@ -1522,7 +1073,7 @@ impl Near<'_> {
         let place = Relative::new(&self.frames[a], &frame_b, &body_a.before, before_b);
         let fresh = body_a.wrecks > 0 || b.is_some_and(|b| self.members[b].body.wrecks > 0);
         let limits = Limits { fresh, ..Limits::default() };
-        let Tools { scratch, touches, order, ways } = tools;
+        let Tools { scratch, touches, order, ways, .. } = tools;
         find(&body_a.volume, volume_b, &place, &ground.blocks, &limits, &old.known, scratch, touches);
         // стена границы — те же касания, что с рельефом: их держит одна память
         if b.is_none() && self.spaces[a].is_some_and(|space| ground.walled(&wider(space, limits.depth))) {
@@ -1602,7 +1153,6 @@ impl Near<'_> {
                 drag: [0.0; 3],
                 // что в прошлый раз ничего не держало, то прижато заново
                 known: start != [0.0; 3],
-                press: 0.0,
                 touches: false,
             };
             (contact.approach, contact.slip) = closing(self.members, |i| self.members[i].own_speed(), &contact);

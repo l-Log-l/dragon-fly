@@ -14,6 +14,7 @@
 
 use crate::body::FASTEST;
 use crate::group::{price, Desk, Ground, Group, Member};
+use crate::heap::{Bench, Stage};
 use crate::math::blocks3;
 use crate::slots::Id;
 use crate::taut::{Bend, Hook as Skip, Path, Space, MOST_LEAP};
@@ -339,41 +340,18 @@ pub(crate) struct Tug {
     pub row: usize,
 }
 
-impl Group {
-    /// Ведёт верёвки за телами и будит тех, за кого они потянули иначе. `again` — в этом подшаге тела стоят, где и стояли, но что-то
-    /// сломалось.
-    pub(crate) fn string(&mut self, ground: &Ground, desk: &mut Desk, time: f32, again: bool) {
-        let mut woken = Vec::new();
-        let Group { cords, members, terrain, effort, time: tick, .. } = self;
-        for strung in cords.iter_mut().filter(|s| !s.snapped) {
-            *effort += strung.lead(ground, terrain.as_ref(), members, desk, [time, *tick], again);
-            // спящих она держит с той же силой, с какой они уснули, иначе будит
-            let gone = strung.stretch().max(0.0) - strung.cord.calm;
-            let change = if gone.abs() > STEADY * strung.cord.calm { strung.cord.stiffness() * gone } else { 0.0 };
-            for pull in strung.pulls.iter().filter(|_| change != 0.0) {
-                let body = &members[pull.member].body;
-                if body.asleep() && body.rouses(&scaled(&pull.force, change), &scaled(&pull.torque, change)) {
-                    woken.push(body.bed);
-                }
-            }
-        }
-        for member in members.iter_mut().filter(|m| m.body.bed != 0 && woken.contains(&m.body.bed)) {
-            member.body.bed = 0;
-            member.body.quiet = 0.0;
-        }
-    }
-
+impl Stage {
     /// Строка верёвки: импульс, который укорачивает её путь. И по две на отрезок, если поперёк он держит тело сильнее, чем оно само себя.
-    pub(crate) fn cord_rows(&self, desk: &mut Desk, index: usize, time: f32) {
+    pub(crate) fn cord_rows(&self, bench: &mut Bench, index: usize, time: f32) {
         let strung = &self.cords[index];
         let cord = &strung.cord;
         // кого она тянет сильнее всего, те и решаются с ней вместе; остальных на ней больше четырёх не бывает почти никогда
-        let mut order: Vec<&Pull> = strung.pulls.iter().filter(|pull| desk.seat[pull.member] != u32::MAX).collect();
+        let mut order: Vec<&Pull> = strung.pulls.iter().filter(|pull| bench.seat[pull.member] != u32::MAX).collect();
         order.sort_by(|a, b| dot3(&b.force, &b.force).total_cmp(&dot3(&a.force, &a.force)).then(a.member.cmp(&b.member)));
         order.truncate(MOST_BODIES);
-        let seats: Vec<u32> = order.iter().map(|pull| desk.seat[pull.member]).collect();
+        let seats: Vec<u32> = order.iter().map(|pull| bench.seat[pull.member]).collect();
         let own = |line: &dyn Fn(&Pull) -> (V3, V3)| -> f32 {
-            let moved = strung.pulls.iter().filter(|pull| desk.seat[pull.member] == u32::MAX);
+            let moved = strung.pulls.iter().filter(|pull| bench.seat[pull.member] == u32::MAX);
             moved.map(|pull| {
                 let ((velocity, spin), (force, torque)) = (self.members[pull.member].own_speed(), line(pull));
                 dot3(&force, &velocity) + dot3(&torque, &spin)
@@ -382,7 +360,7 @@ impl Group {
         let row = |line: &dyn Fn(&Pull) -> (V3, V3)| -> Vec<V6> {
             order.iter().map(|pull| {
                 let (force, torque) = line(pull);
-                desk.swift[pull.member].inertia.row(&force, &torque)
+                self.swift[pull.member].inertia.row(&force, &torque)
             }).collect()
         };
         let pulls = |pull: &Pull| (pull.force, pull.torque);
@@ -413,7 +391,7 @@ impl Group {
         if cord.pull > 0.0 {
             let mut sways: Vec<(f32, usize, f32)> = Vec::new();
             for (i, pair) in strung.knots.windows(2).enumerate() {
-                let lightest = pair.iter().filter_map(|(who, _)| who.filter(|&w| desk.seat[w] != u32::MAX)).map(|w| 1.0 / desk.swift[w].inertia.mass.powi(2)).fold(f32::INFINITY, f32::min);
+                let lightest = pair.iter().filter_map(|(who, _)| who.filter(|&w| bench.seat[w] != u32::MAX)).map(|w| 1.0 / self.swift[w].inertia.mass.powi(2)).fold(f32::INFINITY, f32::min);
                 let firm = time * time * cord.pull / length(&blocks3(sub(pair[1].1, pair[0].1))).max(1e-3);
                 if pair[0].0 != pair[1].0 && firm * HEAVY > lightest {
                     sways.push((firm / lightest, i, firm));
@@ -446,11 +424,36 @@ impl Group {
             }
         }
         for (i, a) in seats.iter().enumerate() {
-            desk.ties.extend(seats[i + 1..].iter().map(|b| (*a.min(b), *a.max(b))));
+            bench.ties.extend(seats[i + 1..].iter().map(|b| (*a.min(b), *a.max(b))));
         }
-        let first = desk.problem.rows.len();
-        desk.tugs.extend((0..own_rows).map(|k| Tug { cord: index, row: first + k }));
-        desk.problem.add(Allowed::Ranges, &seats, &rows, &arms);
+        let first = bench.problem.rows.len();
+        bench.tugs.extend((0..own_rows).map(|k| Tug { cord: index, row: first + k }));
+        bench.problem.add(Allowed::Ranges, &seats, &rows, &arms);
+    }
+}
+
+impl Group {
+    /// Ведёт верёвки за телами и будит тех, за кого они потянули иначе. `again` — в этом подшаге тела стоят, где и стояли, но что-то
+    /// сломалось.
+    pub(crate) fn string(&mut self, ground: &Ground, desk: &mut Desk, time: f32, again: bool) {
+        let mut woken = Vec::new();
+        let Group { cords, members, terrain, effort, time: tick, .. } = self;
+        for strung in cords.iter_mut().filter(|s| !s.snapped) {
+            *effort += strung.lead(ground, terrain.as_ref(), members, desk, [time, *tick], again);
+            // спящих она держит с той же силой, с какой они уснули, иначе будит
+            let gone = strung.stretch().max(0.0) - strung.cord.calm;
+            let change = if gone.abs() > STEADY * strung.cord.calm { strung.cord.stiffness() * gone } else { 0.0 };
+            for pull in strung.pulls.iter().filter(|_| change != 0.0) {
+                let body = &members[pull.member].body;
+                if body.asleep() && body.rouses(&scaled(&pull.force, change), &scaled(&pull.torque, change)) {
+                    woken.push(body.bed);
+                }
+            }
+        }
+        for member in members.iter_mut().filter(|m| m.body.bed != 0 && woken.contains(&m.body.bed)) {
+            member.body.bed = 0;
+            member.body.quiet = 0.0;
+        }
     }
 
     /// Запоминает натяжение и рвёт перетянутые верёвки.

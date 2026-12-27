@@ -31,7 +31,7 @@
 //! **Ограда** ([`Fence`]) — стены без блоков: из коробки тело не выпустят, а внутрь впустят. Плоскость трогают только углы, рёбра ей
 //! не нужны. Кто где был, решает та же память: угол, который и раньше был снаружи, стена не замечает.
 
-use crate::features::FILM;
+use crate::features::{EdgeAt, FILM};
 use crate::fixed::{block, fraction, from_block, from_units, isqrt, round_div, round_shift, round_shift_wide, Point, BLOCK, FRAC, UNITS, UNIT_BITS, UNIT_SHIFT};
 use crate::rot::{Frame, ROT, ROT_ONE};
 use crate::section::{cell, Blocks};
@@ -174,22 +174,37 @@ impl Relative {
 /// Место для промежуточных списков: между шагами не освобождается.
 #[derive(Default)]
 pub struct Scratch {
-    pairs: Vec<(u32, u32)>,
-    singles: Vec<u32>,
+    /// Секции первого тела и второго, рядом с которыми есть чужое.
+    firsts: Vec<Near>,
+    seconds: Vec<Near>,
+    /// Сколько пар секций сошлось.
+    pairs: u64,
     refused: Vec<Touch>,
     looked: u64,
     buried: bool,
 }
 
+/// Секция и коробка в осях её тела, за которой ничего чужого уже нет.
+#[derive(Clone, Copy)]
+struct Near {
+    section: u32,
+    reach: Space,
+}
+
 impl Scratch {
     /// Во что обошёлся последний поиск: углов, которые пришлось приложить к чужим граням. Прочая работа переведена в них же.
     pub fn effort(&self) -> u64 {
-        self.looked + self.pairs.len() as u64 * 16
+        self.looked + self.pairs * 16
     }
 }
 
 /// Поискать рёбра вокруг одного ребра — как приложить столько углов.
 const EDGE: u64 = 3;
+/// Если рёбер каждого вида в секции не больше стольких, они просматриваются подряд.
+const SHORT: usize = 8;
+/// Касание ищется по точкам, сдвинутым на кожу, и у пары рёбер сдвинуты обе. Настолько дальше от чужого, чем кажется, может быть угол или
+/// ребро.
+const BESIDE: i64 = 6 * SKIN;
 
 /// Тело и блок, от угла которого считаются его координаты.
 #[derive(Clone, Copy)]
@@ -225,6 +240,14 @@ impl Space {
 
     fn wider(&self, by: i64) -> Space {
         Space { low: self.low.map(|c| c - by), high: self.high.map(|c| c + by) }
+    }
+
+    /// Та же коробка в единицах формы от точки `origin`, с округлением наружу.
+    fn units_from(&self, origin: [i32; 3]) -> [[i32; 3]; 2] {
+        // дальше тысячи блоков от угла секции всё равно ничего её нет
+        const FAR: i64 = 1024 * UNITS as i64;
+        let near = |c: i64, i: usize| ((c >> UNIT_SHIFT) - origin[i] as i64).clamp(-FAR, FAR) as i32;
+        [[0, 1, 2].map(|i| near(self.low[i], i)), [0, 1, 2].map(|i| near(self.high[i], i) + 1)]
     }
 
     #[inline]
@@ -286,18 +309,19 @@ pub fn find(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &
 fn search(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &Limits, known: &[Known], scratch: &mut Scratch, out: &mut Vec<Touch>) {
     out.clear();
     let (first, second) = (Side { volume: a, zero: [0; 3] }, Side { volume: b, zero: place.anchor });
-    let (now, before) = (Frame::WORLD.seen_from(&place.now), Frame::WORLD.seen_from(&place.before));
-    let Some((space_a, space_b)) = near_sections(&first, &second, &place.now, &now, limits.margin, &mut scratch.pairs) else {
+    let now = Frame::WORLD.seen_from(&place.now);
+    let Scratch { firsts, seconds, pairs, refused, looked, buried } = scratch;
+    *pairs = 0;
+    let Some((space_a, space_b)) = near_sections(&first, &second, &place.now, &now, limits.margin, firsts, seconds, pairs) else {
         return;
     };
     let search = Search { blocks, limits, known };
-    scratch.refused.clear();
-    let mut found = Found { out, refused: &mut scratch.refused, looked: &mut scratch.looked, buried: &mut scratch.buried };
+    refused.clear();
+    let mut found = Found { out, refused, looked, buried };
 
     // углы второго тела — в осях первого, потом перевести в общие
-    unique(&scratch.pairs, false, &mut scratch.singles);
-    search.corners(&second, &first, &now, &before, &space_a, &scratch.singles, true, &mut found);
-    search.pads(&second, &first, &now, &space_a, &scratch.singles, true, &mut found);
+    search.corners(&second, &first, &now, &|| Frame::WORLD.seen_from(&place.before), &space_a, seconds, true, &mut found);
+    search.pads(&second, &first, &now, &space_a, seconds, true, &mut found);
     for touch in found.out.iter_mut().chain(found.refused.iter_mut()) {
         touch.point = place.now.point(touch.point);
         let n = place.now.axes.apply(touch.normal.map(|c| c as i64));
@@ -305,10 +329,9 @@ fn search(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, limits: &Li
         std::mem::swap(&mut touch.block_a, &mut touch.block_b);
     }
 
-    unique(&scratch.pairs, true, &mut scratch.singles);
-    search.corners(&first, &second, &place.now, &place.before, &space_b, &scratch.singles, false, &mut found);
-    search.pads(&first, &second, &place.now, &space_b, &scratch.singles, false, &mut found);
-    search.edges(&first, &second, place, &now, &space_b, &scratch.singles, &mut found);
+    search.corners(&first, &second, &place.now, &|| place.before, &space_b, firsts, false, &mut found);
+    search.pads(&first, &second, &place.now, &space_b, firsts, false, &mut found);
+    search.edges(&first, &second, place, &now, &space_b, firsts, &mut found);
 
     found.way_out();
     out.sort_unstable_by_key(|t| (t.point, t.normal, t.kind, t.name));
@@ -342,7 +365,7 @@ pub fn hold(fences: &[Fence], body: &Volume, place: &Relative, limits: &Limits, 
                 if !faces.iter().any(|&face| near[face as usize]) {
                     continue;
                 }
-                let inward = facing.inward[solid];
+                let inward = place.now.axes.apply_units(inset(solid));
                 for corner in &features.corners[solid] {
                     let local = [0, 1, 2].map(|i| origin[i] + corner.at[i] as i32);
                     let p = place.now.point_units(local);
@@ -446,18 +469,12 @@ impl Walls {
     }
 }
 
-fn unique(pairs: &[(u32, u32)], first: bool, out: &mut Vec<u32>) {
-    out.clear();
-    for pair in pairs {
-        out.push(if first { pair.0 } else { pair.1 });
-    }
-    out.sort();
-    out.dedup();
-}
-
-/// Пары секций, которые могут коснуться, и коробки, где они лежат: в осях первого тела и в осях второго.
-fn near_sections(a: &Side, b: &Side, now: &Frame, back: &Frame, margin: i64, out: &mut Vec<(u32, u32)>) -> Option<(Space, Space)> {
-    out.clear();
+/// Секции обоих тел, которые могут коснуться, и коробки, где они лежат: в осях первого тела и в осях второго. `pairs` — сколько пар
+/// сошлось.
+#[allow(clippy::too_many_arguments)]
+fn near_sections(a: &Side, b: &Side, now: &Frame, back: &Frame, margin: i64, firsts: &mut Vec<Near>, seconds: &mut Vec<Near>, pairs: &mut u64) -> Option<(Space, Space)> {
+    firsts.clear();
+    seconds.clear();
     let (mut space_a, mut space_b) = (Space::NOTHING, Space::NOTHING);
     for (index, entry) in a.volume.entries().iter().enumerate() {
         let Some(bounds) = entry.bounds else {
@@ -465,6 +482,7 @@ fn near_sections(a: &Side, b: &Side, now: &Frame, back: &Frame, margin: i64, out
         };
         let own = solid_part(a, entry.at, bounds);
         let seen = seen_space(now, a.units(entry.at), bounds).wider(margin);
+        let mut mine = Space::NOTHING;
         let mut from = [0i32; 3];
         let mut to = [0i32; 3];
         for i in 0..3 {
@@ -484,23 +502,38 @@ fn near_sections(a: &Side, b: &Side, now: &Frame, back: &Frame, margin: i64, out
                     };
                     let part = solid_part(b, near.at, solid);
                     // повёрнутую коробку отсекает и взгляд с другой стороны: без него проверялись бы пары, стоящие углом друг к другу
-                    if seen.meets(&part.low, &part.high) && {
-                        let theirs = seen_space(back, b.units(near.at), solid).wider(margin);
-                        theirs.meets(&own.low, &own.high)
-                    } {
-                        out.push((index as u32, other as u32));
+                    if !seen.meets(&part.low, &part.high) {
+                        continue;
+                    }
+                    let theirs = seen_space(back, b.units(near.at), solid).wider(margin);
+                    if theirs.meets(&own.low, &own.high) {
+                        *pairs += 1;
+                        mine.include(&theirs);
+                        seconds.push(Near { section: other as u32, reach: seen });
                         space_a.include(&own);
                         space_b.include(&part);
                     }
                 }
             }
         }
+        if mine.low[0] <= mine.high[0] {
+            firsts.push(Near { section: index as u32, reach: mine });
+        }
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some((space_a, space_b))
+    if firsts.is_empty() {
+        return None;
     }
+    if seconds.len() > 1 {
+        seconds.sort_unstable_by_key(|near| near.section);
+        seconds.dedup_by(|next, last| {
+            let same = next.section == last.section;
+            if same {
+                last.reach.include(&next.reach);
+            }
+            same
+        });
+    }
+    Some((space_a, space_b))
 }
 
 fn solid_part(side: &Side, section: [i32; 3], bounds: [i32; 6]) -> Space {
@@ -564,28 +597,35 @@ impl Search<'_> {
     }
 
     /// Углы одного тела о грани другого. `now` и `before` — первое в осях второго.
-    fn corners(&self, from: &Side, onto: &Side, now: &Frame, before: &Frame, space: &Space, sections: &[u32], swapped: bool, found: &mut Found) {
+    #[allow(clippy::too_many_arguments)]
+    fn corners(&self, from: &Side, onto: &Side, now: &Frame, before: &dyn Fn() -> Frame, space: &Space, sections: &[Near], swapped: bool, found: &mut Found) {
         let facing = Facing::new(now);
         let space = space.wider(self.limits.margin);
-        for &index in sections {
-            let entry = &from.volume.entries()[index as usize];
+        for near in sections {
+            let entry = &from.volume.entries()[near.section as usize];
             let Some(features) = &entry.features else {
                 continue;
             };
             let origin = from.units(entry.at);
+            // угол, который и в осях своего тела далеко от чужого, поворачивать незачем
+            let [low, high] = near.reach.wider(BESIDE).units_from(origin);
             for solid in 0..8 {
                 let faces = &facing.faces[solid][..facing.count[solid]];
                 if faces.is_empty() {
                     continue;
                 }
                 for corner in &features.corners[solid] {
-                    let local = [origin[0] + corner.at[0] as i32, origin[1] + corner.at[1] as i32, origin[2] + corner.at[2] as i32];
+                    let at = corner.at.map(i32::from);
+                    if (0..3).any(|i| at[i] < low[i] || at[i] > high[i]) {
+                        continue;
+                    }
+                    let local = [origin[0] + at[0], origin[1] + at[1], origin[2] + at[2]];
                     let p = now.point_units(local);
                     if !space.meets(&p, &p) {
                         continue;
                     }
                     *found.looked += faces.len() as u64;
-                    let inward = facing.inward[solid];
+                    let inward = now.axes.apply_units(inset(solid));
                     let own = [p[0] + inward[0], p[1] + inward[1], p[2] + inward[2]];
                     // из глубоких касаний угла верно одно: то, чью грань он пересёк последней
                     let mut deepest: Option<(i64, i64, Touch)> = None;
@@ -615,6 +655,7 @@ impl Search<'_> {
                             found.out.push(touch);
                             continue;
                         }
+                        let before = before();
                         let was = before.point_units(local)[axis];
                         let gap_before = if up { was - at } else { at - was };
                         if !self.inside(onto, own) {
@@ -660,14 +701,15 @@ impl Search<'_> {
     /// Липкие грани одного тела, прижатые к граням другого. Каждая заплата даёт одно касание в середине того, чем прижата.
     ///
     /// Если липкие оба, площадь считается один раз: вторым проходом, где липкие грани — у первого тела.
-    fn pads(&self, from: &Side, onto: &Side, now: &Frame, space: &Space, sections: &[u32], swapped: bool, found: &mut Found) {
-        if sections.iter().all(|&i| from.volume.entries()[i as usize].features.as_ref().is_none_or(|f| f.pads.is_empty())) {
+    #[allow(clippy::too_many_arguments)]
+    fn pads(&self, from: &Side, onto: &Side, now: &Frame, space: &Space, sections: &[Near], swapped: bool, found: &mut Found) {
+        if sections.iter().all(|near| from.volume.entries()[near.section as usize].features.as_ref().is_none_or(|f| f.pads.is_empty())) {
             return;
         }
         let space = space.wider(FILM + TEAR);
         let meets = [0, 1, 2, 3, 4, 5].map(|face| met_by(now, face));
-        for &index in sections {
-            let entry = &from.volume.entries()[index as usize];
+        for near in sections {
+            let entry = &from.volume.entries()[near.section as usize];
             let Some(features) = &entry.features else {
                 continue;
             };
@@ -818,25 +860,30 @@ impl Search<'_> {
     }
 
     /// Рёбра первого тела о рёбра второго.
-    fn edges(&self, a: &Side, b: &Side, place: &Relative, back: &Frame, space: &Space, sections: &[u32], found: &mut Found) {
+    #[allow(clippy::too_many_arguments)]
+    fn edges(&self, a: &Side, b: &Side, place: &Relative, back: &Frame, space: &Space, sections: &[Near], found: &mut Found) {
         let bodies = Bodies { a, b, place, back };
-        let partners = Partners::new(&place.now);
+        let mut partners = Partners::default();
         let space = space.wider(self.limits.margin);
-        for &index in sections {
-            let entry = &a.volume.entries()[index as usize];
+        for near in sections {
+            let entry = &a.volume.entries()[near.section as usize];
             let Some(features) = &entry.features else {
                 continue;
             };
             let origin = a.units(entry.at);
+            // и ребро, которое в осях своего тела далеко от чужого, поворачивать незачем; `reach` уже шире чужого на зазор
+            let [low, high] = near.reach.wider((self.limits.depth - self.limits.margin).max(0) + BESIDE).units_from(origin);
             for kind in 0..12 {
-                let count = partners.count[kind];
-                if count == 0 {
-                    continue;
-                }
-                let (axis, inward) = (kind >> 2, partners.inward[kind]);
+                let axis = kind >> 2;
                 let along = [place.now.axes.m[0][axis] as i64, place.now.axes.m[1][axis] as i64, place.now.axes.m[2][axis] as i64];
                 for edge in &features.edges[kind] {
-                    let local = [origin[0] + edge.at[0] as i32, origin[1] + edge.at[1] as i32, origin[2] + edge.at[2] as i32];
+                    let at = edge.at.map(i32::from);
+                    let mut end = at;
+                    end[axis] += edge.length as i32;
+                    if (0..3).any(|i| end[i] < low[i] || at[i] > high[i]) {
+                        continue;
+                    }
+                    let local = [origin[0] + at[0], origin[1] + at[1], origin[2] + at[2]];
                     let start = place.now.point_units(local);
                     let mut low = [0i64; 3];
                     let mut high = [0i64; 3];
@@ -848,6 +895,11 @@ impl Search<'_> {
                     if !space.meets(&low, &high) {
                         continue;
                     }
+                    partners.meet(&place.now, axis);
+                    if partners.count[kind] == 0 {
+                        break;
+                    }
+                    let inward = partners.inward[kind];
                     let mine = Mine {
                         kind,
                         local,
@@ -856,7 +908,6 @@ impl Search<'_> {
                         along,
                         length: from_units(edge.length as i32),
                         block: block_of(entry.at, edge.cell),
-                        line: line_of(a, local, [(axis + 1) % 3, (axis + 2) % 3, 3]),
                     };
                     let near = Space { low, high }.wider(self.limits.margin);
                     *found.looked += EDGE;
@@ -890,6 +941,21 @@ impl Search<'_> {
                     if x.0 > x.1 {
                         continue;
                     }
+                    if features.longest <= SHORT {
+                        // рёбер мало: просмотреть их все быстрее, чем искать по клеткам
+                        for i in 0..partners.count[mine.kind] {
+                            let partner = &partners.list[partners.of[mine.kind][i] as usize];
+                            for kind in (0..4).filter(|kind| partner.kinds >> kind & 1 == 1).map(|kind| partner.axis * 4 + kind) {
+                                for edge in &features.edges[kind] {
+                                    let [cx, cy, cz] = [edge.cell & 15, edge.cell >> 8, edge.cell >> 4 & 15].map(i32::from);
+                                    if cx >= x.0 && cx <= x.1 && cy >= y.0 && cy <= y.1 && cz >= z.0 && cz <= z.1 {
+                                        self.edge_pair(bodies, partner, mine, &Theirs::new(entry.at, origin, kind, edge), found);
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     let mask = (((1u32 << (x.1 - x.0 + 1)) - 1) << x.0) as u16;
                     for row_y in y.0..=y.1 {
                         for row_z in z.0..=z.1 {
@@ -907,9 +973,7 @@ impl Search<'_> {
                                         bits &= bits - 1;
                                         let list = &features.edges[kind];
                                         for edge in list[first_of(list, number)..].iter().take_while(|e| e.cell == number) {
-                                            let other = [origin[0] + edge.at[0] as i32, origin[1] + edge.at[1] as i32, origin[2] + edge.at[2] as i32];
-                                            let theirs = Theirs { kind, local: other, length: from_units(edge.length as i32), block: block_of(entry.at, number) };
-                                            self.edge_pair(bodies, partner, mine, &theirs, found);
+                                            self.edge_pair(bodies, partner, mine, &Theirs::new(entry.at, origin, kind, edge), found);
                                         }
                                     }
                                 }
@@ -942,9 +1006,10 @@ impl Search<'_> {
             return;
         }
         let on_a = [mine.start[0] + shift[0], mine.start[1] + shift[1], mine.start[2] + shift[2]];
-        let line_b = line_of(bodies.b, theirs.local, [u, v, 3]);
+        let axis = mine.kind >> 2;
+        let (line_a, line_b) = (line_of(bodies.a, mine.local, [(axis + 1) % 3, (axis + 2) % 3, 3]), line_of(bodies.b, theirs.local, [u, v, 3]));
         let kind = 1 << 12 | (mine.kind as u16) << 8 | (theirs.kind as u16) << 1 | partner.sign as u16;
-        let name = name_of(kind, mine.line, line_b);
+        let name = name_of(kind, line_a, line_b);
         let half = gap >> 1;
         let point = [0, 1, 2].map(|i| on_a[i] - round_shift(half * partner.normal[i] as i64, ROT));
         let touch = Touch { point, normal: partner.normal, gap, name, plane: 0, kind, area: 0, film: 0, block_a: mine.block, block_b: theirs.block };
@@ -1098,33 +1163,34 @@ fn met_by(now: &Frame, face: usize) -> Option<(usize, bool)> {
     flat.then_some((axis, outward[axis] < 0))
 }
 
-/// Какие грани способен встретить угол каждого вида, и куда от него тело.
+/// Какие грани способен встретить угол каждого вида.
 struct Facing {
     /// Ось * 2, плюс 1, если грань смотрит в сторону роста.
     faces: [[u8; 6]; 8],
     count: [usize; 8],
-    inward: [Point; 8],
 }
+
+/// Виды углов, от которых тело лежит в сторону роста оси: по биту на вид.
+const TOWARD: [u8; 3] = [0b1010_1010, 0b1100_1100, 0b1111_0000];
 
 impl Facing {
     fn new(now: &Frame) -> Facing {
-        let mut facing = Facing { faces: [[0; 6]; 8], count: [0; 8], inward: [[0; 3]; 8] };
-        for solid in 0..8 {
-            for face in 0..6 {
-                let (axis, up) = (face >> 1, face & 1 == 1);
-                let mut meets = true;
-                for i in 0..3 {
-                    // внутрь грани, вдоль оси `i` тела с углом
-                    let into = if up { -now.axes.m[axis][i] } else { now.axes.m[axis][i] } as i64;
-                    let out = if solid >> i & 1 == 1 { -into } else { into };
-                    meets &= out >= -TURNED;
-                }
-                if meets {
-                    facing.faces[solid][facing.count[solid]] = face as u8;
-                    facing.count[solid] += 1;
-                }
+        let mut facing = Facing { faces: [[0; 6]; 8], count: [0; 8] };
+        for face in 0..6 {
+            let (axis, up) = (face >> 1, face & 1 == 1);
+            let mut kinds = u8::MAX;
+            for i in 0..3 {
+                // внутрь грани, вдоль оси `i` тела с углом
+                let into = if up { -now.axes.m[axis][i] } else { now.axes.m[axis][i] } as i64;
+                let (toward, away) = (-into >= -TURNED, into >= -TURNED);
+                kinds &= if toward { TOWARD[i] } else { 0 } | if away { !TOWARD[i] } else { 0 };
             }
-            facing.inward[solid] = now.axes.apply_units(inset(solid));
+            while kinds != 0 {
+                let solid = kinds.trailing_zeros() as usize;
+                kinds &= kinds - 1;
+                facing.faces[solid][facing.count[solid]] = face as u8;
+                facing.count[solid] += 1;
+            }
         }
         facing
     }
@@ -1197,57 +1263,64 @@ impl Partner {
     }
 }
 
-/// С чем способно скреститься ребро каждого из 12 видов.
+/// С чем способно скреститься ребро каждого из 12 видов. Считается по осям и только для тех, чьё ребро оказалось рядом.
+#[derive(Default)]
 struct Partners {
     list: [Partner; 18],
     of: [[u8; 6]; 12],
     count: [usize; 12],
     inward: [Point; 12],
+    ready: [bool; 3],
+    next: usize,
 }
 
 impl Partners {
-    fn new(now: &Frame) -> Partners {
-        let mut partners = Partners { list: [Partner::default(); 18], of: [[0; 6]; 12], count: [0; 12], inward: [[0; 3]; 12] };
+    /// Готовит рёбра первого тела вдоль его оси `axis_a`.
+    #[inline]
+    fn meet(&mut self, now: &Frame, axis_a: usize) {
+        if !self.ready[axis_a] {
+            self.prepare(now, axis_a);
+        }
+    }
+
+    fn prepare(&mut self, now: &Frame, axis_a: usize) {
+        self.ready[axis_a] = true;
         let m = &now.axes.m;
-        let mut next = 0;
-        for axis_a in 0..3 {
-            let (ua, va) = others(axis_a);
-            for kind in 0..4 {
-                let mut skin = [0i32; 3];
-                skin[ua] = if kind & 1 == 1 { SKIN_UNITS } else { -SKIN_UNITS };
-                skin[va] = if kind >> 1 == 1 { SKIN_UNITS } else { -SKIN_UNITS };
-                partners.inward[axis_a * 4 + kind] = now.axes.apply_units(skin);
-            }
-            for axis in 0..3 {
-                let (u, v) = others(axis);
-                let Some(flat) = Flat::new(m[u][axis_a] as i64, m[v][axis_a] as i64) else {
+        let (ua, va) = others(axis_a);
+        for kind in 0..4 {
+            let mut skin = [0i32; 3];
+            skin[ua] = if kind & 1 == 1 { SKIN_UNITS } else { -SKIN_UNITS };
+            skin[va] = if kind >> 1 == 1 { SKIN_UNITS } else { -SKIN_UNITS };
+            self.inward[axis_a * 4 + kind] = now.axes.apply_units(skin);
+        }
+        for axis in 0..3 {
+            let (u, v) = others(axis);
+            let Some(flat) = Flat::new(m[u][axis_a] as i64, m[v][axis_a] as i64) else {
+                continue;
+            };
+            for sign in [false, true] {
+                let n = flat.normal(sign);
+                let mut normal = [0i32; 3];
+                normal[u] = n[0] as i32;
+                normal[v] = n[1] as i32;
+                let kinds = wedge(n[0], n[1]);
+                // внутрь второго тела, в осях первого
+                let into = |i: usize| -round_shift(m[u][i] as i64 * n[0] + m[v][i] as i64 * n[1], ROT);
+                let mine = wedge(into(ua), into(va));
+                if kinds == 0 || mine == 0 {
                     continue;
-                };
-                for sign in [false, true] {
-                    let n = flat.normal(sign);
-                    let mut normal = [0i32; 3];
-                    normal[u] = n[0] as i32;
-                    normal[v] = n[1] as i32;
-                    let kinds = wedge(n[0], n[1]);
-                    // внутрь второго тела, в осях первого
-                    let into = |i: usize| -round_shift(m[u][i] as i64 * n[0] + m[v][i] as i64 * n[1], ROT);
-                    let mine = wedge(into(ua), into(va));
-                    if kinds == 0 || mine == 0 {
-                        continue;
-                    }
-                    partners.list[next] = Partner { axis, kinds, sign, flat, normal };
-                    for kind in 0..4 {
-                        if mine >> kind & 1 == 1 {
-                            let index = axis_a * 4 + kind;
-                            partners.of[index][partners.count[index]] = next as u8;
-                            partners.count[index] += 1;
-                        }
-                    }
-                    next += 1;
                 }
+                self.list[self.next] = Partner { axis, kinds, sign, flat, normal };
+                for kind in 0..4 {
+                    if mine >> kind & 1 == 1 {
+                        let index = axis_a * 4 + kind;
+                        self.of[index][self.count[index]] = self.next as u8;
+                        self.count[index] += 1;
+                    }
+                }
+                self.next += 1;
             }
         }
-        partners
     }
 }
 
@@ -1269,7 +1342,6 @@ struct Mine {
     along: Point,
     length: i64,
     block: [i32; 3],
-    line: u64,
 }
 
 /// Ребро второго тела.
@@ -1278,6 +1350,14 @@ struct Theirs {
     local: [i32; 3],
     length: i64,
     block: [i32; 3],
+}
+
+impl Theirs {
+    /// `origin` — угол секции `section` в единицах формы.
+    #[inline]
+    fn new(section: [i32; 3], origin: [i32; 3], kind: usize, edge: &EdgeAt) -> Theirs {
+        Theirs { kind, local: [0, 1, 2].map(|i| origin[i] + edge.at[i] as i32), length: from_units(edge.length as i32), block: block_of(section, edge.cell) }
+    }
 }
 
 /// Какие виды рёбер смотрят в сторону `(u, v)`: направление не отвёрнуто ни от одной из двух граней ребра.
@@ -1299,7 +1379,7 @@ fn block_of(section: [i32; 3], number: u16) -> [i32; 3] {
 }
 
 /// Первое место клетки в списке рёбер.
-fn first_of(list: &[crate::features::EdgeAt], number: u16) -> usize {
+fn first_of(list: &[EdgeAt], number: u16) -> usize {
     let (mut low, mut high) = (0, list.len());
     while low < high {
         let middle = (low + high) / 2;

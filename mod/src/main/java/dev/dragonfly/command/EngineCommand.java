@@ -1,6 +1,7 @@
 package dev.dragonfly.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import dev.dragonfly.construct.Physics;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.engine.EngineWorld;
@@ -35,6 +36,9 @@ public final class EngineCommand {
 	public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(Commands.literal("dragonengine").requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
 				.then(Commands.literal("info").executes(c -> info(c.getSource())))
+				.then(Commands.literal("threads")
+						.then(Commands.literal("auto").executes(c -> threads(c.getSource(), 0)))
+						.then(Commands.argument("count", IntegerArgumentType.integer(1, 64)).executes(c -> threads(c.getSource(), IntegerArgumentType.getInteger(c, "count")))))
 				.then(Commands.literal("record").executes(c -> record(c.getSource())))
 				.then(Commands.literal("reload").executes(c -> say(c.getSource(), Engines::reload)))
 				.then(Commands.literal("reloadbuild").requires(source -> Engines.canBuild()).executes(c -> build(c.getSource()))));
@@ -47,10 +51,17 @@ public final class EngineCommand {
 			if (physics != null) {
 				Head head = physics.head();
 				source.sendSuccess(() -> Component.translatable("commands.dragonfly.engine.info", level.dimension().identifier().toString(),
-						String.format(Locale.ROOT, "%.2f", head.micros / 1000.0), head.awake + head.asleep, head.asleep, head.waiting, head.groups, head.slowed,
-						head.contacts, head.unsolved), false);
+						String.format(Locale.ROOT, "%.2f", head.micros / 1000.0), head.threads, head.awake + head.asleep, head.asleep, head.waiting, head.groups,
+						head.slowed, Math.round(head.lived * 100), head.contacts, head.unsolved), false);
 			}
 		}
+		return 1;
+	}
+
+	/** Выключатель ускорения, чтобы было с чем сравнить: один поток — всё по очереди. */
+	private static int threads(CommandSourceStack source, int count) {
+		Physics.threads(source.getServer(), count);
+		source.sendSuccess(() -> count == 0 ? Component.translatable("commands.dragonfly.engine.threads.auto") : Component.translatable("commands.dragonfly.engine.threads", count), true);
 		return 1;
 	}
 

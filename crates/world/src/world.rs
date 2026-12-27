@@ -2,7 +2,7 @@
 
 use crate::body::{Being, Body, Kind, FLESH};
 use crate::cord::{Cord, Hook as Tie, Reel, Strung, MOST_LENGTH};
-use crate::group::{Desk, Ground, Group, Hit, Link, Material, Member, Memory, Pair, Tally, STRIDE, SWING};
+use crate::group::{Cut, Desk, Ground, Group, Hit, Limit, Link, Material, Member, Memory, Pair, Tally, STRIDE, SWING};
 use crate::joint::{Joint, Stance};
 use crate::girth::Girth;
 use crate::math::{blocks, blocks3, fine};
@@ -36,7 +36,7 @@ pub struct Settings {
     pub laws: bool,
     /// Ломаются ли блоки от ударов.
     pub breaks: bool,
-    /// Сколько секунд быстрого ядра вправе занять секунда жизни одной группы тел. Не уложилась — живёт медленнее, а не держит игру.
+    /// Сколько секунд быстрого ядра вправе занять секунда жизни одной группы тел, если шагу не задано время, см. [`Limit`].
     pub effort: f32,
     /// Сколько потоков считают, вместе с вызывающим; 0 — половина ядер, но не больше восьми: рядом работает сама игра.
     pub threads: usize,
@@ -45,6 +45,14 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings { gravity: 10.0, heights: [-4, 20], laws: false, breaks: true, effort: 0.6, threads: 0 }
+    }
+}
+
+/// Сколько это потоков, см. [`Settings::threads`].
+fn crowd(threads: usize) -> usize {
+    match threads {
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 8),
+        n => n.min(64),
     }
 }
 
@@ -58,8 +66,10 @@ pub struct Stats {
     pub waiting: u32,
     /// Групп, расчёт которых оборвался на ошибке: их тела усыплены.
     pub failed: u32,
-    /// Групп, прошедших не весь тик: работы было больше, чем [`Settings::effort`].
+    /// Групп, прошедших не весь тик, см. [`Limit`].
     pub slowed: u32,
+    /// Какую часть тика прожила та из них, что отстала сильнее всех; 1 — таких нет.
+    pub lived: f32,
     /// Работа самой тяжёлой группы, наносекунды быстрого ядра.
     pub effort: u64,
     pub tally: Tally,
@@ -106,6 +116,7 @@ pub struct World {
     /// Который тик идёт.
     clock: u32,
     stats: Stats,
+    cuts: Vec<Cut>,
     desk: Desk,
     pool: Pool,
 }
@@ -123,6 +134,7 @@ impl World {
                 media: Media::default(),
                 gravity: settings.gravity,
                 effort: settings.effort,
+                limit: Limit::Count,
                 laws: settings.laws,
                 breaks: settings.breaks,
                 heights: settings.heights,
@@ -146,11 +158,9 @@ impl World {
             next_bed: 1,
             clock: 0,
             stats: Stats::default(),
+            cuts: Vec::new(),
             desk: Desk::default(),
-            pool: Pool::new(match settings.threads {
-                0 => std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 8),
-                n => n.min(64),
-            }),
+            pool: Pool::new(crowd(settings.threads)),
         }
     }
 
@@ -244,8 +254,20 @@ impl World {
         self.pool.threads()
     }
 
+    /// Сменить их число, см. [`Settings::threads`]. Ответ от него не зависит, только скорость.
+    pub fn set_threads(&mut self, threads: usize) {
+        if crowd(threads) != self.threads() {
+            self.pool = Pool::new(crowd(threads));
+        }
+    }
+
     pub fn stats(&self) -> Stats {
         self.stats
+    }
+
+    /// Кого в последнем тике остановили и где. С ними шаг повторится до бита: [`Limit::Replay`].
+    pub fn cuts(&self) -> &[Cut] {
+        &self.cuts
     }
 
     /// Удары последнего тика.
@@ -818,7 +840,14 @@ impl World {
 
     /// Проходит `time` секунд: в Minecraft это тик, 0,05. За один шаг не больше [`LONGEST`].
     pub fn step(&mut self, time: f32) {
+        self.step_within(time, Limit::Count);
+    }
+
+    /// Шаг, у которого есть предел.
+    pub fn step_within(&mut self, time: f32, limit: Limit) {
         let time = time.min(LONGEST);
+        self.ground.limit = limit;
+        self.cuts.clear();
         self.hits.clear();
         self.smashed.clear();
         self.cracked.clear();
@@ -827,7 +856,7 @@ impl World {
         self.strung.clear();
         self.snapped.clear();
         self.wanted.clear();
-        self.stats = Stats::default();
+        self.stats = Stats { lived: 1.0, ..Stats::default() };
         if !(time > 0.0) {
             return;
         }
@@ -1211,7 +1240,11 @@ impl World {
         self.hits.extend(group.hits);
         self.smashed.extend(group.smashed);
         self.stats.tally.add(&group.tally);
-        self.stats.slowed += (!group.failed && group.tally.substeps < group.substeps) as u32;
+        if !group.failed && group.tally.substeps < group.substeps {
+            self.stats.slowed += 1;
+            self.stats.lived = self.stats.lived.min(group.tally.substeps as f32 / group.substeps as f32);
+        }
+        self.cuts.extend(group.cut.zip(ids.first()).map(|((substeps, round), &group)| Cut { group, substeps, round }));
         self.stats.effort = self.stats.effort.max(group.effort);
     }
 

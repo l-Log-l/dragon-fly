@@ -85,11 +85,23 @@ public final class EngineWorld implements AutoCloseable {
 		return texts;
 	}
 
-	public void start(float seconds) {
+	/**
+	 * Начинает шаг.
+	 *
+	 * @param span сколько настоящих секунд он вправе идти: кто за это время не успел, проживёт только начало шага. 0 — предел не по
+	 * часам, а по счёту операций, одинаковый на любой машине
+	 */
+	public void start(float seconds, float span) {
 		obey();
 		input.clear();
-		engine.call(Engine.START, id, input.putFloat(seconds), null);
+		engine.call(Engine.START, id, input.putFloat(seconds).putFloat(span), null);
 		stepping = true;
+	}
+
+	/** Сколько потоков считают; 0 — пусть решает движок. Ответ от этого не зависит, только скорость. */
+	public void threads(int count) {
+		settings.threads = count;
+		orders.threads(count);
 	}
 
 	/** Отчёт о шаге — действителен до следующего шага; {@code null}, если шага не было. */

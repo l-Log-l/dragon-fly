@@ -68,6 +68,8 @@ pub struct Features {
     pub edge_cells: [Rows; 12],
     /// Клетки, у которых есть хоть какое-то ребро: таких строк мало, и остальные поиск проходит не глядя.
     pub edge_any: Rows,
+    /// Сколько рёбер в самом длинном из списков.
+    pub longest: usize,
     /// Точки липких граней; точки одной заплаты стоят рядом.
     pub pads: Vec<PadAt>,
 }
@@ -88,7 +90,7 @@ struct Around<'a> {
 
 impl Features {
     fn empty() -> Features {
-        Features { corners: Default::default(), edges: Default::default(), edge_cells: [[0; ROWS]; 12], edge_any: [0; ROWS], pads: Vec::new() }
+        Features { corners: Default::default(), edges: Default::default(), edge_cells: [[0; ROWS]; 12], edge_any: [0; ROWS], longest: 0, pads: Vec::new() }
     }
 
     pub fn find(hood: &Hood, blocks: &Blocks) -> Features {
@@ -126,6 +128,7 @@ impl Features {
             }
         }
         for kind in 0..12 {
+            found.longest = found.longest.max(found.edges[kind].len());
             for i in 0..found.edges[kind].len() {
                 let at = found.edges[kind][i].cell;
                 found.edge_cells[kind][at as usize >> 4] |= 1 << (at & 15);

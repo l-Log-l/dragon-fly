@@ -9,8 +9,9 @@ use crate::wire::{Reader, Wire};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{Builder, JoinHandle};
+use std::time::{Duration, Instant};
 use world::slots::Slots;
-use world::LONGEST;
+use world::{Limit, LONGEST};
 
 /// Что умеет [`Engine::call`]. Номера те же в `dev.dragonfly.engine.Engine`.
 pub mod function {
@@ -23,7 +24,8 @@ pub mod function {
     pub const CLOSE: u32 = 4;
     /// Приказы подряд → сколько из них пропущено. Почему — в отчёте о шаге, а где шагов нет — в ответе на `Troubles`.
     pub const ORDERS: u32 = 5;
-    /// Начать шаг в фоне: секунды, `f32`, не больше одной.
+    /// Начать шаг в фоне: сколько в нём секунд, `f32`, не больше одной, и сколько настоящих секунд он вправе идти, `f32`. Кто не уложится,
+    /// проживёт только начало шага. 0 — предела по часам нет, есть только счёт операций: так на любой машине выходит одинаково.
     pub const START: u32 = 6;
     /// Дождаться шага. Ответ: отчёт.
     pub const FINISH: u32 = 7;
@@ -64,8 +66,8 @@ fn panic_text() -> String {
 
 struct State {
     space: Space,
-    /// Шаг заказан, но ещё не посчитан.
-    due: Option<f32>,
+    /// Шаг заказан, но ещё не посчитан: его секунды и когда ему пора закончиться.
+    due: Option<(f32, Limit)>,
     /// Шаг оборвался: в мире могло не остаться тел. Игра должна собрать его заново.
     lost: Option<String>,
     closed: bool,
@@ -94,13 +96,13 @@ impl Seat {
             if state.closed {
                 return;
             }
-            let Some(time) = state.due else {
+            let Some((time, limit)) = state.due.clone() else {
                 state = self.bell.wait(state).unwrap_or_else(PoisonError::into_inner);
                 continue;
             };
             if state.lost.is_none() {
                 let space = &mut state.space;
-                if catch_unwind(AssertUnwindSafe(|| space.step(time))).is_err() {
+                if catch_unwind(AssertUnwindSafe(|| space.step(time, limit))).is_err() {
                     state.lost = Some(panic_text());
                 } else if state.space.world().stats().failed > 0 {
                     let text = format!("расчёт группы тел оборвался, они усыплены: {}", panic_text());
@@ -193,11 +195,15 @@ impl Engine {
             function::START | function::SAVE if state.space.fresh() => return Err("сначала надо забрать отчёт прошлого шага".into()),
             function::FINISH if !state.space.fresh() => return Err("нового шага не было".into()),
             function::START => {
-                let time = f32::read(&mut from).map_err(odd)?;
+                let (time, span) = (f32::read(&mut from).map_err(odd)?, f32::read(&mut from).map_err(odd)?);
                 if !(time > 0.0 && time <= LONGEST) {
                     return Err(format!("шаг длиной {time} с: нужно больше нуля и не больше {LONGEST}"));
                 }
-                state.due = Some(time);
+                if !(0.0..=LONGEST).contains(&span) {
+                    return Err(format!("шагу дали {span} с: нужно не меньше нуля и не больше {LONGEST}"));
+                }
+                let limit = if span > 0.0 { Limit::Clock(Instant::now() + Duration::from_secs_f32(span)) } else { Limit::Count };
+                state.due = Some((time, limit));
                 seat.bell.notify_all();
             }
             function::FINISH => state.space.report(&mut answer),
@@ -259,7 +265,7 @@ mod tests {
         let open = || engine.call(function::OPEN, 0, &settings, &mut []) as u64;
         let (doomed, other) = (open(), open());
         engine.seat(doomed).unwrap().ready().space.bomb = true;
-        let step = |world| engine.call(function::START, world, &0.05f32.to_le_bytes(), &mut []);
+        let step = |world| engine.call(function::START, world, &[0.05f32.to_le_bytes(), [0; 4]].concat(), &mut []);
         assert_eq!((step(doomed), step(other)), (0, 0));
 
         let mut out = [0; 1000];

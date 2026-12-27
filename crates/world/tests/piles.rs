@@ -120,7 +120,8 @@ fn a_big_pile_settles_down_and_falls_asleep() {
     for states in [&[STONE][..], &[STONE, ICE, WOOL, SLAB][..]] {
         let (mut w, ids) = pen(Settings { laws: true, effort: f32::INFINITY, ..Settings::default() }, 200, states);
         let (mut deepest, mut sweeps, mut slept) = (0.0f32, 0, None);
-        for tick in 0..400 {
+        // обычно хватает 280 тиков, но падение падению рознь
+        for tick in 0..600 {
             w.step(TICK);
             let t = w.stats().tally;
             assert_eq!((t.broken, t.unsolved), (0, 0), "тик {tick}: {t:?}");

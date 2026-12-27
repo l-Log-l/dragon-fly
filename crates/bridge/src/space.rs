@@ -22,7 +22,7 @@ use world::medium::{Air, Liquid};
 use world::save::Torn;
 use world::slots::Id;
 use world::walk;
-use world::{Rib, Settings, World};
+use world::{Limit, Rib, Settings, World};
 
 /// Рельеф, который не был нужен столько тиков, забывается.
 const STALE: u32 = 600;
@@ -384,6 +384,7 @@ impl Space {
             Order::Gravity { value } => self.world.set_gravity(value),
             Order::Refresh {} => self.world.refresh(|_, _| Vec::new()),
             Order::Breaks { on } => self.world.set_breaks(on),
+            Order::Threads { count } => self.world.set_threads(count as usize),
             Order::Spare { body, at, cells } => {
                 found(self.world.spare((body != 0).then_some(body), at, cells.rows()))?;
             }
@@ -554,12 +555,14 @@ impl Space {
         Ok(out)
     }
 
-    pub fn step(&mut self, time: f32) {
+    pub fn step(&mut self, time: f32, limit: Limit) {
         #[cfg(test)]
         assert!(!std::mem::take(&mut self.bomb), "проверка: шаг оборвался");
         let start = Instant::now();
         self.fresh = true;
-        self.world.step(time);
+        // где кого остановили по часам, на другой машине не повторится: это надо записать
+        let clocked = matches!(limit, Limit::Clock(_));
+        self.world.step_within(time, limit);
         self.tick += 1;
         if self.tick % 100 == 0 {
             self.forgotten.extend(self.world.forget_terrain(STALE));
@@ -567,7 +570,7 @@ impl Space {
         self.micros = start.elapsed().as_micros().min(u32::MAX as u128) as u32;
         let print = self.recorder.is_some().then(|| self.print());
         if let (Some(recorder), Some(print)) = (&mut self.recorder, print) {
-            if recorder.step(time, print) {
+            if recorder.step(time, print, clocked.then(|| self.world.cuts())) {
                 let snapshot = self.snapshot();
                 if let Some(recorder) = &mut self.recorder {
                     recorder.turn(&snapshot);
@@ -583,12 +586,14 @@ impl Space {
         Head {
             tick: self.tick,
             micros: self.micros,
+            threads: self.world.threads() as u32,
             awake: stats.awake,
             asleep: stats.asleep,
             groups: stats.groups,
             waiting: stats.waiting,
             failed: stats.failed,
             slowed: stats.slowed,
+            lived: stats.lived,
             unsolved: stats.tally.unsolved,
             contacts: stats.tally.contacts,
         }

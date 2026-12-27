@@ -7,10 +7,10 @@ mod common;
 use common::*;
 use kernel::rot::Quat;
 use kernel::section::CELLS;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use world::joint::{Drive, End, Joint};
 use world::slots::Id;
-use world::{Settings, World};
+use world::{Limit, Settings, World};
 
 /// Меряется сама работа, поэтому предела на тик здесь нет.
 fn world(threads: usize) -> World {
@@ -78,25 +78,49 @@ fn pen(threads: usize, count: i32) -> World {
     w
 }
 
-/// Загон от падения до покоя: сколько стоит каждая секунда.
+/// Одно число на весь мир: сойдётся оно — сошлось и всё остальное.
+fn stamp(w: &World) -> u64 {
+    let mut sum = 0xCBF2_9CE4_8422_2325u64;
+    for (_, b) in w.bodies() {
+        for word in b.center_in_world().map(|c| c as u64).into_iter().chain(b.velocity.into_iter().chain(b.spin).map(|c| c.to_bits() as u64)) {
+            sum = (sum ^ word).wrapping_mul(0x100_0000_01B3).rotate_left(23);
+        }
+    }
+    sum
+}
+
+/// Загон от падения до покоя: сколько стоит каждая секунда. Отпечаток не должен зависеть от числа потоков. `часы=40` — предел не по счёту
+/// операций, а по часам, миллисекунд: столько и есть у шага, пока игра ждёт следующего тика.
 fn pens(threads: usize) {
-    for count in [100, 200, 400].into_iter().filter(|c| std::env::args().skip(2).filter_map(|a| a.parse::<i32>().ok()).last().is_none_or(|only| only == *c)) {
+    let clock: Option<f64> = std::env::args().find_map(|a| a.strip_prefix("часы=").and_then(|ms| ms.parse().ok()));
+    for count in [100, 200, 400, 1000].into_iter().filter(|c| std::env::args().skip(2).filter_map(|a| a.parse::<i32>().ok()).last().is_none_or(|only| only == *c)) {
         let mut w = pen(threads, count);
         let (mut line, mut all, mut worst, mut slowed) = (String::new(), 0.0, 0.0f64, 0);
+        let (mut pace, mut late) = (String::new(), Vec::new());
         for second in 0..15 {
-            let mut sum = 0.0;
+            let (mut sum, mut lived) = (0.0, 0.0);
             for _ in 0..20 {
                 let start = Instant::now();
-                w.step(TICK);
+                match clock {
+                    Some(ms) => w.step_within(TICK, Limit::Clock(start + Duration::from_secs_f64(ms / 1e3))),
+                    None => w.step(TICK),
+                }
                 let time = start.elapsed().as_secs_f64() * 1e3;
                 (sum, worst, slowed) = (sum + time, worst.max(time), slowed + w.stats().slowed.min(1));
+                lived += w.stats().lived / 20.0;
+                late.extend(clock.filter(|ms| time > *ms).map(|ms| time - ms));
             }
             all += sum;
             line += &format!(" {:.1}", sum / 20.0);
+            pace += &format!(" {:.0}", lived * 100.0);
             if second == 14 {
                 let s = w.stats();
-                println!("загон {count}, потоков {threads}: в среднем {:.2} мс, худший тик {worst:.1}, замедлено тиков {slowed}, касаний {}, спят {}\n  по секундам:{line}", all / 300.0, s.tally.contacts, w.bodies().filter(|(_, b)| b.asleep()).count());
+                println!("загон {count}, потоков {threads}: в среднем {:.2} мс, худший тик {worst:.1}, замедлено тиков {slowed}, касаний {}, спят {}, отпечаток {:016x}\n  по секундам:{line}\n  прожито тика, %:{pace}", all / 300.0, s.tally.contacts, w.bodies().filter(|(_, b)| b.asleep()).count(), stamp(&w));
             }
+        }
+        late.sort_by(f64::total_cmp);
+        if let Some(most) = late.last() {
+            println!("  за срок вышли {} тиков: обычно на {:.1} мс, хуже всего на {most:.1}", late.len(), late[late.len() / 2]);
         }
     }
 }
@@ -284,7 +308,11 @@ fn main() {
         strolls();
     }
     if only.iter().any(|o| o == "загон") {
-        pens(8);
+        let mut threads: Vec<usize> = std::env::args().filter_map(|a| a.strip_prefix("потоков=").and_then(|n| n.parse().ok())).collect();
+        if threads.is_empty() {
+            threads.push(8);
+        }
+        threads.into_iter().for_each(pens);
         return;
     }
     if only.iter().any(|o| o == "удар") {

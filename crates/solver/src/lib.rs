@@ -8,6 +8,7 @@
 //! после каждого шага известна гарантированная граница ошибки, и проверяет её отдельный код ([`laws`]), а не сам решатель.
 
 pub mod burden;
+pub mod crew;
 pub mod laws;
 pub mod newton;
 pub mod plan;

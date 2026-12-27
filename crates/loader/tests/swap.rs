@@ -60,10 +60,10 @@ fn number(engine: i64, function: u32, input: &[u8]) -> u64 {
 
 /// Тик мира: отчёт о нём — всё, что видит игра.
 fn tick(engine: i64, world: u64) -> Vec<u8> {
-    call(engine, function::START, world, &0.05f32.to_le_bytes()).unwrap();
+    call(engine, function::START, world, &[0.05f32, 0.0].map(f32::to_le_bytes).concat()).unwrap();
     let mut report = call(engine, function::FINISH, world, &[]).unwrap();
-    // время расчёта каждый раз своё
-    report.drain(8..12);
+    // время расчёта каждый раз своё, да и потоков у движков не поровну
+    report.drain(8..16);
     report
 }
 

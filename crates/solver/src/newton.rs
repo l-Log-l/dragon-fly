@@ -24,6 +24,7 @@
 //! ([`Report::loose`]).
 
 use crate::burden::Tree;
+use crate::crew::Crew;
 use crate::plan::Plan;
 use crate::problem::{permitted, Allowed, Problem, Row, MOST_ROWS};
 use crate::small::{dot6, push6, push_outer, M6, V6};
@@ -112,10 +113,11 @@ const SHORTER: f32 = 0.25;
 const SHORTEST: f32 = 1e-3;
 /// Доля пути годится, если дала хотя бы столько от обещанного наклоном; без препятствий выходит половина.
 const WORTH: f32 = 0.1;
-/// Проходами решается куча, где тел больше стольких, а связанных пар на каждое приходится больше стольких. В меньшей точное решение не
-/// дороже, а в цепочке, как бы длинна она ни была, матрица раскладывается почти даром.
+/// Проходами решается куча, где тел больше стольких, а связанных пар больше, чем тел. В меньшей точное решение не дороже, а в цепочке, как
+/// бы длинна она ни была, матрица раскладывается почти даром.
 const CROWD: usize = 80;
-const CROWDED: f32 = 1.5;
+/// Проходы тянут цепочку долго, даже когда на ней что-то лежит, поэтому каждый шарнир прибавляет к этому порогу ещё столько пар.
+const CHAINED: f32 = 0.5;
 /// Не для проходов — тело, которое во столько раз тяжелее того, на чём держится, и башня, где нагрузка копится сильнее: чтобы донести её
 /// до низа, проходов понадобились бы сотни.
 const OVERLOAD: f32 = 10.0;
@@ -220,15 +222,16 @@ pub struct Solver {
 
 impl Solver {
     /// Плечи или состав связей сменились: прошлое разложение не годится. `links` — пары связанных тел (меньшее, большее), по
-    /// возрастанию и без повторов.
-    pub fn begin(&mut self, problem: &Problem, links: &[(u32, u32)]) {
+    /// возрастанию и без повторов; `places` — где стоят тела: большую кучу по ним делят между потоками, единица любая.
+    pub fn begin(&mut self, problem: &Problem, links: &[(u32, u32)], places: &[[i32; 3]]) {
         self.links.clear();
         self.links.extend_from_slice(links);
         self.eased.clear();
-        self.thick = problem.free.len() > CROWD && links.len() as f32 > problem.free.len() as f32 * CROWDED;
+        let chains = problem.groups.iter().filter(|group| group.count > 1 && group.allowed == Allowed::Ranges).count();
+        self.thick = problem.free.len() > CROWD && links.len() as f32 > problem.free.len() as f32 + chains as f32 * CHAINED;
         self.exact = false;
         if self.thick {
-            self.sweeps.begin(problem);
+            self.sweeps.begin(problem, places);
         }
     }
 
@@ -279,9 +282,11 @@ impl Solver {
     ///
     /// Контракт: ответ — точное решение задачи, в которой желаемые скорости строк и свободные скорости тел отличаются от
     /// заданных не больше чем на `report.error`; импульсы строго в разрешённых пределах.
-    pub fn solve(&mut self, problem: &mut Problem, masses: &[f32], y: &mut Vec<V6>, settings: &Settings) -> Report {
+    ///
+    /// `crew` — кто поможет с большой кучей. Ответ от этого не меняется.
+    pub fn solve(&mut self, problem: &mut Problem, masses: &[f32], y: &mut Vec<V6>, settings: &Settings, crew: Option<&dyn Crew>) -> Report {
         let mut report = Report::default();
-        if self.thick && self.roll(problem, masses, y, settings, &mut report) {
+        if self.thick && self.roll(problem, masses, y, settings, crew, &mut report) {
             return report;
         }
         if !self.exact {
@@ -299,8 +304,8 @@ impl Solver {
     }
 
     /// Ищет ответ проходами. `false` — нагрузка не по ним: тяжёлое лежит на лёгком, и такую кучу надо решать точно.
-    fn roll(&mut self, problem: &mut Problem, masses: &[f32], y: &mut Vec<V6>, settings: &Settings, report: &mut Report) -> bool {
-        let (sweeps, error) = self.sweeps.run(problem, settings.loose, settings.passes);
+    fn roll(&mut self, problem: &mut Problem, masses: &[f32], y: &mut Vec<V6>, settings: &Settings, crew: Option<&dyn Crew>, report: &mut Report) -> bool {
+        let (sweeps, error) = self.sweeps.run(problem, settings.loose, settings.passes, crew);
         report.sweeps = sweeps;
         let pushes = &self.sweeps.pushes;
         let burden = self.tree.burden(problem, masses, |_, group| {
@@ -310,11 +315,10 @@ impl Solver {
         let hard = self.tree.overload(masses) > OVERLOAD || burden > TOWERING;
         let mut error = error;
         if hard {
-            error = self.lift(problem, masses, settings, report);
+            error = self.lift(problem, masses, settings, crew, report);
         }
         (report.solved, report.loose, report.error) = (true, true, error);
-        y.clear();
-        y.extend((0..problem.free.len()).map(|i| self.sweeps.speed(i)));
+        y.clone_from(&self.sweeps.speeds);
         for (row, push) in problem.rows.iter_mut().zip(&self.sweeps.pushes) {
             row.push = *push;
             if row.firm {
@@ -334,7 +338,7 @@ impl Solver {
     /// Зато проходы почти верно нашли, какие связи держат. Оттуда идут точные шаги: каждый разносит нагрузку по всей куче разом, а
     /// найденный импульс сразу становится точкой отсчёта следующего. Ошибка с каждым шагом убывает на четверть-треть. Напоследок ещё
     /// несколько проходов сглаживают то, что шаги оставили у лёгких тел. (По мотивам Silcowitz, Niebe, Erleben, 2010.)
-    fn lift(&mut self, problem: &mut Problem, masses: &[f32], settings: &Settings, report: &mut Report) -> f32 {
+    fn lift(&mut self, problem: &mut Problem, masses: &[f32], settings: &Settings, crew: Option<&dyn Crew>, report: &mut Report) -> f32 {
         // чужие точки отсчёта и жёсткость потом вернутся на место
         self.start.clear();
         self.start.extend(problem.rows.iter().map(|row| row.impulse));
@@ -346,8 +350,7 @@ impl Solver {
         self.ready = false;
         let plan = std::mem::take(&mut self.plan);
         self.push.clone_from(&self.sweeps.pushes);
-        self.pair.clear();
-        self.pair.extend((0..problem.free.len()).map(|i| self.sweeps.speed(i)));
+        self.pair.clone_from(&self.sweeps.speeds);
         for _ in 0..settings.lifts {
             for (row, push) in problem.rows.iter_mut().zip(&self.push).filter(|(row, _)| row.firm) {
                 row.impulse = push.max(row.low).min(row.high) * row.share();
@@ -373,7 +376,7 @@ impl Solver {
                 row.stiffness /= FIRMER;
             }
         }
-        let (sweeps, error) = self.sweeps.lean(problem, &self.push, SMOOTH);
+        let (sweeps, error) = self.sweeps.lean(problem, &self.push, SMOOTH, crew);
         report.sweeps += sweeps;
         error
     }

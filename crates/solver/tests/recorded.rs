@@ -56,8 +56,8 @@ fn load(text: &str) -> Task {
 fn a_block_on_a_strong_head_is_not_tossed() {
     let mut task = load(include_str!("recorded/toss.txt"));
     let (mut solver, mut y) = (Solver::default(), Vec::new());
-    solver.begin(&task.problem, &task.ties);
-    let report = solver.solve(&mut task.problem, &task.masses, &mut y, &task.settings);
+    solver.begin(&task.problem, &task.ties, &vec![[0; 3]; task.masses.len()]);
+    let report = solver.solve(&mut task.problem, &task.masses, &mut y, &task.settings, None);
     let block = [0, 1, 2].map(|i| y[0][i] * task.masses[0]);
     println!("блок летит {block:.3?}, {report:?}");
     let verdict = judge(&task.problem, &task.masses, &y);

@@ -156,6 +156,19 @@ public final class Quakes {
 		return true;
 	}
 
+	private double now(Minecraft client) {
+		return time + client.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+	}
+
+	/** Как сильно сейчас трясёт, от 0 до 1. Это размах качки: сам наклон в каждый миг свой. */
+	public double force() {
+		double now = now(Minecraft.getInstance()), all = 0;
+		for (Shake shake : shakes) {
+			all += Mth.square(shake.strength((now - shake.start) / 20));
+		}
+		return Math.min(Math.sqrt(all), 1);
+	}
+
 	/** Поворачивает взгляд так, как его сейчас трясёт. */
 	public void turn(PoseStack stack) {
 		Minecraft client = Minecraft.getInstance();
@@ -163,7 +176,7 @@ public final class Quakes {
 		if (shakes.isEmpty() || part == 0) {
 			return;
 		}
-		double now = time + client.getDeltaTracker().getGameTimeDeltaPartialTick(true);
+		double now = now(client);
 		for (Shake shake : shakes) {
 			double seconds = (now - shake.start) / 20, strength = shake.strength(seconds);
 			all += strength * strength;

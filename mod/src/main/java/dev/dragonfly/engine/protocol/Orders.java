@@ -123,6 +123,12 @@ public final class Orders extends Messages {
 		bytes.putInt(highZ);
 	}
 
+	/** Сколько потоков считают; 0 — пусть решает движок. Ответ от этого не зависит, только скорость. */
+	public void threads(int count) {
+		ByteBuffer bytes = begin(9, 4);
+		bytes.putInt(count);
+	}
+
 	/**
 	 * Секция рельефа.
 	 *

@@ -79,7 +79,7 @@ class EngineTest {
 	}
 
 	private Head step() {
-		world.start(0.05f);
+		world.start(0.05f, 0);
 		Head head = new Head();
 		ByteBuffer report = world.finish();
 		head.read(report);
@@ -99,7 +99,7 @@ class EngineTest {
 	void a_box_falls_and_rests() {
 		scene(3);
 		assertNull(world.finish(), "шага не было");
-		world.start(0.05f);
+		world.start(0.05f, 0);
 		ByteBuffer report = world.finish();
 		Head head = new Head();
 		head.read(report);
@@ -182,9 +182,9 @@ class EngineTest {
 
 	@Test
 	void a_refused_call_says_why() {
-		assertTrue(assertThrows(EngineException.class, () -> world.start(5)).getMessage().contains("шаг длиной 5"));
+		assertTrue(assertThrows(EngineException.class, () -> world.start(5, 0)).getMessage().contains("шаг длиной 5"));
 		world.orders().remove(BOX);
-		world.start(0.05f);
+		world.start(0.05f, 0);
 		ByteBuffer report = world.finish();
 		String text = java.nio.charset.StandardCharsets.UTF_8.decode(report).toString();
 		assertTrue(text.contains("Remove: такого тела нет"), text);

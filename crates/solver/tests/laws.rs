@@ -1,9 +1,13 @@
 //! Законы для случайных задач и для самых тяжёлых случаев. Ответ проверяет отдельный код, а не решатель.
 
+use solver::crew::{Crew, Work};
 use solver::laws::{judge, outside};
 use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE};
 use solver::problem::{Allowed, Inertia, Problem, Row};
 use solver::small::{cross, dot3, V3, V6};
+use std::sync::{Arc, Mutex};
+use std::thread::{sleep, spawn, JoinHandle};
+use std::time::Duration;
 
 struct Random(u64);
 
@@ -132,16 +136,29 @@ impl Scene {
         self.links.dedup();
     }
 
+    /// Где стоят тела, пока делят кучу: в кубе, как в [`crowd`]. Остальным кучам всё равно: они малы.
+    fn places(&self) -> Vec<[i32; 3]> {
+        let side = (1..).find(|n| n * n * n >= self.bodies.len()).unwrap_or(1);
+        (0..self.bodies.len()).map(|i| [i % side, i / (side * side), i / side % side].map(|c| c as i32)).collect()
+    }
+
     fn solve(&mut self) -> (Vec<V6>, Report) {
         self.solve_with(&Settings::default())
     }
 
     fn solve_with(&mut self, settings: &Settings) -> (Vec<V6>, Report) {
+        self.solve_together(settings, None)
+    }
+
+    fn solve_together(&mut self, settings: &Settings, crew: Option<&dyn Crew>) -> (Vec<V6>, Report) {
+        self.solve_by(&mut Solver::default(), settings, crew)
+    }
+
+    fn solve_by(&mut self, solver: &mut Solver, settings: &Settings, crew: Option<&dyn Crew>) -> (Vec<V6>, Report) {
         let masses: Vec<f32> = self.bodies.iter().map(|b| b.mass).collect();
         let mut y = Vec::new();
-        let mut solver = Solver::default();
-        solver.begin(&self.problem, &self.links);
-        let report = solver.solve(&mut self.problem, &masses, &mut y, settings);
+        solver.begin(&self.problem, &self.links, &self.places());
+        let report = solver.solve(&mut self.problem, &masses, &mut y, settings, crew);
         (y, report)
     }
 
@@ -418,14 +435,15 @@ fn block_on_a_slope_obeys_coulomb() {
 }
 
 /// Куб из ящиков 5×5×5: каждый стоит на нижнем четырьмя углами и касается соседей боками. `kilos` — сколько весит ящик на этом этаже.
-fn crowd(r: &mut Random, kilos: impl Fn(usize, &mut Random) -> f32, rush: f32) -> Scene {
+fn crowd(r: &mut Random, side: usize, kilos: impl Fn(usize, &mut Random) -> f32, rush: f32) -> Scene {
     let mut s = Scene::new();
-    let place = |x: usize, y: usize, z: usize| (y * 25 + z * 5 + x) as u32;
-    for i in 0..125 {
+    let (floor, count) = (side * side, side * side * side);
+    let place = |x: usize, y: usize, z: usize| (y * floor + z * side + x) as u32;
+    for i in 0..count {
         let (v, w) = (r.vector(rush), r.vector(rush * 0.5));
-        s.body(brick(kilos(i / 25, r), [1.0; 3]), [v[0], v[1] + DOWN, v[2]], w);
+        s.body(brick(kilos(i / floor, r), [1.0; 3]), [v[0], v[1] + DOWN, v[2]], w);
     }
-    for (x, y, z) in (0..125).map(|i| (i % 5, i / 25, i / 5 % 5)) {
+    for (x, y, z) in (0..count).map(|i| (i % side, i / floor, i / side % side)) {
         let me = place(x, y, z);
         for (a, b) in corners(0.5) {
             let mut on = vec![(me, [a, -0.5, b])];
@@ -464,7 +482,7 @@ fn a_crowd_is_solved_roughly_but_honestly() {
     for round in 0..40 {
         let rush = [0.0, 0.05, 1.0, 10.0][round % 4];
         // во второй половине тяжёлое вперемешку с лёгким
-        let mut s = crowd(&mut r, |_, r| if round < 20 { 1000.0 + 2000.0 * r.unit() } else { 10f32.powf(1.0 + 3.5 * r.unit()) }, rush);
+        let mut s = crowd(&mut r, 5, |_, r| if round < 20 { 1000.0 + 2000.0 * r.unit() } else { 10f32.powf(1.0 + 3.5 * r.unit()) }, rush);
         let (y, report) = s.solve();
         assert!(report.solved && report.loose, "{report:?}");
         assert_eq!(report.guesses > 0, round >= 20, "раунд {round}: {report:?}");
@@ -483,7 +501,7 @@ fn a_crowd_is_solved_roughly_but_honestly() {
 fn patient_passes_reach_the_exact_answer() {
     let mut r = Random(6);
     for rush in [0.0, 0.3, 5.0] {
-        let mut s = crowd(&mut r, |_, r| 1000.0 + 2000.0 * r.unit(), rush);
+        let mut s = crowd(&mut r, 5, |_, r| 1000.0 + 2000.0 * r.unit(), rush);
         let (y, report) = s.solve_with(&Settings { loose: 1e-4, passes: 20_000, ..Settings::default() });
         println!("скорости до {rush}: {report:?}");
         assert!(report.loose && report.sweeps < 20_000);
@@ -502,7 +520,7 @@ fn patient_passes_reach_the_exact_answer() {
 fn a_heavy_top_on_a_light_crowd_is_held() {
     let weight = 25.0 * (30_000.0 + 400.0) * -DOWN;
     let held = |lifts: u32| {
-        let mut s = crowd(&mut Random(7), |floor, _| if floor == 4 { 30_000.0 } else { 100.0 }, 0.0);
+        let mut s = crowd(&mut Random(7), 5, |floor, _| if floor == 4 { 30_000.0 } else { 100.0 }, 0.0);
         let mut steps = Vec::new();
         for _ in 0..8 {
             let (y, _) = s.solve_with(&Settings { lifts, loose: 0.003, passes: 16, ..Settings::default() });
@@ -519,4 +537,80 @@ fn a_heavy_top_on_a_light_crowd_is_held() {
     let (without, with) = (held(0), held(Settings::default().lifts));
     assert!(without[7].0 < 0.7 && without[7].1 < -0.5, "{without:?}");
     assert!(with[4..].iter().all(|(held, speed)| (held - 1.0).abs() < 0.15 && speed.abs() < 0.02), "{with:?}");
+}
+
+/// Помощники: каждый — свой поток, и приходят они когда попало, а то и к самому концу.
+struct Helpers {
+    hands: usize,
+    came: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Crew for Helpers {
+    fn hands(&self) -> usize {
+        self.hands
+    }
+
+    fn call(&self, work: Arc<dyn Work>, hands: usize) {
+        for n in 0..hands {
+            let work = work.clone();
+            self.came.lock().unwrap().push(spawn(move || {
+                sleep(Duration::from_micros(n as u64 % 4 * 100));
+                work.help();
+            }));
+        }
+    }
+
+    fn dismiss(&self, _: &Arc<dyn Work>) {}
+}
+
+/// Сколько бы ни было помощников и когда бы они ни пришли, ответ один и тот же до бита. В том числе когда есть связь сразу между многими
+/// долями и когда проходов мало и кучу доводят точные шаги.
+#[test]
+fn helpers_do_not_change_a_bit() {
+    for (side, roped, heavy) in [(5, false, false), (8, false, false), (8, true, false), (8, true, true)] {
+        let solved = |hands: usize| {
+            let mut s = crowd(&mut Random(11), side, |floor, r| if heavy && floor + 1 == side { 40_000.0 } else { 500.0 + 2000.0 * r.unit() }, 1.0);
+            if roped {
+                // верёвка через четыре дальних угла
+                let far = [0, side - 1, side * side * side - side, side * side * side - 1].map(|body| (body as u32, [0.0, 0.5, 0.0]));
+                s.ball(&far);
+            }
+            let helpers = Helpers { hands, came: Mutex::default() };
+            let mut bits = Vec::new();
+            // второе решение начинает с того, на чём остановилось первое
+            for _ in 0..2 {
+                let (y, report) = s.solve_together(&Settings::default(), Some(&helpers));
+                assert!(report.solved && report.loose && (report.guesses > 0) == heavy, "{report:?}");
+                bits.extend(y.iter().flatten().map(|c| c.to_bits()));
+                bits.extend(s.problem.rows.iter().map(|row| row.push.to_bits()));
+                s.problem.accept(GIVE);
+            }
+            helpers.came.into_inner().unwrap().into_iter().for_each(|helper| helper.join().unwrap());
+            bits
+        };
+        let alone = solved(0);
+        for hands in [1, 3, 7, 15] {
+            for _ in 0..3 {
+                assert!(solved(hands) == alone, "сторона {side}, верёвка {roped}, тяжёлый верх {heavy}, помощников {hands}");
+            }
+        }
+    }
+}
+
+/// Решатель помнит списки, а не прошлую кучу: после любой другой он отвечает так же, как новый.
+#[test]
+fn a_used_solver_answers_like_a_new_one() {
+    let scene = |n: usize| match n {
+        0 => crowd(&mut Random(21), 8, |_, r| 500.0 + 2000.0 * r.unit(), 5.0),
+        1 => crowd(&mut Random(22), 5, |_, r| 500.0 + 2000.0 * r.unit(), 0.3),
+        2 => crowd(&mut Random(23), 6, |floor, _| if floor == 5 { 30_000.0 } else { 100.0 }, 0.0),
+        _ => crowd(&mut Random(24), 3, |_, r| 500.0 + 2000.0 * r.unit(), 1.0),
+    };
+    let mut used = Solver::default();
+    for n in [0, 1, 0, 2, 1, 3, 2, 3, 0, 3, 1] {
+        let (mut one, mut two) = (scene(n), scene(n));
+        let (new, old) = (one.solve_by(&mut Solver::default(), &Settings::default(), None), two.solve_by(&mut used, &Settings::default(), None));
+        let bits = |s: &Scene, y: &[V6]| y.iter().flatten().copied().chain(s.problem.rows.iter().map(|row| row.push)).map(f32::to_bits).collect::<Vec<_>>();
+        assert!(bits(&one, &new.0) == bits(&two, &old.0) && new.1 == old.1, "куча {n}: {:?} и {:?}", new.1, old.1);
+    }
 }

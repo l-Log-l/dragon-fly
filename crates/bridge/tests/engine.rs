@@ -2,7 +2,7 @@
 
 use dragonfly_engine::engine::{function, Engine, FAILED, SHORT};
 use dragonfly_engine::protocol::*;
-use dragonfly_engine::record::play;
+use dragonfly_engine::record::{play, Played};
 use dragonfly_engine::wire::{Boxes, Cells, Reader, Wire};
 use kernel::check::{in_parallel, Random};
 use kernel::fixed::Point;
@@ -37,6 +37,7 @@ struct Report {
     awake: u32,
     asleep: u32,
     waiting: u32,
+    slowed: u32,
     moved: Vec<Moved>,
     filled: Vec<Filled>,
     struck: Vec<Struck>,
@@ -97,9 +98,14 @@ impl<'a> Game<'a> {
     }
 
     fn tick(&mut self) -> Report {
+        self.tick_within(0.0)
+    }
+
+    /// Шаг, который вправе идти столько настоящих секунд; 0 — предела по часам нет.
+    fn tick_within(&mut self, span: f32) -> Report {
         let orders = std::mem::take(&mut self.orders);
         self.call(function::ORDERS, &orders).unwrap();
-        self.call(function::START, &TICK.to_le_bytes()).unwrap();
+        self.call(function::START, &step(span)).unwrap();
         read_report(&self.call(function::FINISH, &[]).unwrap())
     }
 
@@ -138,6 +144,10 @@ impl<'a> Game<'a> {
     }
 }
 
+fn step(span: f32) -> Vec<u8> {
+    [TICK.to_le_bytes(), span.to_le_bytes()].concat()
+}
+
 fn fault(engine: &Engine) -> String {
     let mut out = vec![0; 4096];
     let size = engine.call(function::FAULT, 0, &[], &mut out);
@@ -163,6 +173,7 @@ fn read_report(bytes: &[u8]) -> Report {
         awake: head.awake,
         asleep: head.asleep,
         waiting: head.waiting,
+        slowed: head.slowed,
         moved: list(from, |f| Moved::read(f).unwrap()),
         filled: list(from, |f| Filled::read(f).unwrap()),
         struck: list(from, |f| Struck::read(f).unwrap()),
@@ -652,13 +663,13 @@ fn a_report_is_taken_exactly_once() {
     let mut game = Game::new(&engine);
     assert!(game.call(function::FINISH, &[]).unwrap_err().contains("нового шага не было"));
     game.tick();
-    game.call(function::START, &TICK.to_le_bytes()).unwrap();
-    assert!(game.call(function::START, &TICK.to_le_bytes()).unwrap_err().contains("отчёт"));
+    game.call(function::START, &step(0.0)).unwrap();
+    assert!(game.call(function::START, &step(0.0)).unwrap_err().contains("отчёт"));
     assert!(game.call(function::SAVE, &[]).unwrap_err().contains("отчёт"));
     game.call(function::FINISH, &[]).unwrap();
     assert!(game.call(function::SAVE, &[]).is_ok());
     assert_eq!(engine.call(function::CLOSE, game.world, &[], &mut []), 0);
-    assert!(game.call(function::START, &TICK.to_le_bytes()).unwrap_err().contains("нет"));
+    assert!(game.call(function::START, &step(0.0)).unwrap_err().contains("нет"));
     assert_eq!(engine.call(function::CLOSE, game.world, &[], &mut []), FAILED);
     assert_eq!(engine.call(99, 0, &[], &mut []), FAILED);
 }
@@ -796,6 +807,34 @@ fn a_recording_plays_back_exactly() {
             assert!(played.parted.is_some(), "раунд {round}: подмена импульса не замечена");
         }
     });
+}
+
+/// Шаг, у которого кончилось время, на другой машине прервался бы не там. Поэтому запись помнит, где кого остановили.
+#[test]
+fn a_recording_remembers_where_time_ran_out() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    // каменный куб пробивает толщу стекла: работы тут на много миллисекунд
+    game.floor(2);
+    for i in 0..48 {
+        game.order(Order::Terrain { at: [i % 4 - 2, i / 16 - 3, i / 4 % 4 - 2], states: Packed::single(GLASS), placed: Cells::default() });
+    }
+    let id = body_id(0);
+    game.brick(id, [16; 3], STONE, pose(-8.0, 1.0, -8.0));
+    game.order(Order::Motion { body: id, velocity: [3.0, -80.0, 5.0], spin: [0.3, 0.1, 0.2] });
+    game.tick();
+    game.call(function::RECORD, &1000u32.to_le_bytes()).unwrap();
+    let mut slowed = 0;
+    for tick in 0..40 {
+        // через раз часов нет вовсе: такие шаги повторяются сами
+        slowed += game.tick_within([0.0, 1e-6, 0.002][tick % 3]).slowed;
+    }
+    assert!(slowed > 5, "остановок {slowed}");
+    let file = game.call(function::RECORDING, &[]).unwrap();
+    for threads in [1, 4] {
+        assert_eq!(play(&file, threads, |_, _, _| ()).unwrap(), Played { steps: 40, parted: None }, "потоков {threads}");
+    }
+    assert!(game.call(function::START, &step(-1.0)).unwrap_err().contains("не меньше нуля"));
 }
 
 /// Движок зовут сразу из нескольких потоков: каждый мир остаётся сам собой.

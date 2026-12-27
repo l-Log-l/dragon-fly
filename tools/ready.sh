@@ -97,7 +97,7 @@ client() {
   local told=$code
   if [ -z "${3:-}" ] && [ $code = 124 ] && grep -q "textures/atlas/blocks.png-atlas" "$home/client-$name.log"; then code=0 told="0, дошёл до меню"; fi
   echo "$1: код $told за $((SECONDS - start)) с"
-  grep -E "Incompatible|incompatible with|AssertionError|Game crashed|Couldn't compile|НА ВИД|ДРАЙВЕР|^java\..*(Exception|Error)" "$home/client-$name.log" | grep -v OpenAL | cut -c1-300 | head -8 || true
+  grep -E "Incompatible|incompatible with|AssertionError|Game crashed|Couldn't compile|НА ВИД|ДРАЙВЕР|^java\..*(Exception|Error)" "$home/client-$name.log" | grep -vE "OpenAL|lspci" | cut -c1-300 | head -8 || true
   # не каждая сцена снимает кадры
   [ ! -d screenshots ] || { rm -rf "$root/.cache/out/ready-$name" && cp -r screenshots "$root/.cache/out/ready-$name"; }
   [ "$code" = 0 ]

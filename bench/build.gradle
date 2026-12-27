@@ -30,6 +30,8 @@ subprojects {
 		modImplementation "net.fabricmc:fabric-loader:${loader_version}"
 		modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
 		played "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+		// вместе с кем: -Pwith=sodium:rkdTcxoT — мод и номер его версии на Modrinth
+		(findProperty('with') ?: '').split(',').findAll().each { played "maven.modrinth:${it}" }
 	}
 
 	sourceSets.main {

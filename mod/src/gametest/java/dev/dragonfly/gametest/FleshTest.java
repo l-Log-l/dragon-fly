@@ -15,13 +15,18 @@ import dev.dragonfly.construct.Flesh;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.entity.Ride;
+import dev.dragonfly.entity.Wounds;
+import dev.dragonfly.net.BlowPayload;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.chicken.Chicken;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
@@ -41,7 +46,7 @@ public class FleshTest {
 		return ServerConstructs.of(test.getLevel()).flesh();
 	}
 
-	/** Ящик ложится на спину коровы и засыпает, а без неё падает на пол. */
+	/** Ящик ложится на спину коровы и засыпает, а без неё падает на пол. Полблока высоты — от силы полсердца. */
 	@GameTest(maxTicks = 160)
 	public void a_box_lies_on_a_cow(GameTestHelper test) {
 		Shipyard.floor(test);
@@ -57,7 +62,7 @@ public class FleshTest {
 				near(test, "вес на корове", -box.mass() * GRAVITY, flesh(test).load(cow).y, box.mass() * 0.1);
 				check(test, box.asleep(), "ящик не уснул");
 				check(test, cow.position().distanceTo(stood) < 0.05, "корову сдвинуло на %.3f", cow.position().distanceTo(stood));
-				check(test, cow.getHealth() == cow.getMaxHealth(), "корова ранена: %.1f", cow.getHealth());
+				check(test, cow.getHealth() >= cow.getMaxHealth() - 1, "корова ранена: %.1f", cow.getHealth());
 				cow.discard();
 			} else if (t == 130) {
 				near(test, "ящик на полу", 1, bottom(test, box), 0.02);
@@ -85,6 +90,123 @@ public class FleshTest {
 				near(test, "ящик над коровой", went, middle(test, box), 0.45);
 				near(test, "низ ящика", 1 + cow.getBbHeight() + Flesh.CROWN, bottom(test, box), 0.05);
 				cow.discard();
+				test.succeed();
+			}
+		});
+	}
+
+	/** Упавшее сверху ранит настолько, сколько весит и сколько летело: шерсть едва заденет, доски ушибут, железо раздавит. */
+	@GameTest(structure = WIDE, maxTicks = 100)
+	public void what_falls_hurts_by_its_weight(GameTestHelper test) {
+		open(test);
+		fill(test, 0, 0, 0, 23, 0, 7, Blocks.STONE);
+		Block[] loads = {Blocks.WHITE_WOOL, Blocks.OAK_PLANKS, Blocks.IRON_BLOCK};
+		Cow[] cows = new Cow[3];
+		ServerConstruct[] boxes = new ServerConstruct[3];
+		for (int i = 0; i < 3; i++) {
+			cows[i] = test.spawnWithNoFreeWill(EntityType.COW, new Vec3(3.5 + 8 * i, 1, 3.5));
+			fill(test, 3 + 8 * i, 6, 3, 3 + 8 * i, 6, 3, loads[i]);
+			boxes[i] = assemble(test, 3 + 8 * i, 6, 3, 3 + 8 * i, 6, 3);
+		}
+		DamageSource[] source = {null};
+		live(test, boxes[0], t -> {
+			if (source[0] == null) {
+				// игра помнит его только две секунды
+				source[0] = cows[1].getLastDamageSource();
+			}
+			if (t == 60) {
+				float[] lost = new float[3];
+				for (int i = 0; i < 3; i++) {
+					lost[i] = cows[i].getMaxHealth() - cows[i].getHealth();
+				}
+				// 3,6 блока до спины: по 35 Дж на килограмм груза, а корова весит 122 кг
+				check(test, lost[0] <= 1, "шерсть ранила на %.1f", lost[0]);
+				check(test, lost[1] >= 4 && lost[1] <= 7, "доски ранили на %.1f", lost[1]);
+				check(test, cows[2].isDeadOrDying(), "железо ранило всего на %.1f", lost[2]);
+				check(test, source[0].is(DamageTypeTags.DAMAGES_HELMET), "не сверху: %s", source[0]);
+				for (Cow cow : cows) {
+					cow.discard();
+				}
+				test.succeed();
+			}
+		});
+	}
+
+	/** Прижатому к скале бежать некуда: медленная плита, которая другого лишь подвинет, его давит. */
+	@GameTest(structure = WIDE, maxTicks = 100)
+	public void a_slow_wall_crushes_against_a_rock(GameTestHelper test) {
+		open(test);
+		fill(test, 0, 0, 0, 23, 0, 16, Blocks.STONE);
+		fill(test, 10, 1, 2, 11, 3, 4, Blocks.OBSIDIAN);
+		Cow[] cows = new Cow[2];
+		ServerConstruct[] walls = new ServerConstruct[2];
+		for (int i = 0; i < 2; i++) {
+			cows[i] = test.spawnWithNoFreeWill(EntityType.COW, new Vec3(9.52, 1, 3.5 + 10 * i));
+			fill(test, 5, 1, 2 + 10 * i, 5, 3, 4 + 10 * i, Blocks.IRON_BLOCK);
+			walls[i] = assemble(test, 5, 1, 2 + 10 * i, 5, 3, 4 + 10 * i);
+		}
+		double stood = cows[1].getX();
+		live(test, walls[0], t -> {
+			for (ServerConstruct wall : walls) {
+				Shipyard.steer(test, wall, t > 5 && t < 45 ? new Vec3(2.5, 0, 0) : Vec3.ZERO, Vec3.ZERO);
+			}
+			if (t == 50) {
+				check(test, cows[0].getMaxHealth() - cows[0].getHealth() >= 4, "у скалы осталось %.1f", cows[0].getHealth());
+				check(test, cows[1].getHealth() == cows[1].getMaxHealth(), "на просторе осталось %.1f", cows[1].getHealth());
+				check(test, cows[1].getX() > stood + 1, "на просторе не подвинуло: %.2f", cows[1].getX() - stood);
+				for (Cow cow : cows) {
+					cow.discard();
+				}
+				test.succeed();
+			}
+		});
+	}
+
+	/** Раненого убрали в тот же тик: счёт ему больше не предъявить. */
+	@GameTest
+	public void the_struck_may_vanish(GameTestHelper test) {
+		Cow cow = test.spawnWithNoFreeWill(EntityType.COW, new Vec3(3.5, 1, 3.5));
+		Wounds wounds = new Wounds(test.getLevel());
+		wounds.add(cow, 0, 1e6, 100, true);
+		cow.discard();
+		wounds.tick();
+		test.succeed();
+	}
+
+	/** Игрока ранит то, что видел его клиент: на сервере корабль чуть впереди и задел бы и увернувшегося. */
+	@GameTest(structure = WIDE, maxTicks = 100)
+	public void a_player_is_hurt_when_his_game_saw_it(GameTestHelper test) {
+		open(test);
+		fill(test, 0, 0, 0, 23, 0, 7, Blocks.STONE);
+		ServerPlayer[] players = new ServerPlayer[2];
+		ServerConstruct[] boxes = new ServerConstruct[2];
+		for (int i = 0; i < 2; i++) {
+			players[i] = guest(test, GameType.SURVIVAL);
+			put(players[i], test.absoluteVec(new Vec3(3.5 + 12 * i, 1, 3.5)));
+			players[i].setOnGround(true);
+			fill(test, 3 + 12 * i, 6, 3, 3 + 12 * i, 6, 3, Blocks.OAK_PLANKS);
+			boxes[i] = assemble(test, 3 + 12 * i, 6, 3, 3 + 12 * i, 6, 3);
+		}
+		int[] told = {0};
+		live(test, boxes[0], t -> {
+			for (ServerPlayer player : players) {
+				player.connection.tick();
+			}
+			if (told[0] == 0 && flesh(test).load(players[0]).y < 0) {
+				check(test, players[0].getHealth() == 20, "ранен раньше, чем сказал его клиент: %.1f", players[0].getHealth());
+				told[0] = t;
+				ServerConstructs.of(test.getLevel()).walking().struck(players[0], new BlowPayload(boxes[0].id, new Vec3(0, -1, 0), 0.35f, false));
+				check(test, players[0].getHealth() < 20, "удара не было");
+			}
+			if (told[0] > 0 && t == told[0] + 10) {
+				// ящик ещё давит: всей его энергии хватило бы на падение с десяти блоков, но часть ушла в пол
+				check(test, players[0].getHealth() <= 16 && players[0].getHealth() >= 10, "ранен на %.1f", 20 - players[0].getHealth());
+			}
+			if (t == 60) {
+				check(test, told[0] > 0, "ящик не долетел");
+				check(test, players[1].getHealth() == 20, "а увернувшийся ранен: %.1f", players[1].getHealth());
+				leave(players[0]);
+				leave(players[1]);
 				test.succeed();
 			}
 		});

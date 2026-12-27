@@ -80,6 +80,77 @@ fn a_box_lies_on_a_head() {
     assert!((height(&w, crate_) - 0.5).abs() < 0.01, "ящик на высоте {}", height(&w, crate_));
 }
 
+/// Сколько энергии существо приняло на себя за столько тиков и от кого.
+fn bruised(w: &mut World, id: Id, ticks: u32) -> (f32, Option<Id>) {
+    let (mut energy, mut by) = (0.0, None);
+    for _ in 0..ticks {
+        run(w, 1);
+        let being = w.body(id).unwrap().being;
+        energy += being.bruise;
+        by = by.or(being.by);
+    }
+    (energy, by)
+}
+
+/// Упавшее на голову отдаёт ей всё, что набрало в полёте, — а легло, и больше не вредит.
+#[test]
+fn a_falling_box_spends_its_energy_on_the_head() {
+    for (drop, state, kilos) in [(0.5, PINE, 500.0), (2.0, PINE, 500.0), (2.0, WOOL, 10.0)] {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 2, STONE);
+        let crate_ = body(&mut w, &brick([1, 1, 1], state), at(-0.5, 1.8 + drop, -0.5), Quat::IDENTITY);
+        let steve = player(&mut w, [0.0; 3]);
+        lead(&mut w, steve, [0.0; 3], [0.0; 3], 70_000.0);
+        let (energy, by) = bruised(&mut w, steve, 40);
+        let want = kilos * 10.0 * drop as f32;
+        assert!((energy / want - 1.0).abs() < 0.15 && by == Some(crate_), "с {drop}: {energy} Дж вместо {want}, от {by:?}");
+        let (later, _) = bruised(&mut w, steve, 40);
+        assert!(later < 0.01 * want, "лежачий ящик давит на {later} Дж");
+    }
+}
+
+/// Непосильное продавливает и отдаёт столько, сколько существо успело упереться: сила на путь сквозь него.
+#[test]
+fn what_cannot_be_held_crushes() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 2, STONE);
+    body(&mut w, &brick([3, 3, 3], STONE), at(-1.5, 3.8, -1.5), Quat::IDENTITY);
+    let steve = player(&mut w, [0.0; 3]);
+    lead(&mut w, steve, [0.0; 3], [0.0; 3], 70_000.0);
+    let (energy, _) = bruised(&mut w, steve, 60);
+    let want = 70_000.0 * 1.8;
+    assert!((energy / want - 1.0).abs() < 0.2, "{energy} Дж вместо {want}");
+}
+
+/// Кого корабль сбил на ходу, тот улетает с его скоростью, а ранит его ровно так, как падение с ней: это видно и по энергии.
+#[test]
+fn a_ship_hurts_as_much_as_a_fall_does() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 2, AIR);
+    w.set_gravity(0.0);
+    let ship = body(&mut w, &brick([4, 4, 4], STONE), at(-5.0, 0.0, -2.0), Quat::IDENTITY);
+    w.body_mut(ship).unwrap().velocity = [20.0, 0.0, 0.0];
+    let steve = player(&mut w, [0.0, 1.0, 0.0]);
+    lead(&mut w, steve, [0.0, 1.0, 0.0], [0.0; 3], 400.0);
+    let (energy, by) = bruised(&mut w, steve, 2);
+    assert!((energy / 14_000.0 - 1.0).abs() < 0.05 && by == Some(ship), "{energy} Дж вместо 14 000, от {by:?}");
+}
+
+/// Самому идти в стену не больно, как и ехать на том, что идёт вровень.
+#[test]
+fn walking_into_a_wall_does_not_hurt() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 3, STONE);
+    body(&mut w, &brick([4, 4, 4], STONE), at(0.35, 0.0, -2.0), Quat::IDENTITY);
+    let steve = player(&mut w, [0.0; 3]);
+    let mut energy = 0.0;
+    for _ in 0..40 {
+        lead(&mut w, steve, [0.0; 3], [4.3, 0.0, 0.0], 1000.0);
+        energy += bruised(&mut w, steve, 1).0;
+    }
+    assert!(energy < 1.0, "{energy} Дж");
+}
+
 #[test]
 fn a_box_put_off_the_middle_slides_down() {
     let mut w = new_world();
@@ -142,6 +213,8 @@ fn a_cow_is_strong_upwards_and_not_sideways() {
     let lost = speed(&free, same) - speed(&w, raft);
     assert!(lost > 0.01 && lost < 0.2, "потеряно {lost}");
     assert!(strayed(&w, cow) > 0.1, "{:?}", w.body(cow).unwrap().being);
+    let flung = w.body(cow).unwrap().flung();
+    assert!((flung[0] - speed(&w, raft)).abs() < 0.3 && flung[1].abs() < 0.3, "{flung:?}");
 }
 
 #[test]

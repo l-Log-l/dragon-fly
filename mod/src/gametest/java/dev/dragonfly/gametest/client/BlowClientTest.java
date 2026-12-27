@@ -5,6 +5,7 @@ import static dev.dragonfly.gametest.client.Deck.check;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.entity.Ride;
+import dev.dragonfly.gametest.Shipyard;
 import dev.dragonfly.gametest.mixin.ServerGamePacketListenerImplAccessor;
 import java.util.List;
 import java.util.function.IntFunction;
@@ -13,6 +14,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 
@@ -42,27 +44,35 @@ public class BlowClientTest implements FabricClientGameTest {
 			context.waitTicks(10);
 			server.runCommand("fill -8 100 -4 60 100 14 obsidian");
 
-			String wall = rammed(false), boat = rammed(true), jolt = jolted(), fall = fallen();
-			System.out.printf("УДАРЫ: стена — %s; в лодке — %s; рывок — %s; падение с палубой — %s%n", wall, boat, jolt, fall);
+			String wall = rammed("стена", false, 20.7, 6), boat = rammed("в лодке", true, 17, 4), wreck = wrecked(), jolt = jolted(), fall = fallen();
+			System.out.printf("УДАРЫ: стена — %s; в лодке — %s; лодка вдребезги — %s; рывок — %s; падение с палубой — %s%n", wall, boat, wreck, jolt, fall);
 		}
 	}
 
-	/** Стена идёт на игрока со скоростью чуть больше 20 блоков/с: пол её притормаживает. */
-	private String rammed(boolean boat) {
-		String name = boat ? "в лодке" : "стена";
+	private void board() {
+		server.runCommand("execute as @p at @s run summon oak_boat ~ ~ ~");
+		context.waitTicks(5);
+		server.runCommand("execute as @p run ride @s mount @e[type=oak_boat,limit=1]");
+		context.waitTicks(10);
+	}
+
+	/**
+	 * Стена идёт на игрока и сбивает его.
+	 *
+	 * @param speed чуть больше, чем надо, блоков/с: пол её притормаживает
+	 * @param harm сколько здоровья он потеряет; лодка выносит четыре
+	 */
+	private String rammed(String name, boolean boat, double speed, int harm) {
 		ready(20.5, FLOOR + 1);
 		if (boat) {
-			server.runCommand("execute as @p at @s run summon oak_boat ~ ~ ~");
-			context.waitTicks(5);
-			server.runCommand("execute as @p run ride @s mount @e[type=oak_boat,limit=1]");
-			context.waitTicks(10);
+			board();
 		}
 		server.runCommand("fill 6 101 3 6 103 7 obsidian");
 		assemble("6 101 3 6 103 7");
 		int teleports = teleports();
 		Vec3 from = feet();
 		double[] fastest = {0};
-		int hit = until(name, t -> new Vec3(Math.min(t * 2, 20.7), 0, 0), 60, () -> feet().x > from.x + 0.01);
+		int hit = until(name, t -> new Vec3(Math.min(t * 2, speed), 0, 0), 60, () -> feet().x > from.x + 0.01);
 		context.takeScreenshot("blow-" + (boat ? "boat" : "wall") + "-1");
 		Vec3 last = feet();
 		StringBuilder trace = new StringBuilder();
@@ -77,8 +87,8 @@ public class BlowClientTest implements FabricClientGameTest {
 			last = feet();
 		}
 		float lost = 20 - health();
-		check(lost == 3, "%s: потерял %.1f, а должен 3", name, lost);
-		check(fastest[0] > 0.8 && fastest[0] < 1.3, "%s: летел со скоростью %.2f блока за тик%s", name, fastest[0], trace);
+		check(lost == harm, "%s: потерял %.1f, а должен %d", name, lost, harm);
+		check(fastest[0] > 0.8 * speed / 20 && fastest[0] < 1.3 * speed / 20, "%s: летел со скоростью %.2f блока за тик%s", name, fastest[0], trace);
 		check(teleports() == teleports, "%s: сервер переставлял игрока %d раз", name, teleports() - teleports);
 		together(name);
 		if (boat) {
@@ -87,6 +97,37 @@ public class BlowClientTest implements FabricClientGameTest {
 		}
 		clear();
 		return "на %d тике, потерял %.0f, улетел на %.1f".formatted(hit, lost, last.x - from.x);
+	}
+
+	/** Быстрый корпус разбивает лодку, а игрока сбивает уже сам. Удар всё равно один, и внутри корпуса никто не остался. */
+	private String wrecked() {
+		String name = "лодка вдребезги";
+		ready(20.5, FLOOR + 1);
+		board();
+		server.runCommand("fill 2 101 3 6 103 7 obsidian");
+		assemble("2 101 3 6 103 7");
+		int teleports = teleports();
+		Vec3 from = feet();
+		until(name, t -> new Vec3(Math.min(t * 2, 20.7), 0, 0), 60, () -> feet().x > from.x + 0.01);
+		StringBuilder trace = new StringBuilder();
+		// на сервере корпус впереди того, что видит игрок: дольше десяти тиков внутри него не дышат
+		for (int t = 0; t < 44; t++) {
+			deck.steer(new Vec3(t < 14 ? 20.7 : 0, 0, 0), Vec3.ZERO);
+			if (t == 8) {
+				context.takeScreenshot("blow-wreck");
+			}
+			trace.append("\n").append(t).append(": ").append(where());
+		}
+		float lost = 20 - health();
+		check(!context.computeOnClient(client -> client.player.isPassenger()), "%s: лодка цела", name);
+		check(lost == 6, "%s: потерял %.1f, а должен 6%s", name, lost, trace);
+		double front = server.computeOnServer(minecraft -> Deck.of(minecraft.overworld()).bounds().maxX);
+		check(feet().x > front, "%s: игрок на %.1f, а корпус уже на %.1f%s", name, feet().x, front, trace);
+		check(teleports() == teleports, "%s: сервер переставлял игрока %d раз", name, teleports() - teleports);
+		together(name);
+		server.runCommand("kill @e[type=item]");
+		clear();
+		return "потерял %.0f, улетел на %.1f".formatted(lost, feet().x - from.x);
 	}
 
 	/** Палуба, на которой он стоит, плавно разгоняется и врезается: стоит она, а летит он. */
@@ -164,7 +205,7 @@ public class BlowClientTest implements FabricClientGameTest {
 
 	private void clear() {
 		server.runOnServer(minecraft -> List.copyOf(ServerConstructs.of(minecraft.overworld()).all()).forEach(construct -> {
-			for (BlockPos pos : BlockPos.betweenClosed(construct.zero.offset(-10, -4, -10), construct.zero.offset(10, 4, 10))) {
+			for (BlockPos pos : Shipyard.cells(construct)) {
 				minecraft.overworld().removeBlock(pos, false);
 			}
 		}));
@@ -190,6 +231,16 @@ public class BlowClientTest implements FabricClientGameTest {
 		return context.computeOnClient(client -> {
 			Entity entity = client.player.getRootVehicle();
 			return "своя %s, несёт %s, на земле %s".formatted(entity.getDeltaMovement(), Ride.of(entity) == null ? "—" : Ride.of(entity).drift(), entity.onGround());
+		});
+	}
+
+	/** Где игрок и передний край корпуса у него и на сервере и чем игрок ранен. */
+	private String where() {
+		String here = context.computeOnClient(client -> "у себя %.2f %.2f, корпус %.2f".formatted(client.player.getX(), client.player.getY(), Deck.of(client).bounds().maxX)) + ", " + state();
+		return here + server.computeOnServer(minecraft -> {
+			ServerPlayer player = minecraft.getPlayerList().getPlayers().getFirst();
+			return "; на сервере %.2f %.2f, корпус %.2f, здоровье %.1f, ранен %s".formatted(player.getX(), player.getY(), Deck.of(minecraft.overworld()).bounds().maxX, player.getHealth(),
+					player.getLastDamageSource() == null ? "—" : player.getLastDamageSource().getMsgId());
 		});
 	}
 

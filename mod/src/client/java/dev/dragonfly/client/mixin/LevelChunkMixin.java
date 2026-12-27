@@ -23,7 +23,7 @@ abstract class LevelChunkMixin {
 
 	@Unique
 	private boolean dragonfly$keepsLight(BlockPos pos) {
-		return level instanceof ClientLevel client && ClientConstructs.of(client).keepsLight(pos);
+		return level instanceof ClientLevel client && ClientConstructs.of(client).swaps().keepsLight(pos);
 	}
 
 	@WrapOperation(method = "setBlockState", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/lighting/LevelLightEngine;checkBlock(Lnet/minecraft/core/BlockPos;)V"))

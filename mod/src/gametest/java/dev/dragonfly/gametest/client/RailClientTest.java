@@ -56,7 +56,8 @@ public class RailClientTest implements FabricClientGameTest {
 			context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty());
 			// за эти тики вода его уже приподняла, а родился он ровно по клеткам мира
 			Vec3 now = server.computeOnServer(minecraft -> place(Deck.of(minecraft.overworld())));
-			home = new Vec3(Math.rint(now.x), Math.rint(now.y), Math.rint(now.z));
+			// середина коробки стоит на целом или на половине блока
+			home = new Vec3(Math.rint(now.x * 2) / 2, Math.rint(now.y * 2) / 2, Math.rint(now.z * 2) / 2);
 			sail(Vec3.ZERO, 0, 25);
 			Path ship = shot("1-ship");
 			double changed = Frames.changed(world, ship, 8, 20);
@@ -75,7 +76,7 @@ public class RailClientTest implements FabricClientGameTest {
 	}
 
 	private static Vec3 place(ServerConstruct ship) {
-		return ship.toWorld(Vec3.atLowerCornerOf(ship.zero));
+		return ship.toWorld(ship.box().getCenter().add(Vec3.atLowerCornerOf(ship.zero)));
 	}
 
 	/** Плавно ведёт паром туда, где он родился, но со сдвигом {@code off} и креном {@code roll}, радиан. */

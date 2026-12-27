@@ -29,6 +29,7 @@ import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -258,8 +259,8 @@ final class Tide {
 	}
 
 	/**
-	 * Лава, в которой корабль стоит или которая в него натекла, поджигает его, как любую постройку рядом: так же часто и дальше по правилам
-	 * самой игры. Она искрит из случайных клеток секций мира, а здесь — из клеток двора, где эта лава сейчас стоит.
+	 * Лава, в которой корабль стоит или которая в него натекла, поджигает его, как любую постройку рядом: так же часто и по тем же правилам.
+	 * В мире она искрит из случайных клеток секций, а здесь — из клеток двора, где эта лава сейчас стоит.
 	 */
 	private void smoulder() {
 		AABB box = construct.box();
@@ -270,7 +271,9 @@ final class Tide {
 		for (; tries > 0 && random.nextDouble() < tries; tries--) {
 			BlockPos pos = construct.zero.offset((int) box.minX - LEAP + random.nextInt(sizeX), (int) box.minY - LEAP + random.nextInt(sizeY), (int) box.minZ - LEAP + random.nextInt(sizeZ));
 			FluidState fluid = Depths.lent(construct, pos, CAME);
-			if (fluid != null && fluid.isRandomlyTicking()) {
+			if (fluid != null && fluid.is(FluidTags.LAVA)) {
+				Blaze.spark(level, construct, construct.toWorld(Vec3.atCenterOf(pos)), random);
+			} else if (fluid != null && fluid.isRandomlyTicking()) {
 				Fluids.source(fluid.getType()).defaultFluidState().randomTick(level, pos, random);
 			}
 		}

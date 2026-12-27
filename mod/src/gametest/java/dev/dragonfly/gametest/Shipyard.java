@@ -4,8 +4,10 @@ import com.mojang.authlib.GameProfile;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.construct.Assembly;
+import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Attached;
 import dev.dragonfly.gametest.mixin.GameTestHelperAccessor;
 import dev.dragonfly.gametest.mixin.ServerGamePacketListenerImplAccessor;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -85,6 +87,12 @@ public final class Shipyard {
 		}
 	}
 
+	/** Клетки двора внутри её коробки и на одну вокруг: там всё, что на ней стоит и висит. Где среди них её ноль, никто не обещал. */
+	public static Iterable<BlockPos> cells(Construct construct) {
+		AABB box = construct.box().inflate(1).move(construct.zero);
+		return BlockPos.betweenClosed(BlockPos.containing(box.getMinPosition()), BlockPos.containing(box.maxX - 0.5, box.maxY - 0.5, box.maxZ - 0.5));
+	}
+
 	/** Убирает её вместе со всеми блоками. */
 	public static void scrap(ServerConstruct built) {
 		ServerLevel level = built.level();
@@ -93,9 +101,8 @@ public final class Shipyard {
 		if (construct == null) {
 			return;
 		}
-		AABB box = construct.box().move(construct.zero);
-		level.getEntities((Entity) null, box.inflate(1)).forEach(Entity::discard);
-		for (BlockPos pos : BlockPos.betweenClosed(BlockPos.containing(box.getMinPosition()), BlockPos.containing(box.getMaxPosition()))) {
+		Attached.within(level, construct.box().move(construct.zero).inflate(1)).forEach(Entity::discard);
+		for (BlockPos pos : cells(construct)) {
 			level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
 		}
 	}

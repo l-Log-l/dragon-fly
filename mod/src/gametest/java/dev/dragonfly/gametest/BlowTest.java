@@ -18,10 +18,14 @@ import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.net.BlowPayload;
+import java.util.ArrayList;
+import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -39,6 +43,11 @@ public class BlowTest {
 	/** Столько здоровья отнимает у существа падение с такой скоростью, блоков/с. */
 	private static int harm(double speed) {
 		return Math.max(Mth.floor(speed * speed / 64 - 3), 0);
+	}
+
+	/** А столько — стена, которая ударила в него с такой скоростью: трёх прощённых блоков у неё нет. */
+	private static int strike(double speed) {
+		return Mth.floor(speed * speed / 64);
 	}
 
 	private static Pig pig(GameTestHelper test, double x, double y, double z) {
@@ -78,7 +87,7 @@ public class BlowTest {
 				// пол её чуть притормозил
 				double real = wall.speed(pig.position()).x * 20;
 				near(test, "скорость стены", speed, real, 0.5);
-				expected[0] = harm(real);
+				expected[0] = strike(real);
 			} else {
 				steer(test, wall, Vec3.ZERO, Vec3.ZERO);
 			}
@@ -105,7 +114,7 @@ public class BlowTest {
 		ram(test, 2);
 	}
 
-	/** Быстрая бьёт как падение и уносит перед собой. */
+	/** Быстрая бьёт и уносит перед собой. */
 	@GameTest(maxTicks = 80, structure = WIDE)
 	public void a_fast_wall_strikes(GameTestHelper test) {
 		ram(test, 20);
@@ -116,14 +125,42 @@ public class BlowTest {
 		ram(test, 42);
 	}
 
-	/** Лёгкая плита сама отлетает от тяжёлой свиньи: скорость делится между ними, как у двух шаров из глины. */
+	/** Лодку такая стена разбивает, и та тут же всех высаживает. Седоку от этого не легче: в ударе он был вместе с ней. */
+	@GameTest(maxTicks = 80, structure = WIDE)
+	public void a_wrecked_boat_does_not_save_its_passenger(GameTestHelper test) {
+		open(test);
+		fill(test, 0, 0, 0, 23, 0, 7, Blocks.OBSIDIAN);
+		fill(test, 0, 1, 2, 0, 3, 4, Blocks.OBSIDIAN);
+		ServerConstruct wall = assemble(test, 0, 1, 2, 0, 3, 4);
+		Entity boat = test.spawn(EntityType.OAK_BOAT, new Vec3(7, 1, 3.5));
+		Pig pig = pig(test, 7, 1, 3.5);
+		check(test, pig.startRiding(boat, true, false), "свинья не села в лодку");
+		int[] wrecked = {0};
+		live(test, wall, t -> {
+			steer(test, wall, t < 5 ? Vec3.ZERO : new Vec3(25, 0, 0), Vec3.ZERO);
+			check(test, wrecked[0] > 0 || t < 40, "лодка цела");
+			if (boat.isRemoved() && ++wrecked[0] == 4) {
+				check(test, Math.abs(lost(pig) - strike(25)) <= 1, "свинья потеряла %.1f, а должна около %d", lost(pig), strike(25));
+				check(test, pig.getX() > wall.bounds().maxX, "свинья на %.2f, а стена уже на %.2f", pig.getX(), wall.bounds().maxX);
+				near(test, "скорость полёта", 25, (pig.getX() - pig.xo) * 20 + Ride.of(pig).drift().x * 20, 2.5);
+				pig.discard();
+				test.succeed();
+			}
+		});
+	}
+
+	/** Так летит ящик из шерсти, блоков/с: до следующей единицы урона далеко, и ноги свиньи, которыми она упирается, счёта не меняют. */
+	private static final double FLIES = 21;
+
+	/** Лёгкий ящик сам отлетает от тяжёлой свиньи: скорость делится между ними, как у двух шаров из глины, а с нею и боль. */
 	@GameTest(maxTicks = 80, structure = WIDE)
 	public void a_light_wall_gives_way(GameTestHelper test) {
 		open(test);
 		fill(test, 0, 0, 0, 7, 0, 7, Blocks.OBSIDIAN);
 		test.setBlock(1, 1, 3, Blocks.WHITE_WOOL);
 		ServerConstruct crate = assemble(test, 1, 1, 3, 1, 1, 3);
-		Pig pig = pig(test, 4.5, 1, 3.5);
+		// ящик пролетает за тик блок с лишним и должен дойти до неё посреди тика, а не на его границе
+		Pig pig = pig(test, 5, 1, 3.5);
 		double[] speed = {0, 0};
 		int[] hit = {0};
 		live(test, crate, t -> {
@@ -131,8 +168,9 @@ public class BlowTest {
 				speed[0] = pig.getX();
 				return;
 			}
-			if (hit[0] == 0 && pig.getX() == speed[0]) {
-				steer(test, crate, new Vec3(20, 0, 0), Vec3.ZERO);
+			// ударившийся ящик теряет скорость сразу, а свинья сдвинется только своим ходом: разгонять его заново уже нельзя
+			if (hit[0] == 0 && pig.getX() == speed[0] && (t < 7 || crate.velocity().x > FLIES - 1)) {
+				steer(test, crate, new Vec3(FLIES, 0, 0), Vec3.ZERO);
 				check(test, t < 40, "ящик не долетел");
 				return;
 			}
@@ -140,9 +178,9 @@ public class BlowTest {
 			if (hit[0] == 2) {
 				// отдачу он получает со следующим шагом
 				double pigs = Ride.of(pig).drift().x * 20, crates = crate.velocity().x, weight = 0.9 * 0.9 * 0.9 * 108;
-				check(test, lost(pig) == 0, "свинья потеряла %.1f", lost(pig));
+				near(test, "потеряла", Mth.floor(FLIES * FLIES / 64 / (1 + weight / crate.mass())), lost(pig), 0);
 				near(test, "масса ящика", 130, crate.mass(), 1e-3);
-				near(test, "скорость свиньи", 20 / (1 + weight / crate.mass()), pigs, 0.5);
+				near(test, "скорость свиньи", FLIES / (1 + weight / crate.mass()), pigs, 0.5);
 				near(test, "скорость ящика", pigs, crates, 1.5);
 				pig.discard();
 				test.succeed();
@@ -299,11 +337,146 @@ public class BlowTest {
 			} else if (t == 82) {
 				constructs.walking().struck(player, new BlowPayload(wall.id, normal, 1, false));
 				constructs.walking().struck(player, new BlowPayload(wall.id, normal, 5, false));
-				check(test, player.getHealth() == 20 - harm(20), "удар на 20 блоков/с ранил на %.1f", 20 - player.getHealth());
+				check(test, player.getHealth() == 20 - strike(20), "удар на 20 блоков/с ранил на %.1f", 20 - player.getHealth());
 			} else if (t == 100) {
 				constructs.walking().struck(player, new BlowPayload(wall.id, normal, 50, false));
-				check(test, player.getHealth() >= 20 - harm(20) - harm(23), "сервер поверил в невозможный удар: осталось %.1f", player.getHealth());
-				check(test, player.getHealth() < 20 - harm(20), "поздний пакет пропал");
+				check(test, player.getHealth() >= 20 - strike(20) - strike(23), "сервер поверил в невозможный удар: осталось %.1f", player.getHealth());
+				check(test, player.getHealth() < 20 - strike(20), "поздний пакет пропал");
+				leave(player);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Клиент игрока отвечает не сразу, и корабль уходит за это время на пять блоков. Удар всё равно один, каким бы толстым ни был корпус. */
+	@GameTest(maxTicks = 80, structure = WIDE)
+	public void a_thick_hull_strikes_once(GameTestHelper test) {
+		open(test);
+		fill(test, 0, 0, 0, 23, 0, 7, Blocks.OBSIDIAN);
+		fill(test, 0, 2, 2, 5, 4, 4, Blocks.OBSIDIAN);
+		ServerConstruct hull = assemble(test, 0, 2, 2, 5, 4, 4);
+		ServerPlayer player = guest(test, GameType.SURVIVAL);
+		put(player, test.absoluteVec(new Vec3(14.5, 1, 3.5)));
+		player.setOnGround(true);
+		ServerConstructs constructs = ServerConstructs.of(test.getLevel());
+		int[] hit = {0};
+		live(test, hull, t -> {
+			player.connection.tick();
+			steer(test, hull, t < 5 ? Vec3.ZERO : new Vec3(20, 0, 0), Vec3.ZERO);
+			if (hit[0] == 0 && constructs.flesh().struckBy(player) == hull) {
+				hit[0] = t;
+			}
+			check(test, t < 40 || hit[0] > 0, "корабль не долетел");
+			if (hit[0] > 0 && t == hit[0] + 5) {
+				check(test, player.getHealth() == 20, "ранен раньше, чем сказал его клиент: %.1f", player.getHealth());
+				constructs.walking().struck(player, new BlowPayload(hull.id, new Vec3(1, 0, 0), 1, false));
+			} else if (hit[0] > 0 && t == hit[0] + 8) {
+				check(test, player.getHealth() == 20 - strike(20), "потерял %.1f, а должен %d", 20 - player.getHealth(), strike(20));
+				leave(player);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Лёгкий плот сбивает игрока, чей клиент молчит, и скорость теряет один раз: столько, сколько отдал ему. */
+	@GameTest(maxTicks = 80, structure = WIDE)
+	public void a_silent_player_slows_a_raft_once(GameTestHelper test) {
+		open(test);
+		fill(test, 0, 0, 0, 23, 0, 7, Blocks.OBSIDIAN);
+		fill(test, 1, 2, 3, 6, 3, 3, Blocks.WHITE_WOOL);
+		ServerConstruct raft = assemble(test, 1, 2, 3, 6, 3, 3);
+		ServerPlayer player = guest(test, GameType.SURVIVAL);
+		put(player, test.absoluteVec(new Vec3(12.5, 1, 3.5)));
+		player.setOnGround(true);
+		ServerConstructs constructs = ServerConstructs.of(test.getLevel());
+		int[] hit = {0};
+		live(test, raft, t -> {
+			player.connection.tick();
+			if (hit[0] == 0 && constructs.flesh().struckBy(player) == raft) {
+				hit[0] = t;
+			}
+			if (hit[0] == 0) {
+				steer(test, raft, t < 5 ? Vec3.ZERO : new Vec3(10, 0, 0), Vec3.ZERO);
+				check(test, t < 40, "плот не долетел");
+			} else if (t == hit[0] + 7) {
+				near(test, "скорость плота", 10 * raft.mass() / (raft.mass() + 70), raft.velocity().x, 0.15);
+				check(test, player.getHealth() == 20, "ранен на %.1f, а его клиент удара не видел", 20 - player.getHealth());
+				check(test, !player.isVisuallyCrawling(), "лёг и ползёт");
+				leave(player);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Под этим кораблём можно только проползти, а этот стоит на самом полу. */
+	@GameTest(maxTicks = 100, structure = WIDE)
+	public void a_runner_ahead_of_a_hovering_ship_stays_upright(GameTestHelper test) {
+		chased(test, 2);
+	}
+
+	@GameTest(maxTicks = 100, structure = WIDE)
+	public void a_runner_ahead_of_a_ship_breathes(GameTestHelper test) {
+		chased(test, 1);
+	}
+
+	/**
+	 * Игрок бежит прямо перед кораблём, каким видел его пять тиков назад, а на сервере корабль уже на нём. Он не ранен и не ползёт. Потом
+	 * корабль встал, а игрок так под ним и остался — тогда всё по-настоящему.
+	 */
+	private static void chased(GameTestHelper test, int bottom) {
+		open(test);
+		fill(test, 0, 0, 0, 23, 0, 7, Blocks.OBSIDIAN);
+		fill(test, 0, bottom, 2, 7, bottom + 2, 4, Blocks.SPRUCE_PLANKS);
+		ServerConstruct ship = assemble(test, 0, bottom, 2, 7, bottom + 2, 4);
+		ServerPlayer player = guest(test, GameType.SURVIVAL);
+		put(player, test.absoluteVec(new Vec3(9.5, 1, 3.5)));
+		player.setOnGround(true);
+		List<Double> fronts = new ArrayList<>();
+		float[] least = {20};
+		live(test, ship, t -> {
+			boolean runs = t < 45;
+			steer(test, ship, t < 5 || !runs ? Vec3.ZERO : new Vec3(6, 0, 0), Vec3.ZERO);
+			fronts.add(ship.bounds().maxX);
+			player.connection.tick();
+			if (runs) {
+				double ahead = fronts.get(Math.max(fronts.size() - 6, 0)) + 0.4;
+				player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(Math.max(ahead, player.getX()), player.getY(), player.getZ(), true, false));
+				check(test, player.getHealth() == 20, "на бегу ранен: %s", player.getLastDamageSource());
+				check(test, !player.isVisuallyCrawling(), "на бегу лёг и ползёт");
+				check(test, t < 44 || player.getX() < ship.bounds().maxX - 0.7, "на сервере корабль его и не накрывал");
+			}
+			least[0] = Math.min(least[0], player.getHealth());
+			if (t == 80) {
+				check(test, bottom == 1 ? least[0] < 20 : player.isVisuallyCrawling(), "корабль встал прямо на нём, а он как ни в чём не бывало");
+				leave(player);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Прижатому к скале лететь некуда: медленная плита его давит, и давит столько, сколько насчитал движок. */
+	@GameTest(maxTicks = 100, structure = WIDE)
+	public void a_player_is_crushed_against_a_rock(GameTestHelper test) {
+		open(test);
+		fill(test, 0, 0, 0, 23, 0, 7, Blocks.STONE);
+		fill(test, 10, 1, 2, 11, 3, 4, Blocks.OBSIDIAN);
+		fill(test, 5, 1, 2, 5, 3, 4, Blocks.IRON_BLOCK);
+		ServerConstruct slab = assemble(test, 5, 1, 2, 5, 3, 4);
+		ServerPlayer player = guest(test, GameType.SURVIVAL);
+		put(player, test.absoluteVec(new Vec3(9.69, 1, 3.5)));
+		player.setOnGround(true);
+		ServerConstructs constructs = ServerConstructs.of(test.getLevel());
+		int[] hit = {0};
+		live(test, slab, t -> {
+			player.connection.tick();
+			steer(test, slab, t < 5 ? Vec3.ZERO : new Vec3(2.5, 0, 0), Vec3.ZERO);
+			if (hit[0] == 0 && constructs.flesh().load(player).x > 0) {
+				hit[0] = t;
+				constructs.walking().struck(player, new BlowPayload(slab.id, new Vec3(1, 0, 0), 0.125f, false));
+			}
+			check(test, t < 60 || hit[0] > 0, "плита не доехала");
+			if (hit[0] > 0 && t == hit[0] + 10) {
+				check(test, player.getHealth() <= 16, "у скалы осталось %.1f", player.getHealth());
 				leave(player);
 				test.succeed();
 			}

@@ -752,13 +752,31 @@ fn glue_neither_reaches_out_nor_counts_twice() {
         };
         let flat = lifted(0, &[]);
         assert_eq!(stuck(&flat), 1.0, "липнет вся грань, и один раз");
-        // приклеенное держит, пока не растянулось; неприклеенное не притягивает
-        assert_eq!(stuck(&lifted(GRASP * 2, &remembered(&flat))), 1.0);
-        assert_eq!(stuck(&lifted(GRASP * 2, &[])), 0.0);
+        // хватает то, что подошло близко, держит и чуть дальше, а сквозь воздух не тянется
+        assert_eq!(stuck(&lifted(GRASP, &[])), 1.0);
+        assert_eq!(stuck(&lifted(GRASP + 1, &[])), 0.0);
+        assert_eq!(stuck(&lifted(TEAR, &remembered(&flat))), 1.0);
         assert_eq!(stuck(&lifted(TEAR + 1, &remembered(&flat))), 0.0);
-        // и наклонившись больше чем на пару градусов, грань уже не прижата
-        let tilted = pose(at(1.0, 1.0, 1.0), turned([0.0, 0.0, 0.06]));
-        assert_eq!(stuck(&touches(&cube, &floor, &Relative::still(&tilted, &Frame::WORLD), &b, &remembered(&flat))), 0.0);
+        // накренившись, грань держит ближним краем, а дальше двадцати градусов она уже не грань, а угол
+        let tilted = |by: f64| stuck(&touches(&cube, &floor, &Relative::still(&pose(at(1.0, 1.0, 1.0), turned([0.0, 0.0, by])), &Frame::WORLD), &b, &[]));
+        assert!(tilted(0.2) > 0.1 && tilted(0.2) < 0.6, "накренилась: {}", tilted(0.2));
+        assert_eq!(tilted(0.4), 0.0);
+    }
+}
+
+#[test]
+fn honey_reaches_as_far_as_it_is_seen() {
+    // мёд у́же и ниже своей клетки на 1/16, а нарисован до её края: соседнюю клетку он держит с любой стороны
+    let b = blocks();
+    let honey = ready(&vec![([0, 0, 0], HONEY)], &b);
+    let stone = ready(&vec![([0, 0, 0], STONE)], &b);
+    for face in 0..6 {
+        let mut place = [0; 3];
+        place[face >> 1] = if face & 1 == 1 { BLOCK } else { -BLOCK };
+        let list = touches(&stone, &honey, &Relative::still(&pose(place, Quat::IDENTITY), &Frame::WORLD), &b, &[]);
+        let film = if face == 2 { 0 } else { BLOCK >> 4 };
+        assert!(stuck(&list) > 0.7, "сторона {face}: площадь {}", stuck(&list));
+        assert!(list.iter().filter(|t| t.area > 0).all(|t| t.film == film && t.gap == film), "сторона {face}: {list:?}");
     }
 }
 

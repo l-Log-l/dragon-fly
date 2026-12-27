@@ -50,7 +50,7 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 	 * @param density  кг в целом блоке
 	 * @param friction трение; у пары блоков — меньшее из двух
 	 * @param bounce   доля скорости, которую возвращает удар; у пары — большая
-	 * @param stick    кПа, с которыми держит то, что коснулось; у пары — большее
+	 * @param stick    кПа, с которыми держит то, что коснулось; у пары — большее. {@code -1} — к такому не липнет ничего
 	 * @param strength кДж, которые поглощает целый блок, разрушаясь; {@code 1e9} и больше — не ломается никогда
 	 * @param debris   на что он при этом рассыпается; не сказано — видно по самому блоку
 	 */
@@ -59,7 +59,7 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 				ExtraCodecs.NON_NEGATIVE_FLOAT.fieldOf("density").forGetter(Material::density),
 				ExtraCodecs.NON_NEGATIVE_FLOAT.fieldOf("friction").forGetter(Material::friction),
 				Codec.floatRange(0, 1).optionalFieldOf("bounce", 0f).forGetter(Material::bounce),
-				ExtraCodecs.NON_NEGATIVE_FLOAT.optionalFieldOf("stick", 0f).forGetter(Material::stick),
+				Codec.floatRange(-1, Float.MAX_VALUE).optionalFieldOf("stick", 0f).forGetter(Material::stick),
 				ExtraCodecs.NON_NEGATIVE_FLOAT.fieldOf("strength").forGetter(Material::strength),
 				Debris.CODEC.optionalFieldOf("debris").forGetter(Material::debris)
 		).apply(i, Material::new));

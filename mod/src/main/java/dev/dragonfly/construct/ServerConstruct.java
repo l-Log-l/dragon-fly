@@ -52,7 +52,7 @@ public final class ServerConstruct extends Construct {
 	private Vec3 velocity = Vec3.ZERO;
 	private Vec3 spin = Vec3.ZERO;
 	private float mass;
-	private Vec3 center = Vec3.ZERO;
+	private @Nullable Vec3 center;
 	private boolean asleep;
 	/** Летела и не сдвинулась: ждёт, пока загрузится мир вокруг. Скорость при ней, а время её стоит, и для тех, кто на ней, тоже. */
 	private boolean waits;
@@ -61,6 +61,11 @@ public final class ServerConstruct extends Construct {
 	/** Самая большая скорость её края за последние {@link #MEMORY} тиков, блоков за тик, и когда это было. */
 	private double rush;
 	private long rushed;
+	/** Её позы за последние {@link #MEMORY} тиков, по кругу, и сколько их записано; {@code null} — никто не спрашивал. */
+	private Frame @Nullable [] trail;
+	private int trailed;
+	/** Когда о них спросили в последний раз. */
+	private long asked;
 	/** Живёт ли она вместе с миром вокруг. Иначе её только видно: стоит, где стояла, и ничего в ней не тикает, как и в чанках рядом. */
 	private boolean live;
 	/** Сколько осмотров подряд она никому не нужна. */
@@ -164,13 +169,20 @@ public final class ServerConstruct extends Construct {
 		return grip != null && grip.player == entity;
 	}
 
-	/** Центр масс в осях конструкции, от её нуля. */
+	/** Центр масс в осях конструкции, от её нуля; пока движок его не назвал — середина коробки. */
 	public Vec3 center() {
-		return center;
+		return center == null ? box().getCenter() : center;
 	}
 
 	/** Новый тик: где она теперь, скажет движок. Промолчит — она не сдвинулась. */
 	void pause() {
+		if (trail != null) {
+			if (level.getGameTime() - asked > MEMORY) {
+				trail = null;
+			} else {
+				trail[trailed++ % MEMORY] = frame();
+			}
+		}
 		waits = flies();
 		advance(frame());
 	}
@@ -191,12 +203,28 @@ public final class ServerConstruct extends Construct {
 
 	@Override
 	public Vec3 speedNow(Vec3 at) {
-		return velocity.add(spin.cross(at.subtract(frame().out(center.x, center.y, center.z)))).scale(1 / 20.0);
+		Vec3 middle = center();
+		return velocity.add(spin.cross(at.subtract(frame().out(middle.x, middle.y, middle.z)))).scale(1 / 20.0);
 	}
 
 	/** Как быстро недавно двигалось самое быстрое её место, блоков за тик. */
 	public double rush() {
 		return level.getGameTime() - rushed > MEMORY ? 0 : rush;
+	}
+
+	/**
+	 * Где она была {@code ticks} тиков назад: игрок видит её с опозданием. Помнит она это, только пока об этом спрашивают.
+	 *
+	 * @return {@code null} — ещё не помнит
+	 */
+	public @Nullable Frame past(int ticks) {
+		asked = level.getGameTime();
+		if (trail == null) {
+			trail = new Frame[MEMORY];
+			trailed = 0;
+		}
+		int back = Math.min(ticks, MEMORY);
+		return back <= 0 ? frame() : back > trailed ? null : trail[(trailed - back) % MEMORY];
 	}
 
 	@Override
@@ -207,6 +235,12 @@ public final class ServerConstruct extends Construct {
 	void motion(Vec3 velocity, Vec3 spin) {
 		this.velocity = velocity;
 		this.spin = spin;
+	}
+
+	/** Она — кусок этой: каждый его блок летит, как летел, вокруг той же точки. Где середина у него самого, скажет движок. */
+	void inherit(ServerConstruct whole) {
+		motion(whole.velocity, whole.spin);
+		center = whole.center();
 	}
 
 	// чанки двора

@@ -85,6 +85,7 @@ public final class Bench implements ModInitializer {
 			arena.clear();
 			if (players > 0) {
 				Rival.run(server, "tp @a " + now.view());
+				Rival.run(server, "tick rate " + now.rate());
 			}
 		} else if (clock == -BUILT) {
 			now.build().accept(arena);

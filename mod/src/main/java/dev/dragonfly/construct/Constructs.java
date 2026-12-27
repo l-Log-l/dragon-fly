@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -33,9 +34,12 @@ import org.jspecify.annotations.Nullable;
 
 /** Конструкции одного измерения: по номеру, по месту во дворе и по месту в мире. */
 public abstract class Constructs<C extends Construct> {
+	private static final Comparator<Construct> OLDER = Comparator.comparingLong(construct -> construct.id);
+
 	private final Long2ObjectLinkedOpenHashMap<C> byId = new Long2ObjectLinkedOpenHashMap<>();
 	/** Меняется только целиком: чья это клетка двора, спрашивают и фоновые потоки. */
 	private volatile Int2ObjectOpenHashMap<C> byPlot = new Int2ObjectOpenHashMap<>();
+	private final Nests<C> nests = new Nests<>();
 	/** Кто есть над каждым столбцом чанков мира. Существ рядом с конструкциями немного, остальным хватает одного взгляда сюда. */
 	private final Long2ObjectOpenHashMap<List<C>> byColumn = new Long2ObjectOpenHashMap<>();
 	/** Чьи блоки сменились, а движку об этом ещё не сказали. */
@@ -279,6 +283,7 @@ public abstract class Constructs<C extends Construct> {
 		plots.remove(construct.plot);
 		byPlot = plots;
 		stale.remove(construct);
+		nests.leave(construct);
 		unlist(construct);
 		if (byId.isEmpty()) {
 			inhabit(false);
@@ -295,6 +300,7 @@ public abstract class Constructs<C extends Construct> {
 
 	/** Звать, когда конструкция сдвинулась или выросла. */
 	protected void track(C construct) {
+		nests.settle(construct);
 		AABB box = construct.bounds();
 		int lowX = Mth.floor(box.minX) >> 4, lowZ = Mth.floor(box.minZ) >> 4, highX = Mth.floor(box.maxX) >> 4, highZ = Mth.floor(box.maxZ) >> 4;
 		if (lowX == construct.columnLowX && lowZ == construct.columnLowZ && highX == construct.columnHighX && highZ == construct.columnHighZ) {
@@ -338,33 +344,29 @@ public abstract class Constructs<C extends Construct> {
 		return answer;
 	}
 
+	/** Конструкции, внутри коробок которых может быть эта точка мира. */
+	public List<C> about(double x, double y, double z) {
+		return nests.about(x, y, z);
+	}
+
 	/** Задевает ли эта коробка мира коробку хоть одной конструкции. */
 	public boolean touches(AABB box) {
 		return !near(box).isEmpty();
 	}
 
-	/** Конструкции, чью коробку задевает эта коробка мира. */
+	/** Конструкции, чью коробку задевает эта коробка мира, от старшей к младшей: ответ не зависит от того, кто когда куда переехал. */
 	public List<C> near(AABB box) {
-		if (byColumn.isEmpty()) {
+		if (byId.isEmpty()) {
 			return Collections.emptyList();
 		}
-		List<C> found = Collections.emptyList();
-		int highX = Mth.floor(box.maxX) >> 4, highZ = Mth.floor(box.maxZ) >> 4;
-		for (int x = Mth.floor(box.minX) >> 4; x <= highX; x++) {
-			for (int z = Mth.floor(box.minZ) >> 4; z <= highZ; z++) {
-				List<C> here = byColumn.get(ChunkPos.asLong(x, z));
-				if (here == null) {
-					continue;
-				}
-				for (C construct : here) {
-					if (construct.bounds().intersects(box) && construct.frame().in(box).intersects(construct.box()) && !found.contains(construct)) {
-						if (found.isEmpty()) {
-							found = new ArrayList<>(4);
-						}
-						found.add(construct);
-					}
-				}
+		List<C> found = new ArrayList<>(4);
+		nests.near(box, construct -> {
+			if (construct.frame().in(box).intersects(construct.box())) {
+				found.add(construct);
 			}
+		});
+		if (found.size() > 1) {
+			found.sort(OLDER);
 		}
 		return found;
 	}

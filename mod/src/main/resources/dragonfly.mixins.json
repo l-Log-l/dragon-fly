@@ -63,6 +63,7 @@
 		"LevelChunkMixin",
 		"LevelMixin",
 		"LevelReaderMixin",
+		"LightEngineMixin",
 		"LightningBoltMixin",
 		"LivingEntityWalkMixin",
 		"LivingEntityWaterMixin",

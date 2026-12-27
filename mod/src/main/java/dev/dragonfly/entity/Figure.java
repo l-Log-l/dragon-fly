@@ -98,9 +98,9 @@ public final class Figure {
 	}
 
 	/** Срез тела на уровне глаз, во дворе. Кого блок закрыл по этот срез, тот задыхается. Совсем плоской коробки для игры нет. */
-	static AABB head(Construct construct, Entity entity) {
+	static AABB head(Construct construct, Entity entity, Vec3 aside) {
 		Direction up = up(construct, entity);
-		return slice(sole(construct, entity).add(up.getUnitVec3().scale(entity.getEyeHeight())), up, entity.getBbWidth() * 0.4).inflate(5e-7);
+		return slice(sole(construct, Visit.box(entity).move(aside), up, core(entity)).add(up.getUnitVec3().scale(entity.getEyeHeight())), up, entity.getBbWidth() * 0.4).inflate(5e-7);
 	}
 
 	private static AABB slice(Vec3 middle, Direction up, double half) {

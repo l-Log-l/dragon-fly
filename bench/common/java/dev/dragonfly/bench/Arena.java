@@ -37,6 +37,12 @@ final class Arena {
 		for (BlockPos pos : BlockPos.betweenClosed(-REACH, GROUND - 1, -REACH, REACH, GROUND - 1, REACH)) {
 			level.setBlock(pos, Blocks.SMOOTH_STONE.defaultBlockState(), QUIETLY);
 		}
+		// в мире от прошлого замера могла остаться его последняя сцена
+		for (BlockPos pos : BlockPos.betweenClosed(-REACH, GROUND, -REACH, REACH, GROUND + 40, REACH)) {
+			if (!level.getBlockState(pos).isAir()) {
+				level.setBlock(pos, Blocks.AIR.defaultBlockState(), QUIETLY);
+			}
+		}
 	}
 
 	void set(int x, int y, int z, Block block) {

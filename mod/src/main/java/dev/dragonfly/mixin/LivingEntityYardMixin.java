@@ -6,12 +6,14 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Visit;
 import dev.dragonfly.entity.Walking;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -71,6 +73,14 @@ abstract class LivingEntityYardMixin extends Entity {
 			at = @At(value = "NEW", ordinal = 1, target = "(DDD)Lnet/minecraft/world/phys/Vec3;"))
 	private Vec3 dragonfly$itsHead(Vec3 head, Entity target) {
 		return Figure.eyes(target, head, head.y - target.getY());
+	}
+
+	/** Лодку под игроком разбило ударом. Где он сейчас, знает только его клиент: сервер вернул бы его назад, внутрь корпуса. */
+	@WrapMethod(method = "dismountVehicle")
+	private void dragonfly$wrecked(Entity vehicle, Operation<Void> original) {
+		if (!vehicle.isRemoved() || !((Object) this instanceof ServerPlayer player) || ServerConstructs.of(player.level()).flesh().struckBy(player) == null) {
+			original.call(vehicle);
+		}
 	}
 
 	/** Место, куда выйти, ищется на той же палубе, где стоит транспорт; нет такого — рядом в мире. */

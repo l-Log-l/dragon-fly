@@ -345,6 +345,22 @@ impl Section {
         out
     }
 
+    /// Клетки, перемену в которых тело почувствует: другая форма, материал, жидкость. Мигнула лампа, подросла пшеница — ему всё равно.
+    pub fn stirred(&self, before: &Section, blocks: &Blocks) -> Rows {
+        let mut out = self.changed(before, blocks);
+        if self.states == before.states {
+            return out;
+        }
+        let ((kinds, now), (old_kinds, old)) = (self.states.kinds(), before.states.kinds());
+        for i in 0..CELLS {
+            let (now, old) = (kinds[now[i] as usize], old_kinds[old[i] as usize]);
+            if now != old && blocks.state(now) != blocks.state(old) {
+                out[i >> 4] |= 1 << (i & 15);
+            }
+        }
+        out
+    }
+
     /// Коробка со всеми занятыми клетками, в единицах формы: наименьшие x, y, z, затем наибольшие. Если есть формы выше
     /// клетки, коробка шире на блок.
     pub fn bounds(&self) -> Option<[i32; 6]> {

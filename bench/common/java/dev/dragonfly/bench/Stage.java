@@ -11,8 +11,9 @@ import net.minecraft.world.phys.Vec3;
  *
  * @param ticks сколько смотреть после сборки
  * @param view откуда снимать: x y z поворот наклон
+ * @param rate сколько тиков в секунду идёт на съёмке: 20 — как в жизни, меньше — замедленно
  */
-record Stage(String name, int ticks, String view, Consumer<Arena> build) {
+record Stage(String name, int ticks, String view, int rate, Consumer<Arena> build) {
 	private static final Block[] PAINT = {Blocks.RED_CONCRETE, Blocks.ORANGE_CONCRETE, Blocks.YELLOW_CONCRETE, Blocks.LIME_CONCRETE, Blocks.LIGHT_BLUE_CONCRETE,
 			Blocks.BLUE_CONCRETE, Blocks.PURPLE_CONCRETE, Blocks.WHITE_CONCRETE};
 	/** Тяжёлое вперемешку с лёгким. */
@@ -24,14 +25,14 @@ record Stage(String name, int ticks, String view, Consumer<Arena> build) {
 		String[] parts = text.trim().split(":");
 		int size = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
 		return switch (parts[0]) {
-			case "empty" -> new Stage(text, 80, "30 -34 30 135 30", arena -> { });
-			case "warm" -> new Stage(text, 160, "30 -34 30 135 30", arena -> pile(arena, 60, PAINT));
-			case "pile" -> new Stage(text, 300, "31 -30 31 135 33", arena -> pile(arena, size, PAINT));
-			case "mix" -> new Stage(text, 300, "31 -30 31 135 33", arena -> pile(arena, size, MIXED));
-			case "tower" -> new Stage(text, 400, "24 -46 0 90 5", arena -> tower(arena, size));
-			case "press" -> new Stage(text, 200, "8 -55 8 135 20", Stage::press);
-			case "cube" -> new Stage(text, 200, "50 -30 50 135 20", arena -> cube(arena, size));
-			case "shot" -> new Stage(text, 60, "0 -30 -50 0 25", Stage::shot);
+			case "empty" -> new Stage(text, 80, "27 -36 27 135 24", 20, arena -> { });
+			case "warm" -> new Stage(text, 160, "27 -36 27 135 24", 20, arena -> pile(arena, 60, PAINT));
+			case "pile" -> new Stage(text, 300, size > 400 ? "42 -28 42 135 20" : "27 -36 27 135 24", 20, arena -> pile(arena, size, PAINT));
+			case "mix" -> new Stage(text, 300, "27 -36 27 135 24", 20, arena -> pile(arena, size, MIXED));
+			case "tower" -> new Stage(text, 400, "36 -45 0 90 0", 20, arena -> tower(arena, size));
+			case "press" -> new Stage(text, 200, "8 -56 8 135 14", 20, Stage::press);
+			case "cube" -> new Stage(text, 200, "50 -34 50 135 14", 20, arena -> cube(arena, size));
+			case "shot" -> new Stage(text, 60, "72 -44 0 90 9", 4, Stage::shot);
 			default -> throw new IllegalArgumentException("нет такой сцены: " + text);
 		};
 	}

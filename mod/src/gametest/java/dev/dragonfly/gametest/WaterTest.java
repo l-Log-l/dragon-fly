@@ -20,6 +20,7 @@ import dev.dragonfly.construct.Rooms;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Sight;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -437,6 +438,16 @@ public class WaterTest {
 	/** Плот из брёвен в озере лавы загорается сам, без пробоин и трюма: как такие же брёвна, поставленные в лаву. */
 	@GameTest(structure = WIDE, maxTicks = 700)
 	public void a_raft_in_a_lava_lake_catches_fire(GameTestHelper test) {
+		burn(test, false);
+	}
+
+	/** Перевернулся вверх дном — горит точно так же. */
+	@GameTest(structure = WIDE, maxTicks = 700)
+	public void an_upturned_raft_catches_fire_too(GameTestHelper test) {
+		burn(test, true);
+	}
+
+	private static void burn(GameTestHelper test, boolean upturned) {
 		open(test);
 		ServerLevel level = test.getLevel();
 		fill(test, 2, 0, 2, 21, 2, 21, Blocks.STONE);
@@ -446,7 +457,8 @@ public class WaterTest {
 		List<ServerConstruct> rafts = new ArrayList<>();
 		for (int x = 4; x < 20; x += 4) {
 			for (int z = 4; z < 20; z += 5) {
-				fill(test, x, 4, z, x + 1, 5, z + 2, Blocks.OAK_LOG);
+				// перевёрнутый остаётся вверх дном, только если он плоский: брус с квадратным боком в лаве ложится на ребро
+				fill(test, x, 4, z, x + 2, upturned ? 4 : 5, z + 2, Blocks.OAK_LOG);
 				rafts.add(launch(test, x, 4, z));
 			}
 		}
@@ -454,19 +466,27 @@ public class WaterTest {
 		Map<BlockPos, Integer> under = new HashMap<>();
 		live(test, rafts.getFirst(), t -> {
 			player.connection.tick();
+			if (upturned && t <= 21) {
+				rafts.forEach(raft -> steer(test, raft, Vec3.ZERO, new Vec3(t <= 20 ? Math.PI : 0, 0, 0)));
+				return;
+			}
 			for (int i = 0; i < burnt.length; i++) {
 				ServerConstruct raft = rafts.get(i);
-				if (burnt[i] == 0 && BlockPos.betweenClosedStream(raft.zero.offset(-3, -3, -3), raft.zero.offset(6, 6, 6)).anyMatch(pos -> level.getBlockState(pos).is(Blocks.FIRE))) {
-					burnt[i] = t;
+				if (upturned && burnt[i] == 0) {
+					check(test, Figure.up(raft) == Direction.DOWN, "плот %d не перевернулся: вверх смотрит %s, тик %d", i, Figure.up(raft), t);
+				}
+				for (BlockPos pos : Shipyard.cells(raft)) {
+					if (burnt[i] == 0 && level.getBlockState(pos).is(Blocks.FIRE)) {
+						burnt[i] = t;
+					}
 				}
 			}
 			for (ServerConstruct raft : rafts) {
 				// плот качнуло, и лава накрыла огонь: через миг он гаснет
-				BlockPos.betweenClosedStream(raft.zero.offset(-3, -3, -3), raft.zero.offset(6, 6, 6))
-						.forEach(pos -> {
-							Vec3 at = raft.toWorld(Vec3.atCenterOf(pos));
-							under.merge(pos.immutable(), level.getBlockState(pos).is(Blocks.FIRE) && fluid(level, at.x, at.y, at.z) ? 1 : -99, (was, one) -> one < 0 ? 0 : was + 1);
-						});
+				for (BlockPos pos : Shipyard.cells(raft)) {
+					Vec3 at = raft.toWorld(Vec3.atCenterOf(pos));
+					under.merge(pos.immutable(), level.getBlockState(pos).is(Blocks.FIRE) && fluid(level, at.x, at.y, at.z) ? 1 : -99, (was, one) -> one < 0 ? 0 : was + 1);
+				}
 				check(test, Collections.max(under.values()) < 6, "огонь горит под лавой, тик %d", t);
 			}
 			// в игре на это уходит в среднем шесть секунд

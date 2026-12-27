@@ -7,6 +7,8 @@
 	"gamerule.dragonfly.impacts_hurt.description": "Ранят ли удары конструкций игроков и других существ.",
 	"death.attack.dragonfly.impact": "%1$s сбит конструкцией",
 	"death.attack.dragonfly.impact.player": "%1$s сбит конструкцией, спасаясь от %2$s",
+	"death.attack.dragonfly.crush": "%1$s раздавлен конструкцией",
+	"death.attack.dragonfly.crush.player": "%1$s раздавлен конструкцией, спасаясь от %2$s",
 	"death.attack.dragonfly.hurled": "%1$s сбит конструкцией, брошенной %2$s",
 	"death.attack.dragonfly.hurled.item": "%1$s сбит конструкцией, брошенной %2$s с помощью %3$s",
 	"death.attack.dragonfly.crash": "%1$s разбился на всём ходу",

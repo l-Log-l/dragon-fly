@@ -1,9 +1,10 @@
-//! Липкие блоки: держат, пока сила меньше «липкость × площадь», и ни на что не действуют на расстоянии.
+//! Липкие блоки: хватают то, чего на вид коснулись, и держат, пока сила меньше «липкость × площадь».
 
 mod common;
 use common::*;
 use kernel::rot::Quat;
 use world::slots::Id;
+use world::group::Material;
 use world::World;
 
 /// Мир, где над землёй висит один блок мёда.
@@ -74,13 +75,77 @@ fn tearing_off_takes_the_weight_and_the_glue() {
     }
 }
 
+/// Мёд у́же своей клетки на 1/16, а виден до её края: камень в соседней клетке он держит, стоящий чуть дальше подтягивает, а сквозь воздух
+/// не тянется.
 #[test]
-fn glue_does_not_reach_through_the_air() {
+fn honey_takes_what_it_is_seen_to_touch() {
+    for (gap, takes) in [(0.0, true), (0.05, true), (0.07, false)] {
+        let mut w = honey_in_the_air();
+        let b = body(&mut w, &brick([1, 1, 1], STONE), at(1.0 + gap, 40.0, 0.0), Quat::IDENTITY);
+        run(&mut w, 100);
+        let [x, y, _] = center(&w, b);
+        assert!(w.body(b).unwrap().asleep());
+        assert_eq!((y - 40.5).abs() < 0.01, takes, "зазор {gap}: камень на высоте {y}");
+        assert!(!takes || (x - 1.5).abs() < 2e-3, "зазор {gap}: камень в {x}");
+    }
+}
+
+/// Быстрое мёд на лету не ловит: сперва оно ударится, уйдёт в мёд до самой его формы — и там останется.
+#[test]
+fn what_flies_fast_hits_the_honey_first() {
     let mut w = honey_in_the_air();
-    w.set_gravity(0.0);
-    let b = body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 38.995, 0.0), Quat::IDENTITY);
-    let away = moved(&mut w, b);
-    assert!(away < 1e-6, "полсантиметра зазора — и не тянет: {away}");
+    let b = body(&mut w, &brick([1, 1, 1], STONE), at(1.6, 40.0, 0.0), Quat::IDENTITY);
+    w.body_mut(b).unwrap().velocity = [-10.0, 0.5, 0.0];
+    let mut hit = 0.0f32;
+    for _ in 0..100 {
+        run(&mut w, 1);
+        hit = w.hits().iter().map(|h| h.speed).fold(hit, f32::max);
+    }
+    let [x, y, _] = center(&w, b);
+    assert!((hit - 10.0).abs() < 0.1, "удар на {hit}");
+    assert!((x - 1.4375).abs() < 5e-3 && (y - 40.5).abs() < 0.1, "камень в {x}, {y}");
+}
+
+/// Мёд, как в игре: сторона держит дюжину железных блоков.
+fn strong(w: &mut World) {
+    w.set_material(3, Material { friction: 0.9, stick: 1200.0, ..Material::default() });
+}
+
+/// Как ни повернись, липкое цепляется: брошенный в стену мёд на ней и остаётся, хотя бы долетел до неё углом.
+#[test]
+fn honey_thrown_at_a_wall_stays_there() {
+    let turns = [([0.0, 1.0, 0.0], 0.0), ([0.0, 1.0, 0.0], 40.0), ([0.4, 0.8, 0.3], 35.0), ([0.0, 0.3, 1.0], 44.0), ([1.0, 1.0, 1.0], 60.0), ([1.0, 0.1, 0.4], 70.0)];
+    for (axis, by) in turns {
+        for speed in [2.0, 8.0, 20.0] {
+            let mut w = new_world();
+            strong(&mut w);
+            floor(&mut w, [0, 0], 1, STONE);
+            build(&mut w, brick([1, 12, 12], STONE).into_iter().map(|(at, s)| ([at[0] + 6, at[1] + 30, at[2] - 6], s)));
+            let b = body(&mut w, &brick([1, 1, 1], HONEY), at(3.0, 36.0, 0.0), turned(axis, by));
+            w.body_mut(b).unwrap().velocity = [speed, 3.0, 0.0];
+            run(&mut w, 200);
+            let [x, y, _] = center(&w, b);
+            assert!(x > 5.0 && y > 31.0 && y < 41.0, "поворот на {by}, {speed} блоков/с: мёд в {x}, {y}");
+            assert!(w.body(b).unwrap().asleep(), "поворот на {by}, {speed} блоков/с: не успокоился");
+        }
+    }
+}
+
+/// К чему ничего не липнет, к тому не липнет и мёд. А что несут в руках, не липнет, пока не отпустят.
+#[test]
+fn slick_and_carried_things_come_off() {
+    let mut w = honey_in_the_air();
+    strong(&mut w);
+    w.set_material(2, Material { stick: -1.0, ..Material::default() });
+    let slime = body(&mut w, &brick([1, 1, 1], SLIME), at(0.0, 39.0, 0.0), Quat::IDENTITY);
+    let crate_ = body(&mut w, &brick([1, 1, 1], PINE), at(1.0, 40.0, 0.0), Quat::IDENTITY);
+    run(&mut w, 60);
+    assert!(height(&w, slime) < 1.0, "слизь висит на мёде");
+    assert!((height(&w, crate_) - 40.5).abs() < 0.01);
+    w.body_mut(crate_).unwrap().gentle = true;
+    w.wake(crate_);
+    run(&mut w, 10);
+    assert!(height(&w, crate_) < 40.0, "взятое в руки не отстаёт от мёда");
 }
 
 #[test]

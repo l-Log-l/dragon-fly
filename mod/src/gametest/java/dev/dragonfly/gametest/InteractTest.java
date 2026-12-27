@@ -66,7 +66,7 @@ public class InteractTest {
 
 	private static int count(ServerConstruct deck, Block block) {
 		int count = 0;
-		for (BlockPos pos : BlockPos.betweenClosed(deck.zero.offset(-6, -6, -6), deck.zero.offset(6, 6, 6))) {
+		for (BlockPos pos : Shipyard.cells(deck)) {
 			count += deck.level().getBlockState(pos).is(block) ? 1 : 0;
 		}
 		return count;

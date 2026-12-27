@@ -60,12 +60,16 @@ pub struct Being {
     pub load: V3,
     /// На сколько его за этот тик сбили с пути, блоков.
     pub strayed: V3,
+    /// Сколько энергии за этот тик приняло на себя его тело, Дж: удар и то, как его мяло, но не разгон.
+    pub bruise: f32,
+    /// Кто вложил больше всех.
+    pub by: Option<Id>,
 }
 
 impl Default for Being {
     fn default() -> Self {
         let still = [0.0; 3];
-        Being { might: [still; 2], rides: None, from: Pose { at: [0; 3], rot: Quat::IDENTITY }, way: still, turn: still, pull: still, load: still, strayed: still }
+        Being { might: [still; 2], rides: None, from: Pose { at: [0; 3], rot: Quat::IDENTITY }, way: still, turn: still, pull: still, load: still, strayed: still, bruise: 0.0, by: None }
     }
 }
 
@@ -224,6 +228,15 @@ impl Body {
         Frame { at: sub(self.at, axes.apply(self.center)), axes }
     }
 
+    /// С какой скоростью существо под конец тика сносит с его пути, блоков/с: этого толчка оно не удержало.
+    pub fn flung(&self) -> V3 {
+        if !self.is_being() {
+            return [0.0; 3];
+        }
+        let arm = blocks3(sub(self.at, self.frame().at));
+        sub3(&self.velocity, &add3(&self.being.way, &cross(&self.being.turn, &arm)))
+    }
+
     /// Сдвигает тело из прежнего места в новое: всё, что на нём стоит, едет с ним. Так двигают копию конструкции у игрока.
     pub fn drive(&mut self, pose: Pose) {
         let from = (self.frame(), self.at);
@@ -373,6 +386,12 @@ impl Body {
             (Err(i), Some(sums)) => self.weights.insert(i, (at, sums)),
             (Err(_), None) => {}
         }
+    }
+
+    /// Столько ли весит секция и сейчас.
+    pub(crate) fn weighs(&self, at: [i32; 3], sums: Option<Sums>) -> bool {
+        let was = self.weights.binary_search_by_key(&at, |w| w.0).ok().map(|i| self.weights[i].1);
+        was == sums.map(|s| s.moved(section_offset(at)))
     }
 
     /// В секции `at` сменились блоки: запоминает, каких не стало.
@@ -527,6 +546,7 @@ impl Body {
             && inside_world(from.at)
             && from.rot.is_turn()
             && self.rot.is_turn()
+            && self.being.bruise.is_finite()
             && [self.before, self.tick].iter().all(|f| inside_world(f.at) && f.axes.is_frame())
             && [self.at, self.tick_center].into_iter().all(inside_world)
             && self.weights_sound()

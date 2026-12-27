@@ -40,11 +40,11 @@ public final class Swap {
 
 	/** Дальше этого от её прежних блоков картинка мира не сменится, блоков: рядом открылись грани и ушли тени из углов. */
 	private static final int REACH = 1;
-	/** Дольше этого не ждёт, тиков: пока она стоит — и когда уже поехала, а прежняя картинка осталась. */
+	/** Дольше этого не ждёт, тиков: ничего — и света с соседними секциями мира, когда она уже поехала, а прежняя картинка осталась. */
 	private static final int PATIENCE = 100, HURRY = 10;
 
 	private final ClientLevel level;
-	private final Patch box;
+	final Patch box;
 	private final double since;
 	/** Она сама и куски, которые успели от неё отвалиться. */
 	private final List<ClientConstruct> ships = new ArrayList<>();
@@ -88,7 +88,7 @@ public final class Swap {
 	// свет
 
 	/** В этой клетке мира сменился блок. {@code true} — движку света об этом скажут, когда сменится и картинка. */
-	public boolean keepsLight(BlockPos pos) {
+	boolean keepsLight(BlockPos pos) {
 		if (lit || !box.contains(pos)) {
 			return false;
 		}
@@ -168,11 +168,21 @@ public final class Swap {
 		return over;
 	}
 
-	/** Готово ли всё — или ждать больше нельзя. */
+	/** Готово ли всё — или ждать больше нельзя. Пустого места не показывает и тогда: лучше на миг застыть, чем исчезнуть. */
 	private boolean ready(double now) {
 		double waited = now - since;
-		return waited > PATIENCE || waited > HURRY && ships.stream().anyMatch(ClientConstruct::moving)
-				|| ships.stream().allMatch(ship -> ship.model.prepared()) && waits.stream().allMatch(Wait::over);
+		if (waited > PATIENCE) {
+			return true;
+		}
+		if (waited > HURRY && ships.stream().anyMatch(ClientConstruct::moving)) {
+			return ships.stream().allMatch(ship -> ship.model.meshed());
+		}
+		return ships.stream().allMatch(ship -> ship.model.prepared()) && waits.stream().allMatch(Wait::over);
+	}
+
+	/** Сменилась ли уже картинка. */
+	boolean over() {
+		return over;
 	}
 
 	/** Меняет картинку прямо сейчас, что бы ни было готово. */

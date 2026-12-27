@@ -18,6 +18,7 @@ import com.mojang.authlib.GameProfile;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Attached;
 import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.yard.Broom;
@@ -28,6 +29,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -51,6 +53,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
@@ -64,7 +67,7 @@ import org.jspecify.annotations.Nullable;
 /** Корабли на диске: уходят туда вместе со всеми, кто на них, и возвращаются такими же. */
 public class SaveTest {
 	/** Так далеко от клеток чанки держит только сам корабль. */
-	private static final int FAR = 1000, FARTHER = 1500, FARTHEST = 2000;
+	private static final int FAR = 1000, FARTHER = 1500, FARTHEST = 2000, LONELY = 2500;
 
 	/** Где кто-то на корабле и куда повёрнут — в осях корабля. */
 	private record Place(Vec3 at, float yaw, float pitch) {
@@ -142,7 +145,7 @@ public class SaveTest {
 		arrow.setDeltaMovement(0.2, -1.5, 0.1);
 		level.addFreshEntity(arrow);
 		crew.put("стрела", arrow);
-		crew.put("рамка", level.getEntitiesOfClass(ItemFrame.class, ship.box().inflate(1).move(ship.zero)).getFirst());
+		crew.put("рамка", Attached.within(level, ship.box().inflate(1).move(ship.zero)).stream().filter(ItemFrame.class::isInstance).findFirst().orElseThrow());
 		Map<String, UUID> ids = new LinkedHashMap<>();
 		crew.forEach((name, entity) -> ids.put(name, entity.getUUID()));
 		return ids;
@@ -438,6 +441,47 @@ public class SaveTest {
 					near(test, "место через секунду", 0, Place.of(find(level, built[0].uuid), player[0]).at.distanceTo(left[0].at), 0.05);
 					leave(player[0]);
 				})
+				.thenSucceed();
+	}
+
+	/** Полежал корабль на диске — лампа и после этого светит далеко за борт, туда, где чанков у корабля нет. */
+	@GameTest(maxTicks = 900)
+	public void lamps_shine_after_a_rest(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		port(test, LONELY, true);
+		ServerConstruct[] built = {null};
+		BlockPos far = test.absolutePos(new BlockPos(4, 61, LONELY - 6));
+		List<Long> columns = new ArrayList<>();
+		CompletableFuture<?>[] lit = {null};
+		test.startSequence()
+				.thenWaitUntil(() -> ready(test, LONELY))
+				.thenExecute(() -> {
+					fill(test, 3, 60, LONELY + 3, 5, 60, LONELY + 5, Blocks.OAK_PLANKS);
+					test.setBlock(4, 61, LONELY + 4, Blocks.LANTERN);
+					built[0] = assemble(test, 3, 60, LONELY + 3, 5, 61, LONELY + 5);
+				})
+				.thenWaitUntil(() -> check(test, born(built[0]), "ещё не собран"))
+				.thenExecute(() -> {
+					ServerConstructs.of(level).pin(built[0], true);
+					columns.addAll(built[0].columns());
+					lit[0] = SkyTest.lit(level, far);
+				})
+				.thenWaitUntil(() -> check(test, lit[0].isDone(), "свет ещё считается"))
+				.thenExecute(() -> {
+					near(test, "света до диска", 5, level.getBrightness(LightLayer.BLOCK, far), 0);
+					port(test, LONELY, false);
+				})
+				.thenWaitUntil(() -> check(test, find(level, built[0].uuid) == null && Broom.idle(level, columns), "ещё не на диске"))
+				.thenExecute(() -> {
+					check(test, ServerConstructs.of(level).summon(built[0].uuid, true) != null, "не вернулся");
+					lit[0] = SkyTest.lit(level, far);
+				})
+				.thenWaitUntil(() -> {
+					// пока его зовут, он не уйдёт обратно
+					ServerConstructs.of(level).summon(built[0].uuid, true);
+					check(test, lit[0].isDone(), "свет ещё считается");
+				})
+				.thenExecute(() -> near(test, "света после диска", 5, level.getBrightness(LightLayer.BLOCK, far), 0))
 				.thenSucceed();
 	}
 

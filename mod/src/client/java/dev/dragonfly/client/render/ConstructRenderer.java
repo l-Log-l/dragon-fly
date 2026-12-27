@@ -52,6 +52,8 @@ import org.jspecify.annotations.Nullable;
 public final class ConstructRenderer {
 	/** Сколько времени кадра можно потратить на сборку секций на месте, нс. */
 	private static final long BUDGET = 6_000_000;
+	/** Больше новых секций разом на месте не собирают: рабочие покажут их раньше, чем кадр дойдёт до последней. */
+	private static final int FEW = 16;
 
 	private static ConstructRenderer instance;
 
@@ -59,7 +61,7 @@ public final class ConstructRenderer {
 	private final MeshBuilder builder = new MeshBuilder(minecraft);
 	private final List<ConstructModel> models = new ArrayList<>();
 	private List<Ghost> ghosts = List.of();
-	private List<Swap> swaps = List.of();
+	private Swaps swaps = new Swaps();
 	/** Часы этого кадра: по ним идут волны. */
 	private double now;
 
@@ -122,16 +124,18 @@ public final class ConstructRenderer {
 		builder.finish();
 		PrioritizeChunkUpdates order = minecraft.options.prioritizeChunkUpdates().get();
 		long deadline = System.nanoTime() + BUDGET;
+		boolean few = models.stream().mapToInt(ConstructModel::left).sum() <= FEW;
 		Supplier<RenderRegionCache> cache = Suppliers.memoize(RenderRegionCache::new);
 		for (ConstructModel model : models) {
-			if (model.stale() && builder.ready()) {
-				model.build(builder, cache.get(), order != PrioritizeChunkUpdates.NONE, order == PrioritizeChunkUpdates.NEARBY, deadline);
+			if (model.stale()) {
+				model.build(builder, cache.get(), few, order != PrioritizeChunkUpdates.NONE, order == PrioritizeChunkUpdates.NEARBY, deadline);
 			}
 			model.loosen(builder, cache, now);
 			model.sort(builder);
 		}
+		builder.start();
 		swaps.forEach(swap -> swap.build(cache.get(), deadline));
-		swaps.removeIf(swap -> swap.finish(now));
+		swaps.finish(now);
 	}
 
 	/** Добавляет секции конструкций к секциям мира, которые сейчас будут нарисованы, и отдаёт нашему шейдеру те, до которых достаёт их свет. */

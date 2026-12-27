@@ -8,13 +8,17 @@ import dev.dragonfly.engine.protocol.Pose;
 import dev.dragonfly.engine.protocol.Pressed;
 import dev.dragonfly.entity.Hard;
 import dev.dragonfly.entity.Ride;
+import dev.dragonfly.entity.Walking;
 import dev.dragonfly.entity.Weight;
+import dev.dragonfly.entity.Wounds;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -28,13 +32,15 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.VehicleEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Существа рядом с конструкциями — тела и для движка: ящик остаётся лежать на голове, застревает между коровами, а корабль их продавит.
- * Водит их по-прежнему игра, см. {@link dev.dragonfly.entity.Walking}. Движок знает, где они, куда идут и с какой силой могут держаться.
+ * Водит их по-прежнему игра, см. {@link dev.dragonfly.entity.Walking}. Движок знает, где они, куда идут и с какой силой могут держаться, а
+ * отвечает, сколько энергии вложил в них удар: из неё и получаются раны, см. {@link Wounds}.
  *
  * <p>Конструкция, на которой существо едет, его тела не замечает: вес и шаги ей передаёт ход.
  */
@@ -48,8 +54,15 @@ public final class Flesh {
 	/** Пловца держит вода, летуна — крылья. Весов. */
 	private static final float AFLOAT = 1.5f, WINGS = 3;
 	private static final float GRAVITY = 9.81f, TICKS = 20;
+	/** Так близко к боку или макушке стена мира уже подпирает, блоков. Проверяется заново, когда оно сдвинулось, и раз в столько тиков. */
+	private static final double PROPS = 1 / 16.0;
+	private static final int LOOK = 20;
+	/** С каких сторон подпирает. */
+	private static final int WEST = 1, EAST = 2, NORTH = 4, SOUTH = 8, ABOVE = 16;
 	/** Дальше этого за тик не ходят, а телепортируются, блоков. */
 	private static final double LEAP = 5;
+	/** Сбитого с ног игрока движок не видит столько тиков: он уже летит, а где именно, пока знает только его клиент. */
+	private static final int AWAY = 20;
 	/** Пакеты игрока приходят неровно, и скорость его сглажена: столько от прежней остаётся за тик. */
 	private static final double SMOOTH = 0.5;
 	/** Груз лежит чуть выше коробки игры: коснись он её, игра решит, что над головой нет места, и уложит игрока ползти. Модель и так выше неё. */
@@ -62,16 +75,33 @@ public final class Flesh {
 	private final Handles handles;
 	private final Reference2ObjectOpenHashMap<Entity, One> known = new Reference2ObjectOpenHashMap<>();
 	private final Long2ObjectOpenHashMap<One> byBody = new Long2ObjectOpenHashMap<>();
+	private final Wounds wounds;
+	private final Map<Entity, Away> away = new Reference2ObjectOpenHashMap<>();
 	private int tick;
+
+	/** Кого сбила с ног конструкция {@code by}. Останься его тело на прежнем месте, она проходила бы сквозь него и мяла, пока не придёт ответ. */
+	private record Away(long by, int until) {
+	}
 
 	/** Существо и его тела. */
 	private static final class One {
 		final Entity entity;
 		final List<Part> parts = new ArrayList<>(1);
 		int seen;
+		/** Где и с каких сторон его подпирал мир. */
+		@Nullable Vec3 stood;
+		int props;
 
 		One(Entity entity) {
 			this.entity = entity;
+		}
+
+		float mass() {
+			float mass = 0;
+			for (Part part : parts) {
+				mass += part.mass;
+			}
+			return mass;
 		}
 
 		/** Лежит ли на нём что-нибудь. */
@@ -110,11 +140,42 @@ public final class Flesh {
 		this.level = level;
 		this.constructs = constructs;
 		this.handles = handles;
+		wounds = new Wounds(level);
 	}
 
-	/** Видел ли движок это существо в последнем шаге: тогда импульс при ударе корабль уже отдал, и скорость у него — та, что после удара. */
+	/** Раны от ударов, которые ещё длятся. */
+	public Wounds wounds() {
+		return wounds;
+	}
+
+	/** Видел ли движок это существо в последнем шаге. */
 	public boolean knows(Entity entity) {
 		return known.containsKey(entity);
+	}
+
+	/**
+	 * Могла ли эта конструкция столкнуться с ним в движке: тогда импульс при ударе она уже отдала, и скорость у неё — та, что после удара. На
+	 * которой оно едет, та его тела не замечает.
+	 */
+	public boolean meets(Entity entity, Construct wall) {
+		Away gone = away.get(entity);
+		if (gone != null) {
+			return gone.by == wall.id;
+		}
+		One one = known.get(entity);
+		return one != null && !one.parts.isEmpty() && one.parts.getFirst().rides != wall.id;
+	}
+
+	/** Того, кого водит его клиент, сбила с ног конструкция {@code by}: летит и он, и все, кто на нём. */
+	public void knock(Entity entity, long by) {
+		Away now = new Away(by, tick + AWAY);
+		entity.getRootVehicle().getSelfAndPassengers().forEach(one -> away.put(one, now));
+	}
+
+	/** Конструкция, которая только что сбила этого игрока: он уже летит, а числится ещё на прежнем месте. */
+	public @Nullable Construct struckBy(Entity entity) {
+		Away gone = away.get(entity);
+		return gone == null ? null : constructs.get(gone.by);
 	}
 
 	/** С какой силой на существо давят конструкции, Н. */
@@ -134,6 +195,7 @@ public final class Flesh {
 		known.values().forEach(one -> one.parts.forEach(part -> handles.release(part.id)));
 		known.clear();
 		byBody.clear();
+		away.clear();
 	}
 
 	/** Что вышло из последнего шага. */
@@ -148,17 +210,41 @@ public final class Flesh {
 				Vec3 load = new Vec3(now.loadX, now.loadY, now.loadZ);
 				// меньше ньютона — это уже отпустили
 				part.load = load.lengthSqr() < 1 ? Vec3.ZERO : load;
-				if (one.entity instanceof Embodied body && !one.entity.isRemoved()) {
+				if (one.entity.isRemoved()) {
+					return;
+				}
+				if (one.entity instanceof Embodied body) {
 					body.pressed(i, part.load, new Vec3(now.strayedX, now.strayedY, now.strayedZ));
+				}
+				ServerConstruct by = constructs.get(now.by);
+				if (knocked(one.entity, part, new Vec3(now.flungX, now.flungY, now.flungZ))) {
+					knock(one.entity, now.by);
+				} else if (now.bruise > 0 && (by == null || !by.carried())) {
+					wounds.add(one.entity, now.by, now.bruise, one.mass(), -load.y > load.horizontalDistance());
 				}
 				return;
 			}
 		}
 	}
 
+	/**
+	 * Сбило ли с ног того, кого водит его собственный клиент. Прижатый к земле или к скале не отлетит, и сколько ему досталось, знает только
+	 * движок. А кто отлетел, тот о своём ударе скажет сам: всё дело там в скорости.
+	 */
+	private static boolean knocked(Entity entity, Part part, Vec3 flung) {
+		if (flung.length() <= Walking.TOSS * TICKS || entity.getRootVehicle().isLocalInstanceAuthoritative()) {
+			return false;
+		}
+		Direction to = Direction.getApproximateNearest(flung);
+		int axis = to.getAxis().ordinal();
+		float holds = to.getAxisDirection() == Direction.AxisDirection.POSITIVE ? -part.told[6 + axis] : part.told[9 + axis];
+		return holds < STRONG * (part.mass * GRAVITY);
+	}
+
 	/** Все сходили. Движку говорят о тех, кто рядом с конструкциями на ходу; у спящей помнят тех, кто уже был. */
 	void lead(Orders orders) {
 		tick++;
+		away.values().removeIf(one -> one.until < tick);
 		for (ServerConstruct construct : constructs.all()) {
 			if (!construct.embodied() || construct.asleep() || construct.held()) {
 				continue;
@@ -215,8 +301,8 @@ public final class Flesh {
 	 * Есть ли ему на чём держаться. Кто падает или подпрыгнул, того ведёт один ход: он и посадит его на палубу, и ударит о неё. Но кто взлетел
 	 * с ящиком на голове, тот остаётся под ним.
 	 */
-	private static boolean stays(Entity entity, @Nullable One one) {
-		return holds(entity) || one != null && one.pressed();
+	private boolean stays(Entity entity, @Nullable One one) {
+		return !away.containsKey(entity) && (holds(entity) || one != null && one.pressed());
 	}
 
 	/** Держится ли оно за что-нибудь: за землю, за воду, крыльями. */
@@ -258,7 +344,7 @@ public final class Flesh {
 	}
 
 	/** Обычное существо: одна коробка, та же, что у игры. */
-	private static Limb whole(One one) {
+	private Limb whole(One one) {
 		Entity entity = one.entity, root = entity.getRootVehicle();
 		float mass = Weight.of(entity), weight = mass * GRAVITY;
 		float up = 0, down = weight, side = 0;
@@ -275,8 +361,38 @@ public final class Flesh {
 			up = AFLOAT * weight;
 			side = WHEELS * weight;
 		}
+		int props = props(one);
+		float strong = Math.max(STRONG * weight, up);
+		Vec3 low = new Vec3((props & EAST) == 0 ? -side : -strong, (props & ABOVE) == 0 ? -down : -strong, (props & SOUTH) == 0 ? -side : -strong);
+		Vec3 high = new Vec3((props & WEST) == 0 ? side : strong, up, (props & NORTH) == 0 ? side : strong);
 		AABB box = entity.getBoundingBox().move(entity.position().reverse());
-		return new Limb(List.of(box.setMaxY(box.maxY + CROWN)), entity.position(), UPRIGHT, null, mass, new Vec3(-side, -down, -side), new Vec3(side, up, side));
+		return new Limb(List.of(box.setMaxY(box.maxY + CROWN)), entity.position(), UPRIGHT, null, mass, low, high);
+	}
+
+	/** С каких сторон его подпирает мир: прижатый к скале не отлетит, а примет весь удар на себя. Низкий порог не в счёт, через него перелетают. */
+	private int props(One one) {
+		Entity entity = one.entity;
+		if (entity.position().equals(one.stood) && (tick + entity.getId()) % LOOK != 0) {
+			return one.props;
+		}
+		one.stood = entity.position();
+		one.props = 0;
+		AABB box = entity.getBoundingBox(), body = box.setMinY(Math.min(box.minY + entity.maxUpStep(), box.maxY - PROPS)).deflate(PROPS, 0, PROPS);
+		for (VoxelShape shape : level.getBlockCollisions(entity, body.inflate(2 * PROPS, PROPS, 2 * PROPS))) {
+			if (shape.isEmpty()) {
+				continue;
+			}
+			AABB block = shape.bounds();
+			boolean x = block.maxX > body.minX && block.minX < body.maxX, y = block.maxY > body.minY && block.minY < body.maxY, z = block.maxZ > body.minZ && block.minZ < body.maxZ;
+			if (y && z && !x) {
+				one.props |= block.minX > body.maxX ? EAST : WEST;
+			} else if (y && x && !z) {
+				one.props |= block.minZ > body.maxZ ? SOUTH : NORTH;
+			} else if (x && z && !y && block.minY >= box.maxY - PROPS) {
+				one.props |= ABOVE;
+			}
+		}
+		return one.props;
 	}
 
 	private static void lead(Part part, Limb limb, long rides, boolean uneven, Orders orders) {

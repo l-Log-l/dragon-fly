@@ -35,7 +35,7 @@ abstract class LavaFluidMixin {
 		if (!dragonfly$beside && Yard.contains(pos) && !level.getBlockState(pos).getFluidState().isEmpty()) {
 			dragonfly$beside = true;
 			try {
-				Blaze.beside(level, pos, cell -> state.randomTick(level, cell, random));
+				Blaze.beside(level, pos, state, random);
 			} finally {
 				dragonfly$beside = false;
 			}

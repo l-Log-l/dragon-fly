@@ -33,6 +33,8 @@ public class LateClientTest implements FabricClientGameTest {
 	private final List<Shot> shots = new ArrayList<>();
 	/** Где палуба была на самом деле, тик за тиком. */
 	private final List<Frame> truth = new ArrayList<>();
+	/** Середина палубы от её нуля: по ней и судим, дальше от середины к ходу прибавился бы поворот. */
+	private Vec3 middle;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -58,6 +60,7 @@ public class LateClientTest implements FabricClientGameTest {
 			for (int t = 0; t < 20; t++) {
 				deck.sail(VELOCITY, SPIN);
 			}
+			middle = context.computeOnClient(client -> Deck.of(client).box().getCenter());
 			fly(130);
 
 			String even = watch("ровно", 0.02, 0.01, () -> fly(20));
@@ -135,15 +138,19 @@ public class LateClientTest implements FabricClientGameTest {
 		return what;
 	}
 
-	private static Vec3 middle(Shot shot) {
-		return shot.deck.out(0, 0, 0);
+	private Vec3 middle(Shot shot) {
+		return middle(shot.deck);
+	}
+
+	private Vec3 middle(Frame deck) {
+		return deck.out(middle.x, middle.y, middle.z);
 	}
 
 	/** Далеко ли эта точка от пути, которым палуба прошла на самом деле. Начало и конец не в счёт: там путь ещё не записан. */
 	private double off(Vec3 at) {
 		double least = Double.POSITIVE_INFINITY;
 		for (int i = 1; i < truth.size(); i++) {
-			Vec3 from = truth.get(i - 1).out(0, 0, 0), way = truth.get(i).out(0, 0, 0).subtract(from);
+			Vec3 from = middle(truth.get(i - 1)), way = middle(truth.get(i)).subtract(from);
 			double part = at.subtract(from).dot(way) / way.lengthSqr();
 			if (i == 1 && part < 0 || i == truth.size() - 1 && part > 1) {
 				return 0;

@@ -523,6 +523,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		all().forEach(ServerConstruct::pause);
 		if (physics != null && physics.settle()) {
 			walking.carry();
+			flesh.wounds().tick();
 			watching.tell();
 		} else {
 			watching.still();
@@ -739,7 +740,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Пропадает в пустоте под миром со всем, что в ней было и на ней висело. Кто на ней ехал, дальше летит сам. */
 	private void lose(ServerConstruct construct) {
-		level.getEntities((Entity) null, construct.box().inflate(1).move(construct.zero), Walking::stays).forEach(Entity::discard);
+		Attached.within(level, construct.box().inflate(1).move(construct.zero)).stream().filter(Walking::stays).forEach(Entity::discard);
 		// снять блоки и никуда не поставить
 		new Cargo(level, construct.cells());
 		trail().ashore(construct.plot, Placement.about(construct.zero, construct.frame()));
@@ -830,6 +831,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		arriving.remove(construct);
 		construct.changedAll();
 		tell(construct);
+		Sky.spill(construct);
 	}
 
 	/** Родилась ли она в этом тике из блоков, которые только что стояли в другом месте: игрок должен увидеть её в тот же миг. */

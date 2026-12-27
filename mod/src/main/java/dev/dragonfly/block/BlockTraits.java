@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.SlimeBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -70,7 +71,9 @@ public record BlockTraits(Boxes shape, float friction, float bounce, float stick
 		float taken = state.isAir() || state.liquid() ? 0 : volume(outline(state, shape)), filled = made.fill() * taken;
 		// вода, которую везут с собой блоками, весит как вода; натёкшую в трюм движок взвешивает сам
 		float water = fluid.isEmpty() ? 0 : Fluids.mass(fluid) * Math.max(1 - taken, 0);
-		return new BlockTraits(boxes(shape), friction(block, made), material.bounce(), material.stick(), strength(block, made, filled), material.density() * filled + water,
+		// к чему не липнет слизь на поршне, к тому не липнет ничего: глазурь гладкая
+		float stick = state.getPistonPushReaction() == PushReaction.PUSH_ONLY ? -1 : material.stick();
+		return new BlockTraits(boxes(shape), friction(block, made), material.bounce(), stick, strength(block, made, filled), material.density() * filled + water,
 				Fluids.kind(fluid), fluid.getAmount(), fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING), state.blocksMotion(),
 				!state.blocksMotion() && !FlowingFluid.canHoldAnyFluid(state), block.hasDynamicShape(), shape.isEmpty() && binds(block));
 	}

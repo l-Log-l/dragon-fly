@@ -1,7 +1,8 @@
 """Замер Dragon Fly и Sable на одних и тех же сценах.
 
     python -X utf8 bench/run.py numbers [--rounds 3] [--scenes warm,empty,pile:100,…]    сервер без окна: сколько стоит
-    python -X utf8 bench/run.py film --scenes pile:200 [--only sable]                    игра с невидимым окном: ролик и замер вместе
+    python -X utf8 bench/run.py frames [--rounds 3] [--scenes empty,pile:200,…]          игра с невидимым окном: FPS и фризы, 1920×1080
+    python -X utf8 bench/run.py film --scenes pile:200 [--only sable]                    то же, но с роликом
     python -X utf8 bench/run.py table                                                    итоги последнего замера
 
 Моды берутся готовыми файлами: Sable — оригинальный, с Modrinth, Dragon Fly — собранный `tools/gradle.sh remapJar`. Настройки у обоих свои,
@@ -43,9 +44,9 @@ level-name=world
 
 OPTIONS = """renderDistance:8
 simulationDistance:8
-maxFps:120
+maxFps:{fps}
 enableVsync:false
-fov:0.0
+fov:-0.5
 guiScale:1
 soundCategory_master:0.0
 pauseOnLostFocus:false
@@ -74,8 +75,8 @@ def fast(at):
         time.sleep(0.5)
 
 
-def play(side, kind, scenes, at, extra=()):
-    """Один запуск игры."""
+def play(side, kind, scenes, at, extra=(), fps=120):
+    """Один запуск игры. 260 кадров в секунду для неё — без предела."""
     at.mkdir(parents=True, exist_ok=True)
     place = RUN / f"{side}-{kind}"
     if kind == "server":
@@ -89,7 +90,7 @@ def play(side, kind, scenes, at, extra=()):
             sys.exit(f"сначала нужен замер на сервере: он создаёт мир ({world})")
         shutil.rmtree(place / "saves", ignore_errors=True)
         shutil.copytree(world, place / "saves" / "bench")
-        (place / "options.txt").write_text(OPTIONS)
+        (place / "options.txt").write_text(OPTIONS.format(fps=fps))
     start = time.time()
     running = subprocess.Popen([sys.executable, "-X", "utf8", "-c", f"import sys; sys.path.insert(0, r'{HOME}'); import run, pathlib; run.fast(pathlib.Path(r'{at}'))"])
     code = gradle(f":{side}:{kind}", f"-Pscenes={scenes}", f"-Pout={at.as_posix()}", *extra, log=at / "log.txt")
@@ -158,13 +159,43 @@ def sums(name, ticks):
     return out
 
 
+def frames(at):
+    """Когда был готов каждый кадр; None — этот запуск их не записывал."""
+    file = at / "frames.bin"
+    return struct.unpack(f">{file.stat().st_size // 8}q", file.read_bytes()) if file.exists() else None
+
+
+def smooth(ticks, shown):
+    """Каким это видел игрок: от начала сборки до конца сцены."""
+    begin, end = ticks[0]["at_ns"] - ticks[0]["busy_ns"], ticks[-1]["at_ns"]
+    here = [at for at in shown if begin <= at <= end]
+    took = sorted((after - before) / 1e6 for before, after in zip(here, here[1:]))
+    worst = took[-max(len(took) // 100, 1):]
+    busy = sorted(tick["busy_ns"] / 1e6 for tick in ticks[1:])
+    # отстал ли сервер от часов: у игры на это двадцать тиков в секунду
+    return {
+        "FPS": len(took) / (sum(took) / 1e3),
+        "FPS 1 % худших": 1e3 / statistics.fmean(worst),
+        "самый долгий кадр, мс": took[-1],
+        "кадров дольше 50 мс": sum(one > 50 for one in took),
+        "простояло, мс": sum(one for one in took if one > 50),
+        "TPS": (len(ticks) - 1) / ((ticks[-1]["at_ns"] - ticks[0]["at_ns"]) / 1e9),
+        "MSPT": statistics.fmean(busy),
+        "MSPT p95": busy[int(len(busy) * 0.95)],
+        "самый долгий тик, мс": busy[-1],
+        "сборка, мс": ticks[0]["busy_ns"] / 1e6,
+        "замедлено": sum(tick["slowed"] > 0 for tick in ticks[1:]),
+    }
+
+
 def table(rounds):
     """Медианы по кругам."""
     told = {}
     for side in SIDES:
         for at in rounds.get(side, []):
+            shown = frames(at)
             for name, ticks in read(at).items():
-                told.setdefault(name, {}).setdefault(side, []).append(sums(name, ticks))
+                told.setdefault(name, {}).setdefault(side, []).append(smooth(ticks, shown) if shown else sums(name, ticks))
     out = {}
     for name, sides in told.items():
         print(f"\n== {name}")
@@ -185,8 +216,9 @@ def table(rounds):
 
 def main():
     ask = argparse.ArgumentParser()
-    ask.add_argument("what", choices=["numbers", "film", "table"])
+    ask.add_argument("what", choices=["numbers", "frames", "film", "table"])
     ask.add_argument("--rounds", type=int, default=1)
+    ask.add_argument("--first", type=int, default=0, help="с какого круга продолжить")
     ask.add_argument("--scenes", default=SCENES)
     ask.add_argument("--only", choices=SIDES)
     ask.add_argument("--name", default="last")
@@ -195,14 +227,13 @@ def main():
     given.extra = given_extra
     home = RUN / given.name
     sides = [given.only] if given.only else list(SIDES)
-    if given.what == "numbers":
-        if not given.only:
-            shutil.rmtree(home, ignore_errors=True)
-        for number in range(given.rounds):
+    if given.what in ("numbers", "frames"):
+        kind, more, fps = ("server", [], 0) if given.what == "numbers" else ("client", ["-Pframes=true", "-Pwidth=1920", "-Pheight=1080"], 260)
+        for number in range(given.first, given.first + given.rounds):
             # вперемешку: если машина нагреется или займётся другим, достанется обоим
             for side in sides if number % 2 == 0 else sides[::-1]:
                 shutil.rmtree(home / f"{side}-{number}", ignore_errors=True)
-                play(side, "server", given.scenes, home / f"{side}-{number}", given.extra)
+                play(side, kind, given.scenes, home / f"{side}-{number}", [*more, *given.extra], fps)
     if given.what == "film":
         ffmpeg = shutil.which("ffmpeg") or "C:/ffmpeg/bin/ffmpeg.exe"
         for side in sides:

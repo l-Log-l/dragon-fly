@@ -2,7 +2,7 @@
 	"density": 1420,
 	"friction": 0.9,
 	"bounce": 0,
-	"stick": 40,
+	"stick": 1200,
 	"strength": 400,
 	"debris": "jelly",
 	"blocks": ["minecraft:honey_block"],

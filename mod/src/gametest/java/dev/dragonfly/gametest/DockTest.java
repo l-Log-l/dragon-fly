@@ -326,7 +326,8 @@ public class DockTest {
 		test.setBlock(11, 3, 8, Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.WATERLOGGED, true));
 		ServerConstruct ship = launch(test, 9, 3, 9);
 		ServerLevel level = test.getLevel();
-		check(test, level.getBlockState(inYard(test, ship, 11, 4, 11)).isAir(), "в трюме вода");
+		BlockPos hold = inYard(test, ship, 11, 4, 11);
+		check(test, level.getBlockState(hold).isAir(), "в трюме вода");
 		check(test, !level.getBlockState(inYard(test, ship, 11, 3, 8)).getValue(BlockStateProperties.WATERLOGGED), "полублок увёз море");
 		for (BlockPos pos : BlockPos.betweenClosed(6, 1, 6, 17, 4, 17)) {
 			check(test, test.getBlockState(pos).is(Blocks.WATER) && test.getBlockState(pos).getFluidState().isSource(), "дыра в море: %s", pos.toShortString());
@@ -334,7 +335,7 @@ public class DockTest {
 		live(test, ship, t -> {
 			if (t == 80) {
 				near(test, "высота днища на плаву", 3.4, ship.bounds().minY - test.absolutePos(BlockPos.ZERO).getY(), 0.6);
-				check(test, level.getBlockState(ship.zero).getFluidState().isEmpty(), "внутрь натекло");
+				check(test, level.getBlockState(hold).getFluidState().isEmpty(), "внутрь натекло");
 				land(test, ship);
 			} else if (t > 80 && landed(test, ship)) {
 				List<BlockPos> planks = find(test, Blocks.OAK_PLANKS);
@@ -357,12 +358,13 @@ public class DockTest {
 		fill(test, 10, 4, 10, 12, 4, 12, Blocks.WATER);
 		ServerConstruct ship = launch(test, 9, 3, 9);
 		ServerLevel level = test.getLevel();
+		BlockPos pool = inYard(test, ship, 11, 4, 11);
 		check(test, find(test, Blocks.WATER).isEmpty(), "вода осталась висеть в мире");
 		live(test, ship, t -> {
 			if (t < 30) {
 				steer(test, ship, new Vec3(1, 0, 0), Vec3.ZERO);
 			} else if (t == 30) {
-				check(test, level.getBlockState(ship.zero).is(Blocks.WATER), "бассейн пуст: %s", level.getBlockState(ship.zero));
+				check(test, level.getBlockState(pool).is(Blocks.WATER), "бассейн пуст: %s", level.getBlockState(pool));
 				// девять кубометров воды и сорок одна доска
 				check(test, ship.mass() > 9000 + 41 * 300 && ship.mass() < 9000 + 41 * 900, "масса %.0f кг", ship.mass());
 				land(test, ship);

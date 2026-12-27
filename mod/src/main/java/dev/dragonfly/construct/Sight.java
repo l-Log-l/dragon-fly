@@ -208,9 +208,13 @@ public final class Sight {
 				return null;
 			}
 			double surface = construct.surface(fill), at = within[0];
-			if (high + fall * at >= surface) {
+			if (!Depths.reaches(construct, surface, pos)) {
+				// вода едва зашла в эту клетку: вся она в той, что ниже
+				return null;
+			}
+			if (high + fall * at >= surface - (fall < 0 ? Depths.SHALLOW : 0)) {
 				// в клетку луч входит над водой: до поверхности он в ней ещё может дойти
-				at = fall < 0 ? (surface - high) / fall : 1;
+				at = fall < 0 ? Math.max((surface - high) / fall, 0) : 1;
 				if (at >= within[1]) {
 					return null;
 				}

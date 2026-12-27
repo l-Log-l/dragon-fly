@@ -11,6 +11,7 @@ import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Tremor;
 import dev.dragonfly.net.QuakePayload;
 import dev.dragonfly.net.RubblePayload;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -56,6 +57,10 @@ public final class Rubble {
 	private static final double SQUEEZE = 0.55;
 	/** Крошка из-под упавшего вылетает по его краю, пока он не старше стольких тиков. */
 	private static final int LINGERS = 3;
+	/** Свет клетки перечитывают не чаще: над кучей кораблей он дорог, а клубов и осколков в одной клетке бывают десятки. */
+	private static final int LIT = 4;
+	/** Больше стольких клеток не помнят. */
+	private static final int CELLS = 4096;
 
 	/** Где это появится и куда полетит. */
 	private record Birth(Vec3 at, Vec3 way) {
@@ -65,6 +70,8 @@ public final class Rubble {
 	private final List<Chip> chips = new ArrayList<>();
 	private final List<Spark> sparks = new ArrayList<>();
 	private final BlockPos.MutableBlockPos cell = new BlockPos.MutableBlockPos();
+	/** Свет клеток: в старшей половине — когда его прочли. */
+	private final Long2LongOpenHashMap lights = new Long2LongOpenHashMap();
 	private @Nullable ClientLevel level;
 	private Walls walls;
 	private RandomSource random = RandomSource.create();
@@ -317,7 +324,7 @@ public final class Rubble {
 	private int light(Vec3 at) {
 		int block = 0, sky = 0;
 		for (int i = 0; i < 3; i++) {
-			int here = LevelRenderer.getLightColor(level, BlockPos.containing(at.add(open.scale(i))));
+			int here = lit(at.x + open.x * i, at.y + open.y * i, at.z + open.z * i);
 			block = Math.max(block, LightTexture.block(here));
 			sky = Math.max(sky, LightTexture.sky(here));
 		}
@@ -329,8 +336,22 @@ public final class Rubble {
 		if (walls.solid(x, y, z)) {
 			return last;
 		}
-		int here = LevelRenderer.getLightColor(level, BlockPos.containing(x, y, z));
+		int here = lit(x, y, z);
 		return LightTexture.pack(toward(LightTexture.block(last), LightTexture.block(here)), toward(LightTexture.sky(last), LightTexture.sky(here)));
+	}
+
+	private int lit(double x, double y, double z) {
+		long key = cell.set(x, y, z).asLong(), known = lights.get(key);
+		// перечитывают клетки вразнобой, а не все в один тик
+		if (known != 0 && time - (known >>> 32) < LIT + (key & 1)) {
+			return (int) known;
+		}
+		int now = LevelRenderer.getLightColor(level, cell);
+		if (lights.size() >= CELLS) {
+			lights.clear();
+		}
+		lights.put(key, time << 32 | now);
+		return now;
 	}
 
 	private static int toward(int from, int to) {
@@ -345,10 +366,12 @@ public final class Rubble {
 			puffs.clear();
 			chips.clear();
 			sparks.clear();
+			lights.clear();
 			rim = null;
 			walls = level == null ? null : new Walls(level);
 		}
 		if (level == null || client.isPaused() || !level.tickRateManager().runsNormally() || puffs.isEmpty() && chips.isEmpty() && sparks.isEmpty()) {
+			lights.clear();
 			return;
 		}
 		time++;

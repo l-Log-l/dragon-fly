@@ -67,7 +67,7 @@ public class HandsTest implements FabricClientGameTest {
 			server.runCommand("construct assemble 0 -30 0 8 -28 8");
 			context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty());
 			deck.steer(Vec3.ZERO, Vec3.ZERO, 20);
-			anchor = new BlockPos(4, -29, 4);
+			anchor = context.computeOnClient(client -> new BlockPos(0, -30, 0).subtract(BlockPos.containing(Deck.of(client).box().getMinPosition())));
 			deck.steer(COURSE, SPIN, 20);
 
 			chest();

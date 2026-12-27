@@ -200,7 +200,7 @@ public class NetClientTest implements FabricClientGameTest {
 		});
 		deck.steer(Vec3.ZERO, Vec3.ZERO, 30 + echo);
 		float lost = 20 - server.computeOnServer(minecraft -> guest(minecraft.overworld()).getHealth());
-		check(lost >= 2 && lost <= 4, "стена отняла %.1f, а должна около 3", lost);
+		check(lost == 6, "стена отняла %.1f, а должна 6", lost);
 		check(teleports() == moved, "сбитого стеной сервер переставлял %d раз", teleports() - moved);
 		check(apart(false) < 0.05, "сбитый стоит у себя и на сервере в %.2f блока друг от друга", apart(false));
 		clear();

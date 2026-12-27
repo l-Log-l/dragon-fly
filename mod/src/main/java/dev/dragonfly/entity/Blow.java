@@ -1,10 +1,13 @@
 package dev.dragonfly.entity;
 
+import com.google.common.collect.Lists;
 import dev.dragonfly.DragonFly;
 import dev.dragonfly.Rules;
 import dev.dragonfly.construct.Construct;
+import dev.dragonfly.construct.Grips;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -21,12 +24,15 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Во что существу обходится удар. Правило одно: стена, налетевшая со скоростью v, ранит так же, как падение на неё с той же
- * скоростью. Поэтому сила любого удара меряется высотой, а дальше считает сама игра.
+ * Во что существу обходится удар. Правило одно: больно настолько, сколько энергии удар вложил в тело. Меряется она высотой, упав с которой,
+ * такое же тело ударилось бы так же, и каждый блок этой высоты — половина сердца, как у игры. Поэтому тяжёлое, что валится сверху, опаснее
+ * лёгкого, а быстрой стене свой вес уже не нужен. Первые три блока игра прощает только ногам: тому, кто приземлился сам.
  */
 final class Blow {
 	/** Сбит конструкцией. */
 	static final ResourceKey<DamageType> IMPACT = ResourceKey.create(Registries.DAMAGE_TYPE, DragonFly.id("impact"));
+	/** Раздавлен сверху. Как и от наковальни, немного спасает шлем. */
+	static final ResourceKey<DamageType> CRUSH = ResourceKey.create(Registries.DAMAGE_TYPE, DragonFly.id("crush"));
 	/** Сбит конструкцией, которую бросил игрок. */
 	static final ResourceKey<DamageType> HURLED = ResourceKey.create(Registries.DAMAGE_TYPE, DragonFly.id("hurled"));
 	/** Налетел на преграду сам: его несло. */
@@ -35,10 +41,10 @@ final class Blow {
 	/** Удвоенное тяготение у существ, блоков/с²: упавший с высоты h набирает v² = 64·h. */
 	private static final double FALLING = 64;
 	private static final double TICKS = 20;
-	/** С такой высоты падать ещё не больно, блоков. */
-	private static final double SAFE = 3;
 	/** Тише этого удара игра не заметит: ни звука, ни следа на грядке. Блоков высоты. */
 	private static final double FAINT = 0.5;
+	/** На столько высота может недосчитаться из-за округлений, блоков. */
+	static final double SLIGHT = 1e-6;
 
 	private Blow() {
 	}
@@ -47,6 +53,11 @@ final class Blow {
 	private static double height(double speed) {
 		double fast = Math.max(speed, 0) * TICKS;
 		return fast * fast / FALLING;
+	}
+
+	/** Упав с какой высоты, тело такой массы вложит в удар столько энергии. */
+	static double height(double energy, double mass) {
+		return 2 * energy / (mass * FALLING);
 	}
 
 	/**
@@ -62,33 +73,51 @@ final class Blow {
 	}
 
 	/**
-	 * Удар сменил скорость существа на {@code push} блоков за тик. Достаётся и ему, и всем, кто на нём.
+	 * Движок этого удара не видел: существо было в воздухе или стена — у него же на борту. Они сошлись со скоростью {@code closing}, и на
+	 * {@code push} существо сменило свою, блоков за тик: лёгкая стена отлетела и сама, и энергии в ударе было меньше.
 	 *
 	 * @param wall чья это стена; {@code null} — рельеф
 	 * @param flew несло само существо, а не стену
 	 */
-	static void hurt(ServerLevel level, Entity struck, @Nullable Construct wall, boolean flew, double push) {
-		int damage = Mth.floor(height(push) + 1e-6 - SAFE);
-		if (damage <= 0 || !level.getGameRules().get(Rules.HURT) || !flew && wall != null && wall.carried()) {
-			return;
-		}
-		ServerPlayer thrower = !flew && wall instanceof ServerConstruct ship ? ServerConstructs.of(level).grips().thrower(ship) : null;
-		hurt(level, struck, flew ? CRASH : IMPACT, thrower, damage);
-		struck.getIndirectPassengers().forEach(passenger -> hurt(level, passenger, flew ? CRASH : IMPACT, thrower, damage));
+	static void hurt(ServerLevel level, Entity struck, @Nullable Construct wall, boolean flew, double closing, double push) {
+		hurt(level, struck, flew ? null : (ServerConstruct) wall, flew ? CRASH : IMPACT, Mth.floor(height(Math.sqrt(Math.max(closing * push, 0))) + SLIGHT));
 	}
 
-	private static void hurt(ServerLevel level, Entity struck, ResourceKey<DamageType> how, @Nullable ServerPlayer thrower, int damage) {
+	/**
+	 * Достаётся и ему, и всем, кто на нём.
+	 *
+	 * @param wall чья это работа; {@code null} — ничья
+	 * @return ранен ли он сам
+	 */
+	static boolean hurt(ServerLevel level, Entity struck, @Nullable ServerConstruct wall, ResourceKey<DamageType> how, int damage) {
+		if (damage <= 0 || !level.getGameRules().get(Rules.HURT)) {
+			return false;
+		}
+		ServerPlayer holder = wall == null ? null : Grips.holder(wall), blamed = wall == null ? null : ServerConstructs.of(level).grips().blamed(wall);
+		if (holder != null && struck.getSelfAndPassengers().anyMatch(one -> one == holder)) {
+			// тем, что сам держит на луче, себя не ударить
+			return false;
+		}
+		// разбитая лодка тут же всех высадит
+		List<Entity> aboard = Lists.newArrayList(struck.getIndirectPassengers());
+		boolean hurt = hurt(level, struck, how, blamed, damage);
+		aboard.forEach(passenger -> hurt(level, passenger, how, blamed, damage));
+		return hurt;
+	}
+
+	private static boolean hurt(ServerLevel level, Entity struck, ResourceKey<DamageType> how, @Nullable ServerPlayer by, int damage) {
 		// уронил на себя — винить некого
-		boolean blamed = thrower != null && thrower != struck;
-		DamageSource source = new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(blamed ? HURLED : how), null, blamed ? thrower : null);
+		boolean blamed = by != null && by != struck;
+		DamageSource source = new DamageSource(level.registryAccess().lookupOrThrow(Registries.DAMAGE_TYPE).getOrThrow(blamed ? HURLED : how), null, blamed ? by : null);
 		if (struck instanceof LivingEntity living) {
 			LivingEntity.Fallsounds sounds = living.getFallSounds();
-			if (living.hurtServer(level, source, damage)) {
+			boolean hurt = living.hurtServer(level, source, damage);
+			if (hurt) {
 				level.playSound(null, living.getX(), living.getY(), living.getZ(), damage > 4 ? sounds.big() : sounds.small(), living.getSoundSource(), 1, 1);
 			}
-		} else if (struck instanceof VehicleEntity) {
-			struck.hurtServer(level, source, damage);
+			return hurt;
 		}
+		return struck instanceof VehicleEntity && struck.hurtServer(level, source, damage);
 	}
 
 	/** Палуба остановилась, а существо вдавило в неё со скоростью {@code speed}: это падение на блок под ногами, со всеми его свойствами. */

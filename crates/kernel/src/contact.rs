@@ -25,12 +25,13 @@
 //! **Имена.** У угла в каждую сторону бывает одна грань, а две прямые скрещиваются в одной точке. Поэтому имя касания —
 //! это угол и сторона либо две прямые, без номеров блоков: сползая с блока на блок, тело опирается на то же касание.
 //!
-//! **Липкие грани** касаются ещё и площадью ([`crate::features::PadAt`]). Держит только то, что прижато вплотную; прилипшее
-//! отпускает, растянувшись на [`TEAR`]. На расстоянии не притягивает ничего.
+//! **Липкие грани** касаются ещё и площадью ([`crate::features::PadAt`]). Липкое хватает то, что подошло к нему ближе [`GRASP`], а
+//! схваченное отпускает, растянувшись на [`TEAR`]. Счёт — от того места, где блок виден: мёд виден дальше своей формы ([`Touch::film`]).
 //!
 //! **Ограда** ([`Fence`]) — стены без блоков: из коробки тело не выпустят, а внутрь впустят. Плоскость трогают только углы, рёбра ей
 //! не нужны. Кто где был, решает та же память: угол, который и раньше был снаружи, стена не замечает.
 
+use crate::features::FILM;
 use crate::fixed::{block, fraction, from_block, from_units, isqrt, round_div, round_shift, round_shift_wide, Point, BLOCK, FRAC, UNITS, UNIT_BITS, UNIT_SHIFT};
 use crate::rot::{Frame, ROT, ROT_ONE};
 use crate::section::{cell, Blocks};
@@ -43,12 +44,12 @@ pub const SKIN: i64 = (SKIN_UNITS as i64) << UNIT_SHIFT;
 /// Насколько угол или ребро могут отвернуться от поверхности и всё ещё проверяться (синус, около 10°). Так плоско
 /// лежащее тело держат все углы днища, а не один самый нижний.
 const TURNED: i64 = ROT_ONE as i64 * 17 / 100;
-/// Ближе этого липкая грань касается чужой, 1/1024 блока.
-pub const GRASP: i64 = BLOCK >> 10;
+/// Ближе этого к липкому — уже прилипло.
+pub const GRASP: i64 = BLOCK >> 4;
 /// Растянувшись сильнее, прилипшее отрывается.
-pub const TEAR: i64 = GRASP * 4;
-/// Синус наклона, при котором липкой грани коснуться нечем: ближайшая к краю точка уже дальше [`TEAR`].
-const SLANT: i64 = ROT_ONE as i64 / 24;
+pub const TEAR: i64 = GRASP * 2;
+/// Синус наклона, дальше которого грань не ложится на чужую, а касается её углом: 20°. Легла — ближний край тянет за собой остальные.
+const SLANT: i64 = ROT_ONE as i64 * 342 / 1000;
 /// Косинус угла, при котором две стены ещё стоят друг против друга и вместе составляют щель.
 const FACING: i64 = ROT_ONE as i64 * 9 / 10;
 /// Глубже этого из чужого тела уже не выбраться.
@@ -73,6 +74,8 @@ pub struct Touch {
     pub kind: u16,
     /// Липкая площадь в квадратных единицах формы; 0 — касаются угол или ребро.
     pub area: u32,
+    /// Сколько от липкой грани до места, где блок виден. Не больше [`FILM`].
+    pub film: i64,
     pub block_a: [i32; 3],
     pub block_b: [i32; 3],
 }
@@ -377,7 +380,7 @@ pub fn hold(fences: &[Fence], body: &Volume, place: &Relative, limits: &Limits, 
                         let mut block_b = [0, 1, 2].map(|i| block(p[i]) + place.anchor[i]);
                         block_b[axis] = walls.beyond(face);
                         let block_a = block_of(entry.at, corner.cell);
-                        out.push(Touch { point, normal, gap, name: name(face), plane: walls.plane(face), kind: kind(face), area: 0, block_a, block_b });
+                        out.push(Touch { point, normal, gap, name: name(face), plane: walls.plane(face), kind: kind(face), area: 0, film: 0, block_a, block_b });
                     }
                 }
             }
@@ -606,7 +609,7 @@ impl Search<'_> {
                         let name = name_of(kind, line_of(from, local, [0, 1, 2]), 0);
                         let plane = surface.at as i64 + onto.zero[axis] as i64 * UNITS as i64;
                         let block_a = block_of(entry.at, corner.cell);
-                        let touch = Touch { point, normal, gap, name, plane, kind, area: 0, block_a, block_b: surface.owner };
+                        let touch = Touch { point, normal, gap, name, plane, kind, area: 0, film: 0, block_a, block_b: surface.owner };
                         // внутри ли угол, решает точка, сдвинутая внутрь тела; был ли он снаружи — она же
                         if gap >= -SKIN || if up { own[axis] >= at } else { own[axis] <= at } {
                             found.out.push(touch);
@@ -661,7 +664,7 @@ impl Search<'_> {
         if sections.iter().all(|&i| from.volume.entries()[i as usize].features.as_ref().is_none_or(|f| f.pads.is_empty())) {
             return;
         }
-        let space = space.wider(TEAR);
+        let space = space.wider(FILM + TEAR);
         let meets = [0, 1, 2, 3, 4, 5].map(|face| met_by(now, face));
         for &index in sections {
             let entry = &from.volume.entries()[index as usize];
@@ -679,7 +682,7 @@ impl Search<'_> {
                 let reach = if self.is_known(name, 0) { TEAR } else { GRASP };
                 // середина и зазор — средние по площади; счёт ведётся от первой прижатой точки
                 let mut first: Option<(Point, [i32; 3], [i32; 3])> = None;
-                let (mut area, mut sum, mut gaps) = (0i64, [0i64; 3], 0i64);
+                let (mut area, mut sum, mut gaps, mut films) = (0i64, [0i64; 3], 0i64, 0i64);
                 for pad in patch {
                     let p = now.point_units([0, 1, 2].map(|i| origin[i] + pad.at[i] as i32));
                     if !space.meets(&p, &p) {
@@ -690,12 +693,14 @@ impl Search<'_> {
                     };
                     let at = from_units(surface.at);
                     let gap = if up { p[axis] - at } else { at - p[axis] };
-                    if gap > reach || gap < -SKIN || swapped && onto.volume.is_sticky(surface.owner) {
+                    let film = pad.film();
+                    if gap > film + reach || gap < -SKIN || swapped && onto.volume.is_sticky(surface.owner) {
                         continue;
                     }
                     let (start, _, _) = *first.get_or_insert((p, block_of(entry.at, pad.cell), surface.owner));
                     area += pad.area as i64;
                     gaps += gap * pad.area as i64;
+                    films += film * pad.area as i64;
                     for i in 0..3 {
                         sum[i] += (p[i] - start[i]) * pad.area as i64;
                     }
@@ -708,7 +713,7 @@ impl Search<'_> {
                 normal[axis] = if up { ROT_ONE } else { -ROT_ONE };
                 let mut point = [0, 1, 2].map(|i| start[i] + round_div(sum[i], area));
                 point[axis] -= if up { gap >> 1 } else { -(gap >> 1) };
-                found.out.push(Touch { point, normal, gap, name, plane: 0, kind, area: area as u32, block_a, block_b });
+                found.out.push(Touch { point, normal, gap, name, plane: 0, kind, area: area as u32, film: round_div(films, area), block_a, block_b });
             }
         }
     }
@@ -942,7 +947,7 @@ impl Search<'_> {
         let name = name_of(kind, mine.line, line_b);
         let half = gap >> 1;
         let point = [0, 1, 2].map(|i| on_a[i] - round_shift(half * partner.normal[i] as i64, ROT));
-        let touch = Touch { point, normal: partner.normal, gap, name, plane: 0, kind, area: 0, block_a: mine.block, block_b: theirs.block };
+        let touch = Touch { point, normal: partner.normal, gap, name, plane: 0, kind, area: 0, film: 0, block_a: mine.block, block_b: theirs.block };
         if gap >= -SKIN || gap >= -hidden(partner, mine, skin) {
             found.out.push(touch);
             return;

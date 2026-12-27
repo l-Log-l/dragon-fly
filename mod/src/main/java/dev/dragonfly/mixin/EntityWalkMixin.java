@@ -2,6 +2,7 @@ package dev.dragonfly.mixin;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.dragonfly.construct.Constructs;
@@ -42,6 +43,9 @@ abstract class EntityWalkMixin implements Ride.Holder {
 	@Unique
 	private @Nullable Ride dragonfly$ride;
 
+	@Shadow
+	public abstract @Nullable Entity getVehicle();
+
 	@Override
 	public @Nullable Ride dragonfly$ride() {
 		return dragonfly$ride;
@@ -63,6 +67,16 @@ abstract class EntityWalkMixin implements Ride.Holder {
 		Vec3 way = walking == null ? null : walking.walk((Entity) (Object) this, motion);
 		if (way != null) {
 			result.setReturnValue(way);
+		}
+	}
+
+	@WrapMethod(method = "removeVehicle")
+	private void dragonfly$alights(Operation<Void> original) {
+		Entity left = getVehicle();
+		original.call();
+		Walking walking = left == null ? null : Constructs.of(level).walking();
+		if (walking != null) {
+			walking.alights((Entity) (Object) this, left);
 		}
 	}
 

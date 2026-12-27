@@ -7,6 +7,8 @@
 	"gamerule.dragonfly.impacts_hurt.description": "Whether construct impacts hurt players and other creatures.",
 	"death.attack.dragonfly.impact": "%1$s was struck by a construct",
 	"death.attack.dragonfly.impact.player": "%1$s was struck by a construct while trying to escape %2$s",
+	"death.attack.dragonfly.crush": "%1$s was crushed by a construct",
+	"death.attack.dragonfly.crush.player": "%1$s was crushed by a construct while trying to escape %2$s",
 	"death.attack.dragonfly.hurled": "%1$s was struck by a construct thrown by %2$s",
 	"death.attack.dragonfly.hurled.item": "%1$s was struck by a construct thrown by %2$s using %3$s",
 	"death.attack.dragonfly.crash": "%1$s crashed at full speed",

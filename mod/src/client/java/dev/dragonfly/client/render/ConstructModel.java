@@ -190,16 +190,21 @@ public final class ConstructModel implements AutoCloseable {
 		}
 	}
 
+	/** Готова ли её картинка целиком: и свет, и сетка у каждой секции. */
+	boolean prepared() {
+		return !construct.dusk && construct.light.known() && !stale() && sections.values().stream().noneMatch(section -> section.busy) && meshed();
+	}
+
 	/**
-	 * Готова ли её картинка целиком: и свет, и сетка у каждой секции. По одним устаревшим секциям этого не понять: чанк приходит раньше
+	 * Есть ли что показать: сетка у каждой секции, пусть и не последняя. По одним устаревшим секциям этого не понять: чанк приходит раньше
 	 * своего света, а до тех пор о них здесь не знают.
 	 */
-	boolean prepared() {
-		boolean[] ready = {construct.whole() && !construct.dusk && construct.light.known() && !stale()};
+	boolean meshed() {
+		boolean[] ready = {construct.whole()};
 		if (ready[0]) {
 			construct.blocks((at, blocks) -> {
 				SectionModel section = section(at.minBlockX(), at.minBlockY(), at.minBlockZ());
-				ready[0] &= section != null && section.mesh != null && !section.busy;
+				ready[0] &= section != null && section.mesh != null;
 			});
 		}
 		return ready[0];
@@ -209,13 +214,22 @@ public final class ConstructModel implements AutoCloseable {
 		return !dirty.isEmpty();
 	}
 
+	/** Сколько секций ждёт сборки. */
+	int left() {
+		return dirty.size();
+	}
+
 	/** Собрано ли всё, что сменилось. */
 	public boolean fresh() {
 		return !stale() && flood.fresh() && sections.values().stream().noneMatch(section -> section.busy);
 	}
 
-	/** @param playerNow собирать ли сразу то, что сменил сам игрок, @param nearNow и всё, что рядом с ним */
-	void build(MeshBuilder builder, RenderRegionCache cache, boolean playerNow, boolean nearNow, long deadline) {
+	/**
+	 * @param newNow собирать ли в этом же кадре новые секции рядом с игроком
+	 * @param playerNow и то, что сменил он сам
+	 * @param nearNow и всё, что рядом с ним
+	 */
+	void build(MeshBuilder builder, RenderRegionCache cache, boolean newNow, boolean playerNow, boolean nearNow, long deadline) {
 		for (int i = 0; i < dirty.size(); i++) {
 			SectionModel section = dirty.get(i);
 			int x = SectionPos.x(section.node), y = SectionPos.y(section.node), z = SectionPos.z(section.node);
@@ -227,8 +241,8 @@ public final class ConstructModel implements AutoCloseable {
 				sections.remove(section.node);
 				seen.remove(section);
 			} else if (!section.busy && lit(x, z, section.mesh == null ? 0 : 1)) {
-				boolean now = !hidden && distance < NEAR && (section.mesh == null || nearNow || playerNow && section.urgent) && System.nanoTime() < deadline;
-				if (!builder.ready()) {
+				boolean now = !hidden && distance < NEAR && (section.mesh == null && newNow || nearNow || playerNow && section.urgent) && System.nanoTime() < deadline;
+				if (!now && !builder.open(deadline)) {
 					break;
 				}
 				section.dirty = section.urgent = false;

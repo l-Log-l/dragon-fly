@@ -3,7 +3,9 @@
 mod common;
 use common::*;
 use kernel::fixed::FRAC;
+use kernel::mass::PER_KILOGRAM;
 use kernel::rot::Quat;
+use kernel::section::{cell, CELLS};
 use solver::small::length;
 use std::collections::BTreeSet;
 use world::slots::Id;
@@ -327,6 +329,53 @@ fn unused_terrain_is_forgotten_but_not_under_a_sleeper() {
         w.step(TICK);
     }
     assert!(height(&w, id) < 0.0 && w.wanted().count() == 0, "{}", height(&w, id));
+}
+
+/// Спящего будит только перемена рядом с ним: ни блок за два шага, ни подросшая пшеница ему не мешают. А сам он не просыпается, когда на нём
+/// мигнула лампа.
+#[test]
+fn a_change_wakes_only_those_beside_it() {
+    /// Неизвестное состояние — воздух: ни формы, ни веса.
+    const WHEAT: u32 = 31;
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, STONE);
+    let id = body(&mut w, &brick([1, 1, 1], STONE), at(4.0, 0.0, 4.0), Quat::IDENTITY);
+    run(&mut w, 40);
+    let put = |w: &mut World, y: i32, of: u32, change: &[([usize; 3], u32)]| {
+        let mut states = vec![of; CELLS];
+        change.iter().for_each(|&([x, y, z], state)| states[cell(x, y, z)] = state);
+        let new = section(w, &states);
+        w.put_terrain([0, y, 0], new);
+        w.body(id).unwrap().asleep()
+    };
+    assert!(put(&mut w, 0, AIR, &[]), "прислали то же самое, а он проснулся");
+    assert!(put(&mut w, 0, AIR, &[([6, 0, 4], STONE), ([4, 2, 4], STONE)]), "разбудил блок за шаг от него");
+    assert!(put(&mut w, 0, AIR, &[([5, 0, 4], WHEAT), ([6, 0, 4], STONE)]), "разбудила трава");
+    assert!(put(&mut w, -1, STONE, &[([6, 15, 4], ICE), ([4, 13, 4], AIR)]), "разбудил лёд поодаль");
+    for change in [([5usize, 0usize, 4usize], STONE), ([4, 1, 5], WATER)] {
+        assert!(!put(&mut w, 0, AIR, &[change]), "не заметил соседа {change:?}");
+        run(&mut w, 40);
+    }
+    assert!(!put(&mut w, -1, STONE, &[([4, 15, 4], ICE)]), "не заметил льда под собой");
+    put(&mut w, 0, AIR, &[]);
+    run(&mut w, 40);
+
+    assert!(w.body(id).unwrap().asleep(), "не заснул на льду");
+    let mut own = |lamp: u32, weighs: &[(u16, i64)]| {
+        let mut states = vec![AIR; CELLS];
+        (states[cell(0, 0, 0)], states[cell(1, 0, 0)]) = (STONE, lamp);
+        let new = section(&w, &states);
+        w.put_section(id, [0; 3], new, weighs);
+        w.body(id).unwrap().asleep()
+    };
+    assert!(own(AIR, &[]), "проснулся от того же самого");
+    assert!(own(WHEAT, &[]), "проснулся от своей же лампы");
+    assert!(!own(WHEAT, &[(0, 2000 * PER_KILOGRAM)]), "не заметил, что потяжелел");
+    assert_eq!(w.body(id).unwrap().mass(), 2000.0);
+    run(&mut w, 40);
+    assert!(!put(&mut w, -1, STONE, &[([4, 15, 4], AIR)]), "не заметил ямы");
+    run(&mut w, 20);
+    assert!((height(&w, id) + 0.5).abs() < 0.01, "не упал в яму: {}", height(&w, id));
 }
 
 /// Прямая коробка длинного корабля, повёрнутого наискосок, почти вся пуста. Земля в её углах ему не нужна, и ждать её незачем.

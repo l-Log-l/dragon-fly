@@ -33,8 +33,16 @@ public class CrowdTest {
 			Entity one = kinds.get(i % kinds.size()).create(level, EntitySpawnReason.COMMAND);
 			crowd.add(settle(test, one));
 		}
+		int[] asked = {0};
 		for (int i = 0; i < 300; i++) {
-			crowd.add(settle(test, new ItemEntity(level, 0, 0, 0, new ItemStack(Items.DIRT, 1 + i % 64))));
+			// первым делом у любого спрашивают, не наблюдатель ли он: по этому и видно, кого потревожили
+			crowd.add(settle(test, new ItemEntity(level, 0, 0, 0, new ItemStack(Items.DIRT, 1 + i % 64)) {
+				@Override
+				public boolean isSpectator() {
+					asked[0]++;
+					return super.isSpectator();
+				}
+			}));
 		}
 		// пассажир не стукается о свою лодку
 		Entity pig = crowd.get(4), boat = crowd.get(0);
@@ -57,11 +65,14 @@ public class CrowdTest {
 		}
 		check(test, met > 200, "столкновений всего %d", met);
 
-		AABB box = AABB.ofSize(place(test), 1, 1, 1);
+		AABB box = AABB.ofSize(place(test), 1, 1, 1), whole = new AABB(test.absoluteVec(Vec3.ZERO), test.absoluteVec(new Vec3(24, 8, 24))).inflate(1);
 		Entity item = crowd.get(crowd.size() - 1);
-		double fast = cost(() -> level.getEntityCollisions(item, box)), slow = cost(() -> every(level, item, box));
-		System.out.printf("ТОЛПА: о ком стукнется вещь, мкс: %.2f, перебором %.2f%n", fast, slow);
-		check(test, fast * 2 < slow, "%.2f мкс против %.2f перебором", fast, slow);
+		// время здесь только для сведения: рядом может идти что угодно, и сравнивать микросекунды нельзя
+		System.out.printf("ТОЛПА: о ком стукнется вещь, мкс: %.2f, перебором %.2f%n", cost(() -> level.getEntityCollisions(item, box)), cost(() -> every(level, item, box)));
+		asked[0] = 0;
+		int hard = level.getEntityCollisions(item, whole).size(), few = asked[0];
+		check(test, every(level, item, whole).size() == hard, "твёрдых нашлось %d", hard);
+		check(test, few == 0 && asked[0] > 200, "о твёрдом спросили у %d вещей, а перебор спрашивает у %d", few, asked[0]);
 		crowd.forEach(Entity::discard);
 		test.succeed();
 	}

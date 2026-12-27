@@ -88,7 +88,7 @@ public final class Assembly {
 		if (cargo.isEmpty()) {
 			throw refusal("nothing");
 		}
-		BlockPos anchor = new BlockPos(lowX + highX + 1 >> 1, lowY + highY + 1 >> 1, lowZ + highZ + 1 >> 1);
+		BlockPos anchor = new BlockPos(anchor(lowX, highX), anchor(lowY, highY), anchor(lowZ, highZ));
 		ServerConstruct construct = constructs.create(plot, Frame.at(anchor.getX(), anchor.getY(), anchor.getZ()), cargo.columns(anchor));
 		cargo.settle(constructs, construct, anchor);
 		constructs.tell(construct);
@@ -98,6 +98,15 @@ public final class Assembly {
 		// конструкция — всегда одно целое: что с остальным не связано, тут же станет отдельным
 		constructs.orders().doubt(construct.id);
 		return construct;
+	}
+
+	/**
+	 * Что станет нулём конструкции, если блоки занимают отсюда досюда: она ляжет посередине и в наименьшем числе секций. Ящик, поставленный
+	 * на угол, занял бы их восемь, а с ними восемь сеток и четыре чанка, — вместо одной.
+	 */
+	static int anchor(int low, int high) {
+		int size = high - low + 1, sections = size + 15 >> 4;
+		return low - (sections * 16 - size >> 1) + (sections >> 1) * 16;
 	}
 
 	/** Здесь ли и блоки, и всё, что на них висит: рамки игра загружает позже самого чанка. */

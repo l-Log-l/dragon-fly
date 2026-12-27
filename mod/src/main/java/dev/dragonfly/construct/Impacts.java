@@ -63,6 +63,7 @@ final class Impacts {
 	private final ServerLevel level;
 	private final ServerConstructs constructs;
 	private final Spoils spoils;
+	private final Charges charges;
 	private final List<Broken> broken = new ArrayList<>();
 	private final List<Damaged> damaged = new ArrayList<>();
 	/** Что за этот тик разлетелось на осколки. */
@@ -79,6 +80,7 @@ final class Impacts {
 		this.level = level;
 		this.constructs = constructs;
 		spoils = new Spoils(level, constructs);
+		charges = new Charges(level);
 	}
 
 	// что сказал движок
@@ -108,6 +110,7 @@ final class Impacts {
 		}
 		broken.forEach(this::smash);
 		broken.clear();
+		charges.tick();
 		for (Damaged one : damaged) {
 			crack(one);
 		}
@@ -144,14 +147,20 @@ final class Impacts {
 		if (state == null || state.isAir()) {
 			return;
 		}
-		ConstructEvents.SMASH.invoker().smash(level, pos, state, constructs.get(one.of), constructs.get(one.by), one.speed);
+		ServerConstruct of = constructs.get(one.of), by = constructs.get(one.by);
+		ConstructEvents.SMASH.invoker().smash(level, pos, state, of, by, one.speed);
+		if (charges.takes(state)) {
+			ServerPlayer blamed = by == null ? null : constructs.grips().blamed(by);
+			charges.burst(pos, of, blamed != null || of == null ? blamed : constructs.grips().blamed(of));
+			return;
+		}
 		rubble.add(new RubblePayload.Piece(pos, state, (int) one.speed));
-		remove(pos, state);
+		remove(pos, state, true);
 	}
 
-	/** Ломает блок так, как это сделал бы взрыв: вещи из него и в нём выпадают, динамит загорается. */
-	private void remove(BlockPos pos, BlockState state) {
-		if (!(state.getBlock() instanceof TntBlock) || !TntBlock.prime(level, pos)) {
+	/** Ломает блок так, как это сделал бы взрыв: вещи из него и в нём выпадают. Чужой динамит от удара загорается. */
+	private void remove(BlockPos pos, BlockState state, boolean struck) {
+		if (!struck || !(state.getBlock() instanceof TntBlock) || !TntBlock.prime(level, pos)) {
 			spoils.take(pos, state);
 			state.spawnAfterBreak(level, pos, ItemStack.EMPTY, false);
 		}
@@ -166,7 +175,7 @@ final class Impacts {
 			BlockState state = level.getBlockState(pos);
 			if (!state.isAir()) {
 				rubble.add(new RubblePayload.Piece(pos, state, 0));
-				remove(pos, state);
+				remove(pos, state, false);
 			}
 		});
 	}

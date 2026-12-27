@@ -146,7 +146,7 @@ public class ConstructTest {
 					BlockPos zero = construct.zero;
 					test.assertTrue(Yard.contains(zero) && Constructs.at(test.getLevel(), zero) == construct, Component.literal("место во дворе"));
 					int chests = 0, torches = 0;
-					for (BlockPos pos : BlockPos.betweenClosed(zero.offset(-3, -3, -3), zero.offset(3, 3, 3))) {
+					for (BlockPos pos : Shipyard.cells(construct)) {
 						if (test.getLevel().getBlockEntity(pos) instanceof BaseContainerBlockEntity chest) {
 							chests += chest.getItem(5).is(Items.DIAMOND) && chest.getItem(5).getCount() == 7 ? 1 : 0;
 						}
@@ -202,7 +202,7 @@ public class ConstructTest {
 		test.startSequence()
 				.thenWaitUntil(() -> test.assertTrue(construct.box().getYsize() > 0, Component.literal("ещё не собрана")))
 				.thenExecuteAfter(5, () -> {
-					for (BlockPos pos : BlockPos.betweenClosed(construct.zero.offset(-2, -2, -2), construct.zero.offset(2, 2, 2))) {
+					for (BlockPos pos : Shipyard.cells(construct)) {
 						test.getLevel().destroyBlock(pos, false);
 					}
 				})
@@ -230,7 +230,7 @@ public class ConstructTest {
 				test.getLevel().save(null, true, false);
 				check(test, files(test, zero).equals(List.of("region", "entities", "poi")), "на диске только %s", files(test, zero));
 				frame.discard();
-				for (BlockPos pos : BlockPos.betweenClosed(zero.offset(-3, -3, -3), zero.offset(3, 3, 3))) {
+				for (BlockPos pos : Shipyard.cells(construct)) {
 					test.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
 				}
 			} else if (tick[0] == 8) {

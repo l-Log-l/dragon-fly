@@ -20,6 +20,11 @@ public record MotionPayload(int step, List<Motion> motions) implements CustomPac
 	public record Motion(long id, Pose pose, Vec3 velocity, Vec3 spin, Vec3 center, List<Rooms.Fill> fills) {
 		static final StreamCodec<ByteBuf, Motion> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_LONG, Motion::id, PoseCodec.POSE, Motion::pose, PoseCodec.RATE,
 				Motion::velocity, PoseCodec.RATE, Motion::spin, PoseCodec.RATE, Motion::center, RoomsPayload.FILL.apply(ByteBufCodecs.list()), Motion::fills, Motion::new);
+
+		public Motion {
+			// сухих большинство, и по одному и тому же списку видно, что в них ничего не сменилось
+			fills = List.copyOf(fills);
+		}
 	}
 
 	public static final Type<MotionPayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("dragonfly", "motion"));

@@ -4,13 +4,17 @@ import dev.dragonfly.yard.Yard;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -338,6 +342,34 @@ public final class Sky {
 			}
 		}
 		return Math.max(inside, Math.min(light, open));
+	}
+
+	/**
+	 * Выпускает свет ламп за край чанков корабля. Внутри них он сохранился на диске, а снаружи чанков нет: разлившееся туда приходится
+	 * разливать заново.
+	 */
+	static void spill(ServerConstruct ship) {
+		LevelLightEngine engine = ship.level().getLightEngine();
+		int low = (ship.zero.getY() + Mth.floor(ship.box().minY) >> 4) - 1, high = (ship.zero.getY() + Mth.floor(ship.box().maxY) >> 4) + 1;
+		for (long column : ship.columns()) {
+			int x = ChunkPos.getX(column), z = ChunkPos.getZ(column);
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				if (ship.columns().contains(ChunkPos.asLong(x + side.getStepX(), z + side.getStepZ()))) {
+					continue;
+				}
+				for (int y = low; y <= high; y++) {
+					SectionPos section = SectionPos.of(x, y, z);
+					DataLayer light = engine.getLayerListener(LightLayer.BLOCK).getDataLayerData(section);
+					for (int i = 0; light != null && !light.isEmpty() && i < 256; i++) {
+						int inX = side.getStepX() == 0 ? i & 15 : side.getStepX() > 0 ? 15 : 0, inZ = side.getStepZ() == 0 ? i & 15 : side.getStepZ() > 0 ? 15 : 0;
+						if (light.get(inX, i >> 4, inZ) > 1) {
+							// клетка за краем спросит соседей и возьмёт свет у этой
+							engine.checkBlock(section.origin().offset(inX + side.getStepX(), i >> 4, inZ + side.getStepZ()));
+						}
+					}
+				}
+			}
+		}
 	}
 
 	private static int lamp(Level level, BlockPos pos) {

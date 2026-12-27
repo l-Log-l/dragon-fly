@@ -16,6 +16,7 @@ import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Attached;
 import dev.dragonfly.gametest.mixin.GameTestHelperAccessor;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -151,7 +152,7 @@ public class BorderTest {
 				check(test, lost, "корабль всё ещё падает на высоте %.0f", ship.bounds().maxY);
 				check(test, level.getBlockState(chest).isAir(), "во дворе остался %s", level.getBlockState(chest));
 				AABB yard = new AABB(chest).inflate(16);
-				List<Entity> left = level.getEntities((Entity) null, yard, entity -> entity instanceof ItemFrame || entity instanceof ItemEntity);
+				List<Entity> left = Attached.within(level, yard).stream().filter(entity -> entity instanceof ItemFrame || entity instanceof ItemEntity).toList();
 				check(test, left.isEmpty(), "остались %s", left);
 				check(test, level.getEntitiesOfClass(ItemEntity.class, test.getBounds().inflate(8), item -> item.getItem().is(Items.DIAMOND)).isEmpty(), "алмазы выпали");
 				test.succeed();

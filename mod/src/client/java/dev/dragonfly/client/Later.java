@@ -2,7 +2,10 @@ package dev.dragonfly.client;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
+import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
@@ -15,6 +18,10 @@ public final class Later<T> {
 	/** Сколько отдыхать после счёта: во столько раз дольше его самого. Мигающая лампа большого корабля не займёт собой поток. */
 	private static final int REST = 4;
 	private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
+	/** Столько счётов идёт разом, остальные ждут: потоки нужны и сеткам, а без сетки не видно ничего. */
+	private static final int MOST = Math.max(Runtime.getRuntime().availableProcessors() / 4, 1);
+	private static final Queue<Runnable> QUEUE = new ConcurrentLinkedQueue<>();
+	private static final AtomicInteger RUNNING = new AtomicInteger();
 
 	/** @param took время самого процессора: пока поток ждал своей очереди, он никого собой не занимал */
 	private record Done<T>(T what, long took) {
@@ -85,7 +92,31 @@ public final class Later<T> {
 		next = CompletableFuture.supplyAsync(() -> {
 			long start = worked();
 			return new Done<>(count.get(), worked() - start);
-		}, Util.backgroundExecutor().forName(name));
+		}, Later::queue);
+	}
+
+	private static void queue(Runnable task) {
+		QUEUE.add(task);
+		call();
+	}
+
+	/** Зовёт ещё одного рабочего, если место есть. */
+	private static void call() {
+		if (RUNNING.getAndUpdate(now -> Math.min(now + 1, MOST)) < MOST) {
+			Util.backgroundExecutor().execute(Later::work);
+		}
+	}
+
+	/** Делает одно дело и снова встаёт в общую очередь игры: в ней ждут и чужие. */
+	private static void work() {
+		Runnable task = QUEUE.poll();
+		if (task != null) {
+			task.run();
+			Util.backgroundExecutor().execute(Later::work);
+		} else if (RUNNING.decrementAndGet() == 0 && !QUEUE.isEmpty()) {
+			// новое дело положили как раз тогда, когда уходил последний рабочий
+			call();
+		}
 	}
 
 	private static long worked() {

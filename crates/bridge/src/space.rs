@@ -14,7 +14,7 @@ use kernel::section::{Block, Blocks, Packed, Section};
 use kernel::shape::{Box6, Shape, ShapeError, CUBE, REACH};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
-use world::body::{Body, Kind, EDGE, FARTHEST};
+use world::body::{Being, Body, Kind, EDGE, FARTHEST};
 use world::cord::{Cord, Hook, Reel};
 use world::group::Material;
 use world::joint::{Axis, Drive, End, Joint};
@@ -347,7 +347,7 @@ impl Space {
                     return Err("номер состояния слишком велик");
                 }
                 let (shape, trouble) = self.catalog.shape(&boxes, self.world.blocks_mut());
-                let material = Material { friction: friction.max(0.0), bounce: bounce.clamp(0.0, 1.0), stick: stick.max(0.0), strength: strength.max(0.0) };
+                let material = Material { friction: friction.max(0.0), bounce: bounce.clamp(0.0, 1.0), stick: stick.max(-1.0), strength: strength.max(0.0) };
                 let sticky = material.stick > 0.0;
                 let material = self.catalog.material(material, &mut self.world);
                 let fluid = if fluid == 0 { Fluid::default() } else { Fluid { kind: fluid, amount: amount.clamp(1, 8), falling } };
@@ -641,11 +641,12 @@ impl Space {
             Snapped { joint: *id, force: joint.force, torque: joint.torque }.write(out);
         }
         let beings: Vec<(Id, &Body)> = self.world.bodies().filter(|(_, body)| body.is_being() && !body.asleep()).collect();
-        let feels = |body: &Body| body.being.load.iter().any(|c| c.abs() >= 1.0);
+        let feels = |body: &Body| body.being.load.iter().any(|c| c.abs() >= 1.0) || body.being.bruise >= 1.0;
         let pressed: Vec<_> = beings.iter().filter(|(id, body)| feels(body) || self.pressed.contains_key(id)).collect();
         (pressed.len() as u32).write(out);
         for (id, body) in pressed {
-            Pressed { body: *id, load: body.being.load, strayed: body.being.strayed }.write(out);
+            let Being { load, strayed, bruise, by, .. } = body.being;
+            Pressed { body: *id, load, strayed, flung: body.flung(), bruise, by: by.unwrap_or(0) }.write(out);
             if feels(body) {
                 self.pressed.insert(*id, ());
             } else {

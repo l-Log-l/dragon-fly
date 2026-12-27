@@ -28,7 +28,7 @@ use kernel::volume::Volume;
 use std::collections::BTreeMap;
 
 /// С чего начинается снимок.
-const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD3");
+const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD4");
 
 /// Снимок не прочитан.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -217,7 +217,7 @@ fields! {
     End { body, point, turn }
     Joint { a, b, axes, drives, collide, strength, turns, pushes, time, place, force, torque }
     Memory { known, pushes, time }
-    Being { might, rides, from, way, turn, pull, load, strayed }
+    Being { might, rides, from, way, turn, pull, load, strayed, bruise, by }
     Hook { body, point, cell }
     Reel { speed, most, range }
     Rib { block, shape, axis, out }

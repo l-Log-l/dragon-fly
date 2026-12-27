@@ -270,6 +270,7 @@ fn a_being_feels_what_lies_on_it() {
     }
     let last = last.unwrap();
     assert!(last.body == cow && (last.load[1] + 5000.0).abs() < 25.0 && last.strayed[1].abs() < 1e-3, "{last:?}");
+    assert!(last.flung.iter().all(|c| c.abs() < 0.02), "{last:?}");
     let place = |game: &Game| BodyView::read(&mut Reader::new(&game.ask(Question::Body { body: crate_ })[1..])).unwrap().pose.at[1] as f64 / 4294967296.0;
     assert!((place(&game) - 358.0 / 256.0).abs() < 1e-3, "{}", place(&game));
 

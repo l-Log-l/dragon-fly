@@ -13,7 +13,7 @@ public final class Orders extends Messages {
 	 * @param state Номер в {@code Block.BLOCK_STATE_REGISTRY}.
 	 * @param friction Трение; у пары блоков — меньшее из двух.
 	 * @param bounce Доля скорости, которую возвращает удар; у пары — большая.
-	 * @param stick Сколько держит липкая грань, кПа; у пары — большее. 0 — не липнет.
+	 * @param stick Сколько держит липкая грань, кПа; у пары — большее. 0 — не липнет, меньше нуля — и к нему не липнет ничего.
 	 * @param strength кДж, которые поглощает блок, разрушаясь.
 	 * @param mass кг
 	 * @param fluid Вид жидкости, 0 — нет.

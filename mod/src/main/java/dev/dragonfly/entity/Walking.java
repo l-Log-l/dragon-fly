@@ -84,12 +84,11 @@ public class Walking {
 	private static final float GRAVITY = 9.81f, FALLING = 32;
 	private static final float TICKS = 20;
 	/** Стена быстрее этого не толкает, а сбивает с ног, и подбрасывает не выше: как отбрасывает удар в игре. Блоков за тик. */
-	private static final double TOSS = 0.15, HOP = 0.4;
-	/** Быстрее этого никто не полетит от конструкции, которую несут грави-пушкой: на такой скорости ещё не разбиваются. Блоков за тик. */
-	private static final double GENTLE = 0.6;
+	public static final double TOSS = 0.15;
+	private static final double HOP = 0.4;
 	/** Сколько рывка палубы ноги гасят за тик и с каким непогашенным ещё устоят; крадущийся держится вдвое крепче. Блоков за тик. */
 	private static final double GRIP = 0.15, HOLD = 0.3;
-	/** Столько тиков прижатый не задыхается: пакеты игрока опаздывают меньше. */
+	/** Столько тиков прижатый не задыхается. Меньше этого, не считая задержки связи, опаздывает и игрок. */
 	private static final int BREATH = 10;
 	/** Настолько вагонетка корабля задевает блоки за бортом без последствий: коробка её прямая, а корабль — нет. Блоков. */
 	private static final double SCRAPE = 0.2;
@@ -600,8 +599,8 @@ public class Walking {
 			// в стену, о которую оно уже остановилось, оно больше не летит
 			own = ride.clip(own);
 		}
-		Vec3 velocity = own.add(borne);
-		float mass = felt(entity) ? 0 : Weight.laden(entity);
+		Vec3 velocity = own.add(borne), at = Figure.pivot(entity);
+		float mass = Weight.laden(entity);
 		Hit hardest = null;
 		for (int i = count; i > 0; i--) {
 			bump.read(answer);
@@ -610,24 +609,30 @@ public class Walking {
 			double coming = wall == null || wall.pace() == 0 ? 0 : bump.speed / wall.pace();
 			double closing = coming - velocity.dot(normal);
 			if (closing > (hardest == null ? STILL : hardest.closing)) {
-				hardest = new Hit(wall, normal, coming, closing, closing / (1 + mass * bump.yields));
+				// встретились ещё в движке — он уносит ту скорость, что осталась у стены после удара: средняя за тик помнит и прежнюю
+				double push = met(entity, wall) ? closing - Math.max(coming - wall.speedNow(at).dot(normal), 0) : closing / (1 + mass * bump.yields);
+				hardest = new Hit(wall, normal, coming, closing, Math.max(push, 0));
 			}
 		}
 		return hardest;
 	}
 
-	/** Столкнулся ли корабль с этим существом ещё в движке. Тогда свою долю импульса он отдал, и второй раз её вычитать нельзя. */
-	private boolean felt(Entity entity) {
-		return constructs instanceof ServerConstructs server ? server.flesh().knows(entity) : Flesh.holds(entity);
+	/** Столкнулась ли конструкция с этим существом ещё в движке. Тогда свою долю импульса она отдала, и второй раз её вычитать нельзя. */
+	private boolean met(Entity entity, @Nullable Construct wall) {
+		return wall != null && (constructs instanceof ServerConstructs server ? server.flesh().meets(entity, wall) : Flesh.holds(entity) && Ride.host(entity) != wall);
 	}
 
 	/** Удар случился: конструкции — отдача, существу — урон. У клиента вместо этого о своём ударе говорят серверу. */
 	protected void struck(Entity entity, Hit hit) {
 		if (level instanceof ServerLevel server) {
-			if (hit.wall != null) {
+			boolean met = met(entity, hit.wall);
+			if (hit.wall != null && !met) {
 				recoil(entity, hit.wall, hit.normal, hit.coming - hit.closing);
 			}
-			Blow.hurt(server, entity, hit.wall, hit.coming < hit.closing / 2, hit.push);
+			if (!met || hit.wall.carried()) {
+				// остальное о силе удара знает движок, см. Wounds; а тем, что несут, не давят, а только бьют с размаху
+				Blow.hurt(server, entity, hit.wall, hit.coming < hit.closing / 2, hit.closing, hit.push);
+			}
 		}
 	}
 
@@ -652,19 +657,29 @@ public class Walking {
 		}
 		ride.struck = tick;
 		double closing = Math.min(blow.closing(), rush + player.getKnownMovement().length() + ride.drift.length() + SKIN), yields = 0;
-		if (wall != null && !felt(entity)) {
+		if (wall != null) {
 			EngineWorld engine = constructs.engine();
 			engine.questions().yields(wall.id, Pose.fixed(entity.getX()), Pose.fixed(entity.getY(0.5)), Pose.fixed(entity.getZ()), (float) normal.x, (float) normal.y, (float) normal.z);
 			yields = engine.ask().getFloat();
-			recoil(entity, wall, normal, wall.speed(entity.position()).dot(normal) - closing);
+			if (!met(entity, wall)) {
+				recoil(entity, wall, normal, wall.speed(entity.position()).dot(normal) - closing);
+			}
+			if (!blow.flew() && constructs instanceof ServerConstructs server) {
+				server.flesh().wounds().seen(entity);
+			}
 		}
-		Blow.hurt((ServerLevel) level, entity, wall, blow.flew(), closing / (1 + Weight.laden(entity) * yields));
+		double push = closing / (1 + Weight.laden(entity) * yields);
+		if (wall != null && push > TOSS && constructs instanceof ServerConstructs server) {
+			server.flesh().knock(entity, wall.id);
+		}
+		// движок мог посчитать этот удар и сам: игра возьмёт из двух больший
+		Blow.hurt((ServerLevel) level, entity, wall, blow.flew(), closing, push);
 	}
 
 	/** @param along скорость существа вдоль нормали до удара, блоков за тик */
 	private void recoil(Entity entity, Construct wall, Vec3 normal, double along) {
 		Orders orders = constructs.orders();
-		if (orders != null && !felt(entity)) {
+		if (orders != null) {
 			Vec3 speed = normal.scale(along * TICKS);
 			orders.tread(wall.id, Pose.fixed(entity.getX()), Pose.fixed(entity.getY(0.5)), Pose.fixed(entity.getZ()), (float) normal.x, (float) normal.y, (float) normal.z,
 					(float) speed.x, (float) speed.y, (float) speed.z, Weight.laden(entity));
@@ -676,8 +691,7 @@ public class Walking {
 		if (hit.wall == null || held(entity)) {
 			return;
 		}
-		double most = hit.wall.carried() ? GENTLE : Double.POSITIVE_INFINITY;
-		double speed = Math.min(hit.after() * (ground && entity instanceof LivingEntity living ? 1 - living.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) : 1), most);
+		double speed = hit.after() * (ground && entity instanceof LivingEntity living ? 1 - living.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) : 1);
 		if (!ground || speed > TOSS) {
 			// скорость вдоль нормали у него теперь одна, и вся она в том, куда его несёт
 			Vec3 own = entity.getDeltaMovement();
@@ -685,7 +699,7 @@ public class Walking {
 		}
 		if (!ground) {
 			// перенос отдал ему всю скорость стены, а лёгкая отлетела и сама
-			ride.drift = ride.drift.subtract(hit.normal.scale(Math.max(hit.closing - hit.push, ride.drift.dot(hit.normal) - most)));
+			ride.drift = ride.drift.subtract(hit.normal.scale(hit.closing - hit.push));
 		} else if (speed > TOSS) {
 			toss(entity, ride, ride.drift.add(hit.normal.scale(Math.max(speed - ride.drift.dot(hit.normal), 0))), speed);
 		} else {
@@ -722,21 +736,40 @@ public class Walking {
 		return held(entity) || along.length() <= (entity.isShiftKeyDown() ? 2 * HOLD : HOLD) ? null : now.add(along);
 	}
 
-	/**
-	 * Голова внутри блока конструкции: корабль лёг на существо и прижал его. На сервере корабль бывает чуть впереди того, что видит
-	 * игрок, поэтому душит он не сразу.
-	 */
+	/** Голова внутри блока конструкции: корабль лёг на существо и прижал его. Душит он не сразу. */
 	public boolean smothered(Entity entity) {
-		boolean inside = false;
+		boolean inside = false, sure = false;
 		for (Construct construct : constructs.near(Figure.room(entity.getBoundingBox()))) {
-			inside |= buried(Figure.head(construct, entity));
+			if (buried(Figure.head(construct, entity, Vec3.ZERO))) {
+				Vec3 behind = behind(entity, construct);
+				inside = true;
+				sure |= behind != null && (behind == Vec3.ZERO || buried(Figure.head(construct, entity, behind)));
+			}
 		}
 		Ride ride = inside ? Ride.now(entity) : Ride.of(entity);
 		if (ride == null) {
 			return false;
 		}
 		ride.buried = inside ? ride.buried + 1 : 0;
-		return ride.buried > BREATH;
+		return sure && ride.buried > BREATH;
+	}
+
+	/**
+	 * Кого ведёт игрок, тот стоит там, где был у него, а корабль игрок видит там, где на сервере он был чуть раньше. Суди его сервер по
+	 * одному нынешнему месту, бегущий перед кораблём задыхался бы внутри корпуса и полз под днищем, которого у себя ещё не видит. Поэтому
+	 * задел его корабль, только если задевал и тогда.
+	 *
+	 * @return на сколько тогда существо стояло от конструкции иначе, чем сейчас, в мире; {@code null} — уже не узнать
+	 */
+	private @Nullable Vec3 behind(Entity entity, Construct construct) {
+		Entity root = entity.getRootVehicle();
+		Ride ride = Ride.of(root);
+		if (root.isLocalInstanceAuthoritative() || ride != null && ride.host == construct.id || !(construct instanceof ServerConstruct ship) || ship.rush() <= SLOW) {
+			return Vec3.ZERO;
+		}
+		int ping = (root instanceof ServerPlayer ? root : root.getControllingPassenger()) instanceof ServerPlayer player ? player.connection.latency() / 50 : 0;
+		Frame then = ship.past(BREATH + ping);
+		return then == null ? null : Ride.moved(entity, entity.position(), then, ship.frame()).subtract(entity.position());
 	}
 
 	/** Так же игра судит о блоках мира. */
@@ -753,6 +786,22 @@ public class Walking {
 		if (ride != null && ride.drift.y != 0 && !ride.perched && own(entity)) {
 			ride.lands(entity, 0);
 		}
+	}
+
+	/** Существо сошло с того, что летит: лодку под ним разбило. Скорости у него никто не отнял, и дальше оно летит само. */
+	public void alights(Entity entity, Entity vehicle) {
+		Entity root = vehicle.getRootVehicle();
+		Ride from = Ride.of(root);
+		if (from == null || from.onConstruct() || from.perched || still(from.drift)) {
+			return;
+		}
+		Ride ride = Ride.now(entity);
+		ride.leave();
+		ride.host = from.host;
+		ride.drift = from.drift;
+		entity.setDeltaMovement(root.getDeltaMovement());
+		entity.setOnGround(false);
+		remember(entity, ride);
 	}
 
 	/** Существо в воде этой конструкции. */
@@ -1204,11 +1253,18 @@ public class Walking {
 
 	private boolean fits(Entity entity, AABB box, @Nullable Construct except) {
 		for (Construct construct : constructs.near(Figure.room(box))) {
-			if (construct != except && !level.noBlockCollision(entity, Figure.of(construct, box, Figure.up(construct, entity)).deflate(Figure.GRAZE))) {
-				return false;
+			if (construct != except && !fits(entity, box, construct, Vec3.ZERO)) {
+				Vec3 behind = behind(entity, construct);
+				if (behind != null && (behind == Vec3.ZERO || !fits(entity, box, construct, behind))) {
+					return false;
+				}
 			}
 		}
 		return true;
+	}
+
+	private boolean fits(Entity entity, AABB box, Construct construct, Vec3 aside) {
+		return level.noBlockCollision(entity, Figure.of(construct, box.move(aside), Figure.up(construct, entity)).deflate(Figure.GRAZE));
 	}
 
 	/**

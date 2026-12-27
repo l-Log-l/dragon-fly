@@ -73,6 +73,12 @@ public final class Grips {
 		return last == null || last.by.isRemoved() || last.by.level() != level ? null : last.by;
 	}
 
+	/** Кто в ответе за то, что она натворит: тот, кто её несёт, а если никто — кто недавно отпустил. */
+	public @Nullable ServerPlayer blamed(ServerConstruct construct) {
+		ServerPlayer holder = holder(construct);
+		return holder == null ? thrower(construct) : holder;
+	}
+
 	private void blame(ServerPlayer player, ServerConstruct construct) {
 		thrown.put(construct, new Throw(player, level.getGameTime() + ANSWERS));
 	}

@@ -10,6 +10,7 @@ import static dev.dragonfly.gametest.Shipyard.near;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Attached;
 import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import java.util.ArrayList;
@@ -25,12 +26,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.FenceGateBlock;
@@ -45,6 +48,8 @@ public class WreckTest {
 	private static final Block SACRED = Blocks.TINTED_GLASS;
 	/** Куски, отвалившиеся от каждой конструкции. */
 	private static final Map<Long, List<ServerConstruct>> PIECES = new HashMap<>();
+	/** Все взрывы всех проверок. */
+	public static final List<ServerExplosion> BURSTS = new ArrayList<>();
 
 	static {
 		ConstructEvents.PARTED.register((whole, piece) -> PIECES.computeIfAbsent(whole.id, id -> new ArrayList<>()).add(piece));
@@ -56,9 +61,8 @@ public class WreckTest {
 	}
 
 	private static int count(ServerConstruct construct, Block block) {
-		AABB box = construct.box();
 		int count = 0;
-		for (BlockPos pos : BlockPos.betweenClosed(construct.zero.offset((int) box.minX, (int) box.minY, (int) box.minZ), construct.zero.offset((int) box.maxX, (int) box.maxY, (int) box.maxZ))) {
+		for (BlockPos pos : Shipyard.cells(construct)) {
 			count += construct.level().getBlockState(pos).is(block) ? 1 : 0;
 		}
 		return count;
@@ -101,7 +105,7 @@ public class WreckTest {
 				check(test, level.getBlockEntity(half.zero.offset(chest)) instanceof BaseContainerBlockEntity there && there.getItem(3).is(Items.DIAMOND) && there.getItem(3).getCount() == 7, "сундук пуст или пропал");
 				check(test, level.getBlockState(half.zero.offset(torch)).is(Blocks.TORCH), "факел остался: %s", level.getBlockState(half.zero.offset(torch)));
 				check(test, level.getBlockState(stick.zero.offset(torch)).isAir() && level.getBlockState(stick.zero.offset(chest)).isAir(), "на прежнем месте что-то осталось");
-				List<ItemFrame> frames = level.getEntitiesOfClass(ItemFrame.class, half.box().inflate(1).move(half.zero));
+				List<BlockAttachedEntity> frames = Attached.on(level, half.cells(), half.box().move(half.zero));
 				check(test, frames.size() == 1 && frames.getFirst().survives(), "рамок на куске %d", frames.size());
 				check(test, items(test, Items.TORCH) + items(test, Items.ITEM_FRAME) + items(test, Items.DIAMOND) + items(test, Items.CHEST) == 0, "что-то выпало");
 			} else if (t == 24) {
@@ -293,30 +297,82 @@ public class WreckTest {
 		return left >= 8 ? 0 : left;
 	}
 
-	/** Блоки под защитой чужого мода целы, а куб лежит на них. Динамит от удара загорается. */
+	/** Блоки под защитой чужого мода целы, а куб лежит на них. */
 	@GameTest(maxTicks = 200)
-	public void a_protected_block_stands_and_tnt_lights(GameTestHelper test) {
+	public void a_protected_block_stands(GameTestHelper test) {
 		fill(test, 0, 0, 0, 7, 0, 7, Blocks.OBSIDIAN);
 		fill(test, 0, 1, 0, 2, 1, 2, SACRED);
-		test.setBlock(6, 1, 6, Blocks.TNT);
 		fill(test, 0, 4, 0, 1, 5, 1, Blocks.IRON_BLOCK);
-		fill(test, 6, 4, 6, 6, 5, 6, Blocks.IRON_BLOCK);
-		ServerConstruct calm = assemble(test, 0, 4, 0, 1, 5, 1), hot = assemble(test, 6, 4, 6, 6, 5, 6);
-		boolean[] lit = {false};
-		live(test, calm, t -> {
-			for (PrimedTnt tnt : test.getLevel().getEntitiesOfClass(PrimedTnt.class, test.getBounds().inflate(4))) {
-				lit[0] = true;
-				tnt.discard();
-			}
+		ServerConstruct cube = assemble(test, 0, 4, 0, 1, 5, 1);
+		live(test, cube, t -> {
 			if (t == 3) {
-				ServerConstructs.of(test.getLevel()).launch(calm, new Vec3(0, -8, 0), Vec3.ZERO);
-				ServerConstructs.of(test.getLevel()).launch(hot, new Vec3(0, -8, 0), Vec3.ZERO);
+				ServerConstructs.of(test.getLevel()).launch(cube, new Vec3(0, -8, 0), Vec3.ZERO);
 			} else if (t == 100) {
 				for (BlockPos pos : BlockPos.betweenClosed(0, 1, 0, 2, 1, 2)) {
 					test.assertBlockPresent(SACRED, pos);
 				}
-				near(test, "куб лежит на защищённом", test.absolutePos(BlockPos.ZERO).getY() + 2, calm.bounds().minY, 0.05);
-				check(test, lit[0], "динамит не загорелся");
+				near(test, "куб лежит на защищённом", test.absolutePos(BlockPos.ZERO).getY() + 2, cube.bounds().minY, 0.05);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Динамит от удара взрывается сразу, как любой взорванный блок игры, а не горит ещё четыре секунды. */
+	@GameTest(maxTicks = 100)
+	public void tnt_bursts_at_once(GameTestHelper test) {
+		charge(test, 3, 3, 4, 1);
+	}
+
+	/** Куб 3×3×3 — один взрыв, а не двадцать семь: силы у него как у стольких же зарядов вместе. */
+	@GameTest(maxTicks = 100)
+	public void a_charge_bursts_as_one(GameTestHelper test) {
+		charge(test, 3, 5, 12, 1);
+	}
+
+	/** Роняет железо на заряд и ждёт взрыва. */
+	private static void charge(GameTestHelper test, int low, int high, float power, int bursts) {
+		fill(test, 0, 0, 0, 7, 0, 7, Blocks.OBSIDIAN);
+		fill(test, low, 1, low, high, high - low + 1, high, Blocks.TNT);
+		test.setBlock(low, 6, low, Blocks.IRON_BLOCK);
+		ServerConstruct iron = assemble(test, low, 6, low, low, 6, low);
+		Vec3 middle = new Vec3(low + high + 1, high - low + 3, low + high + 1).scale(0.5);
+		int[] hit = {0};
+		live(test, iron, t -> {
+			List<ServerExplosion> here = BURSTS.stream().filter(one -> one.level() == test.getLevel() && test.getBounds().contains(one.center())).toList();
+			check(test, test.getLevel().getEntitiesOfClass(PrimedTnt.class, test.getBounds()).isEmpty(), "динамит горит, а не взорвался, тик %d", t);
+			if (t == 3) {
+				ServerConstructs.of(test.getLevel()).launch(iron, new Vec3(0, -20, 0), Vec3.ZERO);
+			} else if (hit[0] == 0 && !here.isEmpty()) {
+				hit[0] = t;
+				check(test, count(test, Blocks.TNT) == 0, "взрыв уже был, а динамит стоит: %d", count(test, Blocks.TNT));
+				check(test, here.getFirst().getDirectSourceEntity() instanceof PrimedTnt, "игра не узнает, что взорвался динамит");
+			} else if (hit[0] > 0 && t == hit[0] + 20) {
+				check(test, here.size() == bursts, "взрывов %d", here.size());
+				near(test, "сила", power, here.getFirst().radius(), 1e-3);
+				near(test, "до середины заряда", 0, here.getFirst().center().distanceTo(test.absoluteVec(middle)), 1e-3);
+				test.succeed();
+			}
+			check(test, t < 90, "взрыва не было");
+		});
+	}
+
+	private static int count(GameTestHelper test, Block block) {
+		return Shipyard.find(test, block).size();
+	}
+
+	/** Правило игры не велит динамиту взрываться: разбитый ударом, он выпадает вещью, как всякий блок. */
+	@GameTest(environment = "dragonfly-test:damp", maxTicks = 100)
+	public void tnt_that_may_not_burst_drops(GameTestHelper test) {
+		fill(test, 0, 0, 0, 7, 0, 7, Blocks.OBSIDIAN);
+		test.setBlock(3, 1, 3, Blocks.TNT);
+		test.setBlock(3, 4, 3, Blocks.IRON_BLOCK);
+		ServerConstruct iron = assemble(test, 3, 4, 3, 3, 4, 3);
+		live(test, iron, t -> {
+			if (t == 3) {
+				ServerConstructs.of(test.getLevel()).launch(iron, new Vec3(0, -20, 0), Vec3.ZERO);
+			} else if (t == 60) {
+				check(test, count(test, Blocks.TNT) == 0 && items(test, Items.TNT) == 1, "динамита стоит %d, выпало %d", count(test, Blocks.TNT), items(test, Items.TNT));
+				check(test, BURSTS.stream().noneMatch(one -> one.level() == test.getLevel() && test.getBounds().contains(one.center())), "а он взорвался");
 				test.succeed();
 			}
 		});

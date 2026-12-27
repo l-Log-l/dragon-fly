@@ -30,7 +30,7 @@ import org.jspecify.annotations.Nullable;
  */
 public final class Depths {
 	/** Мельче этого — просто мокрый пол, блоков. */
-	private static final double SHALLOW = 1 / 64.0;
+	static final double SHALLOW = 1 / 64.0;
 	/** Шаг за грань клетки, блоков. */
 	private static final double NUDGE = 1e-4;
 	private static final FluidState DRY = Fluids.EMPTY.defaultFluidState();
@@ -302,7 +302,12 @@ public final class Depths {
 	static Rooms.@Nullable Fill reach(Level level, BlockPos yard) {
 		Construct construct = Constructs.at(level, yard);
 		Rooms.Fill fill = construct == null ? null : construct.rooms().fill(construct.room(yard));
-		return fill != null && construct.surface(fill) > construct.toWorld(new AABB(yard)).minY + SHALLOW ? fill : null;
+		return fill != null && reaches(construct, construct.surface(fill), yard) ? fill : null;
+	}
+
+	/** Зашла ли жидкость с такой поверхностью в эту клетку двора настолько, чтобы её там можно было взять. */
+	static boolean reaches(Construct construct, double surface, BlockPos yard) {
+		return surface > construct.toWorld(new AABB(yard)).minY + SHALLOW;
 	}
 
 	/** Клетка с такой жидкостью без блока: этот блок двора стоит в ней или вплотную к ней. {@code null} — рядом сухо. */

@@ -225,6 +225,7 @@ public class GripTest {
 		Vec3 at = on(raft, test.absoluteVec(new Vec3(12.5, 1.9, 11.5))), high = test.absoluteVec(new Vec3(12, 5, 12));
 		Quaterniond tilted = new Quaterniond().rotationZ(0.5);
 		Frame[] hung = {null};
+		double[] height = {0};
 		live(test, raft, t -> {
 			if (t == 5) {
 				take(test, player, raft, at);
@@ -253,8 +254,9 @@ public class GripTest {
 				// отпустить закреплённую можно и не беря
 				grips(test).act(player, GunPayload.aimed(Act.PIN, raft.id, at));
 				check(test, !raft.pinned(), "не открепилась");
+				height[0] = place(raft, raft.center()).y;
 			} else if (t == 150) {
-				check(test, raft.frame().y < hung[0].y - 2, "не упала");
+				check(test, place(raft, raft.center()).y < height[0] - 2, "не упала");
 				leave(player);
 				test.succeed();
 			}
@@ -283,7 +285,7 @@ public class GripTest {
 				ServerConstruct piece = grips(test).held(player);
 				check(test, piece != null && piece != beam && count(piece, Blocks.OAK_PLANKS) == 4, "в руке не тот кусок: %s", piece == null ? "ничего" : count(piece, Blocks.OAK_PLANKS));
 				near(test, "до прицела", 0, place(piece, at).distanceTo(high), 0.05);
-				check(test, Grips.holder(beam) == null && beam.frame().y < piece.frame().y - 2, "остальное не упало");
+				check(test, Grips.holder(beam) == null && place(beam, beam.center()).y < place(piece, piece.center()).y - 2, "остальное не упало");
 				leave(player);
 				test.succeed();
 			}
@@ -384,9 +386,22 @@ public class GripTest {
 		});
 	}
 
-	/** Несомая корову только отодвигает, а брошенная сбивает — и виноват в этом тот, кто бросил. */
-	@GameTest(structure = WIDE, maxTicks = 110, skyAccess = true)
-	public void carried_it_hurts_nobody_thrown_it_does(GameTestHelper test) {
+	private static Cow cow(GameTestHelper test) {
+		Cow cow = test.spawn(EntityType.COW, new Vec3(13.5, 1, 11.5));
+		cow.removeAllGoals(goal -> true);
+		return cow;
+	}
+
+	/** Ранена ли корова тем, что нёс или бросил этот игрок. */
+	private static void hurt(GameTestHelper test, Cow cow, ServerPlayer by) {
+		DamageSource last = cow.getLastDamageSource();
+		check(test, cow.getHealth() < cow.getMaxHealth() && last != null, "корова цела");
+		check(test, last.getEntity() == by && last.getMsgId().equals("dragonfly.hurled"), "виноват %s: %s", last.getEntity(), last);
+	}
+
+	/** Несут бережно — корову только отодвигает. С размаху или брошенная — сбивает, и виноват в этом тот, у кого пушка. */
+	@GameTest(structure = WIDE, maxTicks = 240, skyAccess = true)
+	public void carried_gently_it_hurts_nobody(GameTestHelper test) {
 		ServerConstruct raft = raft(test, 2, 10);
 		ServerPlayer player = gunner(test, 4, 4, 3);
 		Vec3 at = on(raft, test.absoluteVec(new Vec3(4.5, 1.5, 11.5))), near = test.absoluteVec(new Vec3(4, 2, 11.5));
@@ -398,28 +413,32 @@ public class GripTest {
 			} else if (t == 7) {
 				lead(test, player, near, new Quaterniond());
 			} else if (t == 30) {
-				cow[0] = test.spawn(EntityType.COW, new Vec3(13.5, 1, 11.5));
-				cow[0].removeAllGoals(goal -> true);
+				cow[0] = cow(test);
 				stood[0] = cow[0].getX();
-			} else if (t == 33) {
-				lead(test, player, test.absoluteVec(new Vec3(19, 2, 11.5)), new Quaterniond());
-			} else if (t == 60) {
+			} else if (t > 30 && t <= 105) {
+				lead(test, player, near.add((t - 30) * 0.15, 0, 0), new Quaterniond());
+			} else if (t == 110) {
 				check(test, cow[0].getX() > stood[0] + 2, "корову не задело: стояла на %.2f, теперь на %.2f", stood[0], cow[0].getX());
-				check(test, cow[0].getHealth() == cow[0].getMaxHealth(), "несомая ранила: осталось %s", cow[0].getHealth());
+				check(test, cow[0].getHealth() == cow[0].getMaxHealth(), "несомая бережно ранила: осталось %s", cow[0].getHealth());
 				cow[0].discard();
 				lead(test, player, near, new Quaterniond());
-			} else if (t == 90) {
-				cow[0] = test.spawn(EntityType.COW, new Vec3(13.5, 1, 11.5));
-				cow[0].removeAllGoals(goal -> true);
+			} else if (t == 140) {
+				cow[0] = cow(test);
+			} else if (t == 143) {
+				lead(test, player, test.absoluteVec(new Vec3(19, 2, 11.5)), new Quaterniond());
+			} else if (t == 165) {
+				hurt(test, cow[0], player);
+				cow[0].discard();
+				lead(test, player, near, new Quaterniond());
+			} else if (t == 200) {
+				cow[0] = cow(test);
 				Vec3 here = place(raft, at);
 				put(player, here.subtract(6, player.getEyeHeight(), 0));
 				player.lookAt(EntityAnchorArgument.Anchor.EYES, here);
 				act(test, player, Act.THROW);
 				check(test, grips(test).thrower(raft) == player, "кто бросил, забыто");
-			} else if (t == 105) {
-				DamageSource last = cow[0].getLastDamageSource();
-				check(test, cow[0].getHealth() < cow[0].getMaxHealth() && last != null, "брошенная не ранила");
-				check(test, last.getEntity() == player && last.getMsgId().equals("dragonfly.hurled"), "виноват %s: %s", last.getEntity(), last);
+			} else if (t == 215) {
+				hurt(test, cow[0], player);
 				leave(player);
 				test.succeed();
 			}

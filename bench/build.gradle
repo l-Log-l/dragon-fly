@@ -45,6 +45,11 @@ subprojects {
 	def folder = "${rootDir}/run"
 	def settings = ['-Xms4G', '-Xmx4G', "-Djava.io.tmpdir=${rootDir.parentFile}/.cache/tmp", "-Dbench.scenes=${findProperty('scenes') ?: ''}", "-Dbench.out=${findProperty('out') ?: 'bench'}"]
 
+	// -Pjfr=файл.jfr — записать, куда уходит время
+	if (findProperty('jfr')) {
+		settings.add("-XX:StartFlightRecording=settings=profile,filename=${findProperty('jfr')}")
+	}
+
 	tasks.register('server', ServerProductionRunTask) {
 		mods.from(tasks.named('remapJar'), configurations.played)
 		installerVersion = '1.1.2'
@@ -57,7 +62,7 @@ subprojects {
 		mods.from(tasks.named('remapJar'), configurations.played)
 		runDir = file("${folder}/${project.name}-client")
 		jvmArgs.addAll(settings)
-		jvmArgs.add("-Dbench.film=${findProperty('film') ?: ''}")
+		jvmArgs.addAll("-Dbench.film=${findProperty('film') ?: ''}", "-Dbench.frames=${findProperty('frames') ?: false}")
 		programArgs.addAll('--quickPlaySingleplayer', 'bench', '--width', "${findProperty('width') ?: 1080}", '--height', "${findProperty('height') ?: 880}")
 		outputs.upToDateWhen { false }
 	}

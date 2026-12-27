@@ -20,6 +20,7 @@ import dev.dragonfly.construct.Sky;
 import dev.dragonfly.gametest.mixin.ServerLevelAccessor;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -104,20 +105,24 @@ public class SkyTest {
 		ServerConstruct[] ship = {null};
 		Mob[] zombie = {null, null};
 		Map<BlockPos, int[]> before = new LinkedHashMap<>();
+		int[] since = {0};
+		CompletableFuture<?>[] lit = {lit(level, world(test, 8, DECK, 8))};
 		play(test, t -> {
-			if (t == 20) {
+			if (ship[0] == null) {
+				if (t < 5 || !lit[0].isDone()) {
+					return;
+				}
 				for (BlockPos pos : BlockPos.betweenClosed(world(test, 8, DECK, 8), world(test, 15, ROOF, 14))) {
 					if (level.getBlockState(pos).isAir()) {
 						before.put(pos.immutable(), new int[] {level.getBrightness(LightLayer.SKY, pos), level.getBrightness(LightLayer.BLOCK, pos), level.canSeeSky(pos) ? 1 : 0, level.getRawBrightness(pos, 4)});
 					}
 				}
 				ship[0] = launch(test, 8, DECK, 8);
-			}
-			if (t <= 20) {
-				return;
+				lit[0] = lit(level, world(test, 8, DECK, 8));
 			}
 			steer(test, ship[0], Vec3.ZERO, Vec3.ZERO);
-			if (t == 40) {
+			if (since[0] == 0 && lit[0].isDone()) {
+				since[0] = t;
 				check(test, before.size() > 100 && before.values().stream().anyMatch(was -> was[0] < 12) && before.values().stream().anyMatch(was -> was[0] == 15), "проверка пуста: клеток %d", before.size());
 				before.forEach((pos, was) -> {
 					BlockPos yard = BlockPos.containing(ship[0].toYard(Vec3.atCenterOf(pos)));
@@ -132,16 +137,22 @@ public class SkyTest {
 				check(test, level.canSeeSky(world(test, 5, DECK + 1, 11)), "рядом с кораблём неба не видно");
 				zombie[0] = stand(test, EntityType.ZOMBIE, 10.5, 11.5);
 				zombie[1] = stand(test, EntityType.ZOMBIE, 13.5, 11.5);
-			}
-			if (t > 40) {
+			} else if (since[0] > 0) {
 				check(test, !zombie[0].isOnFire(), "зомби горит в каюте");
-				if (zombie[1].isOnFire() && t > 120) {
+				if (zombie[1].isOnFire() && t > since[0] + 80) {
 					zombie[0].discard();
 					zombie[1].discard();
 					test.succeed();
 				}
 			}
 		});
+	}
+
+	/** Когда игра досчитает весь свет, о котором её уже попросили: считает она его в своём потоке, а тики здесь идут без передышки. */
+	static CompletableFuture<?> lit(ServerLevel level, BlockPos pos) {
+		CompletableFuture<?> lit = level.getChunkSource().getLightEngine().waitForPendingTasks(pos.getX() >> 4, pos.getZ() >> 4);
+		level.getChunkSource().getLightEngine().tryScheduleUpdate();
+		return lit;
 	}
 
 	/** Лампа на палубе освещает и землю рядом: монстры там не появятся. Улетел корабль — увёз и свет. */
@@ -154,18 +165,23 @@ public class SkyTest {
 		ServerConstruct[] ship = {null};
 		Map<BlockPos, Integer> before = new LinkedHashMap<>();
 		BlockPos far = world(test, 9, DECK + 1, 3);
+		int[] since = {0};
+		CompletableFuture<?>[] lit = {lit(level, far)};
 		play(test, t -> {
-			if (t == 20) {
+			if (ship[0] == null) {
+				if (t < 5 || !lit[0].isDone()) {
+					return;
+				}
+				check(test, level.getBrightness(LightLayer.BLOCK, far) == 7, "вдали от лампы в мире света %d", level.getBrightness(LightLayer.BLOCK, far));
 				for (BlockPos pos : BlockPos.betweenClosed(world(test, 3, DECK, 5), world(test, 15, DECK + 3, 17))) {
 					before.put(pos.immutable(), level.getBrightness(LightLayer.BLOCK, pos));
 				}
 				ship[0] = launch(test, 8, DECK, 10);
+				lit[0] = lit(level, far);
 			}
-			if (t <= 20) {
-				return;
-			}
-			steer(test, ship[0], new Vec3(t > 40 ? 3 : 0, 0, 0), Vec3.ZERO);
-			if (t == 40) {
+			steer(test, ship[0], new Vec3(since[0] > 0 ? 3 : 0, 0, 0), Vec3.ZERO);
+			if (since[0] == 0 && lit[0].isDone()) {
+				since[0] = t;
 				before.forEach((pos, was) -> {
 					if (level.getBlockState(pos).isAir() && level.getBlockState(BlockPos.containing(ship[0].toYard(Vec3.atCenterOf(pos)))).isAir()) {
 						near(test, "ламп в клетке " + local(test, pos), was, level.getBrightness(LightLayer.BLOCK, pos), 0);
@@ -173,7 +189,7 @@ public class SkyTest {
 				});
 				check(test, level.getBrightness(LightLayer.BLOCK, far) == 7, "вдали от лампы света %d", level.getBrightness(LightLayer.BLOCK, far));
 			}
-			if (t == 80) {
+			if (since[0] > 0 && t == since[0] + 40) {
 				check(test, level.getBrightness(LightLayer.BLOCK, far) < 4, "лампа улетела, а света %d", level.getBrightness(LightLayer.BLOCK, far));
 				test.succeed();
 			}

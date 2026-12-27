@@ -4,6 +4,7 @@ import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.Ghost;
 import dev.dragonfly.client.render.Swap;
+import dev.dragonfly.client.render.Swaps;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Placement;
 import dev.dragonfly.engine.EngineWorld;
@@ -23,6 +24,8 @@ import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.net.WavePayload;
 import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.HashCommon;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -61,6 +64,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	private final Walking walking;
 	/** Чанки двора: у самой игры есть место только для чанков вокруг игрока. Цвет травы здесь спрашивают и фоновые потоки. */
 	private final Map<Long, LevelChunk> chunks = new ConcurrentHashMap<>();
+	/** Они же по местам двора: свои чанки конструкция ищет каждый кадр, и перебирать ради этого чужие нельзя. Только для главного потока. */
+	private final Int2ObjectOpenHashMap<List<LevelChunk>> plots = new Int2ObjectOpenHashMap<>();
 	/** Кусок, который отвалился от конструкции, а его блоки ещё не пришли: игрок пересядет на него, когда будет на что. */
 	private record Parted(ClientConstruct whole, ClientConstruct piece) {
 	}
@@ -71,7 +76,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	/** Севшие конструкции, чьих блоков мир ещё не показывает. */
 	private final List<Ghost> ghosts = new ArrayList<>();
 	/** Только что собранные, на чьём месте ещё видно блоки мира. */
-	private final List<Swap> swaps = new ArrayList<>();
+	private final Swaps swaps = new Swaps();
 	/** Сидит ли игрок по словам сервера и сколько тиков он уже ждёт того, на чём сидит. */
 	private boolean seated;
 	private int waited;
@@ -229,18 +234,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		return ghosts;
 	}
 
-	public List<Swap> swaps() {
+	public Swaps swaps() {
 		return swaps;
-	}
-
-	/** В этой клетке мира сменился блок. {@code true} — свет здесь пока останется прежним. */
-	public boolean keepsLight(BlockPos pos) {
-		for (Swap swap : swaps) {
-			if (swap.keepsLight(pos)) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	private void bury(Predicate<Ghost> which) {
@@ -395,17 +390,16 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	// чанки двора
 
 	public @Nullable LevelChunk chunk(int x, int z) {
-		return chunks.get(ChunkPos.asLong(x, z));
+		return chunks.get(key(x, z));
+	}
+
+	/** Место в {@link #chunks}. Места двора стоят ровными рядами, и по самим номерам все его чанки попали бы в одну и ту же горсть ячеек. */
+	private static long key(int x, int z) {
+		return HashCommon.mix(ChunkPos.asLong(x, z));
 	}
 
 	List<LevelChunk> chunksOf(int plot) {
-		List<LevelChunk> its = new ArrayList<>();
-		for (LevelChunk chunk : chunks.values()) {
-			if (Yard.plotOfChunk(chunk.getPos().x, chunk.getPos().z) == plot) {
-				its.add(chunk);
-			}
-		}
-		return its;
+		return plots.getOrDefault(plot, List.of());
 	}
 
 	/** Пришёл чанк двора — тот же пакет, что и для обычных. */
@@ -416,7 +410,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		if (chunk == null) {
 			chunk = new LevelChunk(level, pos);
 			chunk.replaceWithPacketData(blocks, heights, blockEntities);
-			chunks.put(pos.toLong(), chunk);
+			chunks.put(key(x, z), chunk);
+			plots.computeIfAbsent(Yard.plotOfChunk(x, z), plot -> new ArrayList<>()).add(chunk);
 		} else {
 			chunk.replaceWithPacketData(blocks, heights, blockEntities);
 		}
@@ -426,9 +421,15 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	}
 
 	public void drop(ChunkPos pos) {
-		LevelChunk chunk = chunks.remove(pos.toLong());
+		LevelChunk chunk = chunks.remove(key(pos.x, pos.z));
 		if (chunk != null) {
-			bury(ghost -> ghost.construct.plot == Yard.plotOfChunk(pos.x, pos.z));
+			int plot = Yard.plotOfChunk(pos.x, pos.z);
+			List<LevelChunk> its = plots.get(plot);
+			its.remove(chunk);
+			if (its.isEmpty()) {
+				plots.remove(plot);
+			}
+			bury(ghost -> ghost.construct.plot == plot);
 			level.unload(chunk);
 			changedColumn(pos.x, pos.z);
 		}
@@ -445,8 +446,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	@Override
 	public void close() {
 		inhabit(false);
-		swaps.forEach(Swap::show);
-		swaps.clear();
+		swaps.close();
 		all().forEach(construct -> construct.model.close());
 		ghosts.forEach(Ghost::close);
 		ghosts.clear();

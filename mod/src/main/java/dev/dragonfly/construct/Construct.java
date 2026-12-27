@@ -21,7 +21,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /** Конструкция: блоки на своём месте двора и поза, по которой они видны и осязаемы в мире. */
-public abstract class Construct {
+public abstract class Construct implements Nests.Settler {
 	/** Бит в одной коробке секции и сами эти биты. */
 	private static final int PART = 24, BOX = (1 << PART) - 1;
 
@@ -40,6 +40,7 @@ public abstract class Construct {
 	private AABB bounds = box;
 	/** Столбцы чанков мира, в которых она записана у {@link Constructs}. */
 	int columnLowX, columnLowZ, columnHighX = Integer.MIN_VALUE, columnHighZ;
+	private final Nests.Spot spot = new Nests.Spot();
 
 	/** Секции двора с блоками и коробка блоков в каждой, шесть чисел 0–15 по четыре бита; за ней — такая же без текущей воды. */
 	private final Long2LongOpenHashMap sections = new Long2LongOpenHashMap();
@@ -84,8 +85,14 @@ public abstract class Construct {
 	}
 
 	/** Прямая коробка мира, внутри которой вся конструкция. */
+	@Override
 	public AABB bounds() {
 		return bounds;
+	}
+
+	@Override
+	public final Nests.Spot spot() {
+		return spot;
 	}
 
 	/** Новый тик: из прежней позы она переходит в эту. */

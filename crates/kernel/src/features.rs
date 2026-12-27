@@ -8,7 +8,7 @@
 //!
 //! У липких блоков считаются ещё и точки открытых граней: липнет площадь, а не углы.
 
-use crate::fixed::{from_units, UNITS};
+use crate::fixed::{from_units, BLOCK, UNITS};
 use crate::section::{cell, Blocks, Rows, ROWS};
 use crate::shape::{others, quarters, Column, CUBE, EMPTY};
 use crate::volume::Hood;
@@ -39,6 +39,18 @@ pub struct PadAt {
     pub cell: u16,
     /// Площадь куска в квадратных единицах формы.
     pub area: u32,
+}
+
+/// Дальше этого от края клетки липкая грань уже не край блока, а часть его формы, и видно её там, где она есть.
+pub const FILM: i64 = BLOCK >> 3;
+
+impl PadAt {
+    /// Сколько от точки до края своей клетки. Мёд и грязь у́же и ниже клетки, а видны до самого края.
+    pub fn film(&self) -> i64 {
+        let inside = self.at[self.face as usize >> 1] as i32 & (UNITS - 1);
+        let film = from_units(if self.face & 1 == 1 { -inside & (UNITS - 1) } else { inside });
+        if film <= FILM { film } else { 0 }
+    }
 }
 
 /// Открытых липких граней в одну сторону, при которых каждую ещё стоит смотреть подробно: 4×4 точки и заплаты в полблока.

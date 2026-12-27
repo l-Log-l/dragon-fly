@@ -14,6 +14,7 @@ import static dev.dragonfly.gametest.Shipyard.steer;
 import static dev.dragonfly.gametest.Shipyard.voyage;
 
 import dev.dragonfly.construct.ServerConstruct;
+import dev.dragonfly.entity.Attached;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -50,7 +51,7 @@ import net.minecraft.world.phys.Vec3;
 /** То, что висит на блоках конструкций: рамки, картины, поводки. */
 public class AttachedTest {
 	private static <T extends Entity> List<T> yard(ServerConstruct deck, Class<T> type) {
-		return deck.level().getEntitiesOfClass(type, deck.box().inflate(1).move(deck.zero));
+		return Attached.within(deck.level(), deck.box().inflate(1).move(deck.zero)).stream().filter(type::isInstance).map(type::cast).toList();
 	}
 
 	/** Рамка и картина переезжают вместе со стеной и живут дальше: рамку видно, её поворачивает рука, предмет из неё выбивает стрела. */

@@ -35,6 +35,7 @@
 			"dev.dragonfly.gametest.client.RoomClientTest",
 			"dev.dragonfly.gametest.client.RainClientTest",
 			"dev.dragonfly.gametest.client.HomeClientTest",
+			"dev.dragonfly.gametest.client.KindsClientTest",
 			"dev.dragonfly.gametest.client.RailClientTest",
 			"dev.dragonfly.gametest.client.CrashClientTest",
 			"dev.dragonfly.gametest.client.QuakeClientTest",

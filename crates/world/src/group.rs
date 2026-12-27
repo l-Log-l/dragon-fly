@@ -39,7 +39,8 @@ pub struct Material {
     pub friction: f32,
     /// Доля скорости, возвращаемая при ударе; у пары — большая: слизь пружинит с чем угодно.
     pub bounce: f32,
-    /// Сколько держит липкая грань, кПа; у пары — большее. Держит только у состояний с [`kernel::section::Block::sticky`].
+    /// Сколько держит липкая грань, кПа; у пары — большее. Держит только у состояний с [`kernel::section::Block::sticky`]. Меньше нуля —
+    /// к такому не липнет ничего.
     pub stick: f32,
     /// кДж, которые поглощает блок, разрушаясь. От [`FOREVER`] и больше — не ломается никогда.
     pub strength: f32,
@@ -142,6 +143,14 @@ const PRESSES: u32 = 2;
 /// Шарнир и опора могут давить друг на друга сколь угодно сильно: пара сил равна нулю, тело стоит, и сама она не пройдёт.
 /// Остаётся такая пара от удара. Нужный импульс решение тут же вернёт, а лишний уйдёт за секунду.
 const FADE: f32 = 0.25;
+
+/// Мёд подтягивает схваченное, пока между ними видна щель: за секунду она становится меньше во столько раз, что её не видно. Доля в секунду.
+const DRAW: f32 = 8.0;
+/// Коснувшись липкого углом или ребром, а не гранью, вещь держится за пятно такой площади, блоков²: восьмушка на восьмушку.
+const SPECK: f32 = 1.0 / 64.0;
+/// Липкое видно дальше своей формы, а угол о том не знает: с такого расстояния хватает и он, блоков, — и до такого потом тянется.
+const REACH: f32 = 1.0 / 8.0;
+const STRETCH: f32 = 3.0 / 16.0;
 
 /// Трение качения: момент на единицу силы прижатия, в долях плеча. Столько же у автомобильной шины.
 const ROLL: f32 = 0.01;
@@ -320,8 +329,12 @@ pub(crate) struct Contact {
     pub gap: f32,
     friction: f32,
     bounce: f32,
-    /// Сила, с которой держит липкая грань, Н. 0 — обычное касание.
+    /// Сила, с которой держит липкое, Н. 0 — обычное касание.
     glue: f32,
+    /// Липкое схватило. Налетевшее быстро оно не ловит: сперва удар.
+    stuck: bool,
+    /// Ближе этого липкое к себе уже не тянет: щели не видно.
+    film: f32,
     /// Скорость сближения до подшага.
     pub approach: f32,
     /// Скорость, с которой поверхности скользили друг по другу до подшага.
@@ -383,8 +396,9 @@ pub(crate) struct Desk {
     /// Моторы существ в этой задаче — кто и первая из трёх строк — и найденные для всех импульсы.
     wills: Vec<(usize, usize)>,
     willed: Vec<(usize, V3)>,
-    /// Импульс, с которым мир за тик надавил на каждое тело, если это существо.
+    /// Импульс, с которым мир за тик надавил на каждое тело, если это существо, и сколько энергии в него вложили налетевшие.
     pressed: Vec<V3>,
+    bruises: Vec<Bruise>,
     support: Support,
     spots: Vec<Spot>,
     chosen: Vec<u32>,
@@ -417,6 +431,14 @@ pub(crate) struct Desk {
     solver: Solver,
 }
 
+/// Энергия, вложенная за тик в существо: вся и та, что от самого тяжёлого из ударов, — и от кого он.
+#[derive(Clone, Copy, Default)]
+struct Bruise {
+    energy: f32,
+    most: f32,
+    by: Option<Id>,
+}
+
 /// Что в какой куче: корень кучи и номер — тела, шарниры, верёвки, а у касаний — отрезок касаний одной пары.
 #[derive(Default)]
 struct Heaps {
@@ -441,6 +463,8 @@ impl Group {
         let first: Vec<_> = self.members.iter().map(|m| (m.body.velocity, m.body.spin)).collect();
         desk.pressed.clear();
         desk.pressed.resize(self.members.len(), [0.0; 3]);
+        desk.bruises.clear();
+        desk.bruises.resize(self.members.len(), Bruise::default());
         let mut done = 0;
         while done < self.substeps && (done == 0 || self.effort < limit) {
             desk.first = done == 0;
@@ -457,11 +481,15 @@ impl Group {
                 [link.joint.force, link.joint.torque] = link.load.map(|sum| scaled(&sum, 1.0 / lived));
             }
             self.unstring(lived);
-            for (member, pressed) in self.members.iter_mut().zip(&desk.pressed).filter(|(m, _)| m.body.is_being() && m.moves()) {
-                let at = member.body.frame().at;
-                let Being { from, way, load, strayed, .. } = &mut member.body.being;
-                *load = scaled(pressed, 1.0 / lived);
+            for (i, member) in self.members.iter_mut().enumerate().filter(|(_, m)| m.body.is_being() && m.moves()) {
+                let (at, mass, speed) = (member.body.frame().at, member.body.mass(), member.body.velocity);
+                let Being { from, way, load, strayed, bruise, by, .. } = &mut member.body.being;
+                *load = scaled(&desk.pressed[i], 1.0 / lived);
                 *strayed = sub3(&blocks3(sub(at, from.at)), &scaled(way, lived));
+                // что ушло в разгон, то не ранит
+                let rush = |speed: &V3| mass / 2.0 * dot3(&sub3(speed, way), &sub3(speed, way));
+                *bruise = (desk.bruises[i].energy - (rush(&speed) - rush(&first[i].0)).max(0.0)).max(0.0);
+                *by = desk.bruises[i].by.filter(|_| *bruise > 0.0);
             }
         }
         for (member, first) in self.members.iter_mut().zip(first) {
@@ -606,7 +634,15 @@ impl Group {
             memory.time = time;
             memory.pushes[c.slot] = c.push;
             let being = [Some(c.a), c.b].into_iter().flatten().any(|i| self.members[i].body.is_being());
-            if c.approach > HARD && c.touches && c.load > 0.0 && !being {
+            if being && c.touches && c.load > 0.0 {
+                if let Some((i, wall, energy)) = self.blow(desk, c) {
+                    let bruise = &mut desk.bruises[i];
+                    bruise.energy += energy;
+                    if energy > bruise.most {
+                        (bruise.most, bruise.by) = (energy, Some(self.members[wall].id));
+                    }
+                }
+            } else if c.approach > HARD && c.touches && c.load > 0.0 {
                 self.strike(c, c.approach, c.load, c.load * c.approach / 2.0);
             }
         }
@@ -618,6 +654,27 @@ impl Group {
             // мотор держит, значит, мир давит в другую сторону
             desk.pressed[*i] = sub3(&desk.pressed[*i], push);
         }
+    }
+
+    /// Какое существо, что на него налетело и сколько энергии за подшаг отдало ему в этом касании. Считается от пути самого существа:
+    /// идущему в ногу с кораблём борт не вредит. Упёрлось в стоящее само — это не удар.
+    fn blow(&self, desk: &Desk, c: &Contact) -> Option<(usize, usize, f32)> {
+        let (a, b) = (c.a, c.b?);
+        let being = |i: usize| self.members[i].body.is_being();
+        let (it, wall, sign) = match (being(a), being(b)) {
+            (true, false) => (a, b, 1.0),
+            (false, true) => (b, a, -1.0),
+            _ => return None,
+        };
+        let speed = |(velocity, spin): (V3, V3), from: Point| add3(&velocity, &cross(&spin, &blocks3(sub(c.point, from))));
+        let at = self.members[wall].body.at;
+        let (before, after) = (speed(self.members[wall].own_speed(), at), speed(desk.settled[wall], at));
+        if sign * dot3(&before, &c.normal) <= HARD {
+            return None;
+        }
+        let Being { way, turn, from, .. } = self.members[it].body.being;
+        let push = scaled(&add3(&scaled(&c.normal, c.load), &c.drag), sign);
+        Some((it, wall, dot3(&push, &sub3(&scaled(&add3(&before, &after), 0.5), &speed((way, turn), from.at)))))
     }
 
     /// Записывает удар в этом касании: тела сошлись с этой скоростью, обменялись импульсом и потеряли столько энергии.
@@ -689,6 +746,7 @@ impl Group {
                 return false;
             }
             (c.approach, c.slip) = closing(&self.members, |i| self.members[i].own_speed(), c);
+            c.grab();
             true
         });
     }
@@ -944,7 +1002,7 @@ impl Group {
             // у заданных скоростей своя доля уже в желаемой скорости строки
             let shift = desk.problem.rows[row].target - c.wanted(time);
             // прилипшее касается, пока не оторвётся: отпускает его только предел силы
-            c.touches = c.glue > 0.0 || c.gap + (desk.speeds[row] - shift) * time <= NEAR;
+            c.touches = c.stuck || c.gap + (desk.speeds[row] - shift) * time <= NEAR;
             let bounce = if c.approach > HARD { c.bounce * c.approach } else { 0.0 };
             desk.problem.rows[row].target = if c.touches { bounce + shift } else { -1e6 };
             if !c.known {
@@ -1043,7 +1101,7 @@ impl Group {
             desk.order.sort_unstable_by_key(|&i| (contacts[i].way, i));
             for same in desk.order.chunk_by(|&a, &b| contacts[a].way == contacts[b].way) {
                 let first = &contacts[same[0]];
-                // липкая грань ещё и держит, поэтому она всегда нужна
+                // липкое ещё и держит, поэтому оно всегда нужно
                 if same.len() <= FEW || first.glue > 0.0 {
                     mine.extend(same);
                     continue;
@@ -1155,7 +1213,7 @@ impl Group {
         let felt = |k: usize| Problem::felt_mass(&desk.arms[k * count..][..count]) * FIRMNESS;
         let side = felt(1).min(felt(2));
         let row = |target: f32, stiffness: f32, impulse: f32, own: f32, low: f32| Row::rigid(target - own, stiffness, impulse, low, f32::INFINITY);
-        let least = -c.glue * time;
+        let least = -c.grip() * time;
         c.press = dot3(&push, &c.normal).max(least);
         let free = f32::NEG_INFINITY;
         let rows = [
@@ -1342,14 +1400,25 @@ impl Contact {
         !self.gentle && self.touches && self.load > 0.0
     }
 
-    /// Скорость вдоль нормали, медленнее которой строка держит: до касания можно подойти, из углубления надо выйти.
+    /// Скорость вдоль нормали, медленнее которой строка держит: до касания можно подойти, из углубления надо выйти. Прилипшее же мёд
+    /// держит, где схватил, и не спеша подтягивает, пока видно щель.
     fn wanted(&self, time: f32) -> f32 {
-        wanted(self.gap, time)
+        if self.stuck && self.gap > 0.0 { -(self.gap - self.film).max(0.0) * DRAW } else { wanted(self.gap, time) }
     }
 
-    /// Предел трения. Липкая грань сама прижимает тело к себе, поэтому держит и на стене.
+    /// Предел трения. Липкое само прижимает тело к себе, поэтому держит и на стене.
     fn rubs(&self, time: f32) -> Allowed {
-        Allowed::Contact { hold: self.friction * self.glue * time, rub: self.friction, press: self.press }
+        Allowed::Contact { hold: self.friction * self.grip() * time, rub: self.friction, press: self.press }
+    }
+
+    /// Схватило ли его липкое: пока щель есть, а сходятся быстро, — нет, сперва будет удар.
+    fn grab(&mut self) {
+        self.stuck = self.glue > 0.0 && (self.gap <= NEAR || self.approach <= HARD);
+    }
+
+    /// С какой силой его держит липкое.
+    fn grip(&self) -> f32 {
+        if self.stuck { self.glue } else { 0.0 }
     }
 }
 
@@ -1472,6 +1541,8 @@ impl Near<'_> {
         let axes_b = columns(&frame_b.axes);
         let anchor = place.anchor.map(from_block);
         let gentle = body_a.gentle || b.is_some_and(|b| self.members[b].body.gentle);
+        // легла грань — углы уже ни при чём
+        let flat = touches.iter().any(|t| t.area > 0);
         ways.clear();
         let first = contacts.len();
         let mut meets = false;
@@ -1490,7 +1561,14 @@ impl Near<'_> {
             let side = scaled(&side, 1.0 / dot3(&side, &side).sqrt());
             let start = known.map_or([0.0; 3], |k| old.pushes[k]);
             let bounce = ma.bounce.max(mb.bounce);
-            let glue = ma.stick.max(mb.stick) * 1000.0 * touch.area as f32 / (UNITS * UNITS) as f32;
+            // что несут в руках, то ни к чему не липнет, пока не отпустят
+            let stick = if gentle || wall || ma.stick.min(mb.stick) < 0.0 { 0.0 } else { ma.stick.max(mb.stick) * 1000.0 };
+            let (spot, film) = match touch.area {
+                0 if flat || blocks(touch.gap) > if start == [0.0; 3] { REACH } else { STRETCH } => (0.0, 0.0),
+                0 => (SPECK, 0.5 * REACH),
+                area => (area as f32 / (UNITS * UNITS) as f32, blocks(touch.film)),
+            };
+            let glue = stick * spot;
             let way = (touch.normal, [wall, glue > 0.0], bounce);
             let way = ways.iter().position(|w| *w == way).unwrap_or_else(|| {
                 ways.push(way);
@@ -1511,6 +1589,8 @@ impl Near<'_> {
                 friction: ma.friction.min(mb.friction),
                 bounce,
                 glue,
+                stuck: false,
+                film,
                 approach: 0.0,
                 slip: 0.0,
                 bears: ma.strength.min(mb.strength) * 1000.0,
@@ -1526,8 +1606,9 @@ impl Near<'_> {
                 touches: false,
             };
             (contact.approach, contact.slip) = closing(self.members, |i| self.members[i].own_speed(), &contact);
+            contact.grab();
             // спящий должен проснуться до удара, а не после: иначе удар достался бы скале
-            meets |= touch.gap <= SKIN || blocks(touch.gap - SKIN) <= 1.5 * contact.approach * time;
+            meets |= contact.stuck || touch.gap <= SKIN || blocks(touch.gap - SKIN) <= 1.5 * contact.approach * time;
             contacts.push(contact);
         }
         for (slot, &i) in order.iter().enumerate() {

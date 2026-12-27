@@ -20,7 +20,7 @@ use kernel::fixed::{inside_world, Point, BLOCK, FRAC, sub};
 use kernel::mass::{Sums, Weights, MAX_BLOCK};
 use kernel::pieces::{loose_pieces, Piece};
 use kernel::rot::{Frame, Pose, Quat};
-use kernel::section::{cell, Blocks, Packed, Rows, Section};
+use kernel::section::{cell, Blocks, Packed, Rows, Section, ROWS};
 use kernel::volume::Volume;
 use crate::walk::meet;
 use solver::small::{dot3, length, V3};
@@ -83,6 +83,8 @@ const SPARE: f32 = 1.0;
 const MIGHTIEST: f32 = 1e12;
 /// Касания ищутся заранее, пока между телами ещё есть столько блоков.
 pub(crate) const SKIRT: f32 = 0.25;
+/// Все клетки секции.
+const WHOLE: Rows = [u16::MAX; ROWS];
 
 pub struct World {
     settings: Settings,
@@ -292,18 +294,19 @@ impl World {
 
     pub fn put_terrain(&mut self, at: [i32; 3], section: Section) {
         self.mend(0, at, Some(&section));
+        let stirred = self.ground.terrain.get(at).map_or(WHOLE, |was| section.stirred(was, &self.ground.blocks));
         self.ground.terrain.put(at, section, &self.ground.blocks);
         if let Some(index) = self.ground.terrain.find(at) {
             self.ground.terrain.stamp(index, self.clock);
         }
-        self.wake_near(at);
+        self.wake_near(at, &stirred);
     }
 
     pub fn remove_terrain(&mut self, at: [i32; 3]) {
         if self.ground.terrain.remove(at) {
             self.mend(0, at, None);
             self.ground.spared.remove(&(0, at));
-            self.wake_near(at);
+            self.wake_near(at, &WHOLE);
         }
     }
 
@@ -380,9 +383,18 @@ impl World {
     /// Секция тела, `at` — её номер от нуля тела. `own` — блоки, чья масса зависит от содержимого: клетка и масса в 1/4096 кг.
     pub fn put_section(&mut self, id: Id, at: [i32; 3], section: Section, own: &[(u16, i64)]) -> bool {
         self.mend(id, at, Some(&section));
-        self.edit(id, |body, weights, blocks| {
-            let sums = weights.section(&section, own, blocks);
-            body.weigh(at, (sums != Sums::default()).then_some(sums));
+        let sums = self.ground.weights.section(&section, own, &self.ground.blocks);
+        let sums = (sums != Sums::default()).then_some(sums);
+        if let Some(body) = self.bodies.get_mut(id) {
+            let same = |was: &Section| section.stirred(was, &self.ground.blocks) == [0; ROWS];
+            if body.volume.get(at).is_some_and(same) && body.weighs(at, sums) {
+                // сменился только вид: спящему просыпаться незачем
+                body.volume.put(at, section, &self.ground.blocks);
+                return true;
+            }
+        }
+        self.edit(id, |body, _, blocks| {
+            body.weigh(at, sums);
             body.dig(at, Some(&section));
             if section.is_empty() {
                 body.volume.remove(at);
@@ -773,11 +785,23 @@ impl World {
         }
     }
 
-    /// Рядом с секцией рельефа что-то сменилось.
-    fn wake_near(&mut self, at: [i32; 3]) {
+    /// В этих клетках секции рельефа что-то сменилось. Просыпаются те, кто рядом с ними: форма бывает и выше своей клетки, а вода видна
+    /// из соседней.
+    fn wake_near(&mut self, at: [i32; 3], cells: &Rows) {
+        if *cells == [0; ROWS] {
+            return;
+        }
         let low = at.map(|c| ((c as i64) << (FRAC + 4)) - BLOCK);
         let high = low.map(|c| c + 18 * BLOCK);
-        self.wake_those(|b| b.space().is_some_and(|s| meet(&s, &[low, high])) && Girth::new(b, 0.0).is_some_and(|g| g.needs(at)));
+        let beside = |space: &[Point; 2]| {
+            // лёгшее вплотную к границе клеток заходит за неё на волос: это не в счёт
+            const HAIR: i64 = BLOCK >> 4;
+            let from = [0, 1, 2].map(|k| ((space[0][k] + HAIR - low[k]) >> FRAC).clamp(2, 17) as usize - 2);
+            let to = [0, 1, 2].map(|k| ((space[1][k] - HAIR - low[k]) >> FRAC).clamp(0, 15) as usize);
+            let columns = (u16::MAX << from[0]) & (u16::MAX >> (15 - to[0]));
+            (from[1]..=to[1]).any(|y| (from[2]..=to[2]).any(|z| cells[y << 4 | z] & columns != 0))
+        };
+        self.wake_those(|b| b.space().is_some_and(|s| meet(&s, &[low, high]) && beside(&s)) && Girth::new(b, 0.0).is_some_and(|g| g.needs(at)));
         for (_, cord) in self.cords.iter_mut() {
             let crosses = |pair: &[Point]| (0..3).all(|k| pair[0][k].min(pair[1][k]) <= high[k] && pair[0][k].max(pair[1][k]) >= low[k]) && Girth::line(pair[0], pair[1], SKIRT).needs(at);
             cord.touched |= cord.path.was.windows(2).any(crosses);
@@ -886,8 +910,12 @@ impl World {
         let holes: Vec<[i32; 3]> = self.smashed.iter().filter(|s| s.body.is_none()).map(|s| s.block).collect();
         if !holes.is_empty() {
             self.ground.terrain.pierce(&holes, &self.ground.blocks, &mut Vec::new());
-            let places: BTreeSet<[i32; 3]> = holes.iter().map(|b| b.map(|c| c >> 4)).collect();
-            places.into_iter().for_each(|at| self.wake_near(at));
+            let mut places: BTreeMap<[i32; 3], Rows> = BTreeMap::new();
+            for hole in &holes {
+                let i = cell((hole[0] & 15) as usize, (hole[1] & 15) as usize, (hole[2] & 15) as usize);
+                places.entry(hole.map(|c| c >> 4)).or_insert([0; ROWS])[i >> 4] |= 1 << (i & 15);
+            }
+            places.iter().for_each(|(at, cells)| self.wake_near(*at, cells));
         }
     }
 

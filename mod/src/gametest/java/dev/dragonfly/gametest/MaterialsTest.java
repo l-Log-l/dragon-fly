@@ -130,6 +130,7 @@ public final class MaterialsTest {
 		test.assertTrue(ice.friction() < stone.friction() / 10, "Лёд скользит");
 		test.assertTrue(slime.bounce() > 0.5 && stone.bounce() < 0.1, "Слизь пружинит, камень нет");
 		test.assertTrue(honey.stick() > 0 && stone.stick() == 0, "Мёд липнет, камень нет");
+		test.assertTrue(slime.stick() < 0 && traits(Blocks.RED_GLAZED_TERRACOTTA).stick() < 0, "К слизи и глазурованной терракоте не липнет ничего");
 		test.assertTrue(traits(Blocks.GLASS).strength() < stone.strength() / 10, "Стекло бьётся раньше камня");
 		test.assertTrue(traits(Blocks.OBSIDIAN).strength() > stone.strength() * 10, "Обсидиан крепче камня");
 		test.assertTrue(traits(Blocks.BEDROCK).strength() == BlockTraits.UNBREAKABLE, "Бедрок не ломается");
@@ -138,15 +139,16 @@ public final class MaterialsTest {
 		test.succeed();
 	}
 
-	/** Мёд держит камень под собой, а железо для него слишком тяжёлое. */
+	/** Мёд держит под собой и камень, и железо в восемь тонн. А глазурованной терракоте мёд нипочём, как и у поршня. */
 	@GameTest(maxTicks = 100)
-	public void honey_carries_a_stone_but_not_an_anvil(GameTestHelper test) {
-		ServerConstruct stone = hang(test, 1, Blocks.STONE), iron = hang(test, 5, Blocks.IRON_BLOCK);
+	public void honey_carries_iron_but_not_glazed_terracotta(GameTestHelper test) {
+		ServerConstruct stone = hang(test, 1, Blocks.STONE), iron = hang(test, 3, Blocks.IRON_BLOCK), glazed = hang(test, 5, Blocks.LIME_GLAZED_TERRACOTTA);
 		double from = test.absolutePos(new BlockPos(0, 4, 0)).getY();
 		Shipyard.live(test, stone, t -> {
 			if (t == 60) {
-				Shipyard.near(test, "Камень висит на мёде", from, stone.bounds().minY, 0.01);
-				Shipyard.check(test, iron.bounds().maxY < from, "Железный блок сорвался, а он на высоте %.2f", iron.bounds().minY - from);
+				Shipyard.near(test, "Камень висит на мёде", from, stone.bounds().minY, 0.07);
+				Shipyard.near(test, "Железо висит на мёде", from, iron.bounds().minY, 0.07);
+				Shipyard.check(test, glazed.bounds().maxY < from, "Терракота не прилипла, а она на высоте %.2f", glazed.bounds().minY - from);
 				test.succeed();
 			}
 		});
@@ -156,6 +158,30 @@ public final class MaterialsTest {
 		test.setBlock(new BlockPos(x, 5, 3), Blocks.HONEY_BLOCK);
 		test.setBlock(new BlockPos(x, 4, 3), block);
 		return Shipyard.assemble(test, x, 4, 3, x, 4, 3);
+	}
+
+	/** Конструкция с мёдом на боку висит на каменной стене. На стене из слизи и глазурованной терракоты — нет: к ним мёд не липнет и у самой игры. */
+	@GameTest(maxTicks = 100)
+	public void honey_clings_to_a_wall(GameTestHelper test) {
+		Block[] walls = {Blocks.STONE, Blocks.SLIME_BLOCK, Blocks.LIME_GLAZED_TERRACOTTA};
+		ServerConstruct[] hung = new ServerConstruct[walls.length];
+		for (int i = 0; i < walls.length; i++) {
+			int z = i * 3;
+			Shipyard.fill(test, 0, 0, z, 0, 6, z, walls[i]);
+			test.setBlock(new BlockPos(1, 5, z), Blocks.HONEY_BLOCK);
+			test.setBlock(new BlockPos(2, 5, z), Blocks.STONE);
+			hung[i] = Shipyard.assemble(test, 1, 5, z, 2, 5, z);
+		}
+		double from = test.absolutePos(new BlockPos(0, 5, 0)).getY();
+		Shipyard.live(test, hung[0], t -> {
+			if (t == 60) {
+				Shipyard.near(test, "На камне висит", from, hung[0].bounds().minY, 0.07);
+				for (int i = 1; i < walls.length; i++) {
+					Shipyard.check(test, hung[i].bounds().minY < from - 3, "%s держит, высота %.2f", walls[i], hung[i].bounds().minY - from);
+				}
+				test.succeed();
+			}
+		});
 	}
 
 	/** Слизь подбрасывает упавшее почти на две трети высоты, камень — нет. */

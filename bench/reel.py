@@ -3,6 +3,7 @@
     python -X utf8 bench/reel.py СЦЕНА ВЫХОД.mp4 --title "400 ящиков" [--name last] [--before 1.0] [--until 14] [--slow 1] [--card "строка|строка"]
 
 Оба прогона сведены по тику сборки. Время настоящее: замерла игра — замер и её кадр. С --slow всё замедлено одинаково, и это написано на экране.
+Сцену, которую сама игра шла медленнее (`Stage.rate`), подписать через --note.
 """
 import argparse
 import csv
@@ -95,6 +96,7 @@ def main():
     ask.add_argument("--before", type=float, default=1.0)
     ask.add_argument("--until", type=float, default=14)
     ask.add_argument("--slow", type=float, default=1)
+    ask.add_argument("--note", default="", help="надпись в углу, например «замедлено ×5»")
     ask.add_argument("--card", default="")
     ask.add_argument("--foot", default="")
     ask.add_argument("--scale", type=float, default=0, help="верх графика, мс; 0 — по худшему тику")
@@ -149,8 +151,9 @@ def main():
                 for at, busy in zip(one.times[seen], one.busy[seen]):
                     x = across(at)
                     draw.line((x, floor, x, floor - min(busy, scale) / scale * (GRAPH - 8)), fill=(*(tint if busy < LIMIT else BAD), 235), width=max(2, int(WIDTH / length / 20) - 1))
-        if given.slow != 1:
-            text(draw, (WIDTH - 40, TOP + 24), f"замедлено ×{given.slow:g}", 26, INK, "Regular", "ra")
+        note = given.note or (f"замедлено ×{given.slow:g}" if given.slow != 1 else "")
+        if note:
+            text(draw, (WIDTH - 40, TOP + 24), note, 26, INK, "Regular", "ra")
         encoder.stdin.write(np.asarray(image.convert("RGB")).tobytes())
     for line in card(given.card, still):
         for _ in range(int(RATE * 3.5)):

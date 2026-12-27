@@ -47,6 +47,18 @@ final class Spread {
 	/** Соседние страницы, по шесть на каждую; −1 — там уже чистое небо. */
 	private final int[] neighbours;
 	private final IntArrayList[] levels = new IntArrayList[16];
+
+	/**
+	 * Свет одного рода.
+	 *
+	 * @param full страницы, залитые им целиком. Почти всё вокруг конструкции такое, и обходить там каждую клетку незачем
+	 */
+	private record Field(byte[] cells, boolean[] full) {
+		Field(int pages) {
+			this(new byte[pages << 12], new boolean[pages]);
+		}
+	}
+
 	/** Корпус изнутри, {@link Rooms#cells}, по страницам; {@code null} — здесь его нет. */
 	private final char @Nullable [][] dry;
 
@@ -95,27 +107,30 @@ final class Spread {
 	 */
 	static ShipLight of(List<Blocks> blocks, Long2ObjectMap<char[]> hull, Direction up) {
 		Spread spread = new Spread(blocks, hull);
-		byte[] sky = new byte[spread.count << 12], open = new byte[spread.count << 12], lamp = new byte[spread.count << 12];
+		Field sky = new Field(spread.count), open = new Field(spread.count);
+		byte[] lamp = new byte[spread.count << 12];
 		spread.fall(sky, up.getOpposite());
 		spread.spill(sky);
 		for (Direction way : WAYS) {
 			spread.fall(open, way);
 		}
 		spread.spill(open);
-		spread.shine(lamp);
-		return spread.pack(up == Direction.UP, lamp, sky, open, spread.floored(up));
+		boolean lamps = spread.shine(lamp);
+		return spread.pack(up == Direction.UP, lamps, lamp, sky, open, spread.floored(up));
 	}
 
 	/** Клетки отсеков, под которыми пол. */
 	private BitSet floored(Direction up) {
 		BitSet floored = new BitSet(count << 12);
-		for (int cell = 0; cell < count << 12; cell++) {
-			int under = room(cell) < 0 ? -1 : step(cell, up.getOpposite().ordinal());
-			if (under < 0 || room(under) != Rooms.WALL) {
-				continue;
-			}
-			for (int next = cell; next >= 0 && room(next) >= 0; next = step(next, up.ordinal())) {
-				floored.set(next);
+		for (int page = 0; page < count; page++) {
+			for (int cell = page << 12; dry[page] != null && cell < page + 1 << 12; cell++) {
+				int under = room(cell) < 0 ? -1 : step(cell, up.getOpposite().ordinal());
+				if (under < 0 || room(under) != Rooms.WALL) {
+					continue;
+				}
+				for (int next = cell; next >= 0 && room(next) >= 0; next = step(next, up.ordinal())) {
+					floored.set(next);
+				}
 			}
 		}
 		return floored;
@@ -179,32 +194,55 @@ final class Spread {
 	}
 
 	/** Свет падает снаружи по прямой и не слабеет, пока не встретит блок. */
-	private void fall(byte[] field, Direction direction) {
+	private void fall(Field field, Direction direction) {
 		int way = direction.ordinal(), step = STEP[way];
+		// последняя светлая клетка каждого столбца; −1 — до сих пор было пусто
 		int[] last = new int[256];
+		boolean[] dark = new boolean[256];
 		for (int first = 0; first < count; first++) {
 			if (neighbours[first * 6 + (way ^ 1)] >= 0) {
 				continue;
 			}
-			boolean[] dark = new boolean[256];
 			Arrays.fill(last, -1);
-			for (int page = first; page >= 0; page = neighbours[page * 6 + way]) {
+			Arrays.fill(dark, false);
+			int bright = 256;
+			for (int page = first; page >= 0 && bright > 0; page = neighbours[page * 6 + way]) {
 				boolean empty = kind[page] == null;
 				for (int column = 0; column < 256; column++) {
 					int cell = (page << 12) + entry(column, way), from = last[column];
-					for (int i = 0; i < 16 && !dark[column]; i++, cell += step) {
-						if (i == 0 || !empty) {
-							int here = kind(cell);
-							if ((here & 15) != 0 || !passes(from, from < 0 ? KNOWN : kind(from), cell, here, way)) {
-								dark[column] = true;
-								break;
-							}
+					for (int i = 0; i < (empty ? from < 0 ? 0 : 1 : 16) && !dark[column]; i++, cell += step) {
+						int here = kind(cell);
+						if ((here & 15) != 0 || !passes(from, from < 0 ? KNOWN : kind(from), cell, here, way)) {
+							dark[column] = true;
+							bright--;
+							break;
 						}
-						field[cell] = 15;
+						field.cells[cell] = 15;
 						from = cell;
 					}
-					last[column] = from;
+					last[column] = empty ? -1 : from;
 				}
+				if (empty) {
+					flood(field, page, way, bright == 256 ? null : dark);
+				}
+			}
+		}
+	}
+
+	/** Заливает светом пустую страницу, кроме столбцов, куда он уже не дошёл. */
+	private static void flood(Field field, int page, int way, boolean @Nullable [] dark) {
+		if (field.full[page]) {
+			return;
+		}
+		if (dark == null) {
+			Arrays.fill(field.cells, page << 12, page + 1 << 12, (byte) 15);
+			field.full[page] = true;
+			return;
+		}
+		for (int column = 0; column < 256; column++) {
+			int cell = (page << 12) + entry(column, way);
+			for (int i = 0; i < 16 && !dark[column]; i++, cell += STEP[way]) {
+				field.cells[cell] = 15;
 			}
 		}
 	}
@@ -220,50 +258,57 @@ final class Spread {
 	}
 
 	/** Дальше свет затекает вбок, теряя по единице на клетку. */
-	private void spill(byte[] field) {
-		boolean[] full = new boolean[count];
+	private void spill(Field field) {
+		byte[] light = field.cells;
 		for (int page = 0; page < count; page++) {
-			full[page] = kind[page] == null;
-			for (int cell = page << 12; full[page] && cell < page + 1 << 12; cell++) {
-				full[page] = field[cell] == 15;
-			}
-		}
-		for (int page = 0; page < count; page++) {
-			boolean quiet = full[page];
-			for (int way = 0; way < 6; way++) {
-				int next = neighbours[page * 6 + way];
-				quiet &= next < 0 || full[next];
-			}
-			if (quiet) {
+			if (field.full[page]) {
+				edges(field, page);
 				continue;
 			}
 			for (int cell = page << 12; cell < page + 1 << 12; cell++) {
-				if (field[cell] != 15) {
+				if (light[cell] != 15) {
 					continue;
 				}
 				for (int way = 0; way < 6; way++) {
 					int next = step(cell, way);
-					if (next >= 0 && field[next] < 14) {
+					if (next >= 0 && light[next] < 14) {
 						levels[15].add(cell);
 						break;
 					}
 				}
 			}
 		}
-		spread(field);
+		spread(light);
 	}
 
-	private void shine(byte[] field) {
+	/** Из залитой страницы свет затекает только в соседние, через общую грань. */
+	private void edges(Field field, int page) {
+		for (int way = 0; way < 6; way++) {
+			int next = neighbours[page * 6 + way];
+			for (int column = 0; next >= 0 && !field.full[next] && column < 256; column++) {
+				int cell = (page << 12) + entry(column, way ^ 1);
+				if (field.cells[step(cell, way)] < 14) {
+					levels[15].add(cell);
+				}
+			}
+		}
+	}
+
+	/** @return светится ли здесь хоть что-нибудь */
+	private boolean shine(byte[] field) {
+		boolean any = false;
 		for (int page = 0; page < count; page++) {
 			for (int cell = page << 12; kind[page] != null && cell < page + 1 << 12; cell++) {
 				int glow = kind(cell) >> GLOW & 15;
 				if (glow > 0) {
 					field[cell] = (byte) glow;
 					levels[glow].add(cell);
+					any = true;
 				}
 			}
 		}
 		spread(field);
+		return any;
 	}
 
 	private void spread(byte[] field) {
@@ -291,7 +336,8 @@ final class Spread {
 		}
 	}
 
-	private ShipLight pack(boolean upright, byte[] lamp, byte[] sky, byte[] open, BitSet floored) {
+	private ShipLight pack(boolean upright, boolean lamps, byte[] lamp, Field skies, Field opens, BitSet floored) {
+		byte[] sky = skies.cells, open = opens.cells;
 		int lowX = Integer.MAX_VALUE, lowY = Integer.MAX_VALUE, lowZ = Integer.MAX_VALUE;
 		int highX = Integer.MIN_VALUE, highY = Integer.MIN_VALUE, highZ = Integer.MIN_VALUE;
 		for (SectionPos at : places) {
@@ -305,8 +351,8 @@ final class Spread {
 		int sizeX = highX - lowX + 1, sizeY = highY - lowY + 1, sizeZ = highZ - lowZ + 1;
 		byte[][] pages = new byte[sizeX * sizeY * sizeZ][];
 		for (int page = 0; page < count; page++) {
-			boolean plain = kind[page] == null && dry[page] == null;
-			for (int cell = page << 12; plain && cell < page + 1 << 12; cell++) {
+			boolean plain = kind[page] == null && dry[page] == null, known = !lamps && skies.full[page] && opens.full[page];
+			for (int cell = page << 12; plain && !known && cell < page + 1 << 12; cell++) {
 				plain = lamp[cell] == 0 && sky[cell] == 15 && open[cell] == 15;
 			}
 			if (plain) {

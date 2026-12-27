@@ -213,7 +213,11 @@
 
 [Модель прилипания при касании](https://arxiv.org/html/2304.06372v3), [касание на 6 степенях свободы](https://www.cs.mcgill.ca/~kry/pubs/6d/6dContact.pdf),
 [адгезия](https://arxiv.org/pdf/2511.22719), [обзор](https://arxiv.org/pdf/1305.0781), [что такое липкость ленты](https://www.tesa.com/en-us/about-tesa/press-insights/stories/educate-applicate-let-s-talk-tack.html).
-Взяли главное: держит не сила, а давление отрыва, кПа, умноженное на площадь касания. Мёд 40 кПа, смола 10, ил 2.
+Взяли главное: держит не сила, а давление отрыва, кПа, умноженное на площадь касания. Смола 10 кПа, ил 2.
+
+Мёд обязан цепляться за блоки сам (просьба Log, 26.12.2026), а настоящий таких весов не держит. Поэтому сила его — из правила игры: поршень
+тащит на мёде дюжину блоков. Дюжина железных — 94 тонны, на блок площади это 930 кПа, с запасом 1200. Грань мёда утоплена на 1/16, поэтому
+расстояние считается от картинки блока, а не от его формы.
 
 ## Разрушение
 
@@ -339,6 +343,10 @@
 
 ## Удары по существам
 
+Мерой урона взята энергия на килограмм тела: [перегрузки и травмы, NAP](https://www.nap.edu/read/609/chapter/6). Она же стоит за правилом
+игры: упавший с высоты h приносит в удар `m·g·h`, и каждый блок высоты — половина сердца. Поэтому шкала осталась игровой, а масса и
+скорость вошли сами.
+
 **Сила удара.** Врачи и криминалисты меряют тяжесть удара сменой скорости, а не силой:
 [SAE 2000](https://saemobilus.sae.org/content/2000-01-0846), [2001](https://doi.org/10.4271/2001-01-0898), [1991](https://saemobilus.sae.org/content/910814),
 [2015](https://saemobilus.sae.org/content/2015-01-1418/), [обзор](https://core.ac.uk/download/323509605.pdf), [ещё](https://core.ac.uk/download/228145723.pdf),
@@ -450,6 +458,14 @@
   - У нас меряются не задержки, а сам известный путь: на сколько шагов он прирастал за тик. Поэтому одно правило годится и для дрожи сети, и для медленного сервера, и для запнувшейся игры. Время пакетов не сверяется, чужие формулы не взяты
     (рядом патенты [US 10,857,459](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10857459) и [US 7,577,565](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/7577565)).
 
+## Кто рядом с точкой
+
+Сетки с клетками разного размера: [глава о столкновениях, Real-Time Rendering](https://mail.realtimerendering.com/Real-Time_Rendering_4th-Collision_Detection.pdf),
+[диплом Чалмерса о структурах поиска](https://odr.chalmers.se/bitstreams/1c2271df-d407-4139-ae1e-04d388ebc234/download),
+[сравнение с деревьями](https://gamedev.net/forums/topic/661021-quad-trees-vs-r-trees-vs-spacial-hashmaps/5358776/); рядом —
+[sweep and prune](https://mathweb.ucsd.edu/~sbuss/ResearchWeb/EnhancedSweepPrune/SAP_paper_online.pdf): он хорош для пар, а у нас спрашивают
+точку, тысячи раз за тик. Переезд между сетками с запаздыванием — своё: конструкция, чья коробка дышит от поворота, прыгала бы туда и обратно.
+
 ## Показ и свет
 
 - **Объём света на видеокарте, а не в сетке.** Так делает [Flywheel](https://git.grimmauld.de/mirrors/Flywheel/src/commit/2837762cbf37b13b13ce780fabf741bf53052063) ([раз](https://git.grimmauld.de/mirrors/Flywheel/commit/246939b6a53802608f825b61593a3493f83044e8.diff), [два](https://git.grimmauld.de/mirrors/Flywheel/commit/1ea94a859edeb24d2543d1e478d612f54f34a28e)): секции света и таблица номеров в буфере. В [Teardown](https://acko.net/blog/teardown-frame-teardown/) свой объём у каждого предмета.
@@ -520,3 +536,38 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
 - Раздача тяги винтам, стоящим где угодно, — задача наименьших квадратов с пределами:
   [обзор и новый способ](https://arxiv.org/abs/2510.08119). Рядом [патент](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11912426)
   на распределённое управление полётом: его формул не брать.
+
+## Sodium, Iris, Lithium
+
+Читались исходники версий для 1.21.11: [Sodium](https://github.com/CaffeineMC/sodium) 0.8.x, [Iris](https://github.com/IrisShaders/Iris) 1.10.8,
+[Lithium](https://github.com/CaffeineMC/lithium) 0.21.4. Sodium — под PolyForm Shield: к нему только подключаемся, его код и шейдеры не берём.
+
+- Sodium 0.8.13 и новее не работает с Iris 1.10.7 и старше: [раз](https://github.com/IrisShaders/Iris/issues/3208), [два](https://github.com/IrisShaders/Iris/issues/3225).
+- Sodium забирает у игры весь показ чанков, поэтому собранное чужим модом у него [просто невидимо](https://github.com/Creators-of-Create/Create/issues/10600).
+- Как это решали другие: [форк Valkyrien Skies](https://github.com/Eminai-LeoVinci/VS2/releases) ([страница](https://www.curseforge.com/minecraft/mc-mods/valkyrien-skies-2-unofficial))
+  рисует корабли программой самого пакета шейдеров; для Sable то же делают отдельные моды — [раз](https://www.curseforge.com/minecraft/mc-mods/sable-new-sodium-compat),
+  [два](https://modrinth.com/mod/ssrd), [Veil](https://modrinth.com/mod/iris-veil-compat), [Flywheel](https://modrinth.com/mod/iris-flw-compat/changelog). У нас это внутри мода.
+- **Что ломалось у них и проверяется у нас:** тени кораблей (отбросить, принять, самому на себя), светящиеся блоки, качание травы, мобы в свете
+  корабельных ламп, соединённые текстуры, непросвечивающее стекло, люки и поршни на ходу, мигание света от скорости, оживлённые текстуры,
+  сундуки и таблички, вылет сразу после сборки, туман, пропавшие существа, [Distant Horizons](https://gitlab.com/distant-horizons-team/distant-horizons/-/work_items/541).
+- Свет кубов: [как считает его Roblox](https://medium.com/@zeuxcg/the-future-is-bright-updating-lighting-systems-in-roblox-27dcc85cc391). Патенты US 9245376 и US 9582924 — рядом, их приёмов не брать.
+
+## Счёт на видеокарте
+
+- PhysX обещает выигрыш с [нескольких тысяч тел](https://nvidia-omniverse.github.io/PhysX/physx/5.4.0/docs/GPURigidBodies.html); готового порога, где видеокарта обгоняет
+  процессор, не нашлось — надо мерить. Свежий взгляд на касания без перебора: [ComFree-Sim](https://arxiv.org/pdf/2603.12185).
+- [Патент US 10614541](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10614541) — о смешанном счёте на процессоре и видеокарте: его приёмов не брать.
+
+## Бедствия
+
+- **Червь.** Образец — [Desert Scourge](https://calamityfables.wiki.gg/wiki/Desert_Scourge) ([наброски художников](https://calamityfables.wiki.gg/wiki/Concept_art)): накормленный мирен, песок шевелится до броска, взрыв вырывает
+  куски, у смерти свой порядок. Тело змеи: [разбор](https://sixthgear.itch.io/below/devlog), [Rain World](https://gamedeveloper.com/art/video-animating-i-rain-world-i-and-its-many-squishy-stretchy-creatures),
+  [робот с парными мышцами](https://crablab.gatech.edu/pages/publications/pdf/LivingMachines2020%5B3462%5D.pdf), [походка с пределом момента](https://arxiv.org/pdf/1909.11204).
+- **Метеорит.** [Вход и распад](https://spiral.imperial.ac.uk/bitstream/10044/1/45588/7/Collins_et_al-2017-Meteoritics_%26_Planetary_Science.pdf), [дробление](https://adsabs.harvard.edu/pdf/2005M%26PS...40...35C),
+  [Каранкас: кратер 13,5 м](https://aquarid2.physics.uwo.ca/research/infrasound/infra_pub/2008JE003105-final-inprint.pdf), [Челябинск по секундам](https://www.nasa.gov/wp-content/uploads/2015/05/timeline-meteor-descent.pdf),
+  [почему сначала тишина](https://hte.si.edu/blog/posts/post_13.html).
+
+## Вода: течь и плеск
+
+Для струи у пробоины и звука воды, очередь ещё не дошла: [расход через дыру](https://eprints.soton.ac.uk/384309/1/OE_20Investigation_20into_20Coefficient_20ACCEPTED.pdf), [ещё](https://mdpi.com/2077-1312/11/6/1175),
+[звук жидкости](https://gamma.cs.unc.edu/SoundingLiquids/soundingliquids.pdf), [он же из движения](https://www.cs.cornell.edu/projects/HarmonicFluids/).

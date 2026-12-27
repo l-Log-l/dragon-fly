@@ -35,7 +35,7 @@ final class Walls {
 		if (fills(level.getBlockState(cell), x - cell.getX(), y - cell.getY(), z - cell.getZ())) {
 			return true;
 		}
-		for (ClientConstruct ship : ClientConstructs.of(level).over(x, z)) {
+		for (ClientConstruct ship : ClientConstructs.of(level).about(x, y, z)) {
 			if (ship.bounds().contains(x, y, z) && within(ship, x, y, z)) {
 				hull = ship;
 				return true;

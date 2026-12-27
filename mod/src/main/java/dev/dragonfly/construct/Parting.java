@@ -117,7 +117,7 @@ final class Parting {
 		ServerConstruct whole = one.whole;
 		Cargo cargo = new Cargo(level, one.cells);
 		ServerConstruct piece = constructs.create(plot, whole.frame(), cargo.columns(whole.zero));
-		piece.motion(whole.velocity(), whole.spin());
+		piece.inherit(whole);
 		piece.live(whole.live());
 		piece.from = whole.id;
 		piece.wave = whole.wave;

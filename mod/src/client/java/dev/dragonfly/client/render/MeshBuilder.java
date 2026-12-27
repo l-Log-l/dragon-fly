@@ -4,9 +4,12 @@ import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -22,6 +25,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.util.Util;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -31,12 +35,29 @@ import org.slf4j.LoggerFactory;
  */
 final class MeshBuilder {
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/render");
-	/** Сколько секций считать сразу. Буферы каждой — 9 МБ, но память занимает только тронутое. */
+	/** Сколько потоков считает сразу. Буферы каждого — 9 МБ, но память занимает только тронутое. */
 	private static final int WORKERS = Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, 8);
+	/** Сколько секций может ждать своей очереди. Очередь короткая нарочно: иначе корабль, который чинят, собирался бы по старым блокам. */
+	private static final int MOST = 128;
+	/** Столько времени рабочий собирает подряд, прежде чем отдать готовое, нс: мелкие секции идут десятками за кадр, а крупная — одна. */
+	private static final long SPELL = 4_000_000;
+
+	/** Секция, которую пора собрать, и откуда на неё смотрят. */
+	private record Job(SectionModel section, RenderSectionRegion region, Vec3 eye) {
+	}
+
+	/** @param results {@code null} — не вышло */
+	private record Built(Job job, SectionCompiler.@Nullable Results results) {
+	}
 
 	private final SectionCompiler compiler;
 	private final ArrayDeque<SectionBufferBuilderPack> free = new ArrayDeque<>();
 	private int made;
+	/** Свои буферы у того, что собирают прямо в кадре: ждать рабочих ему нельзя. */
+	private @Nullable SectionBufferBuilderPack own;
+	private final Queue<Job> waiting = new ConcurrentLinkedQueue<>();
+	/** Сколько в очереди: сама она, чтобы ответить, пересчитала бы всех. */
+	private final AtomicInteger wait = new AtomicInteger();
 	private final Queue<Runnable> finished = new ConcurrentLinkedQueue<>();
 
 	MeshBuilder(Minecraft minecraft) {
@@ -48,6 +69,12 @@ final class MeshBuilder {
 		return !free.isEmpty() || made < WORKERS;
 	}
 
+	/** Примет ли очередь ещё одну секцию. Без дела рабочие не сидят, даже когда время кадра вышло. */
+	boolean open(long deadline) {
+		int wait = this.wait.get();
+		return wait < WORKERS || wait < MOST && System.nanoTime() < deadline;
+	}
+
 	private SectionBufferBuilderPack take() {
 		if (free.isEmpty()) {
 			made++;
@@ -56,13 +83,15 @@ final class MeshBuilder {
 		return free.pop();
 	}
 
+	/** @param clean {@code false} — счёт оборвался, и в буферах осталась недописанная сетка */
 	private void give(SectionBufferBuilderPack buffers, boolean clean) {
 		if (clean) {
 			buffers.clearAll();
+			free.push(buffers);
 		} else {
-			buffers.discardAll();
+			buffers.close();
+			made--;
 		}
-		free.push(buffers);
 	}
 
 	/** Показывает всё, что досчитано. */
@@ -86,10 +115,55 @@ final class MeshBuilder {
 		}));
 	}
 
-	/** @param eye откуда смотрят, в координатах двора */
+	/**
+	 * Ставит секцию в очередь; сами рабочие начнут, когда скажут {@link #start}.
+	 *
+	 * @param eye откуда смотрят, в координатах двора
+	 */
 	void build(SectionModel section, RenderSectionRegion region, Vec3 eye) {
-		SectionBufferBuilderPack buffers = take();
-		later("dragonfly_section", section, buffers, () -> compile(section, region, eye, buffers), results -> show(section, results, eye));
+		section.busy = true;
+		wait.incrementAndGet();
+		waiting.add(new Job(section, region, eye));
+	}
+
+	private @Nullable Job next() {
+		Job job = waiting.poll();
+		if (job != null) {
+			wait.decrementAndGet();
+		}
+		return job;
+	}
+
+	/** Зовёт свободных рабочих, если им есть что делать. */
+	void start() {
+		for (int left = wait.get(); left > 0 && ready(); left--) {
+			SectionBufferBuilderPack buffers = take();
+			List<Built> built = new ArrayList<>();
+			CompletableFuture.supplyAsync(() -> work(buffers, built), Util.backgroundExecutor().forName("dragonfly_section")).whenComplete((clean, problem) -> finished.add(() -> {
+				for (Built one : built) {
+					one.job.section.busy = false;
+					if (one.results != null) {
+						show(one.job.section, one.results, one.job.eye);
+					}
+				}
+				give(buffers, problem == null && clean);
+			}));
+		}
+	}
+
+	/** Собирает секции из очереди, пока не выйдет время. Буферы вмещают сколько угодно сеток подряд. */
+	private boolean work(SectionBufferBuilderPack buffers, List<Built> built) {
+		long end = System.nanoTime() + SPELL;
+		for (Job job = next(); job != null; job = System.nanoTime() < end ? next() : null) {
+			try {
+				built.add(new Built(job, compile(job.section, job.region, job.eye, buffers)));
+			} catch (Throwable problem) {
+				LOG.error("Секция конструкции {} не собралась", SectionPos.of(job.section.node), problem);
+				built.add(new Built(job, null));
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -114,15 +188,17 @@ final class MeshBuilder {
 
 	/** То же, но сразу: кадр подождёт. */
 	void buildNow(SectionModel section, RenderSectionRegion region, Vec3 eye) {
-		SectionBufferBuilderPack buffers = take();
-		boolean clean = false;
+		if (own == null) {
+			own = new SectionBufferBuilderPack();
+		}
 		try {
-			show(section, compile(section, region, eye, buffers), eye);
-			clean = true;
+			show(section, compile(section, region, eye, own), eye);
+			own.clearAll();
 		} catch (RuntimeException problem) {
 			LOG.error("Секция конструкции {} не собралась", SectionPos.of(section.node), problem);
+			own.close();
+			own = null;
 		}
-		give(buffers, clean);
 	}
 
 	private SectionCompiler.Results compile(SectionModel section, RenderSectionRegion region, Vec3 eye, SectionBufferBuilderPack buffers) {

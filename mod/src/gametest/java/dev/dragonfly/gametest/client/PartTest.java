@@ -8,6 +8,7 @@ import dev.dragonfly.client.Glimpse;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.entity.Ride;
+import dev.dragonfly.gametest.Shipyard;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -76,10 +77,9 @@ public class PartTest implements FabricClientGameTest {
 			if (t == 6) {
 				server.runOnServer(minecraft -> {
 					ServerConstruct construct = Deck.of(minecraft.overworld());
-					BlockPos zero = construct.zero;
-					// средний ряд: от нуля это x = 1 (нуль — в середине)
-					for (int z = -3; z <= 3; z++) {
-						minecraft.overworld().destroyBlock(zero.offset(1, -2, z), false);
+					BlockPos corner = construct.zero.offset(BlockPos.containing(construct.box().getMinPosition()));
+					for (int z = 0; z <= 6; z++) {
+						minecraft.overworld().destroyBlock(corner.offset(9, 0, z), false);
 					}
 				});
 			}
@@ -120,7 +120,7 @@ public class PartTest implements FabricClientGameTest {
 		}
 		this.server.runCommand("tp @a 0 100 200");
 		this.server.runOnServer(minecraft -> List.copyOf(ServerConstructs.of(minecraft.overworld()).all()).forEach(construct -> {
-			for (BlockPos pos : BlockPos.betweenClosed(construct.zero.offset(-10, -4, -5), construct.zero.offset(10, 4, 5))) {
+			for (BlockPos pos : Shipyard.cells(construct)) {
 				minecraft.overworld().removeBlock(pos, false);
 			}
 		}));

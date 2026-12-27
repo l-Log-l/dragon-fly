@@ -6,9 +6,12 @@ import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Placement;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.protocol.game.ClientboundSetEntityLinkPacket;
@@ -21,6 +24,7 @@ import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.entity.EntitySection;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -39,7 +43,24 @@ public final class Attached {
 
 	/** @param space коробка этих блоков */
 	public static List<BlockAttachedEntity> on(ServerLevel level, LongSet blocks, AABB space) {
-		return level.getEntitiesOfClass(BlockAttachedEntity.class, space.inflate(1), entity -> blocks.contains(support(entity).asLong()));
+		List<BlockAttachedEntity> found = new ArrayList<>();
+		for (Entity entity : within(level, space.inflate(1))) {
+			if (entity instanceof BlockAttachedEntity attached && blocks.contains(support(attached).asLong())) {
+				found.add(attached);
+			}
+		}
+		return found;
+	}
+
+	/**
+	 * Все, кто в этой коробке, и скрытые тоже: только что заведённый чанк игра открывает не сразу и до тех пор никого в нём не находит, а
+	 * корабль может за это время и расколоться.
+	 */
+	public static List<Entity> within(ServerLevel level, AABB space) {
+		return SectionPos.betweenClosedStream(SectionPos.posToSectionCoord(space.minX), SectionPos.posToSectionCoord(space.minY), SectionPos.posToSectionCoord(space.minZ),
+						SectionPos.posToSectionCoord(space.maxX), SectionPos.posToSectionCoord(space.maxY), SectionPos.posToSectionCoord(space.maxZ))
+				.map(at -> level.entityManager.sectionStorage.getSection(at.asLong())).filter(Objects::nonNull).flatMap(EntitySection::getEntities)
+				.filter(entity -> entity.getBoundingBox().intersects(space)).toList();
 	}
 
 	/** Блоки переехали, и оно — вслед за ними. Рамка и картина при этом становятся новым существом с тем же UUID. */

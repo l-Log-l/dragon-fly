@@ -48,9 +48,14 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Конструкции, которые видит игрок. */
 public final class ClientConstructs extends Constructs<ClientConstruct> implements AutoCloseable {
+	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/client");
+	/** Чаще, чем раз в столько тиков, движку заново всё не рассказывают: не помогло сейчас — не поможет и тиком позже. */
+	private static final int AGAIN = 200;
 	/** Столько тиков экран загрузки ждёт того, на чём игрок сидит. Приходит оно сразу за кораблём, а не пришло — игроку его и не покажут. */
 	private static final int PATIENCE = 20;
 
@@ -83,6 +88,9 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	/** Мир движка: он знает формы и позы конструкций, но сам ничего не двигает. */
 	private @Nullable EngineWorld world;
 	private @Nullable BlockBook book;
+	/** Пропустил ли движок какой-нибудь приказ и с какого тика ему снова можно рассказать всё заново. */
+	private boolean doubted;
+	private long again;
 
 	public ClientConstructs(ClientLevel level) {
 		this.level = level;
@@ -268,7 +276,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 
 	private void forget(ClientConstruct construct) {
 		if (world != null) {
-			world.orders().remove(construct.id);
+			construct.leave(world.orders());
 		}
 		remove(construct);
 		swaps.forEach(swap -> swap.leave(construct));
@@ -295,17 +303,14 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		if (isEmpty()) {
 			return;
 		}
-		EngineWorld world = world();
-		world.follow();
+		world().follow();
 		for (ClientConstruct construct : all()) {
 			construct.advance(clock);
-			construct.move(world.orders());
-			tell(construct);
-			track(construct);
 			construct.tint.tick();
 			construct.tick(now());
 		}
-		world.obey();
+		tellAll();
+		mend();
 		parted.removeIf(one -> {
 			if (one.piece.whole()) {
 				walking.part(one.whole, one.piece);
@@ -313,6 +318,34 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			return one.piece.whole() || get(one.piece.id) != one.piece;
 		});
 		walking.carry();
+	}
+
+	/** Говорит движку, куда всё перешло и что сменилось. */
+	private void tellAll() {
+		EngineWorld world = world();
+		for (ClientConstruct construct : all()) {
+			construct.move(world.orders());
+			tell(construct);
+			track(construct);
+		}
+		world.obey();
+	}
+
+	/**
+	 * Движок пропустил приказ — значит, знает не всё, что видит игрок, и сквозь такую палубу можно провалиться. Такого не должно быть, но
+	 * если случилось, об этом останется запись, а движок узнает всё заново.
+	 */
+	private void mend() {
+		doubted |= world.refused() > 0;
+		if (!doubted || ticks < again) {
+			return;
+		}
+		LOG.warn("Движок игрока пропустил приказ, рассказываю ему о кораблях заново: {}", String.join("; ", world.troubles()));
+		doubted = false;
+		again = ticks + AGAIN;
+		world.close();
+		world = null;
+		tellAll();
 	}
 
 	@Override

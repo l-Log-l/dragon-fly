@@ -209,7 +209,7 @@ public class EchoTest {
 	}
 
 	/** Нотный блок позвал тихоню, и корабль взлетел: вещь она несёт к блоку, а не туда, где он стоял, когда зазвучал. */
-	@GameTest(structure = WIDE, skyAccess = true, maxTicks = 300)
+	@GameTest(structure = WIDE, skyAccess = true, maxTicks = 700)
 	public void an_allay_brings_it_to_a_noteblock_aboard(GameTestHelper test) {
 		deck(test);
 		test.setBlock(12, DECK + 1, 11, Blocks.NOTE_BLOCK);
@@ -241,7 +241,8 @@ public class EchoTest {
 				shard.discard();
 				test.succeed();
 			}
-			check(test, t < 250, "тихоня не принесла вещь: она в %.1f блока от нотного блока", ship.toYard(allay.position()).distanceTo(Vec3.atCenterOf(note)));
+			// в самой игре она может зависнуть в трёх блоках, откуда ещё не бросают, и ждать, пока её не отнесёт ближе
+			check(test, t < 650, "тихоня не принесла вещь: она в %.1f блока от нотного блока", ship.toYard(allay.position()).distanceTo(Vec3.atCenterOf(note)));
 		});
 	}
 

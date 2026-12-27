@@ -19,7 +19,6 @@ import dev.dragonfly.engine.protocol.Strung;
 import dev.dragonfly.engine.protocol.Torn;
 import dev.dragonfly.terrain.Terrain;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
@@ -177,10 +176,7 @@ public final class Physics implements AutoCloseable {
 		for (int i = report.getInt(); i > 0; i--) {
 			terrain.forgotten(report.getInt(), report.getInt(), report.getInt());
 		}
-		for (int i = report.getInt(); i > 0; i--) {
-			int size = report.getInt();
-			String text = StandardCharsets.UTF_8.decode(report.slice(report.position(), size)).toString();
-			report.position(report.position() + size);
+		for (String text : EngineWorld.texts(report)) {
 			LOG.warn("{}: {}", level.dimension().identifier(), text);
 		}
 		constructs.refit(world);

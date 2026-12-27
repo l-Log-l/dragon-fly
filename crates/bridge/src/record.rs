@@ -150,7 +150,9 @@ pub fn play(file: &[u8], threads: usize, mut watch: impl FnMut(&mut Space, u32, 
                     played.parted.get_or_insert(played.steps);
                 }
             }
-            (ORDERS, Some(space)) => space.obey(data),
+            (ORDERS, Some(space)) => {
+                space.obey(data);
+            }
             (SAVED, Some(space)) => drop(space.save()),
             (ASKED, Some(space)) => space.ask(data, &mut Vec::new()).map_err(|_| "вопрос в записи не читается")?,
             (STEP, Some(space)) if data.len() == 12 => {

@@ -3,6 +3,7 @@ package dev.dragonfly.gametest;
 import static dev.dragonfly.gametest.Shipyard.WIDE;
 import static dev.dragonfly.gametest.Shipyard.assemble;
 import static dev.dragonfly.gametest.Shipyard.check;
+import static dev.dragonfly.gametest.Shipyard.column;
 import static dev.dragonfly.gametest.Shipyard.fill;
 import static dev.dragonfly.gametest.Shipyard.inYard;
 import static dev.dragonfly.gametest.Shipyard.launch;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -52,6 +54,8 @@ import net.minecraft.world.level.ServerExplosion;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HopperBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.pathfinder.PathType;
 import net.minecraft.world.level.pathfinder.PathfindingContext;
 import net.minecraft.world.level.pathfinder.WalkNodeEvaluator;
@@ -85,10 +89,13 @@ public class DetourTest {
 	@GameTest(structure = WIDE, maxTicks = 60)
 	public void a_ship_nearby_does_not_bend_a_blast(GameTestHelper test) {
 		ServerLevel level = test.getLevel();
-		Block[] kinds = {Blocks.DIRT, Blocks.STONE, Blocks.GLASS, Blocks.OAK_PLANKS, Blocks.AIR, Blocks.OAK_LEAVES, Blocks.TORCH, Blocks.AIR, Blocks.OBSIDIAN, Blocks.COBWEB};
+		BlockState[] kinds = Stream.of(Blocks.DIRT, Blocks.STONE, Blocks.GLASS, Blocks.OAK_PLANKS, Blocks.AIR, Blocks.OAK_LEAVES, Blocks.TORCH, Blocks.AIR, Blocks.OBSIDIAN, Blocks.COBWEB)
+				.map(Block::defaultBlockState).toArray(BlockState[]::new);
+		// опала бы между двумя взрывами
+		kinds[5] = kinds[5].setValue(LeavesBlock.PERSISTENT, true);
 		RandomSource random = RandomSource.create(7);
 		for (BlockPos pos : BlockPos.betweenClosed(3, 1, 3, 13, 10, 13)) {
-			level.setBlock(test.absolutePos(pos), kinds[random.nextInt(kinds.length)].defaultBlockState(), Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+			level.setBlock(test.absolutePos(pos), kinds[random.nextInt(kinds.length)], Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
 		}
 		test.setBlock(15, 13, 15, Blocks.OAK_PLANKS);
 		ServerConstruct ship = launch(test, 15, 13, 15);
@@ -140,7 +147,7 @@ public class DetourTest {
 				level.explode(null, middle.x, middle.y + 1.2, middle.z, 2, Level.ExplosionInteraction.BLOCK);
 				int after = find(level, deck, Blocks.DIRT);
 				check(test, before == 25 && after < 20, "земли было %d, осталось %d", before, after);
-				level.getEntitiesOfClass(ItemEntity.class, deck.bounds().inflate(8)).forEach(Entity::discard);
+				level.getEntitiesOfClass(ItemEntity.class, column(test)).forEach(Entity::discard);
 				test.succeed();
 			}
 		});

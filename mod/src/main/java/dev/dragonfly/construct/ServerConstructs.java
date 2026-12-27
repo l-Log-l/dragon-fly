@@ -535,6 +535,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Дальше тикают блоки и существа. */
 	public void begin() {
+		handles.tick();
 		if (physics != null && physics.world().follow()) {
 			// новому движку могли рассказать не всё, а на палубах уже стоят
 			all().stream().filter(construct -> !construct.embodied() && !arriving.contains(construct)).toList().forEach(this::tell);
@@ -667,6 +668,16 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	@Override
 	public @Nullable Orders orders() {
 		return physics == null ? null : physics.orders();
+	}
+
+	/** Игрок уходит из этого измерения в другое. */
+	public void left(ServerPlayer player) {
+		watching.left(player);
+	}
+
+	/** Погибший ожил — в том же измерении, где погиб. */
+	public void revived(ServerPlayer dead, ServerPlayer player) {
+		watching.revived(dead, player);
 	}
 
 	/** Игрок переставлен сервером. Место ему скажет следующий пакет, а от чего оно отсчитано — этот. */

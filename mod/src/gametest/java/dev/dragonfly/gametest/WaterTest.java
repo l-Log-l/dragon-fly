@@ -436,13 +436,13 @@ public class WaterTest {
 	}
 
 	/** Плот из брёвен в озере лавы загорается сам, без пробоин и трюма: как такие же брёвна, поставленные в лаву. */
-	@GameTest(structure = WIDE, maxTicks = 700)
+	@GameTest(structure = WIDE, maxTicks = 1500)
 	public void a_raft_in_a_lava_lake_catches_fire(GameTestHelper test) {
 		burn(test, false);
 	}
 
 	/** Перевернулся вверх дном — горит точно так же. */
-	@GameTest(structure = WIDE, maxTicks = 700)
+	@GameTest(structure = WIDE, maxTicks = 1500)
 	public void an_upturned_raft_catches_fire_too(GameTestHelper test) {
 		burn(test, true);
 	}
@@ -489,8 +489,8 @@ public class WaterTest {
 				}
 				check(test, Collections.max(under.values()) < 6, "огонь горит под лавой, тик %d", t);
 			}
-			// в игре на это уходит в среднем шесть секунд
-			check(test, t < 690, "загорелись %s", Arrays.toString(burnt));
+			// поджигает случай: на одну попытку уходит в среднем от шести секунд до двадцати, у плоского дольше
+			check(test, t < 1490, "загорелись %s", Arrays.toString(burnt));
 			if (Arrays.stream(burnt).filter(at -> at > 0).count() >= 12) {
 				leave(player);
 				test.succeed();

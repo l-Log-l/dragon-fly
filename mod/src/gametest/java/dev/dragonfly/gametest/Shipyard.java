@@ -107,6 +107,11 @@ public final class Shipyard {
 		}
 	}
 
+	/** Всё, что над площадкой проверки, до самого неба. Дальше заглядывать нельзя: в пяти блоках идёт чужая, и какая — каждый раз иначе. */
+	static AABB column(GameTestHelper test) {
+		return test.getBounds().inflate(2, 0, 2).expandTowards(0, 400, 0);
+	}
+
 	static void floor(GameTestHelper test) {
 		fill(test, 0, 0, 0, 7, 0, 7, Blocks.STONE);
 	}

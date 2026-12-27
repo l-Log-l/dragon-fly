@@ -18,13 +18,22 @@ copy() {
 	MSYS_NO_PATHCONV=1 robocopy "$windows\\${1//\//\\}" "$windows\\.cache\\$name\\${2//\//\\}" /MIR /NFL /NDL /NJH /NJS /NP > /dev/null
 	[ $? -lt 8 ] || { echo "снимок не удался: $1"; exit 1; }
 }
-copy "$engine/crates" crates
+# cargo судит о переменах по меткам времени: файл из другого дерева или поправленный, пока снимок ещё собирался, показался бы ему прежним.
+# Поэтому движок сличаем по содержимому, а метка у сменившегося — нынешняя
+python -I - "$root/$engine/crates" "$snap/crates" << 'PY' || { echo "снимок не удался: crates"; exit 1; }
+import filecmp, os, shutil, sys
+source, goal = sys.argv[1:]
+files = lambda top: {os.path.relpath(os.path.join(folder, name), top) for folder, _, names in os.walk(top) for name in names}
+for file in files(goal) - files(source):
+    os.remove(os.path.join(goal, file))
+for file in files(source):
+    ours, theirs = os.path.join(source, file), os.path.join(goal, file)
+    if not os.path.exists(theirs) or not filecmp.cmp(ours, theirs, shallow=False):
+        os.makedirs(os.path.dirname(theirs), exist_ok=True)
+        shutil.copyfile(ours, theirs)
+PY
 for part in mod/src mod/gradle tools .cargo; do copy "$from/$part" "$part"; done
 for part in addons ${LOCAL:+local}; do [ -d "$root/$part" ] && copy "$part" "$part"; done
 cp -u "$root/$engine"/{Cargo.toml,Cargo.lock} "$root/LICENSE" "$snap/"
-# у другого движка файлы другие, а метки времени старые: сборка этого не заметила бы
-if [ "$(cat "$snap/.cache/engine" 2> /dev/null)" != "$engine" ]; then
-	rm -rf "$snap"/target/*/.fingerprint; echo "$engine" > "$snap/.cache/engine"
-fi
 cp -u "$root/$from"/mod/{build.gradle,settings.gradle,gradle.properties,gradlew,gradlew.bat} "$snap/mod/"
 cd "$snap" && exec bash "$root/tools/fast.sh" "$@"

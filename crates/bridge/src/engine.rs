@@ -21,7 +21,7 @@ pub mod function {
     /// `Settings` → номер нового мира.
     pub const OPEN: u32 = 3;
     pub const CLOSE: u32 = 4;
-    /// Приказы подряд.
+    /// Приказы подряд → сколько из них пропущено. Почему — в отчёте о шаге, а где шагов нет — в ответе на `Troubles`.
     pub const ORDERS: u32 = 5;
     /// Начать шаг в фоне: секунды, `f32`, не больше одной.
     pub const START: u32 = 6;
@@ -138,7 +138,7 @@ impl Engine {
         Engine { seats: Mutex::new(Slots::default()), fault: Mutex::new(String::new()) }
     }
 
-    /// Единственный вход. Ноль и больше — успех: сколько байт ответа записано или номер мира. Меньше нуля — [`FAILED`] или
+    /// Единственный вход. Ноль и больше — успех: сколько байт ответа записано, номер мира или число пропущенных приказов. Меньше нуля — [`FAILED`] или
     /// [`SHORT`].
     pub fn call(&self, function: u32, world: u64, input: &[u8], output: &mut [u8]) -> i64 {
         let result = catch_unwind(AssertUnwindSafe(|| self.serve(function, world, input, output))).unwrap_or_else(|_| Err(panic_text()));
@@ -188,7 +188,7 @@ impl Engine {
         }
         let mut answer = Vec::new();
         match function {
-            function::ORDERS => state.space.obey(input),
+            function::ORDERS => return Ok(state.space.obey(input) as i64),
             // удары и поломки прошлого шага потерялись бы вместе с его отчётом
             function::START | function::SAVE if state.space.fresh() => return Err("сначала надо забрать отчёт прошлого шага".into()),
             function::FINISH if !state.space.fresh() => return Err("нового шага не было".into()),

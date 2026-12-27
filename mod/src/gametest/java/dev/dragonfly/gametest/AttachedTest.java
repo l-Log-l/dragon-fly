@@ -2,6 +2,7 @@ package dev.dragonfly.gametest;
 
 import static dev.dragonfly.gametest.Shipyard.assemble;
 import static dev.dragonfly.gametest.Shipyard.check;
+import static dev.dragonfly.gametest.Shipyard.column;
 import static dev.dragonfly.gametest.Shipyard.fill;
 import static dev.dragonfly.gametest.Shipyard.floor;
 import static dev.dragonfly.gametest.Shipyard.guest;
@@ -146,7 +147,7 @@ public class AttachedTest {
 				pig.dropLeash();
 				check(test, !knot.isAlive(), "узел остался без поводка");
 				pig.discard();
-				level.getEntitiesOfClass(ItemEntity.class, deck.bounds().inflate(12)).forEach(Entity::discard);
+				level.getEntitiesOfClass(ItemEntity.class, column(test)).forEach(Entity::discard);
 				test.succeed();
 			}
 		});
@@ -177,7 +178,7 @@ public class AttachedTest {
 				check(test, deck.velocity().length() < 1, "корабль не успокоился: %s", deck.velocity());
 				ghast.dropLeash();
 				ghast.discard();
-				level.getEntitiesOfClass(ItemEntity.class, deck.bounds().inflate(16)).forEach(Entity::discard);
+				level.getEntitiesOfClass(ItemEntity.class, column(test)).forEach(Entity::discard);
 				test.succeed();
 			}
 		});

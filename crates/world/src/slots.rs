@@ -1,4 +1,4 @@
-//! Номера с поколением: номер снятого тела никогда не укажет на новое.
+//! Номера с поколением: номер снятого тела никогда не укажет на чужое.
 
 /// Поколение в старших 32 битах, место — в младших. Ноль не выдаётся никогда.
 pub type Id = u64;
@@ -10,7 +10,9 @@ pub const WALL: Id = Id::MAX;
 const AHEAD: usize = 1 << 16;
 
 pub struct Slots<T> {
+    /// Кто живёт на месте и его поколение, а у пустого — поколение следующего.
     pub(crate) items: Vec<(u32, Option<T>)>,
+    /// Пустые места, а среди них и занятые мимо этого списка, см. [`Slots::insert_as`].
     pub(crate) free: Vec<u32>,
 }
 
@@ -35,8 +37,9 @@ impl<T> Slots<T> {
         (slot.0 as u64) << 32 | place as u64
     }
 
-    /// Кладёт под номером, который выбрал вызывающий: он ведёт такой же счёт сам и не ждёт ответа. `false` — место занято,
-    /// поколение прошло или место так далеко, что номер явно испорчен.
+    /// Кладёт под номером, который выбрал вызывающий: он ведёт такой же счёт сам и не ждёт ответа. Кто жил здесь последним, может и
+    /// вернуться под тем же номером: у игрока корабль уходит из виду и приходит снова. `false` — место занято, поколение старше
+    /// последнего или место так далеко, что номер явно испорчен.
     pub fn insert_as(&mut self, id: Id, item: T) -> bool {
         let (place, generation) = (id as u32 as usize, (id >> 32) as u32);
         if generation == 0 || place > self.items.len() + AHEAD {
@@ -50,7 +53,7 @@ impl<T> Slots<T> {
             self.items.push((1, None));
         }
         let slot = &mut self.items[place];
-        if slot.1.is_some() || slot.0 > generation {
+        if slot.1.is_some() || slot.0 > generation.saturating_add(1) {
             return false;
         }
         *slot = (generation, Some(item));
@@ -67,8 +70,17 @@ impl<T> Slots<T> {
         if slot.0 < u32::MAX {
             slot.0 += 1;
             self.free.push(id as u32);
+            self.tidy();
         }
         Some(item)
+    }
+
+    /// Кто выбирает номера сам, тот списка пустых мест не читает, а снятые всё копятся: без уборки он рос бы вечно.
+    fn tidy(&mut self) {
+        if self.free.len() > 2 * self.items.len() + 64 {
+            self.free.clear();
+            self.free.extend((0..).zip(&self.items).filter(|(_, s)| s.1.is_none() && s.0 < u32::MAX).map(|(place, _)| place));
+        }
     }
 
     pub fn get(&self, id: Id) -> Option<&T> {
@@ -149,17 +161,43 @@ mod tests {
             let id = theirs.insert(());
             assert!(ours.insert_as(id, i), "{id:x}");
             assert!(!ours.insert_as(id, i));
+            assert!(id >> 32 == 1 || !ours.insert_as(id - (1 << 32), i), "прошедший номер");
             alive.push(id);
             if i % 5 != 0 {
                 let id = alive.swap_remove((i * 7919 % alive.len() as u64) as usize);
                 assert!(theirs.remove(id).is_some() && ours.remove(id).is_some());
-                assert!(!ours.insert_as(id, i), "прошедший номер");
+                assert!(id >> 32 == 1 || !ours.insert_as(id - (1 << 32), i), "прошедший номер");
             }
         }
         assert!(!ours.insert_as(1 << 32 | 1_000_000, 0) && !ours.insert_as(3, 0) && !ours.insert_as(u64::MAX, 0));
         // своя выдача рядом с чужой не занимает занятое
         let places: std::collections::BTreeSet<Id> = (0..50).map(|_| ours.insert(0)).collect();
         assert!(places.len() == 50 && alive.iter().all(|id| !places.contains(id)));
+    }
+
+    /// Ушедший возвращается под своим номером, пока его место не досталось другому. Список пустых мест от этого не растёт, и своя
+    /// выдача занятого не отдаёт.
+    #[test]
+    fn who_left_may_come_back() {
+        let mut slots = Slots::default();
+        let id = |place: u64, generation: u64| generation << 32 | place;
+        for place in 0..100u64 {
+            assert!(slots.insert_as(id(place, 7), place));
+        }
+        for visit in 0..1000u64 {
+            let one = id(visit * 37 % 100, 7);
+            assert_eq!(slots.remove(one), Some(visit * 37 % 100));
+            assert_eq!(slots.get(one), None);
+            assert!(!slots.insert_as(one - (1 << 32), 0), "тот, кто был до него");
+            assert!(slots.insert_as(one, visit * 37 % 100));
+        }
+        assert!(slots.len() == 100 && slots.free.len() <= 2 * slots.items.len() + 64);
+        assert!(slots.remove(id(5, 7)).is_some() && slots.insert_as(id(5, 9), 50));
+        assert!(!slots.insert_as(id(5, 7), 5) && slots.remove(id(5, 9)) == Some(50));
+        assert!(!slots.insert_as(id(5, 7), 5), "место побывало у другого");
+        let own: Vec<Id> = (0..50).map(|i| slots.insert(1000 + i)).collect();
+        assert!((0..50).all(|i| slots.get(own[i]) == Some(&(1000 + i as u64))) && slots.len() == 149);
+        assert!((0..100).filter(|&place| place != 5).all(|place| slots.get(id(place, 7)) == Some(&place)));
     }
 
     /// Номера розданы по порядку, а рождаются вразнобой: чьи чанки загрузились раньше.

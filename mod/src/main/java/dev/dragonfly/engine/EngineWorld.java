@@ -5,7 +5,10 @@ import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Questions;
 import dev.dragonfly.engine.protocol.Settings;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -29,6 +32,7 @@ public final class EngineWorld implements AutoCloseable {
 	private long id;
 	private boolean stepping;
 	private boolean recording;
+	private long refused;
 
 	/** @param rebuild приказать всё заново: мир пуст, потому что новому движку старый снимок не подошёл */
 	public EngineWorld(Settings settings, Runnable rebuild) {
@@ -52,9 +56,33 @@ public final class EngineWorld implements AutoCloseable {
 	/** Отдаёт накопленные приказы сейчас: там, где шагов нет, а вопросы редки, их набралось бы слишком много. */
 	public void obey() {
 		if (!orders.isEmpty()) {
-			engine.call(Engine.ORDERS, id, orders.buffer(), null);
+			refused += engine.call(Engine.ORDERS, id, orders.buffer(), null);
 			orders.clear();
 		}
+	}
+
+	/** Сколько приказов движок пропустил с прошлого такого вопроса. Не ноль — мир у него не тот, о каком ему рассказывали. */
+	public long refused() {
+		long was = refused;
+		refused = 0;
+		return was;
+	}
+
+	/** Что пошло не так у мира, который не делает шагов: остальные говорят об этом в отчёте. */
+	public List<String> troubles() {
+		questions().troubles();
+		return texts(ask());
+	}
+
+	/** Сообщения о неполадках: ими кончается и отчёт о шаге. */
+	public static List<String> texts(ByteBuffer from) {
+		List<String> texts = new ArrayList<>();
+		for (int i = from.getInt(); i > 0; i--) {
+			int size = from.getInt();
+			texts.add(StandardCharsets.UTF_8.decode(from.slice(from.position(), size)).toString());
+			from.position(from.position() + size);
+		}
+		return texts;
 	}
 
 	public void start(float seconds) {

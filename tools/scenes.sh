@@ -7,7 +7,7 @@
 cd "$(dirname "$0")/.."
 mkdir -p .cache/out
 all=${WITH:-}
-every="glue wave room show board hands part blow save late dock light water rain home rails crash fling grip carry net lag quake dust crumbs places kinds"
+every="glue wave room show board hands part blow save late back dock light water rain home rails crash fling grip carry net lag quake dust crumbs places kinds"
 scenes=()
 for name in "$@"; do
 	case $name in
@@ -28,7 +28,11 @@ one() {
 		case $1 in *@*) export PACK=${1#*@} ;; esac
 		timeout 170 bash tools/gradle.sh runClientGameTest "-Pshow=${1%%[@+]*}" "-Pscene=$1"
 	) > "$log" 2>&1 || code=$?
+	# предупреждение нашего мода — тоже неудача: например, движок пропустил приказ. Нарочно его путает только сцена back
+	ours() { grep -aE "(WARN|ERROR)\] \(dragonfly/" "$log" | grep -v "$([ "${1%%[@+]*}" = back ] && echo "о кораблях заново: Remove" || echo ^$)"; }
+	if [ $code = 0 ] && ours "$1" > /dev/null; then code=3; fi
 	echo "$1: код $code"
+	ours "$1" | sed -E 's/^\[[^]]*\] //' | sort | uniq -c | sort -rn | cut -c1-300 | head -5
 	grep -aE "error:|AssertionError|MixinApply|InvalidInjection|НА ПАЛУБЕ|РАСКОЛ|УДАРЫ|СОХРАНЕНИЕ|ПРИЧАЛ|СВЕТ|ВОДА|ДОЖДЬ|ДОМ|КОМНАТА|РЕЛЬСЫ|КЛЕЙ|ГРАВИ-ПУШКА|ВОЛНА|ПАДЕНИЕ|ГРОХОТ|ПЫЛЬ|ОПОЗДАНИЕ|СЕТЬ|ЗАСТРЯЛО|ВИДЫ|НА ВИД|ДРАЙВЕР|Exception" "$log" | grep -vE "Realms|Unknown variable" | cut -c1-400 | head -8
 	[ $code = 0 ]
 }

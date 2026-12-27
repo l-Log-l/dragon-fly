@@ -99,4 +99,9 @@ public final class Questions extends Messages {
 		bytes.putFloat(alongY);
 		bytes.putFloat(alongZ);
 	}
+
+	/** Что пошло не так с прошлого отчёта: миру, который не делает шагов, больше сказать негде. Ответ: число сообщений, а в каждом длина и текст. */
+	public void troubles() {
+		begin(9, 0);
+	}
 }

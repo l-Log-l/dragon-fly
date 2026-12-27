@@ -148,6 +148,13 @@ fn list<T>(from: &mut Reader, mut one: impl FnMut(&mut Reader) -> T) -> Vec<T> {
     (0..u32::read(from).unwrap()).map(|_| one(from)).collect()
 }
 
+fn texts(from: &mut Reader) -> Vec<String> {
+    list(from, |f| {
+        let size = u32::read(f).unwrap();
+        String::from_utf8(f.slice(size as usize).unwrap().to_vec()).unwrap()
+    })
+}
+
 fn read_report(bytes: &[u8]) -> Report {
     let from = &mut Reader::new(bytes);
     let head = Head::read(from).unwrap();
@@ -182,10 +189,7 @@ fn read_report(bytes: &[u8]) -> Report {
         torn: list(from, |f| Torn::read(f).unwrap()),
         wanted: list(from, |f| Wire::read(f).unwrap()),
         forgotten: list(from, |f| Wire::read(f).unwrap()),
-        troubles: list(from, |f| {
-            let size = u32::read(f).unwrap();
-            String::from_utf8(f.slice(size as usize).unwrap().to_vec()).unwrap()
-        }),
+        troubles: texts(from),
     };
     assert!(from.is_empty(), "лишние байты в отчёте");
     assert_eq!(head.failed, 0);
@@ -456,6 +460,55 @@ fn questions_are_answered() {
     assert!((tread.footing.on, tread.footing.body, tread.footing.block[1]) == (2, id, 0), "{tread:?}");
     assert_eq!((tread.spine.body, tread.spine.side), (id, 4));
     assert!((tread.feet[1] as f64 / 4294967296.0 - 1.0).abs() < 2e-3);
+}
+
+/// Корабль ушёл из виду и вернулся: у клиента он снимает тело и заводит его снова под тем же номером. Стоять на нём можно и теперь.
+#[test]
+fn a_body_that_left_comes_back() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    let id = 7 << 32 | 3;
+    let nothing = Footing { on: 0, body: 0, block: [0; 3], normal: [0.0; 3], local: [0; 3] };
+    let who = Walker { feet: at(2.0, 1.5, 2.0), width: 0.6, height: 1.8, step: 0.6, footing: nothing, spine: Spine { body: 0, side: 0 } };
+    for visit in 0..3 {
+        game.brick(id, [4, 1, 4], STONE, pose(0.0, 0.0, 0.0));
+        let orders = std::mem::take(&mut game.orders);
+        game.call(function::ORDERS, &orders).unwrap();
+        let answer = game.ask(Question::Walk { who: who.clone(), motion: [0.0, -1.0, 0.0], base: [0; 3], boxes: vec![], through: vec![] });
+        let tread = Tread::read(&mut Reader::new(&answer)).unwrap();
+        assert!((tread.footing.on, tread.footing.body) == (2, id), "приход {visit}: {tread:?}");
+        game.order(Order::Remove { body: id });
+    }
+
+    // и отчёт говорит о вернувшемся заново, хотя стоит он там же
+    game.floor(1);
+    game.brick(id, [4, 1, 4], STONE, pose(0.0, 0.0, 0.0));
+    let still = |report: &Report| report.moved.iter().filter(|m| m.body == id).count();
+    let mut last = 0;
+    for _ in 0..40 {
+        last = still(&game.tick());
+    }
+    assert_eq!(last, 0, "улёгся");
+    game.order(Order::Remove { body: id });
+    game.brick(id, [4, 1, 4], STONE, pose(0.0, 0.0, 0.0));
+    assert_eq!(still(&game.tick()), 1);
+}
+
+/// Мир игрока шагов не делает и отчётов не пишет: сколько приказов пропущено, говорит сам вызов, а почему — ответ на вопрос.
+#[test]
+fn a_world_without_steps_names_its_troubles() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    let send = |game: &mut Game| engine.call(function::ORDERS, game.world, &std::mem::take(&mut game.orders), &mut []);
+    game.brick(body_id(0), [1, 1, 1], STONE, pose(0.0, 0.0, 0.0));
+    assert_eq!(send(&mut game), 0);
+    (5..45).for_each(|body| game.order(Order::Remove { body }));
+    game.order(Order::Remove { body: body_id(0) });
+    assert_eq!(send(&mut game), 40);
+    let told = |game: &Game| texts(&mut Reader::new(&game.ask(Question::Troubles {})));
+    let first = told(&game);
+    assert!(first.len() == 33 && first[0] == "Remove: такого тела нет" && first[32] == "и ещё неполадок: 8", "{first:?}");
+    assert!(told(&game).is_empty());
 }
 
 /// Неверный приказ называется в отчёте и не мешает остальным.

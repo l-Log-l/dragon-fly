@@ -414,6 +414,14 @@ public final class ClientConstruct extends Construct {
 		return home.chunksOf(plot).size() >= chunks;
 	}
 
+	/** Её больше не видно, или её больше нет. Вернётся она под тем же номером. */
+	void leave(Orders orders) {
+		if (embodied) {
+			orders.remove(id);
+			embodied = false;
+		}
+	}
+
 	/** Движок сменился: рассказать ему всё заново. */
 	void disembody() {
 		embodied = whole = false;

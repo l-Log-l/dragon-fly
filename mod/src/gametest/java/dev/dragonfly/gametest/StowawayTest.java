@@ -2,6 +2,7 @@ package dev.dragonfly.gametest;
 
 import static dev.dragonfly.gametest.Shipyard.WIDE;
 import static dev.dragonfly.gametest.Shipyard.check;
+import static dev.dragonfly.gametest.Shipyard.column;
 import static dev.dragonfly.gametest.Shipyard.fill;
 import static dev.dragonfly.gametest.Shipyard.guest;
 import static dev.dragonfly.gametest.Shipyard.inYard;
@@ -123,7 +124,7 @@ public class StowawayTest {
 			} else if (t == 200) {
 				List<Pig> pigs = inside(test, ship, corner, Pig.class, deck);
 				check(test, pigs.size() >= 4 && pigs.size() <= 9, "свиней на палубе %d", pigs.size());
-				check(test, level.getEntitiesOfClass(Pig.class, ship.bounds().inflate(12)).size() == pigs.size(), "кто-то вышел мимо палубы");
+				check(test, level.getEntitiesOfClass(Pig.class, column(test)).size() == pigs.size(), "кто-то вышел мимо палубы");
 				pigs.forEach(pig -> check(test, Ride.host(pig) == ship, "%s не на корабле", pig));
 				pigs.forEach(Entity::discard);
 				leave(player);

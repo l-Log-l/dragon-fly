@@ -11,7 +11,6 @@ import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.net.WavePayload;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import java.util.ArrayList;
@@ -22,6 +21,7 @@ import java.util.Set;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
 import net.minecraft.network.protocol.game.ClientboundLightUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -108,9 +108,37 @@ final class Watching {
 		return new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin(), construct.center(), construct.rooms().fills());
 	}
 
+	private boolean gone(ServerPlayer player) {
+		return player.level() != level || player.isRemoved() || player.hasDisconnected();
+	}
+
+	/** Игрок уходит в другое измерение. */
+	void left(ServerPlayer player) {
+		for (ServerConstruct construct : constructs.all()) {
+			LongOpenHashSet given = construct.watchers.remove(player);
+			if (given != null) {
+				forget(construct, player, given);
+			}
+		}
+		told.remove(player);
+	}
+
+	/** Погибший ожил здесь же. Для сервера это другой игрок, а на экране у него всё, что было: и конструкции, и их чанки. */
+	void revived(ServerPlayer dead, ServerPlayer player) {
+		for (ServerConstruct construct : constructs.all()) {
+			LongOpenHashSet given = construct.watchers.remove(dead);
+			if (given != null) {
+				construct.watchers.put(player, given);
+			}
+		}
+		if (told.remove(dead)) {
+			told.add(player);
+		}
+	}
+
 	/** Движок шага не делал: мир замер, и никто не движется. */
 	void still() {
-		told.removeIf(player -> player.level() != level || player.isRemoved() || player.hasDisconnected());
+		told.removeIf(this::gone);
 		told.forEach(player -> ServerPlayNetworking.send(player, new MotionPayload(step, List.of())));
 		told.clear();
 	}
@@ -128,7 +156,7 @@ final class Watching {
 		// раньше чанков: как только придёт последний, игрок начнёт считать свет, а в нём и то, где внутри не видно моря
 		refit();
 		for (ServerConstruct construct : constructs.all()) {
-			construct.watchers.keySet().removeIf(player -> player.level() != level || player.isRemoved() || player.hasDisconnected());
+			construct.watchers.keySet().removeIf(this::gone);
 			if (construct.embodied()) {
 				Shadow shadow = new Shadow(construct.frame(), construct.box());
 				for (ServerPlayer player : level.players()) {
@@ -256,15 +284,26 @@ final class Watching {
 		}
 	}
 
-	private static void forget(ServerConstruct construct, ServerPlayer player, LongSet given) {
+	private static void forget(ServerConstruct construct, ServerPlayer player, LongOpenHashSet given) {
 		drop(player, given);
 		ServerPlayNetworking.send(player, new VanishPayload(construct.id));
 	}
 
-	private static void drop(ServerPlayer player, LongSet given) {
-		for (long column : given) {
-			player.connection.chunkSender.dropChunk(player, new ChunkPos(column));
-		}
+	/** Мёртвому игра о чанках не говорит: ожив, он получит всё заново. Но чанки двора у него храним мы, и сами они не пропадут. */
+	private static void drop(ServerPlayer player, LongOpenHashSet given) {
+		withdraw(player, given);
+		given.forEach(column -> player.connection.send(new ClientboundForgetLevelChunkPacket(new ChunkPos(column))));
+	}
+
+	/** Убирает из очереди чанки, которые к нему ещё не ушли. */
+	private static void withdraw(ServerPlayer player, LongOpenHashSet given) {
+		given.removeIf(column -> {
+			boolean waits = player.connection.chunkSender.isPending(column);
+			if (waits) {
+				player.connection.chunkSender.dropChunk(player, new ChunkPos(column));
+			}
+			return waits;
+		});
 	}
 
 	/** Конструкция стала блоками мира. Прощаться с ней рано: этих блоков у игроков ещё нет. */
@@ -272,13 +311,7 @@ final class Watching {
 		Landed one = new Landed(new LandPayload(construct.id, goal.turn(), new BlockPos(goal.to())));
 		construct.watchers.forEach((player, given) -> {
 			// что ещё в очереди, уже пустое
-			given.removeIf(column -> {
-				boolean waits = player.connection.chunkSender.isPending(column);
-				if (waits) {
-					player.connection.chunkSender.dropChunk(player, new ChunkPos(column));
-				}
-				return waits;
-			});
+			withdraw(player, given);
 			one.watchers.put(player.connection, given);
 		});
 		landed.add(one);

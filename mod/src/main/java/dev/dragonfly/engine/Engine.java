@@ -67,7 +67,7 @@ public final class Engine {
 	 *
 	 * @param input  вход от нуля до {@code position}; {@code null} — пустой
 	 * @param answer куда положить ответ; {@code null} — ответ не нужен
-	 * @return номер мира у {@link #OPEN} и {@link #LOAD}, у остальных — длина ответа
+	 * @return номер мира у {@link #OPEN} и {@link #LOAD}, число пропущенных приказов у {@link #ORDERS}, у остальных — длина ответа
 	 */
 	long call(int function, long world, ByteBuffer input, Answer answer) {
 		long from = input == null ? 0 : Native.address(input);

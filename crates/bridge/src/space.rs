@@ -291,22 +291,36 @@ impl Space {
         }
     }
 
-    /// Исполняет приказы по порядку. Приказ, который не читается, пропускается; если врёт его длина, пропадает и остаток.
-    pub fn obey(&mut self, orders: &[u8]) {
+    /// Исполняет приказы по порядку. Приказ, который не читается, пропускается; если врёт его длина, пропадает и остаток. Ответ —
+    /// сколько пропущено: мир теперь не тот, о каком рассказывала игра. Почему, скажет отчёт о шаге или [`Question::Troubles`].
+    pub fn obey(&mut self, orders: &[u8]) -> usize {
         if let Some(recorder) = &mut self.recorder {
             recorder.orders(orders);
         }
         let mut from = Reader::new(orders);
+        let mut refused = 0;
         while !from.is_empty() {
             let Ok((code, body)) = from.message() else {
                 self.trouble("приказ обрывается, остаток буфера пропущен".into());
-                return;
+                return refused + 1;
             };
             let done = Order::read(code, body).map_err(|Broken| "не читается: в нём бесконечность, не число или лишние байты").and_then(|order| self.execute(order));
             if let Err(why) = done {
                 self.trouble(format!("{}: {why}", Order::name_of(code)));
+                refused += 1;
             }
         }
+        refused
+    }
+
+    /// Рассказывает о неполадках и забывает их.
+    fn tell_troubles(&mut self, out: &mut Vec<u8>) {
+        if self.more > 0 {
+            self.troubles.push(format!("и ещё неполадок: {}", self.more));
+            self.more = 0;
+        }
+        (self.troubles.len() as u32).write(out);
+        self.troubles.drain(..).for_each(|text| write_text(&text, out));
     }
 
     fn placed(&mut self, placed: &Cells<Boxes>) -> Vec<(u16, u16)> {
@@ -395,7 +409,13 @@ impl Space {
                     return Err("номер занят или уже прошёл");
                 }
             }
-            Order::Remove { body } => found(self.world.remove_body(body))?,
+            Order::Remove { body } => {
+                found(self.world.remove_body(body))?;
+                // вернётся под тем же номером — о нём расскажут заново
+                if let Some(told) = self.told.get_mut(body as u32 as usize) {
+                    *told = Told::default();
+                }
+            }
             Order::Section { body, at, states, placed, masses } => {
                 if at.iter().any(|c| c.unsigned_abs() > FARTHEST) {
                     return Err("секция слишком далеко от нуля тела");
@@ -678,12 +698,7 @@ impl Space {
         self.world.wanted().for_each(|at| at.write(out));
         (self.forgotten.len() as u32).write(out);
         self.forgotten.drain(..).for_each(|at| at.write(out));
-        if self.more > 0 {
-            self.troubles.push(format!("и ещё неполадок: {}", self.more));
-            self.more = 0;
-        }
-        (self.troubles.len() as u32).write(out);
-        self.troubles.drain(..).for_each(|text| write_text(&text, out));
+        self.tell_troubles(out);
     }
 
     /// Отпечаток поз и скоростей: по нему запись сверяется с повтором.
@@ -777,6 +792,7 @@ impl Space {
             }
             Question::Fits { low, high } => self.world.fits(low, high).write(out),
             Question::Yields { body, at, along } => self.world.yields(body, at, along).write(out),
+            Question::Troubles {} => self.tell_troubles(out),
             Question::Joint { joint } => {
                 let place = self.world.joint_place(joint);
                 let found = place.zip(self.world.joint(joint));

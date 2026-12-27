@@ -8,12 +8,13 @@
 #
 # show+sodium, show+iris, light@probe — как в tools/scenes.sh; WITH=sodium,iris,lithium — эти моды всем, и серверу, и обычному запуску.
 # ADD=чужой.jar — вместе с чужим модом; JUST=1 — только названные сцены; save.1 save.2 — одна и та же сцена дважды.
+# TIMES=9 — только сервер, девять раз, по три сразу: так ловят то, что падает не всегда. Журналы — server-1.log, server-2.log…
 #
 # Нужны WSL, а в нём openjdk-21-jre-headless, xvfb, xauth, libgl1-mesa-dri, libglx-mesa0, python3. Всё своё лежит в ~/dragonfly-ready.
 set -euo pipefail
 if ! grep -qi microsoft /proc/version 2>/dev/null; then
   here=$(cd "$(dirname "$0")" && pwd)
-  MSYS_NO_PATHCONV=1 exec wsl.exe -d Ubuntu -- env "ADD=${ADD:-}" "JUST=${JUST:-}" "WITH=${WITH:-}" bash "/mnt$here/ready.sh" "$@"
+  MSYS_NO_PATHCONV=1 exec wsl.exe -d Ubuntu -- env "ADD=${ADD:-}" "JUST=${JUST:-}" "WITH=${WITH:-}" "TIMES=${TIMES:-}" bash "/mnt$here/ready.sh" "$@"
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 home=$HOME/dragonfly-ready
@@ -61,23 +62,24 @@ pack() {
   [ "$name" = "$2" ] || tr , '\n' <<< "${2#*:}" > "$1/shaderpacks/$(basename "$from").txt"
 }
 
+# server [НОМЕР] — сервер со всеми проверками; под номером — в своей папке, и несколько идут разом
 server() {
-  local at=$home/server
-  mods "$at/run" "${WITH:-}" tests
-  rm "$at"/run/mods/fabric-client-gametest-api-*
+  local at=$home/server run=$home/server/run${1:-} log=$home/server${1:+-$1}.log
+  mods "$run" "${WITH:-}" tests
+  rm "$run"/mods/fabric-client-gametest-api-*
   if [ ! -f "$at/$minecraft-$loader.jar" ]; then
     local installer
     installer=$(curl -fsS https://meta.fabricmc.net/v2/versions/installer | python3 -c 'import json, sys; print(next(v["version"] for v in json.load(sys.stdin) if v["stable"]))')
     curl -fsSL -o "$at/$minecraft-$loader.jar" "https://meta.fabricmc.net/v2/versions/loader/$minecraft/$loader/$installer/server/jar"
   fi
-  cd "$at/run"
+  cd "$run"
   echo eula=true > eula.txt
   # игру и библиотеки установщик качает один раз
   mkdir -p ../libraries ../versions ../.fabric && ln -s ../libraries ../versions ../.fabric .
   local code=0
-  timeout 170 java -Xmx3G -Dfabric-api.gametest -jar "../$minecraft-$loader.jar" nogui > "$home/server.log" 2>&1 || code=$?
-  echo "сервер: код $code"
-  grep -E "required tests|   - dragonfly-test|unexpected exception|Incompatible|incompatible with" -A1 "$home/server.log" | cut -c1-400 | head -30 || true
+  timeout 170 java -Xmx3G -Dfabric-api.gametest -jar "../$minecraft-$loader.jar" nogui > "$log" 2>&1 || code=$?
+  echo "сервер${1:+ $1}: код $code"
+  grep -E "required tests|   - dragonfly-test|unexpected exception|Incompatible|incompatible with" -A1 "$log" | cut -c1-400 | head -30 || true
   [ "$code" = 0 ]
 }
 
@@ -112,6 +114,14 @@ gather() {
 
 mkdir -p "$home/server" "$home/client"
 python3 "$root/tools/ready.py" client "$loom/$minecraft" "$loader" "$home/client"
+for ((n = 1; n <= ${TIMES:-0}; n++)); do
+  server "$n" & runs+=($!)
+  [ $((n % 3)) != 0 ] || gather
+done
+if [ -n "${TIMES:-}" ]; then
+  gather
+  exit $failed
+fi
 if [ -z "${JUST:-}" ]; then
   server & runs+=($!)
   client plain 45 & runs+=($!)

@@ -323,8 +323,8 @@ public class WreckTest {
 		charge(test, 3, 3, 4, 1);
 	}
 
-	/** Куб 3×3×3 — один взрыв, а не двадцать семь: силы у него как у стольких же зарядов вместе. */
-	@GameTest(maxTicks = 100)
+	/** Куб 3×3×3 — один взрыв, а не двадцать семь: силы у него как у стольких же зарядов вместе. Достаёт он на 24 блока, поэтому соседей у этой проверки нет. */
+	@GameTest(environment = "dragonfly-test:blast", maxTicks = 100)
 	public void a_charge_bursts_as_one(GameTestHelper test) {
 		charge(test, 3, 5, 12, 1);
 	}

@@ -63,6 +63,14 @@ abstract class ServerLevelMixin implements Constructs.Holder {
 		dragonfly$constructs().walking().born(entity);
 	}
 
+	/** Корабли здесь останутся, а он уходит: чанков, которые к нему ещё не дошли, он ждать не должен, иначе за ними встанет и новый мир. */
+	@Inject(method = "removePlayerImmediately", at = @At("HEAD"))
+	private void dragonfly$left(ServerPlayer player, Entity.RemovalReason reason, CallbackInfo info) {
+		if (reason == Entity.RemovalReason.CHANGED_DIMENSION) {
+			dragonfly$constructs().left(player);
+		}
+	}
+
 	/** Кто бы ни отправил существо во двор — телепорт, команда, мод, — жить оно там не будет. */
 	@Inject(method = "tickNonPassenger", at = @At("HEAD"))
 	private void dragonfly$strayed(Entity entity, CallbackInfo info) {

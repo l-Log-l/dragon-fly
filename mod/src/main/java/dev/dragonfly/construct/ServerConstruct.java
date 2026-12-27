@@ -81,6 +81,8 @@ public final class ServerConstruct extends Construct {
 	boolean moved = true;
 	/** Есть ли её тело в движке. */
 	private boolean embodied;
+	/** Нет ли её уже самой: села, рассыпалась или легла на диск. */
+	private boolean removed;
 	/** Что велели телу, пока его ещё нет. */
 	private final List<Consumer<Orders>> waiting = new ArrayList<>();
 	/** Запись, из которой её поднимают; {@code null}, когда тело уже есть. */
@@ -295,7 +297,9 @@ public final class ServerConstruct extends Construct {
 		}
 	}
 
+	/** Её больше нет: чанки двора ей не нужны. */
 	void release() {
+		removed = true;
 		live(false);
 		for (long column : columns) {
 			level.getChunkSource().removeTicketWithRadius(Tickets.YARD, new ChunkPos(column), Tickets.RADIUS);
@@ -447,8 +451,14 @@ public final class ServerConstruct extends Construct {
 		return !live || stays || pinned;
 	}
 
-	/** Приказ её телу. Толкнуть могут и в тот же тик, что собрали, когда движок о ней ещё не знает: тогда — как только узнает. */
+	/**
+	 * Приказ её телу. Толкнуть могут и в тот же тик, что собрали, когда движок о ней ещё не знает: тогда — как только узнает. А могут и ту,
+	 * которой больше нет: тогда приказывать некому.
+	 */
 	void order(Orders orders, Consumer<Orders> what) {
+		if (removed) {
+			return;
+		}
 		if (embodied) {
 			what.accept(orders);
 		} else {

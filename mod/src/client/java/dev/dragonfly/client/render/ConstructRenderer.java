@@ -1,6 +1,5 @@
 package dev.dragonfly.client.render;
 
-import com.google.common.base.Suppliers;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -10,12 +9,12 @@ import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.mixin.BlockEntityRenderDispatcherAccessor;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.SortedSet;
-import java.util.function.Supplier;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.PrioritizeChunkUpdates;
@@ -25,7 +24,6 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderDispatcher;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
-import net.minecraft.client.renderer.chunk.RenderRegionCache;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
@@ -60,6 +58,8 @@ public final class ConstructRenderer {
 
 	private final Minecraft minecraft = Minecraft.getInstance();
 	private final MeshBuilder builder = new MeshBuilder(minecraft);
+	/** Кто собирает сетки конструкций и у кого они лежат. Рыхлые, на время волны, — всегда у {@link #builder}. */
+	private Meshes meshes = builder;
 	private final List<ConstructModel> models = new ArrayList<>();
 	private List<Ghost> ghosts = List.of();
 	private Swaps swaps = new Swaps();
@@ -134,23 +134,26 @@ public final class ConstructRenderer {
 	/** Показывает досчитанные сетки и заказывает новые, сначала ближние. */
 	public void build() {
 		builder.finish();
+		if (meshes != builder) {
+			meshes.finish();
+		}
 		PrioritizeChunkUpdates order = minecraft.options.prioritizeChunkUpdates().get();
 		long deadline = System.nanoTime() + BUDGET;
 		boolean few = models.stream().mapToInt(ConstructModel::left).sum() <= FEW;
-		Supplier<RenderRegionCache> cache = Suppliers.memoize(RenderRegionCache::new);
 		for (ConstructModel model : models) {
 			if (model.stale()) {
-				model.build(builder, cache.get(), few, order != PrioritizeChunkUpdates.NONE, order == PrioritizeChunkUpdates.NEARBY, deadline);
+				model.build(meshes, few, order != PrioritizeChunkUpdates.NONE, order == PrioritizeChunkUpdates.NEARBY, deadline);
 			}
-			model.loosen(builder, cache, now);
-			model.sort(builder);
+			model.loosen(builder, now);
+			model.sort(meshes);
 		}
-		builder.start();
-		swaps.forEach(swap -> swap.build(cache, deadline));
+		meshes.start();
+		swaps.forEach(swap -> swap.build(builder.regions(), deadline));
 	}
 
 	/** Добавляет секции конструкций к секциям мира, которые сейчас будут нарисованы, и отдаёт нашему шейдеру те, до которых достаёт их свет. */
 	public ChunkSectionsToRender draw(ClientLevel level, ChunkSectionsToRender world, Matrix4fc view, Vec3 camera, List<SectionRenderDispatcher.RenderSection> visible) {
+		meshes.muster();
 		List<ConstructModel> here = models.stream().filter(model -> model.shines).toList();
 		if (here.isEmpty()) {
 			Shine.rest();
@@ -162,43 +165,48 @@ public final class ConstructRenderer {
 		// сначала всё записывается, потом одним куском уходит на видеокарту, и только тогда известно, что подставлять при рисовании
 		SectionQueue queue = new SectionQueue(Terrain.SODIUM ? SectionQueue.nothing(world.textureView()) : world, shine);
 		queue.world(visible, camera);
-		List<Shown> shown = new ArrayList<>();
+		List<Shown> rest = new ArrayList<>();
+		IntArrayList lights = new IntArrayList();
 		List<DynamicUniforms.ChunkSectionInfo> infos = new ArrayList<>();
 		for (int i = 0; i < numbers.length; i++) {
 			ConstructModel model = here.get(i);
-			for (Piece piece : model.pieces(numbers[i] != 0)) {
-				shown.add(new Shown(piece, numbers[i] == 0 ? -1 : shine.own(numbers[i], piece), model.eye.distanceToSqr(piece.x() + 8, piece.y() + 8, piece.z() + 8)));
-				infos.add(place(model, piece, view, camera, world.textureView().getWidth(0), world.textureView().getHeight(0)));
+			int number = numbers[i];
+			for (Piece piece : model.pieces(meshes, number != 0)) {
+				Shown part = new Shown(piece, model.frame, model.construct.zero, model.eye, number, number == 0 ? model.ambient() : shine.near(number, piece));
+				if (!meshes.show(part)) {
+					rest.add(part);
+					lights.add(number == 0 ? -1 : shine.own(part));
+					infos.add(place(part, view, camera, world.textureView().getWidth(0), world.textureView().getHeight(0)));
+				}
 			}
 		}
 		GpuBufferSlice[] placed = RenderSystem.getDynamicUniforms().writeChunkSections(infos.toArray(new DynamicUniforms.ChunkSectionInfo[0]));
 		GpuBufferSlice[] lit = shine == null ? new GpuBufferSlice[0] : shine.send(level);
-		for (int i = 0; i < shown.size(); i++) {
-			queue.add(shown.get(i).piece, placed[i], shown.get(i).light, shown.get(i).distance);
+		meshes.send();
+		for (int i = 0; i < rest.size(); i++) {
+			queue.add(rest.get(i), placed[i], lights.getInt(i));
 		}
 		ChunkSectionsToRender all = queue.finish(lit);
 		if (!Terrain.SODIUM) {
 			return all;
 		}
-		((SectionQueue.Holder) (Object) world).dragonfly$then(all);
+		if (!rest.isEmpty()) {
+			((SectionQueue.Holder) (Object) world).dragonfly$then(all);
+		}
 		return world;
-	}
-
-	/** @param light место её света в {@link Shine} */
-	private record Shown(Piece piece, int light, double distance) {
 	}
 
 	/**
 	 * Матрица секции. Шейдер мира складывает место вершины из целого номера блока и доли, на которую от него отступил глаз; целое
 	 * расстояние до секции уходит туда, остаток и поворот — в матрицу.
 	 */
-	private static DynamicUniforms.ChunkSectionInfo place(ConstructModel model, Piece section, Matrix4fc view, Vec3 camera, int width, int height) {
+	private static DynamicUniforms.ChunkSectionInfo place(Shown part, Matrix4fc view, Vec3 camera, int width, int height) {
 		int blockX = Mth.floor(camera.x), blockY = Mth.floor(camera.y), blockZ = Mth.floor(camera.z);
-		double x = section.x() - model.eye.x - blockX + camera.x;
-		double y = section.y() - model.eye.y - blockY + camera.y;
-		double z = section.z() - model.eye.z - blockZ + camera.z;
+		double x = part.piece().x() - part.eye().x - blockX + camera.x;
+		double y = part.piece().y() - part.eye().y - blockY + camera.y;
+		double z = part.piece().z() - part.eye().z - blockZ + camera.z;
 		int wholeX = Mth.floor(x), wholeY = Mth.floor(y), wholeZ = Mth.floor(z);
-		Matrix4f matrix = new Matrix4f(view).rotate(new Quaternionf(model.frame.turn())).translate((float) (x - wholeX), (float) (y - wholeY), (float) (z - wholeZ));
+		Matrix4f matrix = new Matrix4f(view).rotate(new Quaternionf(part.frame().turn())).translate((float) (x - wholeX), (float) (y - wholeY), (float) (z - wholeZ));
 		return new DynamicUniforms.ChunkSectionInfo(matrix, blockX + wholeX, blockY + wholeY, blockZ + wholeZ, 1, width, height);
 	}
 
@@ -220,8 +228,8 @@ public final class ConstructRenderer {
 			// видна ли блок-сущность, решает расстояние до глаза, а она стоит во дворе
 			eyes.dragonfly$camera(model.yardEye);
 			for (SectionModel section : model.seen) {
-				if (section.mesh != null) {
-					for (BlockEntity entity : section.mesh.getRenderableBlockEntities()) {
+				if (section.mesh() != null) {
+					for (BlockEntity entity : section.mesh().blockEntities()) {
 						extract(model, dispatcher, entity, part, crumbling(model, entity.getBlockPos(), cracks, camera));
 					}
 				}

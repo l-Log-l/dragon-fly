@@ -1,39 +1,29 @@
 package dev.dragonfly.client.render;
 
 import dev.dragonfly.client.light.Shine;
-import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
-import net.minecraft.client.renderer.chunk.SectionBuffers;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import org.jspecify.annotations.Nullable;
 
-/** Сетка одной секции конструкции: та же, что у секций мира, но живёт отдельно от них. */
-final class SectionModel implements Piece {
-	private static final ChunkSectionLayer[] LAYERS = ChunkSectionLayer.values();
-
+/** Одна секция конструкции. Сетка у неё такая же, как у секций мира, но живёт отдельно от них. */
+public final class SectionModel implements Piece {
 	/** Секция двора. */
-	final long node;
+	public final long node;
 	/** Её нижний угол от нуля конструкции. */
 	final int x, y, z;
-	@Nullable CompiledSectionMesh mesh;
+	private @Nullable Mesh mesh;
 	/** Сетка устарела; {@code urgent} — блок сменил сам игрок. */
 	boolean dirty, urgent;
-	/** В фоне считается новая сетка или порядок граней. */
-	boolean busy;
-	/** Секции больше нет: то, что для неё досчитают, никому не нужно. */
-	boolean gone;
-	/** Блок двора, из которого смотрели, когда упорядочивали прозрачные грани. */
-	@Nullable BlockPos sortedFrom;
+	private boolean busy, gone;
 
 	// волна
 
 	/** {@link Loose Рыхлая сетка}: пока идёт волна, рисуют её. */
-	private @Nullable CompiledSectionMesh loose;
+	private @Nullable GameMesh loose;
 	/** Сколько раз в секции что-то менялось и сколько из них видела рыхлая сетка; -1 — её и не собирали. */
 	int version, loosened = -1;
 	/** Как её движет волна в этом кадре. */
-	int wave;
+	private int wave;
 
 	SectionModel(long node, BlockPos zero) {
 		this.node = node;
@@ -73,25 +63,39 @@ final class SectionModel implements Piece {
 	}
 
 	@Override
-	public void draw(Sink sink) {
-		CompiledSectionMesh shown = wave == Shine.LOOSE ? loose : mesh;
-		for (ChunkSectionLayer layer : LAYERS) {
-			SectionBuffers buffers = shown.getBuffers(layer);
-			if (buffers != null) {
-				sink.add(layer, buffers.getVertexBuffer(), buffers.getIndexBuffer(), buffers.getIndexBuffer() == null ? null : buffers.getIndexType(), 0, buffers.getIndexCount());
-			}
-		}
+	public Mesh shown() {
+		return wave == Shine.LOOSE ? loose : mesh;
 	}
 
-	void show(@Nullable CompiledSectionMesh next) {
-		if (mesh != null) {
+	/** Сетка со всеми её блоками; {@code null} — ещё не собрана. */
+	public @Nullable Mesh mesh() {
+		return mesh;
+	}
+
+	/** В фоне считается новая сетка или порядок граней. */
+	public boolean busy() {
+		return busy;
+	}
+
+	public void busy(boolean busy) {
+		this.busy = busy;
+	}
+
+	/** Секции больше нет: то, что для неё досчитают, никому не нужно. */
+	public boolean gone() {
+		return gone;
+	}
+
+	/** Сетка готова. Та же, что была, могла и смениться сама. */
+	public void show(@Nullable Mesh next) {
+		if (mesh != null && mesh != next) {
 			mesh.close();
 		}
 		mesh = next;
 	}
 
 	/** Волна пришла и просит рыхлую сетку — или прошла, и та больше не нужна. */
-	void loosen(@Nullable CompiledSectionMesh next) {
+	void loosen(@Nullable GameMesh next) {
 		if (loose != null) {
 			loose.close();
 		}

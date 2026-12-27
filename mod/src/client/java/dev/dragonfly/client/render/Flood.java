@@ -51,7 +51,8 @@ final class Flood implements AutoCloseable {
 
 	private final ClientConstruct construct;
 	private final Later<List<Panes.Pane>> panes = new Later<>("dragonfly_panes");
-	private final Sheet surfaces = new Sheet(), sides = new Sheet();
+	/** Поверхности и грани у стёкол; {@code null} — рисовать пока нечего. */
+	private @Nullable Sheet surfaces, sides;
 	/** Меняется вместе со светом её клеток. */
 	private int version;
 	private boolean molten;
@@ -135,14 +136,18 @@ final class Flood implements AutoCloseable {
 	/**
 	 * Собирает всё, что стало другим.
 	 *
+	 * @param meshes   у кого лежат сетки конструкции
 	 * @param distance квадрат расстояния от глаза до коробки конструкции
 	 */
-	void refresh(double distance) {
+	void refresh(Meshes meshes, double distance) {
 		rooms = construct.rooms();
 		if (rooms.cells().isEmpty()) {
-			surfaces.close();
-			sides.close();
+			close();
 			return;
+		}
+		if (surfaces == null) {
+			surfaces = meshes.sheet(construct.zero);
+			sides = meshes.sheet(construct.zero);
 		}
 		panes.refresh(() -> new Panes(construct)::find);
 		frame = construct.frame();
@@ -170,7 +175,7 @@ final class Flood implements AutoCloseable {
 	}
 
 	List<Sheet> sheets() {
-		return List.of(surfaces, sides);
+		return surfaces == null ? List.of() : List.of(surfaces, sides);
 	}
 
 	/** Поверхность жидкости над нулём конструкции, по вертикали мира. */
@@ -321,6 +326,7 @@ final class Flood implements AutoCloseable {
 	 * @param both  видно ли его с обеих сторон
 	 */
 	private void paint(Sheet.Batch batch, TextureAtlasSprite sprite, int[] cell, int right, int down, boolean turned, float size, Vec3 normal, int color, int light, boolean both) {
+		batch.sprites.add(sprite);
 		for (int i = 1; i + 1 < slice.corners; i += 2) {
 			int[] quad = {0, i, i + 1, Math.min(i + 2, slice.corners - 1)};
 			for (int side = 0; side < (both ? 2 : 1); side++) {
@@ -353,7 +359,10 @@ final class Flood implements AutoCloseable {
 
 	@Override
 	public void close() {
-		surfaces.close();
-		sides.close();
+		if (surfaces != null) {
+			surfaces.close();
+			sides.close();
+			surfaces = sides = null;
+		}
 	}
 }

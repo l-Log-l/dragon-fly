@@ -9,6 +9,7 @@ import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.client.Ripple;
 import dev.dragonfly.client.render.Piece;
+import dev.dragonfly.client.render.Shown;
 import dev.dragonfly.client.render.Terrain;
 import dev.dragonfly.construct.Frame;
 import it.unimi.dsi.fastutil.longs.Long2IntLinkedOpenHashMap;
@@ -139,10 +140,17 @@ public final class Shine implements AutoCloseable {
 		molten = waving = false;
 	}
 
+	/** Свет мира в этой точке: лампы и небо, по байту. */
+	public static int ambient(ClientLevel level, Vec3 at) {
+		float[] light = new float[3];
+		Surroundings.at(level, at.x, at.y, at.z, light);
+		return Math.round(light[ShipLight.LAMP]) | Math.round(light[ShipLight.SKY]) << 8;
+	}
+
 	/** Начинает кадр. {@code false} — видеокарта так не умеет: рисовать по-старому. */
 	public boolean start(Vec3 camera) {
 		clear();
-		if (!buffer.works() || !ShipShader.works()) {
+		if (!buffer.works() || !Terrain.SODIUM && !ShipShader.works()) {
 			return false;
 		}
 		surroundings.next(buffer);
@@ -210,8 +218,8 @@ public final class Shine implements AutoCloseable {
 		return places.size() - 1;
 	}
 
-	/** Записывает часть конструкции с этим номером. */
-	public int own(int number, Piece piece) {
+	/** Чей ещё свет достаёт до этой части конструкции с этим номером: до четырёх номеров, по байту на каждый. */
+	public int near(int number, Piece piece) {
 		int x = piece.x(), y = piece.y(), z = piece.z();
 		AABB box = ships.get(number - 1).frame.out(new AABB(x, y, z, x + 16, y + 16, z + 16));
 		int others = 0;
@@ -220,8 +228,14 @@ public final class Shine implements AutoCloseable {
 				others = join(others, i + 1);
 			}
 		}
+		return others;
+	}
+
+	/** Записывает часть конструкции. */
+	public int own(Shown part) {
+		Piece piece = part.piece();
 		waving |= piece.wave() != 0;
-		places.add(new Place(x, y, z, number | piece.wave(), others));
+		places.add(new Place(piece.x(), piece.y(), piece.z(), part.ship() | piece.wave(), part.near()));
 		return places.size() - 1;
 	}
 

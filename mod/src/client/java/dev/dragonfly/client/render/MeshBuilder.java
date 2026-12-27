@@ -1,5 +1,6 @@
 package dev.dragonfly.client.render;
 
+import com.google.common.base.Suppliers;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexSorting;
@@ -16,10 +17,9 @@ import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
-import net.minecraft.client.renderer.chunk.CompiledSectionMesh;
+import net.minecraft.client.renderer.chunk.RenderRegionCache;
 import net.minecraft.client.renderer.chunk.RenderSectionRegion;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
-import net.minecraft.client.renderer.chunk.TranslucencyPointOfView;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Util;
@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
  * Собирает сетки секций конструкций. Блоки рисует сама игра, поэтому модели модов выглядят как в мире; очередь и буферы — свои:
  * обход видимых секций мира о дворе ничего не знает.
  */
-final class MeshBuilder {
+final class MeshBuilder implements Meshes {
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/render");
 	/** Сколько потоков считает сразу. Буферы каждого — 9 МБ, но память занимает только тронутое. */
 	private static final int WORKERS = Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 1, 8);
@@ -50,7 +50,10 @@ final class MeshBuilder {
 	private record Built(Job job, SectionCompiler.@Nullable Results results) {
 	}
 
+	private final Minecraft minecraft;
 	private final SectionCompiler compiler;
+	/** Снимки блоков этого кадра: соседним секциям нужны одни и те же. */
+	private Supplier<RenderRegionCache> regions = Suppliers.memoize(RenderRegionCache::new);
 	private final ArrayDeque<SectionBufferBuilderPack> free = new ArrayDeque<>();
 	private int made;
 	/** Свои буферы у того, что собирают прямо в кадре: ждать рабочих ему нельзя. */
@@ -61,7 +64,17 @@ final class MeshBuilder {
 	private final Queue<Runnable> finished = new ConcurrentLinkedQueue<>();
 
 	MeshBuilder(Minecraft minecraft) {
+		this.minecraft = minecraft;
 		compiler = new SectionCompiler(minecraft.getBlockRenderer(), minecraft.getBlockEntityRenderDispatcher());
+	}
+
+	/** Снимки блоков этого кадра. */
+	Supplier<RenderRegionCache> regions() {
+		return regions;
+	}
+
+	private RenderSectionRegion region(SectionModel section) {
+		return regions.get().createRegion(minecraft.level, section.node);
 	}
 
 	/** Есть ли свободный рабочий. */
@@ -69,8 +82,8 @@ final class MeshBuilder {
 		return !free.isEmpty() || made < WORKERS;
 	}
 
-	/** Примет ли очередь ещё одну секцию. Без дела рабочие не сидят, даже когда время кадра вышло. */
-	boolean open(long deadline) {
+	@Override
+	public boolean open(long deadline) {
 		int wait = this.wait.get();
 		return wait < WORKERS || wait < MOST && System.nanoTime() < deadline;
 	}
@@ -94,8 +107,9 @@ final class MeshBuilder {
 		}
 	}
 
-	/** Показывает всё, что досчитано. */
-	void finish() {
+	@Override
+	public void finish() {
+		regions = Suppliers.memoize(RenderRegionCache::new);
 		for (Runnable done = finished.poll(); done != null; done = finished.poll()) {
 			done.run();
 		}
@@ -103,9 +117,9 @@ final class MeshBuilder {
 
 	/** Считает в фоне, а что с этим сделать, решает уже в кадре. */
 	private <T> void later(String name, SectionModel section, SectionBufferBuilderPack buffers, Supplier<T> work, Consumer<T> done) {
-		section.busy = true;
+		section.busy(true);
 		CompletableFuture.supplyAsync(work, Util.backgroundExecutor().forName(name)).whenComplete((result, problem) -> finished.add(() -> {
-			section.busy = false;
+			section.busy(false);
 			if (problem == null) {
 				done.accept(result);
 			} else {
@@ -115,15 +129,16 @@ final class MeshBuilder {
 		}));
 	}
 
-	/**
-	 * Ставит секцию в очередь; сами рабочие начнут, когда скажут {@link #start}.
-	 *
-	 * @param eye откуда смотрят, в координатах двора
-	 */
-	void build(SectionModel section, RenderSectionRegion region, Vec3 eye) {
-		section.busy = true;
+	/** Ставит секцию в очередь; сами рабочие начнут, когда скажут {@link #start}. Ту, что нужна сейчас, собирает на месте. */
+	@Override
+	public void build(SectionModel section, Vec3 eye, boolean now) {
+		if (now) {
+			buildNow(section, region(section), eye);
+			return;
+		}
+		section.busy(true);
 		wait.incrementAndGet();
-		waiting.add(new Job(section, region, eye));
+		waiting.add(new Job(section, region(section), eye));
 	}
 
 	private @Nullable Job next() {
@@ -135,13 +150,14 @@ final class MeshBuilder {
 	}
 
 	/** Зовёт свободных рабочих, если им есть что делать. */
-	void start() {
+	@Override
+	public void start() {
 		for (int left = wait.get(); left > 0 && ready(); left--) {
 			SectionBufferBuilderPack buffers = take();
 			List<Built> built = new ArrayList<>();
 			CompletableFuture.supplyAsync(() -> work(buffers, built), Util.backgroundExecutor().forName("dragonfly_section")).whenComplete((clean, problem) -> finished.add(() -> {
 				for (Built one : built) {
-					one.job.section.busy = false;
+					one.job.section.busy(false);
 					if (one.results != null) {
 						show(one.job.section, one.results, one.job.eye);
 					}
@@ -172,22 +188,22 @@ final class MeshBuilder {
 	 * @param box   коробка всей конструкции, во дворе
 	 * @param wants нужна ли она ещё, когда готова
 	 */
-	void loosen(SectionModel section, RenderSectionRegion region, Vec3 eye, AABB box, BooleanSupplier wants) {
+	void loosen(SectionModel section, Vec3 eye, AABB box, BooleanSupplier wants) {
 		SectionBufferBuilderPack buffers = take();
+		RenderSectionRegion region = region(section);
 		int version = section.version;
 		// не вышло — второй раз не пробует: волна пройдёт и без неё
 		section.loosened = version;
 		later("dragonfly_loose", section, buffers, () -> new Loose(region, SectionPos.of(section.node), box).compile(() -> compile(section, region, eye, buffers)), results -> {
-			if (section.gone || !wants.getAsBoolean()) {
+			if (section.gone() || !wants.getAsBoolean()) {
 				results.release();
 			} else {
-				section.loosen(upload(section, results, eye));
+				section.loosen(new BlockMesh(section.node, results, eye));
 			}
 		});
 	}
 
-	/** То же, но сразу: кадр подождёт. */
-	void buildNow(SectionModel section, RenderSectionRegion region, Vec3 eye) {
+	private void buildNow(SectionModel section, RenderSectionRegion region, Vec3 eye) {
 		if (own == null) {
 			own = new SectionBufferBuilderPack();
 		}
@@ -214,29 +230,19 @@ final class MeshBuilder {
 	}
 
 	private static void show(SectionModel section, SectionCompiler.Results results, Vec3 eye) {
-		if (section.gone) {
+		if (section.gone()) {
 			results.release();
+		} else {
+			section.show(new BlockMesh(section.node, results, eye));
+		}
+	}
+
+	@Override
+	public void sort(SectionModel section, Vec3 eye) {
+		if (!ready() || !(section.mesh() instanceof BlockMesh mesh)) {
 			return;
 		}
-		section.sortedFrom = BlockPos.containing(eye);
-		section.show(upload(section, results, eye));
-	}
-
-	private static CompiledSectionMesh upload(SectionModel section, SectionCompiler.Results results, Vec3 eye) {
-		CompiledSectionMesh mesh = new CompiledSectionMesh(TranslucencyPointOfView.of(eye, section.node), results);
-		results.renderedLayers.forEach((layer, data) -> {
-			try (data) {
-				mesh.uploadMeshLayer(layer, data, section.node);
-			}
-		});
-		return mesh;
-	}
-
-	/** Упорядочивает прозрачные грани заново: на них смотрят уже с другой стороны. */
-	void sort(SectionModel section, Vec3 eye) {
-		CompiledSectionMesh mesh = section.mesh;
-		MeshData.SortState state = mesh.getTransparencyState();
-		section.sortedFrom = BlockPos.containing(eye);
+		MeshData.SortState state = mesh.sorting(eye);
 		if (state == null) {
 			return;
 		}
@@ -248,12 +254,16 @@ final class MeshBuilder {
 		});
 	}
 
-	private static void show(SectionModel section, CompiledSectionMesh mesh, ByteBufferBuilder.Result order, Vec3 eye) {
+	private static void show(SectionModel section, BlockMesh mesh, ByteBufferBuilder.Result order, Vec3 eye) {
 		try (order) {
-			if (section.mesh == mesh) {
-				mesh.uploadLayerIndexBuffer(ChunkSectionLayer.TRANSLUCENT, order, section.node);
-				mesh.setTranslucencyPointOfView(TranslucencyPointOfView.of(eye, section.node));
+			if (section.mesh() == mesh) {
+				mesh.sorted(order, eye);
 			}
 		}
+	}
+
+	@Override
+	public Sheet sheet(BlockPos zero) {
+		return new GameSheet();
 	}
 }

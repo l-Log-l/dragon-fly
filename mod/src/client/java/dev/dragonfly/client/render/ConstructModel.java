@@ -10,10 +10,8 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.function.Supplier;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
-import net.minecraft.client.renderer.chunk.RenderRegionCache;
-import net.minecraft.client.renderer.chunk.TranslucencyPointOfView;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -27,8 +25,6 @@ import org.jspecify.annotations.Nullable;
 public final class ConstructModel implements AutoCloseable {
 	/** Ближе этого новая секция собирается в том же кадре: иначе блок, который только что поставили, появился бы не сразу. */
 	private static final double NEAR = 48 * 48;
-	/** Прозрачное вплотную к глазам упорядочивают при каждом шаге, квадрат расстояния до середины секции. */
-	private static final double CLOSE = 24 * 24;
 	/** Стольким ближним секциям волна раздвигает каждый блок, а по дальним идёт гладкой рябью: там блоков не различить. */
 	private static final int MOST_LOOSE = 96;
 
@@ -56,6 +52,9 @@ public final class ConstructModel implements AutoCloseable {
 	/** Секции с сетками, которые попали в кадр. */
 	final List<SectionModel> seen = new ArrayList<>();
 	final List<BlockEntityRenderState> blockEntities = new ArrayList<>();
+	/** Свет мира вокруг неё и до какого тика он ещё годится. */
+	private int ambient;
+	private long ambientUntil = Long.MIN_VALUE;
 
 	public ConstructModel(ClientConstruct construct) {
 		this.construct = construct;
@@ -129,7 +128,7 @@ public final class ConstructModel implements AutoCloseable {
 		shines = !hidden && frustum.isVisible(frame.out(construct.box().inflate(Shine.REACH)));
 		if (shines && frustum.isVisible(frame.out(construct.box()))) {
 			for (SectionModel section : sections.values()) {
-				if (section.mesh != null && sees(section)) {
+				if (section.mesh() != null && sees(section)) {
 					seen.add(section);
 				}
 			}
@@ -151,10 +150,11 @@ public final class ConstructModel implements AutoCloseable {
 	/**
 	 * Всё, что от неё видно в этом кадре. Вода раньше блоков: сквозь стекло борта видна она, а не наоборот.
 	 *
-	 * @param ours рисует ли её наш шейдер: волну знает только он
+	 * @param meshes у кого лежат её сетки
+	 * @param ours   рисует ли её наш шейдер: волну знает только он
 	 */
-	List<Piece> pieces(boolean ours) {
-		flood.refresh(distance);
+	List<Piece> pieces(Meshes meshes, boolean ours) {
+		flood.refresh(meshes, distance);
 		List<Piece> pieces = new ArrayList<>();
 		for (Sheet sheet : flood.sheets()) {
 			for (Piece part : sheet.parts()) {
@@ -164,12 +164,22 @@ public final class ConstructModel implements AutoCloseable {
 			}
 		}
 		for (SectionModel section : seen) {
-			if (section.mesh != null) {
+			if (section.mesh() != null) {
 				section.ride(ours && ripple() != null, sections.size() > MOST_LOOSE);
 				pieces.add(section);
 			}
 		}
 		return pieces;
+	}
+
+	/** Свет мира вокруг неё, лампы и небо, по байту: им светят той, которой не хватило места среди ближних. Такие далеко, и спешить некуда. */
+	int ambient() {
+		ClientLevel level = (ClientLevel) construct.level();
+		if (level.getGameTime() >= ambientUntil) {
+			ambientUntil = level.getGameTime() + 4 + (construct.id & 3);
+			ambient = Shine.ambient(level, construct.bounds().getCenter());
+		}
+		return ambient;
 	}
 
 	/** Показывает ли эту секцию уже сам мир. */
@@ -192,7 +202,7 @@ public final class ConstructModel implements AutoCloseable {
 
 	/** Готова ли её картинка целиком: и свет, и сетка у каждой секции. */
 	boolean prepared() {
-		return !construct.dusk && construct.light.known() && !stale() && sections.values().stream().noneMatch(section -> section.busy) && meshed();
+		return !construct.dusk && construct.light.known() && !stale() && sections.values().stream().noneMatch(SectionModel::busy) && meshed();
 	}
 
 	/**
@@ -204,7 +214,7 @@ public final class ConstructModel implements AutoCloseable {
 		if (ready[0]) {
 			construct.blocks((at, blocks) -> {
 				SectionModel section = section(at.minBlockX(), at.minBlockY(), at.minBlockZ());
-				ready[0] &= section != null && section.mesh != null;
+				ready[0] &= section != null && section.mesh() != null;
 			});
 		}
 		return ready[0];
@@ -221,7 +231,7 @@ public final class ConstructModel implements AutoCloseable {
 
 	/** Собрано ли всё, что сменилось. */
 	public boolean fresh() {
-		return !stale() && flood.fresh() && sections.values().stream().noneMatch(section -> section.busy);
+		return !stale() && flood.fresh() && sections.values().stream().noneMatch(SectionModel::busy);
 	}
 
 	/**
@@ -229,29 +239,24 @@ public final class ConstructModel implements AutoCloseable {
 	 * @param playerNow и то, что сменил он сам
 	 * @param nearNow и всё, что рядом с ним
 	 */
-	void build(MeshBuilder builder, RenderRegionCache cache, boolean newNow, boolean playerNow, boolean nearNow, long deadline) {
+	void build(Meshes meshes, boolean newNow, boolean playerNow, boolean nearNow, long deadline) {
 		for (int i = 0; i < dirty.size(); i++) {
 			SectionModel section = dirty.get(i);
 			int x = SectionPos.x(section.node), y = SectionPos.y(section.node), z = SectionPos.z(section.node);
-			if (section.gone) {
+			if (section.gone()) {
 				section.dirty = false;
 			} else if (!hasBlocks(x, y, z)) {
 				section.dirty = false;
 				section.close();
 				sections.remove(section.node);
 				seen.remove(section);
-			} else if (!section.busy && lit(x, z, section.mesh == null ? 0 : 1)) {
-				boolean now = !hidden && distance < NEAR && (section.mesh == null && newNow || nearNow || playerNow && section.urgent) && System.nanoTime() < deadline;
-				if (!now && !builder.open(deadline)) {
+			} else if (!section.busy() && lit(x, z, section.mesh() == null ? 0 : 1)) {
+				boolean now = !hidden && distance < NEAR && (section.mesh() == null && newNow || nearNow || playerNow && section.urgent) && System.nanoTime() < deadline;
+				if (!now && !meshes.open(deadline)) {
 					break;
 				}
 				section.dirty = section.urgent = false;
-				var region = cache.createRegion(construct.level(), section.node);
-				if (now) {
-					builder.buildNow(section, region, yardEye);
-				} else {
-					builder.build(section, region, yardEye);
-				}
+				meshes.build(section, yardEye, now);
 			}
 		}
 		dirty.removeIf(section -> !section.dirty);
@@ -264,17 +269,17 @@ public final class ConstructModel implements AutoCloseable {
 	}
 
 	/** Пока по ней идёт волна, ближним секциям нужны {@link Loose рыхлые сетки}; когда они есть, волна трогается. */
-	void loosen(MeshBuilder builder, Supplier<RenderRegionCache> cache, double now) {
+	void loosen(MeshBuilder builder, double now) {
 		Ripple ripple = ripple();
 		if (ripple == null || fading) {
 			return;
 		}
 		boolean ready = construct.whole() && dirty.isEmpty();
 		for (SectionModel section : near()) {
-			if (section.loosened != section.version && !section.dirty && !section.busy && builder.ready()) {
-				builder.loosen(section, cache.get().createRegion(construct.level(), section.node), yardEye, yardBox(), () -> construct.ripple() != null);
+			if (section.loosened != section.version && !section.dirty && !section.busy() && builder.ready()) {
+				builder.loosen(section, yardEye, yardBox(), () -> construct.ripple() != null);
 			}
-			ready &= section.loosened == section.version && !section.busy;
+			ready &= section.loosened == section.version && !section.busy();
 		}
 		if (hidden) {
 			ripple.postpone(now);
@@ -308,7 +313,7 @@ public final class ConstructModel implements AutoCloseable {
 	void ride(PoseStack poses, BlockPos pos, double now) {
 		Ripple ripple = construct.ripple();
 		SectionModel section = ripple == null ? null : sections.get(SectionPos.asLong(pos));
-		if (section != null && section.wave == Shine.LOOSE) {
+		if (section != null && section.wave() == Shine.LOOSE) {
 			Leap leap = leaps.computeIfAbsent(pos.asLong(), at -> Leap.of(construct.level(), BlockPos.of(at), yardBox()));
 			ripple.move(poses, pos.subtract(construct.zero), leap.from().subtract(construct.zero), leap.way(), now);
 		}
@@ -328,16 +333,10 @@ public final class ConstructModel implements AutoCloseable {
 	}
 
 	/** Прозрачные грани рисуют от дальних к ближним; когда конструкция поворачивается, порядок меняется. */
-	void sort(MeshBuilder builder) {
-		BlockPos from = BlockPos.containing(yardEye);
+	void sort(Meshes meshes) {
 		for (SectionModel section : seen) {
-			if (section.busy || !section.mesh.hasTranslucentGeometry() || from.equals(section.sortedFrom)) {
-				continue;
-			}
-			TranslucencyPointOfView view = TranslucencyPointOfView.of(yardEye, section.node);
-			boolean close = eye.distanceToSqr(section.x + 8, section.y + 8, section.z + 8) < CLOSE;
-			if ((close || view.isAxisAligned() || section.mesh.isDifferentPointOfView(view)) && builder.ready()) {
-				builder.sort(section, yardEye);
+			if (!section.busy() && section.mesh() != null && section.mesh().unsorted(yardEye)) {
+				meshes.sort(section, yardEye);
 			}
 		}
 	}

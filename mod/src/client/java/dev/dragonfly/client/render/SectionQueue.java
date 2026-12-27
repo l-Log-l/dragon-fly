@@ -104,13 +104,10 @@ public final class SectionQueue {
 		}
 	}
 
-	/**
-	 * Добавляет часть конструкции.
-	 *
-	 * @param distance квадрат расстояния от глаза до её середины; у кого оно одинаково, рисуются в том порядке, в каком добавлены
-	 */
-	void add(Piece piece, GpuBufferSlice info, int light, double distance) {
-		piece.draw((layer, vertices, order, type, first, count) -> {
+	/** Добавляет часть конструкции. Прозрачные, до которых одинаково далеко, рисуются в том порядке, в каком добавлены. */
+	void add(Shown part, GpuBufferSlice info, int light) {
+		double distance = part.distance();
+		((GameMesh) part.piece().shown()).draw((layer, vertices, order, type, first, count) -> {
 			if (order == null) {
 				indices = Math.max(indices, first + count);
 			}

@@ -1,0 +1,78 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.dragonfly",
+    "module": "dragonfly",
+    "version": "2.0.0-alpha.8.2",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.2"
+    }
+  },
+  "variants": [
+    {
+      "name": "openApi",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api"
+      },
+      "files": [
+        {
+          "name": "dragonfly-2.0.0-alpha.8.2-api.jar",
+          "url": "dragonfly-2.0.0-alpha.8.2-api.jar",
+          "size": 42865,
+          "sha512": "1f86049a7d3b5ff21572c82c44fb48c9d53a9b54a4b12e1ab5ef4fe7c2d037c7f372f4861d2a9ff87dd6010fb64952ff58e0090f95fe10818ad1483fb0abad08",
+          "sha256": "c63348336f23583d6bcbac5aa0f6494fd92384a82a31c3b620abc2e83e890862",
+          "sha1": "f292cb005351dbc49d5f31253f035f4413448d36",
+          "md5": "a0ff6b84ba996a62f27a9462081f0e87"
+        }
+      ]
+    },
+    {
+      "name": "openRuntime",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "dragonfly-2.0.0-alpha.8.2.jar",
+          "url": "dragonfly-2.0.0-alpha.8.2.jar",
+          "size": 4921027,
+          "sha512": "29cd023588d803d102d503121feab240006d049ad3a7196c703cdd35390657711f93ebbf82849a5beee0d019fa0d35241a2241464300d81eaa96092756e60306",
+          "sha256": "ebc8fcd5cf20603b81dbd418c3d9ef55e60626548cab30a4f8e872ba55ce6ffe",
+          "sha1": "69da74c27a18d9bbc59151db29f559ebf3357434",
+          "md5": "c73fe0ae5206d15dc3662da8e6e35d19"
+        }
+      ]
+    },
+    {
+      "name": "openSources",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "dragonfly-2.0.0-alpha.8.2-sources.jar",
+          "url": "dragonfly-2.0.0-alpha.8.2-sources.jar",
+          "size": 1461626,
+          "sha512": "dbfcb3b3e6010f1136f9cb27ace49369a4dedc063e38325438adef74e69712e008d5155120967d0ce777bcfd0440881c99106f93788d09e238697d1c4521837e",
+          "sha256": "09f5a350008adcb53298add65d49ea2390440de18be25781a9907f129509bd9e",
+          "sha1": "f9d4f097553a98b813044d028c2feb6c75008c31",
+          "md5": "40cf6b22dbebcd4b28baca648a34063c"
+        }
+      ]
+    }
+  ]
+}

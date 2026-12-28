@@ -13,8 +13,11 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -167,16 +170,24 @@ public final class ServerRope extends Cord implements Rope {
 
 	// конец
 
-	/** Перерезали или пережгли здесь, а моток упадёт там. Места — в мире. */
+	/** Перерезали здесь, а моток упадёт там. Места — в мире. */
 	void cut(Vec3 at, Vec3 falls) {
 		split = at;
 		this.falls = falls;
 		links.lose(this, Loss.CUT);
 	}
 
-	/** Отвязали этот её конец, там же упадёт и моток. */
+	/** Пережгли здесь: моток упадёт у того конца, где огня нет. */
+	void burn(Vec3 at) {
+		List<Vec3> path = path();
+		cut(at, beside(path, path.getLast().distanceToSqr(at) > path.getFirst().distanceToSqr(at)));
+	}
+
+	/** Отвязали этот её конец, у него упадёт и моток. */
 	void untie(int end) {
-		split = falls = links.world(end(end).at());
+		List<Vec3> path = path();
+		split = links.world(end(end).at());
+		falls = path.size() < 2 ? split : beside(path, end == 1);
 		links.lose(this, Loss.UNHOOKED);
 	}
 
@@ -195,12 +206,42 @@ public final class ServerRope extends Cord implements Rope {
 			Vec3 first = path.getFirst(), last = path.getLast();
 			// порвалась — моток у того конца, что в мире: за кораблём его не догнать
 			boolean second = why == Loss.BROKEN ? a.plot() != Anchor.WORLD && b.plot() == Anchor.WORLD : split != null && split.distanceToSqr(last) < split.distanceToSqr(first);
-			falls = second ? last : first;
-			if (falls.y < links.level.getMinY()) {
-				falls = second ? first : last;
+			if ((second ? last : first).y < links.level.getMinY()) {
+				second = !second;
 			}
+			falls = beside(path, second);
 		}
 		links.rigging().gone(this, why == Loss.REMOVED ? null : split);
+	}
+
+	/** Ближнее к узлу место на верёвке, где моток помещается: из блока игра вышвырнула бы его на несколько блоков в сторону. */
+	private Vec3 beside(List<Vec3> path, boolean second) {
+		List<Vec3> way = second ? path.reversed() : path;
+		AABB room = EntityType.ITEM.getDimensions().makeBoundingBox(Vec3.ZERO).inflate(0.01);
+		for (int i = 1; i < way.size(); i++) {
+			Vec3 from = way.get(i - 1), to = way.get(i);
+			int steps = Mth.ceil(from.distanceTo(to) / 0.125);
+			for (int step = 0; step <= steps; step++) {
+				Vec3 at = from.lerp(to, (double) step / Math.max(steps, 1));
+				if (fits(room, at)) {
+					return at;
+				}
+			}
+		}
+		return way.getFirst();
+	}
+
+	/** Пусто ли здесь и в мире, и на кораблях. */
+	private boolean fits(AABB room, Vec3 at) {
+		if (!links.level.noCollision(room.move(at))) {
+			return false;
+		}
+		for (Construct ship : Constructs.of(links.level).about(at.x, at.y, at.z)) {
+			if (!links.level.noCollision(room.move(ship.toYard(at)))) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** Который из концов остался без блока. */

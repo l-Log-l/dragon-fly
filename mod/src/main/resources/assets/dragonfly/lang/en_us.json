@@ -170,5 +170,9 @@
 	"item.dragonfly.rope.short": "The rope is too short: a coil holds %s blocks",
 	"item.dragonfly.rope.left": "Rope left: %s",
 	"item.dragonfly.rope.loose": "The rope came untied",
-	"item.dragonfly.rope.busy": "Tie the end in your hand first"
+	"item.dragonfly.rope.busy": "Tie the end in your hand first",
+	"item.dragonfly.rope.take": "%s to untie",
+	"item.dragonfly.rope.haul": "%s to pull, with %s to let out",
+	"item.dragonfly.rope.snip": "%s to cut the rope",
+	"item.dragonfly.rope.length": "Rope: %s blocks"
 }

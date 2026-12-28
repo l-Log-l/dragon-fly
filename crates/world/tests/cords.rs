@@ -567,6 +567,39 @@ fn a_cord_is_laid_before_the_world_arrives() {
     assert!(w.lay(id, bends) && w.cord(id).unwrap().bends().is_empty(), "лежать не на чем");
 }
 
+/// Столб забора. Номера состояний в этих проверках — до 31.
+const POST: u32 = 30;
+
+/// Для столкновений он в полтора блока высотой, а видно его на один.
+fn posts(w: &mut World) {
+    let post = w.blocks_mut().add_shape(Shape::from_boxes(&[[96, 0, 96, 160, 384, 160]]).unwrap());
+    w.blocks_mut().set_state(POST, Block { shape: post, solid: true, ..Block::default() });
+    w.weights_mut().set(POST, 100 * 1000, &Shape::from_boxes(&[[0, 0, 0, 256, 256, 256]]).unwrap());
+}
+
+/// Верёвка лежит на заборе, который видно, а не на том, через который не перепрыгнуть. И узлу на верхнем блоке столба нижний не мешает.
+#[test]
+fn a_cord_lies_on_the_fence_one_sees() {
+    let mut w = new_world();
+    posts(&mut w);
+    floor(&mut w, [0, 0], 2, AIR);
+    build(&mut w, [([0, 20, 0], POST), ([0, 21, 0], POST), ([5, 20, 0], POST)]);
+    let mut knot = sky(0.5, 21.5, 0.5);
+    knot.cell = Some([0, 21, 0]);
+    let id = w.add_cord(Cord::new([knot, sky(10.5, 21.5, 0.5)], 40.0)).unwrap();
+    run(&mut w, 3);
+    assert!(w.cord(id).unwrap().bends().is_empty(), "{:?}", w.cord(id).unwrap().bends());
+    for step in 1..=20 {
+        w.hook(id, 1, sky(10.5, 21.5 - step as f64 * 0.2, 0.5));
+        run(&mut w, 1);
+    }
+    let bends = w.cord(id).unwrap().bends().iter().map(|bend| bend.point().map(|c| c as f64 / BLOCK as f64)).collect::<Vec<_>>();
+    println!("через забор: {bends:?}");
+    // узел выше забора всего на полблока, и ложится она на дальнее его ребро
+    assert_eq!(bends.len(), 1);
+    assert!((bends[0][1] - 21.0625).abs() < 1e-6 && (bends[0][0] - 5.6875).abs() < 1e-6, "{bends:?}");
+}
+
 /// На сколько надо сдвинуть верёвку вбок, чтобы она вышла из этих коробок: `[нижний угол, верхний]` в осях тела или мира.
 fn stuck(w: &World, cord: Id, owner: Option<Id>, boxes: &[[[f64; 3]; 2]]) -> f64 {
     let c = w.cord(cord).unwrap();
@@ -598,8 +631,6 @@ fn stuck(w: &World, cord: Id, owner: Option<Id>, boxes: &[[[f64; 3]; 2]]) -> f64
 /// Сквозь блоки она не проходит никогда, даже когда ящик прижал её своим углом, — и в мире, и на корабле, который сам качается.
 #[test]
 fn a_tumbling_load_never_pulls_its_cord_through() {
-    // состояния в этих проверках — по пять бит
-    const POST: u32 = 30;
     let (mut worst, mut bends, mut over) = ((0.0f64, 0, 0), 0, 0);
     for seed in 0..140u32 {
         let mut dice = seed.wrapping_mul(2654435761) ^ 0x9e37;
@@ -608,9 +639,7 @@ fn a_tumbling_load_never_pulls_its_cord_through() {
             low + (high - low) * ((dice >> 8) as f64 / (1u32 << 24) as f64)
         };
         let mut w = new_world();
-        let post = w.blocks_mut().add_shape(Shape::from_boxes(&[[96, 0, 96, 160, 384, 160]]).unwrap());
-        w.blocks_mut().set_state(POST, Block { shape: post, solid: true, ..Block::default() });
-        w.weights_mut().set(POST, 100 * 1000, &Shape::from_boxes(&[[0, 0, 0, 256, 256, 256]]).unwrap());
+        posts(&mut w);
         floor(&mut w, [0, 0], 4, STONE);
         // из чего преграда, её клетки, и сплошные куски из них
         let (state, ranges): (u32, Vec<[[i32; 3]; 2]>) = match seed % 7 {
@@ -626,7 +655,7 @@ fn a_tumbling_load_never_pulls_its_cord_through() {
             SLAB => [[0.0; 3], [1.0, 0.5, 1.0]],
             EAVE => [[0.0, 0.5, 0.0], [1.0; 3]],
             LEAF => [[0.0; 3], [0.1875, 1.0, 1.0]],
-            POST => [[0.375, 0.0, 0.375], [0.625, 1.5, 0.625]],
+            POST => [[0.375, 0.0, 0.375], [0.625, 1.0, 0.625]],
             _ => [[0.0; 3], [1.0; 3]],
         };
         let aboard = seed % 2 == 1;

@@ -238,6 +238,24 @@ public class RopeTest {
 		});
 	}
 
+	/** Груз только спущен и ещё падает, а верёвка от него до столба уже натянута над балкой: на ней он и повиснет. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_falling_load_catches_on_the_beam(GameTestHelper test) throws AssemblyException {
+		ServerLevel level = test.getLevel();
+		fill(test, 3, 4, 4, 5, 4, 4, Blocks.STONE_BRICKS);
+		test.setBlock(4, 1, 7, POST);
+		test.setBlock(4, 7, 3, Blocks.OAK_PLANKS);
+		ServerConstruct load = (ServerConstruct) Construct.launch(level, at(test, 4, 7, 3));
+		Rope rope = Rope.tie(Hook.block(at(test, 4, 1, 7)), Hook.block(only(load), Direction.UP)).length(7.8).add(level);
+		live(test, load, t -> {
+			if (t == 80) {
+				check(test, rope.path().size() == 4, "верёвка идёт не через балку: %s", rope.path());
+				lost(test, rope);
+				test.succeed();
+			}
+		});
+	}
+
 	/** И новому движку, который о верёвках не слышал, их рассказывают вместе с изгибами. */
 	@GameTest(maxTicks = 240, skyAccess = true, environment = "dragonfly-test:anew")
 	public void a_new_engine_learns_the_ropes(GameTestHelper test) {
@@ -567,7 +585,9 @@ public class RopeTest {
 			} else if (t == 90) {
 				check(test, !rope.exists() && fixed.exists(), "в огне: верёвка %s, закреплённая %s", rope, fixed);
 				lost(test, rope, Loss.CUT);
-				check(test, coils(test).size() == 1 && coils(test).getFirst().getX() < place(test, 3, 0, 0).x, "мотков %d", coils(test).size());
+				// от самого узла игра подбрасывает вещь в случайную сторону
+				List<Double> coils = coils(test).stream().map(one -> one.getX() - place(test, 0, 0, 0).x).toList();
+				check(test, coils.size() == 1 && coils.getFirst() < 4, "мотки упали на %s", coils);
 				test.succeed();
 			}
 		});

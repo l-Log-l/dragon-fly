@@ -26,8 +26,9 @@ import org.joml.Vector3fc;
  * @param nodes  концы и все изгибы по порядку
  * @param rest   сколько её выдано, блоков
  * @param strain как сильно она натянута: 1 — вот-вот лопнет
+ * @param fixed  руками её не взять: так велел мод
  */
-public record RopePayload(int thread, int step, int holder, int hand, Knot.Kind from, Knot.Kind to, List<Node> nodes, float rest, float strain) implements CustomPacketPayload {
+public record RopePayload(int thread, int step, int holder, int hand, Knot.Kind from, Knot.Kind to, List<Node> nodes, float rest, float strain, boolean fixed) implements CustomPacketPayload {
 	/**
 	 * @param cell клетка мира или двора
 	 * @param off  место от её угла, блоков
@@ -41,7 +42,8 @@ public record RopePayload(int thread, int step, int holder, int hand, Knot.Kind 
 
 		/** В мире или во дворе, как и сама клетка. */
 		public Vec3 at() {
-			return new Vec3(cell.getX() + off.x(), cell.getY() + off.y(), cell.getZ() + off.z());
+			// не cell.getX() + off.x(): это считалось бы во float, а двор за тридцать миллионов блоков
+			return Vec3.atLowerCornerOf(cell).add(off.x(), off.y(), off.z());
 		}
 	}
 
@@ -54,7 +56,8 @@ public record RopePayload(int thread, int step, int holder, int hand, Knot.Kind 
 	public static final Type<RopePayload> TYPE = new Type<>(Identifier.fromNamespaceAndPath("dragonfly", "rope"));
 	public static final StreamCodec<ByteBuf, RopePayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT, RopePayload::thread, ByteBufCodecs.VAR_INT, RopePayload::step,
 			ByteBufCodecs.INT, RopePayload::holder, ByteBufCodecs.VAR_INT, RopePayload::hand, KNOT, RopePayload::from, KNOT, RopePayload::to,
-			Node.CODEC.apply(ByteBufCodecs.list()), RopePayload::nodes, ByteBufCodecs.FLOAT, RopePayload::rest, ByteBufCodecs.FLOAT, RopePayload::strain, RopePayload::new);
+			Node.CODEC.apply(ByteBufCodecs.list()), RopePayload::nodes, ByteBufCodecs.FLOAT, RopePayload::rest, ByteBufCodecs.FLOAT, RopePayload::strain,
+			ByteBufCodecs.BOOL, RopePayload::fixed, RopePayload::new);
 
 	/** Не отличить ли её на вид от этой. Где рука, игрок знает и сам. */
 	public boolean like(RopePayload other) {

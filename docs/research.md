@@ -180,6 +180,16 @@
   [Long Range Attachments](https://matthias-research.github.io/pages/publications/sca2012cloth.pdf) и
   [Constraints](https://matthias-research.github.io/pages/publications/LongRangeConstraintsSCA.pdf).
 - Соседи: [Create: Towed](https://modrinth.com/project/create-towed), [Create: Tow & Haul](https://modrinth.com/mod/create-tow-haul).
+- **Как она провисает у игрока.** Цепочку звеньев решает прямая прогонка, а не десятки поправок: матрица цепочки трёхдиагональна
+  ([Stanford CS348C](https://graphics.stanford.edu/courses/cs348c-17-fall/PA2_Constraints2017/index.html),
+  [прямые прутья](https://animation.rwth-aachen.de/publication/0557/), [хирургическая нить](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6015127/)).
+  Мелкие шаги с одним-двумя решениями вышли ровнее, чем один большой со сложным. Чего бояться: [дрожь](https://bugnet.io/blog/how-to-fix-rope-or-chain-physics-jitter),
+  [узлы подпрыгивают на полу](https://sbox.game/duccsoft/rope_sim/news); отсюда трение прядей и сон. Дальние привязки к узлу
+  ([US 9070220](https://patents.google.com/patent/US9070220)) запатентованы, и их здесь нет.
+- **Голос верёвки** (отложен, ветка `rope-sound`). Волокна рвутся по степенному закону, и перед самым обрывом громких тресков всё больше:
+  [5/2 → 3/2](https://arxiv.org/pdf/0801.4701). Скрип — [«прилип — сорвался»](https://www.cs.ubc.ca/~kvdoel/jass/creaking/creaking.html): чем сильнее прижим,
+  тем реже срывы. Трещит только нагруженная сильнее прежнего ([эффект Кайзера](https://adime.ugr.es/wp-content/uploads/2020/12/2012_JAE_OnoReview.pdf)). Прямых замеров на
+  канатах не нашлось: перенос по сходству.
 - **Патенты.** Поиск показал патенты на «cable joint» ([US 11068626](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11068626),
   [US 11487919](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/11487919), US 11853659) и на вариант жёсткости от натяжения с
   подбираемым затуханием ([US 10713400](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10713400)). Их формулы не

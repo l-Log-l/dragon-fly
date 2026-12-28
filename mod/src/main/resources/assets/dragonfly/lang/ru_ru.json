@@ -170,5 +170,9 @@
 	"item.dragonfly.rope.short": "Верёвки не хватает: в мотке %s блоков",
 	"item.dragonfly.rope.left": "Верёвки осталось: %s",
 	"item.dragonfly.rope.loose": "Верёвка отвязалась",
-	"item.dragonfly.rope.busy": "Сначала завяжи тот конец, что в руке"
+	"item.dragonfly.rope.busy": "Сначала завяжи тот конец, что в руке",
+	"item.dragonfly.rope.take": "%s — отвязать",
+	"item.dragonfly.rope.haul": "%s — тянуть, вместе с %s — отпускать",
+	"item.dragonfly.rope.snip": "%s — перерезать верёвку",
+	"item.dragonfly.rope.length": "Верёвка: %s м"
 }

@@ -79,7 +79,7 @@ impl Rib {
         let (u, v) = others(k);
         let step = UNITS as i16;
         let end = self.shape[if up { k + 3 } else { k }];
-        // та же клетка или следующая: формы бывают и из нескольких коробок, и выше клетки
+        // та же клетка или следующая: форма бывает и из нескольких коробок
         for shift in if up { [0, 1] } else { [0, -1] } {
             let mut block = self.block;
             block[k] += shift;
@@ -110,13 +110,19 @@ impl Rib {
     }
 }
 
-/// Коробки формы номер `number`.
+/// Коробки формы номер `number`, какими их видит верёвка: не дальше своей клетки. Забор в полтора блока высотой — только для тех, кто через него
+/// прыгает, а верёвка лежит на том заборе, который видно.
 fn each_part(blocks: &Blocks, number: u16, mut visit: impl FnMut(Box6)) {
     const SIDE: i16 = UNITS as i16;
     match number {
         EMPTY => {}
         CUBE => visit([0, 0, 0, SIDE, SIDE, SIDE]),
-        _ => blocks.shape(number).for_each_box(|low, high| visit([low[0], low[1], low[2], high[0], high[1], high[2]])),
+        _ => blocks.shape(number).for_each_box(|low, high| {
+            let (low, high) = (low.map(|c| c.clamp(0, SIDE)), high.map(|c| c.clamp(0, SIDE)));
+            if (0..3).all(|k| low[k] < high[k]) {
+                visit([low[0], low[1], low[2], high[0], high[1], high[2]]);
+            }
+        }),
     }
 }
 
@@ -235,10 +241,9 @@ impl<'a> Sheet<'a> {
     fn boxes(&self, sheet: usize, blocks: &Blocks, hooks: &[Hook], cells: &mut u32, out: &mut Vec<Block6>) -> bool {
         const SIDE: f32 = 16.0;
         let whole = Flat::new(&self.at);
-        let room = ROUND + if self.volume.has_large() { 1.0 } else { 0.0 };
         let ranges = [0, 1, 2].map(|k| {
             let (low, high) = whole.range(k).unwrap_or_default();
-            [low - room, high + room].map(|c| (self.base[k] + c.floor() as i32) >> 4)
+            [low - ROUND, high + ROUND].map(|c| (self.base[k] + c.floor() as i32) >> 4)
         });
         // над голой землёй и в воздухе нить висит чаще всего, поэтому пустые секции отсеиваются целиком, а у остальных — всё, кроме блоков
         let mut look = |entry: &Entry| {
@@ -259,13 +264,13 @@ impl<'a> Sheet<'a> {
             let [k, u, v] = order;
             let span = |flat: &Flat, axis: usize| {
                 flat.range(axis).map_or(1..=0, |(low, high)| {
-                    let [low, high] = [low - room, high + room].map(|c| (c - corner[axis]).floor().clamp(-1.0, SIDE) as i32);
+                    let [low, high] = [low - ROUND, high + ROUND].map(|c| (c - corner[axis]).floor().clamp(-1.0, SIDE) as i32);
                     low.max(0)..=high.min(15)
                 })
             };
             let strip = |flat: &Flat, axis: usize, at: i32| {
                 let at = corner[axis] + at as f32;
-                flat.cut(axis, at - room, false).cut(axis, at + 1.0 + room, true)
+                flat.cut(axis, at - ROUND, false).cut(axis, at + 1.0 + ROUND, true)
             };
             for x in span(&part, k) {
                 let slice = strip(&part, k, x);
@@ -322,17 +327,13 @@ const SIDE: i64 = 2 * UNITS as i64;
 impl Sheet<'_> {
     /// Какой блок стоит в этом месте, в половинах единицы формы.
     fn stone(&self, at: [i64; 3], blocks: &Blocks, hooks: &[Hook]) -> Option<[i32; 3]> {
-        // забор выше своей клетки
-        (0..=self.volume.has_large() as i32).find_map(|down| {
-            let mut block = at.map(|c| c.div_euclid(SIDE) as i32);
-            block[1] -= down;
-            let own = [0, 1, 2].map(|i| (at[i] - SIDE * block[i] as i64) as i32);
-            let mut inside = false;
-            each_part(blocks, self.volume.shape(block, blocks), |shape| {
-                inside |= (0..3).all(|i| (2 * shape[i] as i32..=2 * shape[i + 3] as i32).contains(&own[i]));
-            });
-            (inside && !hooks.contains(&(self.body, block))).then_some(block)
-        })
+        let block = at.map(|c| c.div_euclid(SIDE) as i32);
+        let own = at.map(|c| c.rem_euclid(SIDE) as i32);
+        let mut inside = false;
+        each_part(blocks, self.volume.shape(block, blocks), |shape| {
+            inside |= (0..3).all(|i| (2 * shape[i] as i32..=2 * shape[i + 3] as i32).contains(&own[i]));
+        });
+        (inside && !hooks.contains(&(self.body, block))).then_some(block)
     }
 
     /// Торчит ли ребро наружу: только на таких и держится кратчайшая нить. На ровном месте и во внутреннем углу она лежать не станет, туда её

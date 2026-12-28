@@ -104,7 +104,8 @@ final class Strands {
 		}
 		HeldRope held = cord instanceof HeldRope one ? one : null;
 		float strain = cord.handle == 0 || cord.strength == Float.MAX_VALUE ? 0 : Math.min(cord.tension / cord.strength, 1);
-		return new RopePayload(cord.thread, constructs.step(), held == null ? -1 : held.holder.getId(), held == null ? 0 : held.hand, cord.kind(0), cord.kind(1), nodes, cord.rest, strain);
+		return new RopePayload(cord.thread, constructs.step(), held == null ? -1 : held.holder.getId(), held == null ? 0 : held.hand, cord.kind(0), cord.kind(1), nodes, cord.rest, strain,
+				cord instanceof ServerRope rope && rope.fixed);
 	}
 
 	/** Верёвки сейчас не станет. {@code at} — где она разошлась, в мире; {@code null} — её просто убрали. */

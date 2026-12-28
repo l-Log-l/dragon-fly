@@ -283,10 +283,8 @@ public final class Rigging {
 			burning.removeInt(rope);
 		} else if (burning.addTo(rope, 1) + 1 >= BURNS) {
 			burning.removeInt(rope);
-			// моток упадёт там, где огня нет
-			boolean second = path.getLast().distanceToSqr(fire) > path.getFirst().distanceToSqr(fire);
 			sound(fire, SoundEvents.FIRE_EXTINGUISH);
-			rope.cut(fire, second ? path.getLast() : path.getFirst());
+			rope.burn(fire);
 		}
 	}
 

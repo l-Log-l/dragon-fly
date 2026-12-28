@@ -35,6 +35,7 @@
 			"dev.dragonfly.gametest.client.DockClientTest",
 			"dev.dragonfly.gametest.client.GlueClientTest",
 			"dev.dragonfly.gametest.client.GripClientTest",
+			"dev.dragonfly.gametest.client.RopeClientTest",
 			"dev.dragonfly.gametest.client.WaveClientTest",
 			"dev.dragonfly.gametest.client.LightClientTest",
 			"dev.dragonfly.gametest.client.WaterClientTest",

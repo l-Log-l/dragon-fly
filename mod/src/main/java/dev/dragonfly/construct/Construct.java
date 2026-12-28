@@ -26,7 +26,9 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
 import org.joml.Quaterniondc;
+import org.joml.Quaternionf;
 import org.jspecify.annotations.Nullable;
 
 /** Конструкция: блоки на своём месте двора и поза, по которой они видны и осязаемы в мире. Для чужих модов она — {@link dev.dragonfly.api.Construct}. */
@@ -467,6 +469,15 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 	@Override
 	public Quaterniondc turn() {
 		return frame.turn();
+	}
+
+	@Override
+	public Matrix4f matrix(BlockPos yard, Vec3 world) {
+		if (Yard.plot(yard.getX(), yard.getZ()) != plot) {
+			throw new IllegalArgumentException("Это не её блок: " + yard.toShortString());
+		}
+		Vec3 at = toWorld(yard.getX(), yard.getY(), yard.getZ()).subtract(world);
+		return new Matrix4f().translationRotate((float) at.x, (float) at.y, (float) at.z, new Quaternionf(turn()));
 	}
 
 	@Override

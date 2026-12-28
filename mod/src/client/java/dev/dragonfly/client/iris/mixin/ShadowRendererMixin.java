@@ -28,6 +28,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class ShadowRendererMixin {
 	@Shadow
 	@Final
+	private boolean shouldRenderEntities;
+	@Shadow
+	@Final
 	private boolean shouldRenderBlockEntities;
 	@Shadow
 	@Final
@@ -39,6 +42,9 @@ abstract class ShadowRendererMixin {
 		if (shouldRenderBlockEntities || shouldRenderLightBlockEntities) {
 			ConstructRenderer.get().submitBlockEntities(Minecraft.getInstance().getBlockEntityRenderDispatcher(), poses, nodes, state.cameraRenderState,
 					one -> shouldRenderBlockEntities || one.blockState.getLightEmission() > 0);
+		}
+		if (shouldRenderEntities || shouldRenderBlockEntities) {
+			ConstructRenderer.get().sketch(Minecraft.getInstance().level, poses, nodes, state.cameraRenderState, true);
 		}
 	}
 

@@ -38,6 +38,7 @@ public interface dev.dragonfly.api.Construct
 	public default net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.core.Direction)
 	public abstract net.minecraft.world.phys.Vec3 turnToYard(net.minecraft.world.phys.Vec3)
 	public abstract org.joml.Quaterniondc turn()
+	public abstract org.joml.Matrix4f matrix(net.minecraft.core.BlockPos, net.minecraft.world.phys.Vec3)
 	public abstract net.minecraft.world.phys.AABB bounds()
 	public abstract net.minecraft.world.phys.AABB yard()
 	public abstract void forEachBlock(java.util.function.BiConsumer<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>)
@@ -213,6 +214,7 @@ public final class dev.dragonfly.api.physics.Loss extends java.lang.Enum<dev.dra
 	public static final dev.dragonfly.api.physics.Loss BROKEN
 	public static final dev.dragonfly.api.physics.Loss UNHOOKED
 	public static final dev.dragonfly.api.physics.Loss REMOVED
+	public static final dev.dragonfly.api.physics.Loss CUT
 	public static dev.dragonfly.api.physics.Loss[] values()
 	public static dev.dragonfly.api.physics.Loss valueOf(java.lang.String)
 public interface dev.dragonfly.api.physics.Motor
@@ -222,6 +224,36 @@ public interface dev.dragonfly.api.physics.Motor
 	public static dev.dragonfly.api.physics.Motor spring(double, double, double)
 	public abstract dev.dragonfly.api.physics.Motor strength(double)
 	public abstract dev.dragonfly.api.physics.Motor weights(double)
+public interface dev.dragonfly.api.physics.Rope
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.physics.Rope$Gone> GONE
+	public static dev.dragonfly.api.physics.Rope$Plan tie(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook)
+	public static dev.dragonfly.api.physics.Rope get(net.minecraft.server.level.ServerLevel, java.util.UUID)
+	public static java.util.List<dev.dragonfly.api.physics.Rope> at(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos)
+	public static java.util.List<dev.dragonfly.api.physics.Rope> of(dev.dragonfly.api.Construct)
+	public abstract java.util.UUID uuid()
+	public abstract net.minecraft.server.level.ServerLevel level()
+	public abstract boolean exists()
+	public abstract boolean works()
+	public abstract dev.dragonfly.api.physics.Hook a()
+	public abstract dev.dragonfly.api.physics.Hook b()
+	public abstract double length()
+	public abstract void length(double)
+	public abstract double span()
+	public abstract double tension()
+	public abstract java.util.List<net.minecraft.world.phys.Vec3> path()
+	public abstract void reel(double, double)
+	public abstract void reel(double, double, double)
+	public abstract void stop()
+	public abstract void cut(net.minecraft.world.phys.Vec3)
+	public abstract void remove()
+public interface dev.dragonfly.api.physics.Rope$Gone
+	public abstract void gone(dev.dragonfly.api.physics.Rope, dev.dragonfly.api.physics.Loss)
+public interface dev.dragonfly.api.physics.Rope$Plan
+	public abstract dev.dragonfly.api.physics.Rope$Plan length(double)
+	public abstract dev.dragonfly.api.physics.Rope$Plan strength(double)
+	public abstract dev.dragonfly.api.physics.Rope$Plan drops(net.minecraft.world.item.ItemStack)
+	public abstract dev.dragonfly.api.physics.Rope$Plan fixed()
+	public abstract dev.dragonfly.api.physics.Rope add(net.minecraft.server.level.ServerLevel)
 public final class dev.dragonfly.api.physics.Way extends java.lang.Enum<dev.dragonfly.api.physics.Way>
 	public static final dev.dragonfly.api.physics.Way X
 	public static final dev.dragonfly.api.physics.Way Y
@@ -248,3 +280,23 @@ public interface dev.dragonfly.api.settings.SettingsPage$Shelf
 	public abstract dev.dragonfly.api.settings.Setting<java.lang.Integer> number(java.lang.String, int, int, int)
 	public abstract dev.dragonfly.api.settings.Setting<java.lang.Double> part(java.lang.String, double)
 	public abstract <E extends java.lang.Enum<E>> dev.dragonfly.api.settings.Setting<E> choice(java.lang.String, E)
+public final class dev.dragonfly.api.client.ClientConstructEvents
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.client.ClientConstructEvents$Appeared> APPEARED
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.client.ClientConstructEvents$Gone> GONE
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.client.ClientConstructEvents$Draw> DRAW
+public interface dev.dragonfly.api.client.ClientConstructEvents$Appeared
+	public abstract void appeared(dev.dragonfly.api.Construct)
+public interface dev.dragonfly.api.client.ClientConstructEvents$Draw
+	public abstract void draw(dev.dragonfly.api.client.Scene)
+public interface dev.dragonfly.api.client.ClientConstructEvents$Gone
+	public abstract void gone(dev.dragonfly.api.Construct)
+public interface dev.dragonfly.api.client.Scene
+	public abstract net.minecraft.client.multiplayer.ClientLevel level()
+	public abstract float partialTick()
+	public abstract boolean shadow()
+	public abstract net.minecraft.client.renderer.state.CameraRenderState camera()
+	public abstract com.mojang.blaze3d.vertex.PoseStack poses()
+	public abstract net.minecraft.client.renderer.SubmitNodeCollector nodes()
+	public abstract boolean sees(net.minecraft.world.phys.AABB)
+	public default void at(net.minecraft.core.BlockPos, java.util.function.Consumer<dev.dragonfly.api.client.Scene>)
+	public abstract void at(net.minecraft.world.phys.Vec3, java.util.function.Consumer<dev.dragonfly.api.client.Scene>)

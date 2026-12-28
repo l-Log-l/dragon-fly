@@ -64,6 +64,8 @@ public final class ClientConstruct extends Construct {
 	private final int chunks;
 	/** Есть ли её тело в движке клиента и рассказано ли ему о ней всё. */
 	private boolean embodied, whole;
+	/** Сказано ли о ней модам. */
+	boolean greeted;
 	/** Волна, которая сейчас по ней идёт. */
 	private @Nullable Ripple ripple;
 	/** Кто держит её грави-пушкой и не закреплена ли она. {@code null} — сервер об этом ещё ничего не говорил. */

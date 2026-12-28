@@ -2,6 +2,7 @@ package dev.dragonfly.gametest.client;
 
 import static dev.dragonfly.gametest.client.Deck.check;
 
+import dev.dragonfly.api.client.ClientConstructEvents;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.Construct;
@@ -15,8 +16,10 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
@@ -32,6 +35,8 @@ final class Faithful {
 	/** За столько тиков показанное догоняет сервер. */
 	private static final int CATCH_UP = 60;
 	private static final BodyView VIEW = new BodyView();
+	/** О ком модам сказали, что она появилась, но ещё не сказали, что её нет. */
+	private static final Set<dev.dragonfly.api.Construct> TOLD = new HashSet<>();
 	private static boolean watching;
 
 	/** Конструкция глазами сервера. */
@@ -46,13 +51,18 @@ final class Faithful {
 		if (!watching) {
 			watching = true;
 			ClientTickEvents.END_CLIENT_TICK.register(Faithful::look);
+			ClientConstructEvents.APPEARED.register(one -> check(one.exists() && TOLD.add(one), "о появлении %s сказано не вовремя", one.uuid()));
+			ClientConstructEvents.GONE.register(one -> check(!one.exists() && TOLD.remove(one), "о том, что нет %s, сказано не вовремя", one.uuid()));
 		}
 	}
 
 	private static void look(Minecraft client) {
 		if (client.level == null) {
+			check(TOLD.isEmpty(), "игрок ушёл, а моды думают, что видно конструкций: %d", TOLD.size());
 			return;
 		}
+		int seen = dev.dragonfly.api.Construct.all(client.level).size();
+		check(TOLD.size() == seen, "конструкций видно %d, а модам сказано о %d", seen, TOLD.size());
 		ClientConstructs constructs = ClientConstructs.of(client.level);
 		for (ClientConstruct one : constructs.all()) {
 			if (one.whole()) {

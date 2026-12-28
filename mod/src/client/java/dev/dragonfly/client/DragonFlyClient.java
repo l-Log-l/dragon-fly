@@ -2,6 +2,7 @@ package dev.dragonfly.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.dragonfly.DragonFly;
+import dev.dragonfly.api.client.ClientConstructEvents;
 import dev.dragonfly.block.Materials;
 import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.rope.ClientRopes;
@@ -43,9 +44,7 @@ import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.state.CameraRenderState;
 import net.minecraft.resources.Identifier;
-import org.joml.Vector3f;
 
 public final class DragonFlyClient implements ClientModInitializer {
 	/** Раньше остальных решает, новый ли это щелчок. */
@@ -105,10 +104,7 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(RopeGonePayload.TYPE, (payload, context) -> ropes.hear(context.client().level, payload));
 		ClientTickEvents.END_CLIENT_TICK.register(ropes::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(hands::tick);
-		WorldRenderEvents.AFTER_ENTITIES.register(context -> {
-			CameraRenderState camera = context.worldState().cameraRenderState;
-			ropes.draw(context.consumers(), camera.pos, camera.orientation.transform(new Vector3f(0, 0, -1)), part(), pixel());
-		});
+		ClientConstructEvents.DRAW.register(ropes::draw);
 		ClientPreAttackCallback.EVENT.register(hands::hit);
 
 		GlueView glue = GlueView.get();
@@ -140,11 +136,5 @@ public final class DragonFlyClient implements ClientModInitializer {
 
 	private static float part() {
 		return Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(false);
-	}
-
-	/** Сколько блоков закрывает точка экрана, если до неё блок. */
-	private static double pixel() {
-		Minecraft client = Minecraft.getInstance();
-		return 2 * Math.tan(Math.toRadians(client.options.fov().get()) / 2) / client.getWindow().getHeight();
 	}
 }

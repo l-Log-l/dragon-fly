@@ -1,7 +1,6 @@
 package dev.dragonfly.client.rope;
 
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.dragonfly.api.client.Scene;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.net.RopeGonePayload;
 import dev.dragonfly.net.RopePayload;
@@ -11,12 +10,9 @@ import java.util.Collection;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
 /** Верёвки, которые видит игрок. */
@@ -25,6 +21,8 @@ public final class ClientRopes {
 	private static final RenderType TYPE = RenderTypes.entitySolid(RopeView.SKIN);
 	/** Столько новых верёвок укладывают за тик: остальные подождут, а не задержат кадр. */
 	private static final int LAYS = 6;
+	/** Настолько узлы и толщина выступают за её линию. */
+	private static final double EDGE = 0.2;
 
 	/** Весть о том, чего на экране ещё не случилось: корабли видны с небольшим опозданием, и верёвки — вместе с ними. */
 	private record Told(ClientLevel level, int step, Runnable act) {
@@ -112,42 +110,35 @@ public final class ClientRopes {
 		}
 	}
 
-	/** Рисует все: места в сетке отсчитаны от глаза. */
-	public void draw(MultiBufferSource to, Vec3 eye, Vector3f ahead, float part, double pixel) {
-		if (level != null && (!ropes.isEmpty() || !whips.isEmpty())) {
-			draw(to.getBuffer(TYPE), null, eye, ahead, part, pixel);
+	/** Складывает в кадр те, что в нём видно. */
+	public void draw(Scene scene) {
+		if (level != scene.level()) {
+			return;
 		}
-	}
-
-	/** Рисует все в проходе теней шейдер-пака. */
-	public void submit(PoseStack poses, SubmitNodeCollector nodes, Vec3 eye, float part, double pixel) {
-		if (level != null && (!ropes.isEmpty() || !whips.isEmpty())) {
-			nodes.submitCustomGeometry(poses, TYPE, (pose, to) -> draw(to, pose, eye, null, part, pixel));
-		}
-	}
-
-	/** @param ahead куда смотрит глаз: то, что целиком позади, не рисуется; {@code null} — нужно всё */
-	private void draw(VertexConsumer to, PoseStack.@Nullable Pose pose, Vec3 eye, @Nullable Vector3f ahead, float part, double pixel) {
-		RopeView view = new RopeView(to, pose, eye, pixel);
-		ClientRope aimed = RopeHands.get().aimed();
+		float part = scene.partialTick();
+		List<ClientRope> seen = new ArrayList<>();
 		for (ClientRope rope : ropes.values()) {
 			rope.show(part);
-			if (rope.curve.size > 1 && (ahead == null || seen(rope.curve, eye, ahead))) {
-				view.draw(level, rope, rope == aimed);
+			if (rope.curve.size > 1 && scene.sees(rope.curve.box().inflate(EDGE))) {
+				seen.add(rope);
 			}
 		}
-		for (Whip whip : whips) {
-			whip.show(part);
-			view.draw(whip);
+		whips.forEach(whip -> whip.show(part));
+		if (seen.isEmpty() && whips.isEmpty()) {
+			return;
 		}
+		Vec3 eye = scene.camera().pos;
+		scene.nodes().submitCustomGeometry(scene.poses(), TYPE, (pose, to) -> {
+			RopeView view = new RopeView(to, pose, eye, pixel());
+			ClientRope aimed = RopeHands.get().aimed();
+			seen.forEach(rope -> view.draw(level, rope, rope == aimed));
+			whips.forEach(view::draw);
+		});
 	}
 
-	private static boolean seen(ClientRope.Curve curve, Vec3 eye, Vector3f ahead) {
-		for (int i = 0; i < curve.size; i++) {
-			if ((curve.at[3 * i] - eye.x) * ahead.x + (curve.at[3 * i + 1] - eye.y) * ahead.y + (curve.at[3 * i + 2] - eye.z) * ahead.z > -0.5) {
-				return true;
-			}
-		}
-		return false;
+	/** Сколько блоков закрывает точка экрана, если до неё блок. */
+	private static double pixel() {
+		Minecraft client = Minecraft.getInstance();
+		return 2 * Math.tan(Math.toRadians(client.options.fov().get()) / 2) / client.getWindow().getHeight();
 	}
 }

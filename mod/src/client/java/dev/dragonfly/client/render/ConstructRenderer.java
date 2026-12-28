@@ -3,6 +3,7 @@ package dev.dragonfly.client.render;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import dev.dragonfly.api.client.ClientConstructEvents;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.client.light.Shine;
@@ -69,6 +70,8 @@ public final class ConstructRenderer {
 	private Swaps swaps = new Swaps();
 	/** Часы этого кадра: по ним идут волны. */
 	private double now;
+	/** Что видно в этом проходе: из глаза или с солнца. */
+	private Frustum sight;
 
 	private ConstructRenderer() {
 	}
@@ -139,6 +142,7 @@ public final class ConstructRenderer {
 	}
 
 	private void gather(ClientLevel level, Camera camera, Frustum frustum, List<Ghost> ghosts) {
+		sight = frustum;
 		Meshes next = Terrain.SODIUM ? SodiumTerrain.meshes(builder) : builder;
 		if (next != meshes) {
 			meshes = next;
@@ -322,6 +326,12 @@ public final class ConstructRenderer {
 		}
 	}
 
+	/** Своё рисуют моды. */
+	public void sketch(ClientLevel level, PoseStack poses, SubmitNodeCollector nodes, CameraRenderState camera, boolean shadow) {
+		ClientConstructs constructs = ClientConstructs.of(level);
+		ClientConstructEvents.DRAW.invoker().draw(new Sketch(constructs, poses.last(), nodes, camera, sight, constructs.part(), shadow));
+	}
+
 	/** Дальше рисуют в осях конструкции, от её нуля. */
 	public static void enter(PoseStack poses, Frame frame, Vec3 camera) {
 		poses.translate(frame.x - camera.x, frame.y - camera.y, frame.z - camera.z);
@@ -329,7 +339,7 @@ public final class ConstructRenderer {
 	}
 
 	/** Тот же глаз, но в координатах двора: так блок-сущности видят его рядом с собой. */
-	private static CameraRenderState yardCamera(ClientConstruct construct, CameraRenderState camera) {
+	static CameraRenderState yardCamera(ClientConstruct construct, CameraRenderState camera) {
 		CameraRenderState own = turned(camera, new Quaternionf(construct.frame().turn()));
 		own.pos = construct.toYard(camera.pos);
 		own.blockPos = BlockPos.containing(own.pos);

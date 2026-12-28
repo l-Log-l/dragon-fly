@@ -16,6 +16,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
@@ -52,9 +53,9 @@ final class RopeView {
 	private final Vector3f on = new Vector3f(), next = new Vector3f(), side = new Vector3f(), up = new Vector3f(), cut = new Vector3f(), out = new Vector3f();
 	private final Vector3f[] here = {new Vector3f(), new Vector3f(), new Vector3f(), new Vector3f()}, there = {new Vector3f(), new Vector3f(), new Vector3f(), new Vector3f()};
 
-	RopeView(VertexConsumer to, PoseStack.@Nullable Pose pose, Vec3 eye, double pixel) {
+	RopeView(VertexConsumer to, PoseStack.Pose pose, Vec3 eye, double pixel) {
 		this.to = to;
-		this.pose = pose;
+		this.pose = (pose.pose().properties() & Matrix4fc.PROPERTY_IDENTITY) != 0 ? null : pose;
 		this.eye = eye;
 		this.pixel = pixel;
 	}

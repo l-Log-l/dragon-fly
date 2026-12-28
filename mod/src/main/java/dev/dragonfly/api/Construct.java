@@ -2,6 +2,7 @@ package dev.dragonfly.api;
 
 import dev.dragonfly.api.physics.Body;
 import dev.dragonfly.api.physics.Joint;
+import dev.dragonfly.api.physics.Rope;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstructs;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.ApiStatus;
+import org.joml.Matrix4f;
 import org.joml.Quaterniondc;
 import org.jspecify.annotations.Nullable;
 
@@ -178,6 +180,16 @@ public interface Construct {
 	/** Как она повёрнута. Не хранить: вместе с конструкцией поворот не меняется. */
 	Quaterniondc turn();
 
+	/**
+	 * Матрица, которая переносит её места в мир, — для тех, кто рисует сам. Координаты двора во {@code float} не помещаются, поэтому считать
+	 * нужно от чего-нибудь близкого: {@code matrix * v = toWorld(угол блока yard + v) - world}. У игрока, пока рисуется кадр, это ровно то
+	 * место, где он её видит. Брать её — в потоке игры, а взятую можно отдать и своим потокам.
+	 *
+	 * @param yard блок на ней: от его угла отсчитаны {@code v}
+	 * @param world место мира, от которого отсчитан ответ: глаз или начало отсчёта вашего движка
+	 */
+	Matrix4f matrix(BlockPos yard, Vec3 world);
+
 	/** Прямая коробка мира вокруг неё. */
 	AABB bounds();
 
@@ -210,7 +222,10 @@ public interface Construct {
 	/** Масса, силы, скорости. */
 	Body body();
 
-	/** Она сама и все, с кем её держат {@linkplain Joint соединения}, прямо или через других: машина вместе с колёсами. Мир не в счёт. */
+	/**
+	 * Она сама и все, с кем её держат {@linkplain Joint соединения} и {@linkplain Rope верёвки}, прямо или через других: машина вместе с
+	 * колёсами, буксир с баржей. Мир не в счёт.
+	 */
 	List<Construct> connected();
 
 	/**

@@ -165,6 +165,7 @@ abstract class LevelRendererMixin {
 	@Inject(method = "submitBlockEntities", at = @At("RETURN"))
 	private void dragonfly$submitBlockEntities(PoseStack poses, LevelRenderState state, SubmitNodeStorage nodes, CallbackInfo call) {
 		ConstructRenderer.get().submitBlockEntities(blockEntityRenderDispatcher, poses, nodes, state.cameraRenderState, one -> true);
+		ConstructRenderer.get().sketch(level, poses, nodes, state.cameraRenderState, false);
 	}
 
 	@Unique

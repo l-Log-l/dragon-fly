@@ -1,5 +1,6 @@
 package dev.dragonfly.client;
 
+import dev.dragonfly.api.client.ClientConstructEvents;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.client.light.Shine;
 import dev.dragonfly.client.render.Ghost;
@@ -136,6 +137,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		ClientConstruct old = get(payload.motion().id());
 		if (old != null) {
 			drop(old);
+			farewell(old);
 		}
 		ClientConstruct construct = new ClientConstruct(this, payload);
 		ClientConstruct whole = get(payload.from());
@@ -231,6 +233,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		if (construct != null) {
 			drop(construct);
 			construct.perish();
+			farewell(construct);
 			late.add(new Late(construct, ticks + MEMORY));
 		}
 	}
@@ -269,7 +272,26 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		walking.land(construct, place.frame());
 		forget(construct);
 		construct.settle(place.frame());
+		farewell(construct);
 		ghosts.add(new Ghost(construct, place));
+	}
+
+	/** Рассказывает модам о тех, кто теперь здесь целиком. */
+	private void greet() {
+		for (ClientConstruct construct : all()) {
+			if (!construct.greeted && construct.ready()) {
+				construct.greeted = true;
+				ClientConstructEvents.APPEARED.invoker().appeared(construct);
+			}
+		}
+	}
+
+	/** И о той, кого больше нет. */
+	private static void farewell(ClientConstruct construct) {
+		if (construct.greeted) {
+			construct.greeted = false;
+			ClientConstructEvents.GONE.invoker().gone(construct);
+		}
 	}
 
 	public List<Ghost> ghosts() {
@@ -346,6 +368,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		}
 		tellAll();
 		mend();
+		greet();
 		parted.removeIf(one -> {
 			if (one.piece.whole()) {
 				walking.part(one.whole, one.piece);
@@ -417,6 +440,12 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			construct.show(part);
 			track(construct);
 		}
+		greet();
+	}
+
+	/** Какая доля тика прошла к этому кадру. */
+	public float part() {
+		return part;
 	}
 
 	void hide() {
@@ -515,7 +544,11 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	public void close() {
 		inhabit(false);
 		swaps.close();
-		all().forEach(construct -> construct.model.close());
+		for (ClientConstruct construct : List.copyOf(all())) {
+			construct.model.close();
+			remove(construct);
+			farewell(construct);
+		}
 		ghosts.forEach(Ghost::close);
 		ghosts.clear();
 		late.clear();

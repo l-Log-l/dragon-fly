@@ -47,6 +47,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
+import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
 /** Что моды могут сделать с конструкцией и что о ней услышат. Внутрь Dragon Fly проверка заглядывает, только чтобы за собой убрать. */
@@ -193,6 +194,9 @@ public class ApiTest {
 				same(test, "туда и обратно", Vec3.atCenterOf(gold), ship.toYard(there), 1e-6);
 				same(test, "по измерению", there, Construct.toWorld(level, gold), 0);
 				same(test, "мир остаётся миром", there, Construct.toWorld(level, there), 0);
+				Vec3 eye = there.add(40, -7, 12);
+				Vector3f shown = ship.matrix(gold.west(3), eye).transformPosition(new Vector3f(3.5f, 0.5f, 0.5f));
+				same(test, "матрица", there.subtract(eye), new Vec3(shown), 1e-4);
 				Vec3 way = ship.turnToWorld(Direction.EAST);
 				same(test, "направление", new Vec3(1, 0, 0), ship.turnToYard(way), 1e-9);
 				check(test, way.x < 0.9, "корабль не повернулся: %s", way);

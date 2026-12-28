@@ -1,0 +1,16 @@
+{
+	"required": true,
+	"package": "dev.dragonfly.create.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"AbstractBlockEntityVisualMixin",
+		"BlockEntityStorageMixin",
+		"EntitySkipIteratorMixin",
+		"EntityStorageMixin",
+		"StorageAccessor",
+		"VisualizationManagerImplMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

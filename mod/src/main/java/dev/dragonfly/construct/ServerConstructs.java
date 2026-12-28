@@ -144,6 +144,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private final List<ServerConstruct> newborn = new ArrayList<>();
 
 	public ServerConstructs(ServerLevel level) {
+		super(level);
 		this.level = level;
 		watching = new Watching(level, this);
 		walking = new Walking(level, this);

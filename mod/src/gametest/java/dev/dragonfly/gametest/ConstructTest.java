@@ -9,6 +9,7 @@ import static dev.dragonfly.gametest.Shipyard.inYard;
 import static dev.dragonfly.gametest.Shipyard.launch;
 import static dev.dragonfly.gametest.Shipyard.live;
 import static dev.dragonfly.gametest.Shipyard.near;
+import static dev.dragonfly.gametest.Shipyard.scrap;
 import static dev.dragonfly.gametest.Shipyard.steer;
 
 import dev.dragonfly.construct.Construct;
@@ -20,8 +21,10 @@ import dev.dragonfly.yard.Yard;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -30,6 +33,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.ItemStack;
@@ -52,6 +56,66 @@ public class ConstructTest {
 	public void every_mixin_fits(GameTestHelper test) {
 		List<String> missing = Fit.missing("dragonfly.mixins.json");
 		check(test, missing.isEmpty(), "не встали на место: %s", missing);
+		test.succeed();
+	}
+
+	/** Моды спрашивают о кораблях и из своих потоков: ответ тот же, а что корабли тем временем летают, рождаются и гибнут, им не мешает. */
+	@GameTest(maxTicks = 100, skyAccess = true)
+	public void any_thread_may_ask_about_ships(GameTestHelper test) {
+		fill(test, 2, 3, 2, 4, 3, 5, Blocks.OAK_PLANKS);
+		ServerConstruct ship = launch(test, 3, 3, 3);
+		ServerLevel level = test.getLevel();
+		Vec3 aboard = Vec3.atCenterOf(inYard(test, ship, 4, 3, 5)), ashore = test.absoluteVec(new Vec3(3, 6, 3));
+		AtomicBoolean over = new AtomicBoolean();
+		List<CompletableFuture<Integer>> strangers = Stream.generate(() -> CompletableFuture.supplyAsync(() -> {
+			int asked = 0;
+			for (; !over.get(); asked++) {
+				Constructs<?> constructs = Constructs.of(level);
+				Vec3 world = Constructs.toWorld(level, aboard);
+				AABB around = new AABB(world, world).inflate(asked % 40);
+				constructs.near(around).forEach(one -> one.toYard(world));
+				constructs.over(world.x, world.z).forEach(one -> one.toYard(world));
+				constructs.about(world.x, world.y, world.z).forEach(one -> one.toYard(world));
+			}
+			return asked;
+		}, task -> new Thread(task, "stranger").start())).limit(3).toList();
+		live(test, ship, t -> {
+			if (t < 40) {
+				steer(test, ship, new Vec3(0, t < 20 ? 0.5 : -0.5, 0), new Vec3(1, 2, 3));
+			} else if (t == 40) {
+				over.set(true);
+				strangers.forEach(one -> check(test, one.join() > 100, "чужой поток спросил всего %d раз", one.join()));
+				Vec3 world = ship.toWorld(aboard);
+				AABB around = new AABB(world, world).inflate(3);
+				Constructs<?> constructs = Constructs.of(level);
+				List<?> near = constructs.near(around);
+				CompletableFuture.runAsync(() -> {
+					check(test, near.equals(constructs.near(around)), "рядом %s, а чужой поток видит %s", near, constructs.near(around));
+					check(test, constructs.over(world.x, world.z).contains(ship) && constructs.about(world.x, world.y, world.z).contains(ship), "корабля чужой поток не видит");
+					check(test, Constructs.at(level, BlockPos.containing(aboard)) == ship, "чей это блок, чужой поток не знает");
+					near(test, "расстояние от палубы до земли", world.distanceTo(ashore), aboard.distanceTo(ashore), 1e-6);
+				}, task -> new Thread(task, "stranger").start()).join();
+				test.succeed();
+			}
+		});
+	}
+
+	/** Чётная клетка остаётся чётной: иначе при сборке все шестерни Create разом повернулись бы на ползуба. А секций у корабля всё равно столько, сколько надо. */
+	@GameTest(maxTicks = 40)
+	public void an_even_place_stays_even(GameTestHelper test) {
+		ServerConstruct last = null;
+		for (int i = 0; i < 8; i++) {
+			int x = 1 + (i & 1), y = 3 + (i >> 1 & 1), z = 1 + (i >> 2);
+			fill(test, x, y, z, x + 2, y + i % 3, z + 1, Blocks.OAK_PLANKS);
+			BlockPos world = test.absolutePos(new BlockPos(x, y, z));
+			last = launch(test, x, y, z);
+			BlockPos off = BlockPos.containing(last.toYard(Vec3.atCenterOf(world))).subtract(world);
+			check(test, ((off.getX() | off.getY() | off.getZ()) & 1) == 0, "корабль %d: клетка переехала на %s", i, off);
+			AABB box = last.box();
+			check(test, Mth.floor(box.minX) >> 4 == Mth.ceil(box.maxX) - 1 >> 4 && Mth.floor(box.minY) >> 4 == Mth.ceil(box.maxY) - 1 >> 4 && Mth.floor(box.minZ) >> 4 == Mth.ceil(box.maxZ) - 1 >> 4,
+					"корабль %d: в одну секцию не поместился, %s", i, box);
+			scrap(last);
+		}
 		test.succeed();
 	}
 

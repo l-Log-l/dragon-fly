@@ -20,7 +20,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.ToIntBiFunction;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
@@ -53,21 +55,30 @@ public abstract class Constructs<C extends Construct> {
 	private @Nullable List<C> answer;
 	/** Кто сейчас в гостях во дворе: почти всегда никто. */
 	private final List<Visit> visits = new ArrayList<>(2);
-	/** Поток мира; {@code null} — конструкций здесь ещё не было. */
-	private @Nullable Thread thread;
+	/** Поток этого мира; {@code null} — мир чужой. Остальным потокам видно только то, что меняется целиком. */
+	private final @Nullable Thread thread;
 	/** Что поиск пути видел вокруг. */
 	private Shore.@Nullable Memory memory;
 
 	/** Миры этой программы, где есть конструкции: сервер и игрок живут в ней разными потоками, и у каждого они свои. Меняется только целиком. */
 	private static volatile Constructs<?>[] inhabited = {};
+	/** Потоки миров: такой знает только свою сторону, даже если у другой конструкция ещё есть. */
+	private static final Set<Thread> KEEPERS = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
 	/** Для чужих миров — тех, что моды заводят для своих нужд: в них конструкций не бывает. */
-	private static final Constructs<Construct> NONE = new Constructs<>() {
+	private static final Constructs<Construct> NONE = new Constructs<>(null) {
 		@Override
 		public @Nullable EngineWorld engine() {
 			return null;
 		}
 	};
+
+	protected Constructs(@Nullable Level level) {
+		thread = level == null ? null : level.thread;
+		if (thread != null) {
+			KEEPERS.add(thread);
+		}
+	}
 
 	/** Конструкции этого мира, на сервере или у клиента. */
 	public static Constructs<? extends Construct> of(Level level) {
@@ -143,16 +154,20 @@ public abstract class Constructs<C extends Construct> {
 
 	// когда мир не назван: места двора не повторяются, и чьё оно, видно и так
 
-	/** Чьё это место двора. {@code null} — ничьё или спросили из постороннего потока. */
+	/** Чьё это место двора; {@code null} — ничьё. */
 	private static @Nullable Construct owner(double x, double z) {
 		int cellX = Mth.floor(x), cellZ = Mth.floor(z);
+		Thread asks = Thread.currentThread();
+		Construct others = null;
 		for (Constructs<?> one : inhabited) {
-			Construct construct = one.thread == Thread.currentThread() ? one.at(cellX, cellZ) : null;
-			if (construct != null) {
+			Construct construct = others == null || one.thread == asks ? one.at(cellX, cellZ) : null;
+			if (construct != null && one.thread == asks) {
 				return construct;
 			}
+			others = construct != null ? construct : others;
 		}
-		return null;
+		// рабочему потоку мода годится любая сторона: сервер и игрок видят её в разных местах, но рядом
+		return others == null || KEEPERS.contains(asks) ? null : others;
 	}
 
 	/** Где в мире это место. {@code null} — его конструкции уже нет. */
@@ -276,7 +291,6 @@ public abstract class Constructs<C extends Construct> {
 
 	protected void add(C construct) {
 		if (byId.isEmpty()) {
-			thread = construct.level().thread;
 			inhabit(true);
 		}
 		byId.put(construct.id, construct);
@@ -344,8 +358,25 @@ public abstract class Constructs<C extends Construct> {
 		answer = null;
 	}
 
+	/** Ответ чужому потоку. Таблицы мира правит его поток, поэтому чужой перебирает всех сам: их немного, а он здесь редкий гость. */
+	private List<C> search(Predicate<AABB> fits) {
+		List<C> found = new ArrayList<>(2);
+		for (C construct : byPlot.values()) {
+			if (fits.test(construct.bounds())) {
+				found.add(construct);
+			}
+		}
+		return found;
+	}
+
 	/** Конструкции, которые могут быть над этой точкой мира, под ней или в ней самой: они задевают тот же столбец чанков. */
 	public List<C> over(double x, double z) {
+		if (byId.isEmpty()) {
+			return Collections.emptyList();
+		}
+		if (Thread.currentThread() != thread) {
+			return search(box -> box.minX <= x && x <= box.maxX && box.minZ <= z && z <= box.maxZ);
+		}
 		long key = ChunkPos.asLong(Mth.floor(x) >> 4, Mth.floor(z) >> 4);
 		if (answer == null || asked != key) {
 			List<C> here = byColumn.get(key);
@@ -357,7 +388,7 @@ public abstract class Constructs<C extends Construct> {
 
 	/** Конструкции, внутри коробок которых может быть эта точка мира. */
 	public List<C> about(double x, double y, double z) {
-		return nests.about(x, y, z);
+		return Thread.currentThread() == thread ? nests.about(x, y, z) : search(box -> box.contains(x, y, z));
 	}
 
 	/** Задевает ли эта коробка мира коробку хоть одной конструкции. */
@@ -370,12 +401,18 @@ public abstract class Constructs<C extends Construct> {
 		if (byId.isEmpty()) {
 			return Collections.emptyList();
 		}
-		List<C> found = new ArrayList<>(4);
-		nests.near(box, construct -> {
-			if (construct.frame().in(box).intersects(construct.box())) {
-				found.add(construct);
-			}
-		});
+		List<C> found;
+		if (Thread.currentThread() == thread) {
+			List<C> here = found = new ArrayList<>(4);
+			nests.near(box, construct -> {
+				if (construct.frame().in(box).intersects(construct.box())) {
+					here.add(construct);
+				}
+			});
+		} else {
+			found = search(box::intersects);
+			found.removeIf(construct -> !construct.frame().in(box).intersects(construct.box()));
+		}
 		if (found.size() > 1) {
 			found.sort(OLDER);
 		}

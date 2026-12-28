@@ -1,0 +1,101 @@
+// Общее для всех аддонов. Сам аддон называет только плагин Loom и свои зависимости, а потом зовёт это: apply from: '../common.gradle'
+evaluationDependsOn ':'
+
+def engine = rootDir.parentFile
+def id = "dragonfly_${name}"
+
+group = 'dev.dragonfly'
+version = project(':').version
+base.archivesName = "dragonfly-${name}"
+
+loom {
+	splitEnvironmentSourceSets()
+	mods {
+		"$id" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+	runs {
+		configureEach {
+			vmArg "-Ddragonfly.engine=${engine}"
+			vmArg "-Djava.io.tmpdir=${engine}/.cache/tmp"
+			vmArg '-Xmx3G'
+			if (findProperty('only')) {
+				vmArg "-Dfabric-api.gametest.filter=${id}-test:${findProperty('only')}"
+			}
+		}
+	}
+}
+
+// Проверки аддона — отдельный мод рядом с ним. Какие у него есть, видно по entrypoints.
+def tests = file('src/gametest/resources/fabric.mod.json')
+if (tests.exists()) {
+	fabricApi {
+		configureTests {
+			createSourceSet = true
+			modId = "${id}-test"
+			enableGameTests = tests.text.contains('"fabric-gametest"')
+			enableClientGameTests = tests.text.contains('"fabric-client-gametest"')
+			eula = true
+		}
+	}
+}
+
+apply from: "${rootDir}/gradle/neighbours.gradle"
+
+configurations {
+	// моды, без которых проверок аддона не запустить
+	guests
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+	implementation project(path: ':', configuration: 'namedElements')
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+	options.release = 21
+}
+
+def values = [version: version]
+tasks.named('processResources') {
+	inputs.properties values
+	filesMatching('fabric.mod.json') { expand values }
+}
+
+tasks.named('jar') {
+	from("${engine}/LICENSE") { rename { "${it}_${id}" } }
+}
+
+tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn ':cargo' }
+
+// Проверки к готовому файлу и моды, которые им нужны: см. tools/ready.sh
+def remap = project.buildscript.classLoader.loadClass('net.fabricmc.loom.task.RemapJarTask')
+if (tests.exists()) {
+	def testJar = tasks.register('gametestJar', Jar) {
+		from sourceSets.gametest.output
+		archiveClassifier = 'gametest-dev'
+		destinationDirectory = layout.buildDirectory.dir('devlibs')
+	}
+	tasks.register('remapGametestJar', remap) {
+		inputFile = testJar.flatMap { it.archiveFile }
+		classpath.from sourceSets.gametest.compileClasspath
+		addNestedDependencies = false
+		archiveClassifier = 'gametest'
+		destinationDirectory = layout.buildDirectory.dir('devlibs')
+	}
+}
+tasks.register('guests', Copy) {
+	from configurations.guests
+	into layout.buildDirectory.dir('guests')
+}

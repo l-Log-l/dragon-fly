@@ -1,0 +1,11 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap'
+}
+
+apply from: '../common.gradle'
+
+dependencies {
+	// Create Fly 6.0.9-5
+	modImplementation 'maven.modrinth:create-fly:fn0H9rSj'
+	guests 'maven.modrinth:create-fly:fn0H9rSj'
+}

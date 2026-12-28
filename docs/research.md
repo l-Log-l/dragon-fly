@@ -626,6 +626,18 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
   реализуют, можно дополнять. Свои данные на корабле — по образцу [Data Attachments](https://docs.fabricmc.net/develop/serialization/data-attachments).
 - **Примеры в документах — из проверяемого кода,** как [у самого Fabric](https://docs.fabricmc.net/contributing).
 
+## Рисование в API и Create Fly
+
+- **Игра 1.21.11 рисует узлами:** сначала все складывают, что нарисовать, а команды видеокарте даёт она сама. Так же устроены события у соседей:
+  [NeoForge](https://docs.neoforged.net/docs/1.21.11/rendering/feature), [Architectury](https://docs.architectury.dev/api/events/client/client-level-render-events). Поэтому наше событие отдаёт
+  список узлов, а не буфер, и нарисованное само попадает и к Sodium, и под шейдер-пак.
+- **Замысел прочёл Codex.** Взято: своя стопка матриц каждому обработчику, глаз в осях корабля, матрица «от близкого блока» вместо координат двора,
+  ровно одно `GONE` на каждое `APPEARED`, запрет менять мир из рисования. Не взято: отдельное событие «перед кадром» — корабль и так весь кадр стоит
+  там, где его видно.
+- **Create Fly** ([исходники](https://github.com/ZurrTum/Create-Fly), CC0) носит внутри себя Flywheel и Vanillin. Место механизма Flywheel берёт у блока, а для
+  движущихся построек у него есть вложения с одной матрицей на всех — в них и лежат механизмы корабля. Другие моды, рисующие сундуки по-своему,
+  забирают их у игры так же: [Better Block Entities](https://modrinth.com/mod/better-block-entities/version/1.3.4+mc1.21.11?dep=1).
+
 ## Sodium, Iris, Lithium
 
 Читались исходники версий для 1.21.11: [Sodium](https://github.com/CaffeineMC/sodium) 0.8.x, [Iris](https://github.com/IrisShaders/Iris) 1.10.8,

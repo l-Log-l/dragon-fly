@@ -14,8 +14,9 @@ for shared in cargo gradle packs; do
 	[ -e "$snap/.cache/$shared" ] || MSYS_NO_PATHCONV=1 cmd /c mklink /J "$windows\\.cache\\$name\\.cache\\$shared" "$windows\\.cache\\$shared" > /dev/null
 done
 set +e
+# собранное аддонами у каждого своё: его не копируют и не убирают
 copy() {
-	MSYS_NO_PATHCONV=1 robocopy "$windows\\${1//\//\\}" "$windows\\.cache\\$name\\${2//\//\\}" /MIR /NFL /NDL /NJH /NJS /NP > /dev/null
+	MSYS_NO_PATHCONV=1 robocopy "$windows\\${1//\//\\}" "$windows\\.cache\\$name\\${2//\//\\}" /MIR /XD build .gradle /NFL /NDL /NJH /NJS /NP > /dev/null
 	[ $? -lt 8 ] || { echo "снимок не удался: $1"; exit 1; }
 }
 # cargo судит о переменах по меткам времени: файл из другого дерева или поправленный, пока снимок ещё собирался, показался бы ему прежним.

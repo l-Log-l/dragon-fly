@@ -104,6 +104,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	private long again;
 
 	public ClientConstructs(ClientLevel level) {
+		super(level);
 		this.level = level;
 		walking = new Walking(level, this) {
 			@Override

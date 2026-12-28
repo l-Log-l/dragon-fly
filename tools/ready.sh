@@ -6,7 +6,7 @@
 #   bash tools/gradle.sh remapJar remapGametestJar guests  сам jar, проверки к нему и моды, с которыми он дружит
 #   bash tools/ready.sh [show water…]                      проверка; код — сколько упало
 #
-# show+sodium, show+iris, light@probe — как в tools/scenes.sh; WITH=sodium,iris,lithium — эти моды всем, и серверу, и обычному запуску.
+# show+sodium, show+iris, light@probe, :create — как в tools/scenes.sh; WITH=sodium,iris,lithium — эти моды всем, и серверу, и обычному запуску.
 # ADD=чужой.jar — вместе с чужим модом; JUST=1 — только названные сцены; save.1 save.2 — одна и та же сцена дважды.
 # TIMES=9 — только сервер, девять раз, по три сразу: так ловят то, что падает не всегда. Журналы — server-1.log, server-2.log…
 #
@@ -31,14 +31,16 @@ unset WAYLAND_DISPLAY
 # модуль Fabric из кэша Gradle
 module() { find "$api/$1" -name "*.jar" ! -name "*-sources.jar" | sort -V | tail -1; }
 
-# mods ПАПКА СПИСОК [проверки] — чистая папка игры с готовым модом и теми, кто в списке
+# mods ПАПКА СПИСОК [проверки] — чистая папка игры с готовым модом и теми, кто в списке. Проверки — самого мода или, с двоеточием, аддона
 mods() {
   rm -rf "$1" && mkdir -p "$1/mods"
   cp "$root/mod/build/libs/dragonfly-$version.jar" "$(module fabric-api)" ${ADD:-} "$1/mods/"
   local guest
   for guest in ${2//,/ }; do cp "$root/mod/build/guests/$guest.jar" "$1/mods/"; done
+  local from=$root/mod tests=dragonfly
+  case ${3:-} in :*) from=$root/addons/${3#:} tests=dragonfly-${3#:}; cp "$from"/build/guests/*.jar "$1/mods/" ;; esac
   if [ -n "${3:-}" ]; then
-    cp "$root/mod/build/devlibs/dragonfly-$version-gametest.jar" "$(module fabric-client-gametest-api-v1)" "$1/mods/"
+    cp "$from/build/devlibs/$tests-$version-gametest.jar" "$(module fabric-client-gametest-api-v1)" "$1/mods/"
     python3 "$root/tools/ready.py" gametest "$(module fabric-gametest-api-v1)" "$1/mods/gametest-api.jar"
   fi
 }

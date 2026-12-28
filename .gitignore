@@ -3,6 +3,8 @@
 *.log
 mod/logs/
 /mod/natives/
+/addons/*/build/
+/addons/*/.gradle/
 __pycache__/
 
 # чужие модели и пробы: только на этой машине

@@ -7,17 +7,6 @@ base.archivesName = 'dragonfly'
 // Движок лежит в корне проекта, рядом с модом.
 def engine = rootDir.parentFile
 
-// С этими модами Dragon Fly работает вместе. Для сборки нужны только их классы, в сам мод из них ничего не попадает. В игру их зовут по имени:
-// -Pwith=sodium,iris. Номера версий — с Modrinth: 0.8.14, 1.10.8 и 0.21.4.
-def friends = [sodium: 'rkdTcxoT', iris: 'ka9PDlsN', lithium: 'Ow7wA0kG']
-def invited = (findProperty('with') ?: '').split(',').findAll()
-// Шейдер-пак для игры с Iris: -Ppack=probe — наш пробный, иначе — скачанный в .cache/packs. Через двоеточие — его настройки: -Ppack=probe:VIEW=1.
-def (pack, choices) = "${findProperty('pack') ?: ''}:".split(':', -1)
-def packFile = [file("src/gametest/packs/${pack}"), new File(engine, ".cache/packs/${pack}"), new File(engine, ".cache/packs/${pack}.zip")].find { pack && it.exists() }
-if (pack && !packFile) {
-	throw new GradleException("Нет шейдер-пака ${pack}")
-}
-
 loom {
 	splitEnvironmentSourceSets()
 	accessWidenerPath = file('src/main/resources/dragonfly.accesswidener')
@@ -64,25 +53,17 @@ fabricApi {
 	}
 }
 
-repositories {
-	exclusiveContent {
-		forRepository { maven { url = 'https://api.modrinth.com/maven' } }
-		filter { includeGroup 'maven.modrinth' }
-	}
-}
+// Sodium, Iris и Lithium: Dragon Fly работает с ними вместе. Для сборки нужны только их классы, в сам мод из них ничего не попадает.
+apply from: 'gradle/neighbours.gradle'
 
 dependencies {
 	modCompileOnly "maven.modrinth:lithium:${friends.lithium}"
 	modClientCompileOnly "maven.modrinth:sodium:${friends.sodium}"
 	modClientCompileOnly "maven.modrinth:iris:${friends.iris}"
 	friends.each { name, id -> guests "maven.modrinth:${name}:${id}" }
-	invited.each { modLocalRuntime "maven.modrinth:${it.contains(':') ? it : it + ':' + friends[it]}" }
-	if (invited.contains('iris')) {
-		// они лежат внутри него самого, но при разработке вложенное теряется, а без них он не прочтёт ни одного шейдер-пака
-		runtimeOnly 'org.antlr:antlr4-runtime:4.13.1'
-		runtimeOnly 'io.github.douira:glsl-transformer:3.0.0-pre3'
-		runtimeOnly 'org.anarres:jcpp:1.4.14'
-	}
+
+	// Лежит внутри файла мода и просыпается, только если рядом есть Create.
+	include project(':create')
 
 	testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
@@ -170,40 +151,3 @@ tasks.register('guests', Copy) {
 }
 
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn cargo }
-
-// Каждая проверка живёт в своей папке и чистит только её: их можно пускать одновременно.
-def scene = "clientGameTest-${findProperty('scene') ?: findProperty('show') ?: 'all'}".replaceAll(/[^\w@+-]/, '_')
-loom.runs.named('clientGameTest') {
-	runDir "build/run/${scene}"
-	vmArg "-Ddragonfly.pack=${findProperty('pack') ?: ''}"
-	// об ошибке драйвер сообщит сразу, прямо из вызова, который её сделал
-	vmArgs '-DMC_DEBUG_ENABLED=true', '-DMC_DEBUG_SYNCHRONOUS_GL_LOGS=true'
-}
-if (invited.contains('iris')) {
-	def home = layout.buildDirectory.dir("run/${scene}")
-	// Сцены с паком и без него идут разом, а задачи у них одни и те же: помни Gradle прошлый запуск, он убирал бы за ним — из чужой папки.
-	def alone = 'папка у каждой сцены своя'
-	def packs = tasks.register('packs', Copy) {
-		doNotTrackState alone
-		mustRunAfter 'deleteGameTestRunDir'
-		into home.map { it.dir('shaderpacks') }
-		if (packFile) {
-			from(packFile) { into(packFile.directory ? packFile.name : '') }
-		}
-	}
-	def packChoices = tasks.register('packChoices', WriteProperties) {
-		doNotTrackState alone
-		mustRunAfter packs
-		destinationFile = home.map { it.file("shaderpacks/${packFile?.name ?: 'none'}.txt") }
-		choices.split(',').findAll().each { property(*it.split('=', 2)) }
-	}
-	def packName = tasks.register('packName', WriteProperties) {
-		doNotTrackState alone
-		mustRunAfter 'deleteGameTestRunDir'
-		destinationFile = home.map { it.file('config/iris.properties') }
-		properties([shaderPack: packFile?.name ?: '', enableShaders: "${packFile != null}", disableUpdateMessage: 'true', maxShadowRenderDistance: '32'])
-	}
-	tasks.named('runClientGameTest') { dependsOn packs, packChoices, packName }
-}
-def mine = gradle.startParameter.taskNames.any { it.contains('ClientGameTest') } ? scene : 'gameTest'
-tasks.named('deleteGameTestRunDir') { delete = [layout.buildDirectory.dir("run/${mine}")] }

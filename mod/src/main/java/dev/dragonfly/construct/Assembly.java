@@ -322,10 +322,13 @@ public final class Assembly {
 		/**
 		 * Что станет нулём, если блоки занимают отсюда досюда: конструкция ляжет посередине и в наименьшем числе секций. Ящик, поставленный на угол,
 		 * занял бы их восемь, а с ними восемь сеток и четыре чанка, — вместо одной.
+		 *
+		 * <p>И, если места хватает, чётная клетка останется чётной: от этого зависит, как у Create повёрнуты зубья шестерни и как ложатся шахматные
+		 * узоры. Иначе при сборке всё это разом перещёлкнулось бы.
 		 */
 		private static int anchor(int low, int high) {
-			int size = high - low + 1, sections = size + 15 >> 4;
-			return low - (sections * 16 - size >> 1) + (sections >> 1) * 16;
+			int size = high - low + 1, sections = size + 15 >> 4, spare = sections * 16 - size, start = low - (spare >> 1);
+			return (spare == 0 ? start : start & ~1) + (sections >> 1) * 16;
 		}
 	}
 

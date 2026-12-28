@@ -14,6 +14,7 @@ import static dev.dragonfly.gametest.Shipyard.put;
 import static dev.dragonfly.gametest.Shipyard.steer;
 import static dev.dragonfly.gametest.Shipyard.voyage;
 
+import dev.dragonfly.api.Construct;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.entity.Attached;
 import dev.dragonfly.yard.Yard;
@@ -80,6 +81,7 @@ public class AttachedTest {
 				frame[0] = yard(deck, ItemFrame.class).getFirst();
 				painting[0] = yard(deck, Painting.class).getFirst();
 				check(test, frame[0].getPos().equals(inYard(test, deck, 1, 4, 2)) && frame[0].getItem().is(Items.DIAMOND), "рамка у %s с %s", frame[0].getPos(), frame[0].getItem());
+				check(test, Construct.under(frame[0]) == deck && Construct.under(painting[0]) == deck, "рамка и картина не знают, что висят на корабле");
 				near(test, "картина на своём месте", 0, deck.toWorld(painting[0].getBoundingBox()).getCenter().distanceTo(canvas.getCenter()), 1e-3);
 				player[0] = guest(test, GameType.SURVIVAL);
 				put(player[0], test.absoluteVec(new Vec3(1.5, 4, 4.5)));

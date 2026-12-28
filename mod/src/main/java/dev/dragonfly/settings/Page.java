@@ -10,6 +10,7 @@ import net.fabricmc.fabric.api.gamerule.v1.GameRuleBuilder;
 import net.fabricmc.fabric.api.gamerule.v1.GameRuleEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
@@ -50,6 +51,12 @@ public final class Page implements SettingsPage {
 
 	public Component title() {
 		return Component.translatable(key());
+	}
+
+	/** {@code null} — пояснять нечего. */
+	public @Nullable Component about() {
+		String about = key() + ".description";
+		return Language.getInstance().has(about) ? Component.translatable(about) : null;
 	}
 
 	public List<Row> rows() {

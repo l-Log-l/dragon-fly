@@ -7,12 +7,15 @@ import dev.dragonfly.settings.Entry;
 import dev.dragonfly.settings.Keeper;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Настройки у игрока: какие назвал ему сервер, что ему можно менять и как о перемене попросить. Всё — в потоке игры.
@@ -75,10 +78,31 @@ public final class Desk {
 		return client.hasSingleplayerServer() || client.player.permissions().hasPermission(entry.keeper.needs) ? Lock.OPEN : Lock.RIGHTS;
 	}
 
+	/** Что сказать об этом сразу на всю страницу; {@code null} — нечего. */
+	public static @Nullable Component note(Entry<?> entry) {
+		Lock lock = lock(entry);
+		return lock == Lock.OPEN ? null : Component.translatable("screen.dragonfly.note." + lock.name().toLowerCase(Locale.ROOT));
+	}
+
+	/** То же словами, для подсказки; {@code null} — менять можно. */
+	public static @Nullable Component why(Entry<?> entry) {
+		Lock lock = lock(entry);
+		return lock == Lock.OPEN ? null : Component.translatable("screen.dragonfly.locked." + lock.name().toLowerCase(Locale.ROOT));
+	}
+
 	/** Что показывать. */
 	@SuppressWarnings("unchecked")
 	public static <T> T shown(Entry<T> entry) {
 		return (T) WANTED.getOrDefault(entry.id(), entry.get());
+	}
+
+	/** Ползунок ещё тянут. Своё видно и слышно сразу, а в файл ляжет, когда отпустят; общее подождёт. {@code false} — ждать. */
+	public static <T> boolean feel(Entry<T> entry, T value) {
+		if (entry.keeper != Keeper.PLAYER) {
+			return false;
+		}
+		entry.feel(value);
+		return true;
 	}
 
 	/** Игрок выбрал. Своё действует сразу, а о том, что общее для всех, решает сервер. */

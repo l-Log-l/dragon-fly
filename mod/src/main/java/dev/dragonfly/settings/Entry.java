@@ -102,6 +102,11 @@ public final class Entry<T> implements Setting<T>, Page.Row {
 		arrive(own);
 	}
 
+	/** Действует, но в файл не ложится: ползунок ещё тянут. */
+	public void feel(T now) {
+		arrive(kind.fit(now));
+	}
+
 	/** Выбрано на этой машине: действует и ложится в файл. */
 	public void choose(T now) {
 		own = kind.fit(now);

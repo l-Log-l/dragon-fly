@@ -4,6 +4,7 @@ import dev.dragonfly.block.BlockTraits;
 import dev.dragonfly.block.Materials;
 import dev.dragonfly.command.ConstructCommand;
 import dev.dragonfly.command.EngineCommand;
+import dev.dragonfly.command.SettingCommand;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Tickets;
 import dev.dragonfly.content.Contents;
@@ -23,6 +24,7 @@ import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.MaterialsPayload;
 import dev.dragonfly.net.MotionPayload;
+import dev.dragonfly.net.OpenPayload;
 import dev.dragonfly.net.QuakePayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.RoomsPayload;
@@ -77,6 +79,7 @@ public final class DragonFly implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(DuskPayload.TYPE, DuskPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(MaterialsPayload.TYPE, MaterialsPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(MotionPayload.TYPE, MotionPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(OpenPayload.TYPE, OpenPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(QuakePayload.TYPE, QuakePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RubblePayload.TYPE, RubblePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(RidePayload.TYPE, RidePayload.CODEC);
@@ -123,6 +126,7 @@ public final class DragonFly implements ModInitializer {
 		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> {
 			EngineCommand.register(dispatcher);
 			ConstructCommand.register(dispatcher);
+			SettingCommand.register(dispatcher);
 		});
 	}
 }

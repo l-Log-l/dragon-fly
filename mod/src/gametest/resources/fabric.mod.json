@@ -45,6 +45,7 @@
 			"dev.dragonfly.gametest.client.LateClientTest",
 			"dev.dragonfly.gametest.client.BackClientTest",
 			"dev.dragonfly.gametest.client.NetClientTest",
+			"dev.dragonfly.gametest.client.MenuClientTest",
 			"dev.dragonfly.gametest.client.DriverClientTest"],
 		"client": ["dev.dragonfly.gametest.client.DriverClientTest"]
 	},

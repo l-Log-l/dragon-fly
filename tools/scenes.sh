@@ -7,7 +7,7 @@
 cd "$(dirname "$0")/.."
 mkdir -p .cache/out
 all=${WITH:-}
-every="glue wave room show board hands part blow save late back dock light water rain home rails crash fling grip carry net lag quake dust crumbs places kinds"
+every="glue wave room show board hands part blow save late back dock light water rain home rails crash fling grip carry net lag quake dust crumbs places kinds menu"
 scenes=()
 for name in "$@"; do
 	case $name in

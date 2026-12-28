@@ -1,11 +1,13 @@
 package dev.dragonfly.client;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.dragonfly.DragonFly;
 import dev.dragonfly.block.Materials;
 import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.rubble.Rubble;
 import dev.dragonfly.client.rubble.RubbleView;
 import dev.dragonfly.client.settings.Desk;
+import dev.dragonfly.client.settings.SettingsScreen;
 import dev.dragonfly.client.sound.Studio;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
@@ -16,6 +18,7 @@ import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
 import dev.dragonfly.net.MaterialsPayload;
 import dev.dragonfly.net.MotionPayload;
+import dev.dragonfly.net.OpenPayload;
 import dev.dragonfly.net.QuakePayload;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.RoomsPayload;
@@ -32,6 +35,7 @@ import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.Identifier;
@@ -39,10 +43,19 @@ import net.minecraft.resources.Identifier;
 public final class DragonFlyClient implements ClientModInitializer {
 	/** Раньше остальных решает, новый ли это щелчок. */
 	private static final Identifier FIRST = DragonFly.id("first");
+	/** Открывает настройки. Сама ни на чём не стоит: свободных клавиш у игры с модами не осталось. */
+	private static final KeyMapping SETTINGS = new KeyMapping("key.dragonfly.settings", InputConstants.UNKNOWN.getValue(), GunView.KEYS);
 
 	@Override
 	public void onInitializeClient() {
 		Desk.register();
+		KeyBindingHelper.registerKeyBinding(SETTINGS);
+		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			while (SETTINGS.consumeClick()) {
+				client.setScreen(new SettingsScreen(null));
+			}
+		});
+		ClientPlayNetworking.registerGlobalReceiver(OpenPayload.TYPE, (payload, context) -> context.client().setScreen(new SettingsScreen(null, payload.section())));
 		ClientPlayNetworking.registerGlobalReceiver(AppearPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).appear(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LiftPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).lift(payload));
 		ClientPlayNetworking.registerGlobalReceiver(DuskPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).dusk(payload));

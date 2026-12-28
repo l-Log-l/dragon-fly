@@ -50,8 +50,10 @@ import org.jspecify.annotations.Nullable;
  */
 public final class GunView {
 	private static final GunView INSTANCE = new GunView();
+	/** Под этой надписью стоят все наши клавиши. */
+	static final KeyMapping.Category KEYS = KeyMapping.Category.register(DragonFly.id("main"));
 	/** Пока она нажата, мышь крутит ношу, а не голову. */
-	public static final KeyMapping TURN = new KeyMapping(GravityGunItem.TURN, InputConstants.KEY_R, KeyMapping.Category.register(DragonFly.id("main")));
+	public static final KeyMapping TURN = new KeyMapping(GravityGunItem.TURN, InputConstants.KEY_R, KEYS);
 
 	/** Во столько раз дальше или ближе за щелчок колеса, а крадучись — во столько. */
 	private static final double STEP = 1.12, FINE = 1.02;

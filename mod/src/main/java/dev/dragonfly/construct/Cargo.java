@@ -238,6 +238,7 @@ final class Cargo {
 			ServerConstructs constructs = ServerConstructs.of(level);
 			constructs.trail().moved(places, there);
 			constructs.glue().moved(level, order, there);
+			constructs.links().moved(cells, there);
 		}
 	}
 

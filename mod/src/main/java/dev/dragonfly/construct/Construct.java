@@ -13,6 +13,7 @@ import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Predicate;
@@ -505,6 +506,11 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 
 	@Override
 	public Body body() {
+		throw away();
+	}
+
+	@Override
+	public List<dev.dragonfly.api.Construct> connected() {
 		throw away();
 	}
 

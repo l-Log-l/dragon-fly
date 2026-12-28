@@ -364,10 +364,10 @@ public final class Orders extends Messages {
 	 * @param a Тело первого конца; 0 — мир.
 	 * @param aPointX Точка и поворот на нём.
 	 * @param loose Свободные оси: биты сдвигов x, y, z и поворотов x, y, z первого конца. Остальные заперты.
-	 * @param collide Сталкиваются ли соединённые тела.
-	 * @param turns Сколько полных оборотов единственная вращающаяся ось уже сделала: шарнир ставят заново.
+	 * @param collide Сталкиваются ли соединённые: тело с телом, а если второй — мир, то тело с рельефом.
+	 * @param swing На сколько радиан была повёрнута единственная вращающаяся ось, вместе с полными оборотами: шарнир ставят заново.
 	 */
-	public void joint(long joint, long a, long aPointX, long aPointY, long aPointZ, int aTurnX, int aTurnY, int aTurnZ, int aTurnW, long b, long bPointX, long bPointY, long bPointZ, int bTurnX, int bTurnY, int bTurnZ, int bTurnW, int loose, boolean collide, int turns) {
+	public void joint(long joint, long a, long aPointX, long aPointY, long aPointZ, int aTurnX, int aTurnY, int aTurnZ, int aTurnW, long b, long bPointX, long bPointY, long bPointZ, int bTurnX, int bTurnY, int bTurnZ, int bTurnW, int loose, boolean collide, float swing) {
 		ByteBuffer bytes = begin(40, 110);
 		bytes.putLong(joint);
 		bytes.putLong(a);
@@ -388,7 +388,7 @@ public final class Orders extends Messages {
 		bytes.putInt(bTurnW);
 		bytes.put((byte) loose);
 		bytes.put((byte) (collide ? 1 : 0));
-		bytes.putInt(turns);
+		bytes.putFloat(swing);
 	}
 
 	/** Пределы оси: блоков или радиан. */
@@ -467,6 +467,18 @@ public final class Orders extends Messages {
 		bytes.putFloat(hertz);
 		bytes.putFloat(damping);
 		bytes.putFloat(most);
+	}
+
+	/** Коробка мира, внутри которой деталь, соединённая с миром, его не задевает: здесь сел корабль, а сквозь него она ходила и в полёте. */
+	public void clear(long joint, long lowX, long lowY, long lowZ, long highX, long highY, long highZ) {
+		ByteBuffer bytes = begin(56, 56);
+		bytes.putLong(joint);
+		bytes.putLong(lowX);
+		bytes.putLong(lowY);
+		bytes.putLong(lowZ);
+		bytes.putLong(highX);
+		bytes.putLong(highY);
+		bytes.putLong(highZ);
 	}
 
 	/**

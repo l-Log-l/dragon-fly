@@ -356,6 +356,7 @@ fn drive_pressed_against_a_wall_sleeps() {
     let up = turned([0.0, 0.0, 1.0], 90.0);
     let gate = body(&mut w, &brick([5, 4, 1], PINE), at(1.0, 0.05, -5.0), Quat::IDENTITY);
     let mut hinge = Joint::hinge(End { body: None, point: at(1.0, 0.05, -4.5), turn: up }, End { body: Some(gate), point: at(0.0, 0.0, 0.5), turn: up });
+    hinge.collide = true;
     for (n, drive) in [Drive::Speed { speed: -1.0, most: -4.0 }, Drive::Reach { to: -3.0, speed: 2.0, most: 1e6 }, Drive::Swing { to: -3.0, hertz: 1.0, damping: 0.5, most: -4.0 }].into_iter().enumerate() {
         hinge.drives[3] = Some(drive);
         let j = w.add_joint(hinge).unwrap();
@@ -391,13 +392,96 @@ fn door_opens_by_the_right_hand() {
     assert!(middle[0].abs() < 2e-3 && (middle[2] + 1.0).abs() < 2e-3, "{middle:?}");
 }
 
-/// Маятник на пружине без тяготения: где он на каждом тике.
-fn swinging(edge: i32, hertz: f32, damping: f32, ticks: usize) -> Vec<f32> {
+/// Дверь толщиной в блок висит в проёме на середине своего крайнего блока. Косяк, у которого петля, ей не помеха. Проём по её ширине — дальний
+/// угол упрётся в другой косяк, если не велено с миром не сталкиваться. Ящик на пути она отодвинет и тогда, а снятая с петли встанет на пол,
+/// как всякая.
+#[test]
+fn a_door_passes_the_jamb_it_hangs_on() {
+    for (wide, collide) in [(2, true), (3, true), (2, false)] {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 1, STONE);
+        let hole = |x: i32, y: i32| (0..wide).contains(&x) && y < 3;
+        build(&mut w, (0..5).flat_map(|y| (-3..6).filter(move |&x| !hole(x, y)).map(move |x| ([x, y, 0], STONE))));
+        let up = turned([0.0, 0.0, 1.0], 90.0);
+        let door = body(&mut w, &brick([2, 3, 1], PINE), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+        let boxed = body(&mut w, &brick([1, 1, 1], PINE), at(1.0, 0.0, -1.1), Quat::IDENTITY);
+        let mut hinge = Joint::hinge(End { body: None, point: at(0.5, 0.0, 0.5), turn: up }, End { body: Some(door), point: at(0.5, 0.0, 0.5), turn: up });
+        hinge.collide = collide;
+        hinge.drives[3] = Some(Drive::Reach { to: PI / 2.0, speed: 2.0, most: -4.0 });
+        let j = w.add_joint(hinge).unwrap();
+        run(&mut w, 80);
+        let (angle, there) = (w.joint_place(j).unwrap()[3].to_degrees(), center(&w, boxed));
+        println!("проём {wide}, сталкивается с миром: {collide}; дверь открылась на {angle:.2}°, ящик в {there:.2?}");
+        if wide == 2 && collide {
+            assert!(angle < 5.0, "сквозь дальний косяк: {angle}");
+            continue;
+        }
+        assert!((angle - 90.0).abs() < 0.1, "застряла на {angle}");
+        assert!(there[0] < 1.1 || there[2] < -1.0, "дверь прошла сквозь ящик: {there:?}");
+        w.joint_mut(j).unwrap().drives[3] = Some(Drive::Reach { to: 0.0, speed: 2.0, most: -4.0 });
+        run(&mut w, 60);
+        assert!(w.joint_place(j).unwrap()[3].abs() < 2e-3);
+        w.remove_joint(j);
+        run(&mut w, 40);
+        let middle = center(&w, door);
+        assert!((middle[1] - 1.5).abs() < 0.01 && w.body(door).unwrap().asleep(), "без петли дверь в {middle:?}");
+    }
+}
+
+/// Мост висит за середину торца, и поднятый он на полблока утоплен в стену. В полёте это ничего: корабль и его мост друг друга не замечают. А
+/// сел корабль, стена стала рельефом — мост в ней и остаётся. Опускаясь, на землю он ложится, как всякий. О чужую стену он упрётся дальним
+/// концом.
+#[test]
+fn a_bridge_keeps_its_place_in_the_ship_that_landed() {
+    for landed in [true, false] {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 1, STONE);
+        build(&mut w, (0..8).flat_map(|y| (-1..4).map(move |x| ([x, y, -1], STONE))));
+        let bridge = body(&mut w, &brick([3, 1, 4], PINE), at(0.0, 2.0, 0.0), Quat::IDENTITY);
+        let mut hinge = Joint::hinge(world_end(1.5, 2.5, 0.0), end(bridge, 1.5, 0.5, 0.0));
+        hinge.collide = true;
+        hinge.clear = landed.then(|| [at(-1.1, -0.1, -1.1), at(4.1, 8.1, 0.1)]);
+        hinge.drives[3] = Some(Drive::Reach { to: -PI / 2.0, speed: 2.0, most: -4.0 });
+        let j = w.add_joint(hinge).unwrap();
+        run(&mut w, 100);
+        let up = w.joint_place(j).unwrap()[3].to_degrees();
+        println!("севший корабль: {landed}; мост поднялся на {up:.2}°, спит: {}", w.body(bridge).unwrap().asleep());
+        if !landed {
+            // дальний угол у самой стены: tg = 0,5 / 4
+            assert!((up + 82.9).abs() < 0.2, "в чужой стене мост на {up}");
+            continue;
+        }
+        assert!((up + 90.0).abs() < 0.1 && w.body(bridge).unwrap().asleep());
+        w.joint_mut(j).unwrap().drives[3] = Some(Drive::Reach { to: PI / 2.0, speed: 2.0, most: -4.0 });
+        run(&mut w, 100);
+        // 4·sin a + 0,5·cos a = 2,5
+        let down = w.joint_place(j).unwrap()[3].to_degrees();
+        assert!((down - 31.2).abs() < 0.3 && w.body(bridge).unwrap().asleep(), "на земле мост лежит на {down}");
+    }
+}
+
+/// Корабль, который держат, не спит, а груз под ним уснул. Держать его шарнир от этого не перестал.
+#[test]
+fn a_sleeping_load_still_hangs_by_its_joint() {
     let mut w = new_world();
-    w.set_gravity(0.0);
+    let beam = body(&mut w, &brick([3, 1, 1], STONE), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+    w.body_mut(beam).unwrap().held = true;
+    let load = body(&mut w, &brick([1, 1, 1], IRON), at(1.0, 399.0, 0.0), Quat::IDENTITY);
+    let j = w.add_joint(Joint::weld(end(beam, 1.5, 0.0, 0.5), end(load, 0.5, 1.0, 0.5))).unwrap();
+    run(&mut w, 60);
+    let (force, load) = (w.joint(j).unwrap().force, w.body(load).unwrap());
+    assert!(load.asleep() && !w.body(beam).unwrap().asleep());
+    assert!((force[1] / (load.mass() * 10.0) - 1.0).abs() < 0.01, "держит {force:?}, а весит груз {}", load.mass() * 10.0);
+}
+
+/// Груз на отвесной пружине, которая тянет его на блок вверх: где он на каждом тике.
+fn swinging(edge: i32, hertz: f32, damping: f32, gravity: f32, ticks: usize) -> Vec<f32> {
+    let mut w = new_world();
+    w.set_gravity(gravity);
     let half = edge as f64 / 2.0;
     let b = body(&mut w, &brick([edge; 3], if edge == 1 { WOOL } else { STONE }), at(0.0, 400.0, 0.0), Quat::IDENTITY);
-    let mut rail = Joint::slider(world_end(half, 400.0 + half, half), end(b, half, half, half));
+    let up = turned([0.0, 0.0, 1.0], 90.0);
+    let mut rail = Joint::slider(End { turn: up, ..world_end(half, 400.0 + half, half) }, End { turn: up, ..end(b, half, half, half) });
     rail.drives[0] = Some(Drive::Swing { to: 1.0, hertz, damping, most: 1e12 });
     let j = w.add_joint(rail).unwrap();
     (0..ticks)
@@ -408,27 +492,58 @@ fn swinging(edge: i32, hertz: f32, damping: f32, ticks: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Пружина обещает частоту и затухание, а не «примерно так»: сверяем с решением уравнения колебаний на каждом тике.
+/// Пружина обещает частоту и затухание, а не «примерно так»: сверяем с решением уравнения колебаний на каждом тике. Под весом груз качается
+/// так же, только вокруг места на g/ω² ниже.
 #[test]
 fn spring_swings_as_often_as_told() {
     let step = TICK as f64 / 4.0;
-    for (hertz, damping) in [(1.0f32, 0.1f32), (0.25, 0.02), (3.0, 0.3), (0.5, 0.7), (1.0, 1.0), (2.0, 1.6)] {
-        let (light, heavy) = (swinging(1, hertz, damping, 200), swinging(5, hertz, damping, 200));
+    let cases = [(1.0f32, 0.1f32), (0.25, 0.02), (3.0, 0.3), (0.5, 0.7), (1.0, 1.0), (2.0, 1.6)];
+    for ((hertz, damping), gravity) in cases.into_iter().flat_map(|case| [(case, 0.0), (case, 10.0)]) {
+        let (light, heavy) = (swinging(1, hertz, damping, gravity, 200), swinging(5, hertz, damping, gravity, 200));
         // y(t) = e^(−ζωt)·(−cos ωₐt − B·sin ωₐt); тело стояло и подшагом раньше, отсюда B
         let (w, z) = (2.0 * std::f64::consts::PI * hertz as f64, damping as f64);
         let (slow, fast) = (z * w, w * (z * z - 1.0).abs().sqrt());
         let part = |t: f64| if z < 1.0 { ((fast * t).cos(), (fast * t).sin()) } else if z == 1.0 { (1.0, t) } else { ((fast * t).cosh(), (fast * t).sinh()) };
         let (c, s) = part(step);
         let b = (c - (-slow * step).exp()) / s;
+        let rest = 1.0 - gravity as f64 / (w * w);
         let mut worst = 0.0f64;
         for (tick, (&one, &two)) in light.iter().zip(&heavy).enumerate() {
             let t = (tick + 1) as f64 * TICK as f64;
             let (c, s) = part(t);
-            let want = 1.0 - (-slow * t).exp() * (c + b * s);
+            let want = rest * (1.0 - (-slow * t).exp() * (c + b * s));
             worst = worst.max((one as f64 - want).abs()).max((two as f64 - want).abs());
         }
-        println!("{hertz} раз в секунду, затухание {damping}: от формулы отошли на {worst:.1e}");
-        assert!(worst < 1e-4, "{hertz} Гц, затухание {damping}: ошибка {worst}");
+        println!("{hertz} раз в секунду, затухание {damping}, тяготение {gravity}: от формулы отошли на {worst:.1e}, а место {rest:.3}");
+        assert!(worst < 1e-4 * rest.abs().max(1.0), "{hertz} Гц, затухание {damping}, тяготение {gravity}: ошибка {worst}");
+    }
+}
+
+/// Сколько угодно самых тугих пружин не раскачают то, что на них стоит, даже без всякого затухания.
+#[test]
+fn many_stiff_springs_do_not_blow_up() {
+    for (hertz, damping, each) in [(20.0, 0.0, 1), (20.0, 0.3, 4), (12.0, 0.0, 4), (3.0, 0.3, 1), (1000.0, 0.05, 2)] {
+        let mut w = new_world();
+        let floor = body(&mut w, &brick([5, 1, 5], STONE), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+        let mut joints = Vec::new();
+        for (x, z) in [(0.5, 0.5), (4.5, 0.5), (0.5, 4.5), (4.5, 4.5)] {
+            for _ in 0..each {
+                let mut leg = Joint::new(world_end(x, 400.5, z), end(floor, x, 0.5, z), [Axis::Free; 6]);
+                leg.drives[1] = Some(Drive::Swing { to: 0.0, hertz, damping, most: 1e12 });
+                joints.push(w.add_joint(leg).unwrap());
+            }
+        }
+        let mass = w.body(floor).unwrap().mass();
+        // боком: тогда качаются и ход, и наклон
+        w.strike(floor, [mass * 0.2, -mass, 0.0], at(4.5, 400.5, 2.5));
+        let mut worst = 0.0f32;
+        for tick in 0..200 {
+            w.step(TICK);
+            let far = joints.iter().map(|&j| w.joint_place(j).unwrap()[1].abs()).fold(0.0, f32::max);
+            assert!(far < 0.6, "{hertz} Гц, затухание {damping}, на углу по {each}: на {tick}-м тике угол ушёл на {far}");
+            worst = worst.max(far);
+        }
+        println!("{hertz} Гц, затухание {damping}, на углу по {each}: дальше всего ушли на {worst:.4}");
     }
 }
 
@@ -445,7 +560,7 @@ fn turns_survive_a_new_joint() {
     let old = w.joint_place(j).unwrap()[3];
     assert!((old - 21.0).abs() < 2e-3, "{old}");
     w.remove_joint(j);
-    hinge.wound((old / (2.0 * PI)).round() as i32);
+    hinge.wound(old);
     hinge.drives[3] = Some(Drive::Reach { to: 0.0, speed: 12.0, most: 1e9 });
     let j = w.add_joint(hinge).unwrap();
     assert!((w.joint_place(j).unwrap()[3] - old).abs() < 1e-5);
@@ -453,4 +568,21 @@ fn turns_survive_a_new_joint() {
     assert!(w.body(b).unwrap().spin[0] < -5.0, "раскручивается обратно все три оборота, а не кратчайшим путём: {:?}", w.body(b).unwrap().spin);
     run(&mut w, 80);
     assert!(w.joint_place(j).unwrap()[3].abs() < 2e-3);
+}
+
+/// Дверь открыта ровно назад: 180° и −180° — одно и то же место. Поставленная заново, она помнит, с какой стороны туда пришла: иначе
+/// пределы погнали бы её на полный круг.
+#[test]
+fn a_half_turn_keeps_its_side() {
+    for by in [179.999, 180.0, 180.001] {
+        for last in [PI, -PI, 3.0 * PI] {
+            let mut w = new_world();
+            let b = body(&mut w, &brick([2, 2, 2], STONE), at(0.0, 400.0, 0.0), turned([1.0, 0.0, 0.0], by));
+            let mut hinge = Joint::hinge(world_end(0.0, 400.0, 0.0), end(b, 0.0, 0.0, 0.0));
+            hinge.wound(last);
+            let j = w.add_joint(hinge).unwrap();
+            let now = w.joint_place(j).unwrap()[3];
+            assert!((now - last).abs() < 1e-3, "повёрнута на {by}°: помнили {last}, стало {now}");
+        }
+    }
 }

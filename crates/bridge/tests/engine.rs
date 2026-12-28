@@ -645,7 +645,7 @@ fn bad_orders_are_named_and_skipped() {
     game.order(Order::Place { body: body_id(0), pose: far });
     game.order(Order::Move { body: body_id(0), pose: pose(0.0, -3.32e7, 0.0) });
     let still = Quat::IDENTITY;
-    game.order(Order::Joint { joint: body_id(0), a: body_id(0), a_point: [0; 3], a_turn: still, b: 0, b_point: at(0.0, -3.4e7, 0.0), b_turn: still, loose: 0, collide: false, turns: 0 });
+    game.order(Order::Joint { joint: body_id(0), a: body_id(0), a_point: [0; 3], a_turn: still, b: 0, b_point: at(0.0, -3.4e7, 0.0), b_turn: still, loose: 0, collide: false, swing: 0.0 });
     let report = game.tick();
     assert_eq!((report.moved.len(), report.troubles.len()), (1, 4), "{:?}", report.troubles);
     assert!(report.troubles[..3].iter().all(|t| t.ends_with("поза за краем мира")), "{:?}", report.troubles);
@@ -667,7 +667,7 @@ fn a_joint_is_driven_and_its_break_is_told() {
     // четверть оборота вокруг z: ось x рамки смотрит вверх
     let half = (0.5f64.sqrt() * (1u64 << 30) as f64) as i32;
     let up = Quat { x: 0, y: 0, z: half, w: half };
-    game.order(Order::Joint { joint: hinge, a: 0, a_point: at(0.0, 5.0, 0.5), a_turn: up, b: door, b_point: at(0.0, 0.0, 0.5), b_turn: up, loose: 1 << 3, collide: false, turns: 2 });
+    game.order(Order::Joint { joint: hinge, a: 0, a_point: at(0.0, 5.0, 0.5), a_turn: up, b: door, b_point: at(0.0, 0.0, 0.5), b_turn: up, loose: 1 << 3, collide: false, swing: 12.0 });
     let angle = |game: &mut Game| {
         let answer = game.ask(Question::Joint { joint: hinge });
         let mut from = Reader::new(&answer);
@@ -746,12 +746,13 @@ fn life(game: &mut Game, r: &mut Random, tick: u64) {
             b_turn: Quat::IDENTITY,
             loose: 0b111000,
             collide: true,
-            turns: 0,
+            swing: 0.0,
         };
         game.order(joint);
         game.order(Order::Motor { joint: body_id(0), axis: 4, speed: 3.0, most: 5000.0 });
         game.order(Order::Reach { joint: body_id(0), axis: 3, to: 2.0, speed: 1.0, most: -4.0 });
         game.order(Order::Swing { joint: body_id(0), axis: 5, to: -0.5, hertz: 0.7, damping: 0.1, most: -4.0 });
+        game.order(Order::Clear { joint: body_id(0), low: at(-1.0, 0.0, 0.0), high: at(3.0, 2.0, 1.0) });
     }
     let id = body_id(r.next() % 8);
     let push = [0; 3].map(|_| r.signed() as f32 * 20000.0);

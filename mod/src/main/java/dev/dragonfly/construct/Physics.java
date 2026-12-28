@@ -13,6 +13,7 @@ import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pressed;
 import dev.dragonfly.engine.protocol.Settings;
 import dev.dragonfly.engine.protocol.Smashed;
+import dev.dragonfly.engine.protocol.Snapped;
 import dev.dragonfly.engine.protocol.Struck;
 import dev.dragonfly.terrain.Terrain;
 import java.nio.ByteBuffer;
@@ -105,6 +106,7 @@ public final class Physics implements AutoCloseable, Report.Listener {
 		book = new BlockBook(level, orders);
 		terrain = new Terrain(level, orders, book);
 		constructs.all().forEach(ServerConstruct::disembody);
+		constructs.links().lost();
 		constructs.flesh().forget();
 	}
 
@@ -178,6 +180,11 @@ public final class Physics implements AutoCloseable, Report.Listener {
 	@Override
 	public Report.@Nullable Cells loose(Loose now) {
 		return constructs.parting().loose(now);
+	}
+
+	@Override
+	public void snapped(Snapped now) {
+		constructs.links().snapped(now.joint);
 	}
 
 	@Override

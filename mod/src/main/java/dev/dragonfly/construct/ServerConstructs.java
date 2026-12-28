@@ -23,7 +23,10 @@ import dev.dragonfly.mixin.LevelAccessor;
 import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.yard.Broom;
 import dev.dragonfly.yard.Yard;
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -105,6 +108,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private final Parting parting;
 	private final Grips grips;
 	private final Flesh flesh;
+	private final Links links;
 	/** Поднимаются с диска: их чанки ещё загружаются. */
 	private final Set<ServerConstruct> arriving = new LinkedHashSet<>();
 	/** Сколько конструкций держит каждый чанк мира. */
@@ -146,6 +150,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		parting = new Parting(level, this);
 		grips = new Grips(level, this);
 		flesh = new Flesh(level, this, handles);
+		links = new Links(level, this, handles);
 		storm = new Storm(level);
 	}
 
@@ -200,6 +205,12 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return flesh;
 	}
 
+	/** Кто с кем соединён. */
+	Links links() {
+		ledger();
+		return links;
+	}
+
 	/** Моторы, чтобы её вести. */
 	Tow tow(ServerConstruct construct) {
 		return new Tow(this, construct, handles.next());
@@ -239,8 +250,18 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (ledger == null) {
 			ledger = level.getDataStorage().computeIfAbsent(Ledger.TYPE);
 			ledger.living = () -> all().stream().map(ServerConstruct::entry).filter(Objects::nonNull).toList();
+			IntSet plots = new IntOpenHashSet();
+			ledger.resting.values().forEach(entry -> plots.add(entry.plot()));
+			links.load(ledger.joints.get(), plots::contains);
+			ledger.joints = links::joints;
 		}
 		return ledger;
+	}
+
+	/** Появилось или пропало что-то, о чём на диске должны узнать скоро. */
+	void save() {
+		ledger().setDirty();
+		record = true;
 	}
 
 	/** Куда переехали блоки, которые помнят по координатам. */
@@ -363,10 +384,10 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Убирает конструкцию насовсем. Блоков на её месте остаться не должно. */
 	public void discard(ServerConstruct construct) {
 		glue().forget(construct.plot);
+		links().vanished(construct.plot);
 		ledger().ruins.put(construct.plot, new Ledger.Ruin(construct.plot, List.copyOf(construct.columns())));
 		drop(construct);
-		ledger().setDirty();
-		record = true;
+		save();
 	}
 
 	/** Стирает с диска места исчезнувших конструкций, когда их чанки выгрузятся. */
@@ -389,6 +410,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	}
 
 	private void drop(ServerConstruct construct) {
+		List<ServerConstruct> company = links().company(construct);
+		links().leaves(construct.plot);
 		letGo(construct);
 		grips.release(construct);
 		watching.vanish(construct);
@@ -402,6 +425,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		handles.release(construct.id);
 		arriving.remove(construct);
 		newborn.remove(construct);
+		company.stream().filter(one -> one != construct).forEach(this::gather);
 	}
 
 	/** Блоки мира из этой коробки только что стали конструкцией. */
@@ -577,8 +601,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			motion(construct, Vec3.ZERO, Vec3.ZERO);
 		}
 		hold(construct);
-		ledger().setDirty();
-		record = true;
+		save();
 	}
 
 	private void hold(ServerConstruct construct) {
@@ -653,7 +676,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Дальше тикают блоки и существа. */
 	public void begin() {
 		handles.tick();
-		if (physics != null && physics.world().follow()) {
+		if (physics != null && physics.world().outdated()) {
+			links().remember();
+			physics.world().follow();
 			// новому движку могли рассказать не всё, а на палубах уже стоят
 			all().stream().filter(construct -> !construct.embodied() && !arriving.contains(construct)).toList().forEach(this::tell);
 		}
@@ -665,6 +690,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			impacts.act();
 			parting.act(impacts);
 			impacts.settle();
+			links().farewell();
 		}
 		if (physics != null && runs()) {
 			for (ServerConstruct construct : List.copyOf(all())) {
@@ -745,6 +771,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			}
 			ledger().setDirty();
 		}
+		links().end();
 		if (physics != null && runs()) {
 			walking.weigh(physics.orders(), flesh);
 			flesh.lead(physics.orders());
@@ -851,7 +878,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	// кто кому нужен
 
-	/** Кого пора поднять с диска, кого — положить, а кто живёт или замирает вместе с миром вокруг. */
+	/** Кого пора поднять с диска, кого — положить, а кто живёт или замирает вместе с миром вокруг. Соединённые — всегда все вместе. */
 	private void look() {
 		for (Ledger.Entry entry : List.copyOf(ledger().resting.values())) {
 			Shadow shadow = entry.shadow();
@@ -859,24 +886,45 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				wake(entry);
 			}
 		}
+		Int2IntMap companies = links().companies();
+		// чьи компании живут, какие нужны и каким на диск ещё рано
+		IntSet live = new IntOpenHashSet(), needed = new IntOpenHashSet(), early = new IntOpenHashSet();
 		for (ServerConstruct construct : List.copyOf(all())) {
+			int company = companies.getOrDefault(construct.plot, construct.plot);
+			if (!construct.ready()) {
+				early.add(company);
+			} else if (construct.bounds().maxY < level.getMinY() - VOID) {
+				lose(construct);
+			} else {
+				Shadow shadow = new Shadow(construct.frame(), construct.box());
+				boolean lives = lives(shadow);
+				if (lives) {
+					live.add(company);
+				}
+				if (lives || seen(shadow, LATE) || construct.called > level.getGameTime()) {
+					needed.add(company);
+				}
+			}
+		}
+		for (ServerConstruct construct : List.copyOf(all())) {
+			int company = companies.getOrDefault(construct.plot, construct.plot);
 			if (!construct.ready()) {
 				continue;
 			}
-			if (construct.bounds().maxY < level.getMinY() - VOID) {
-				lose(construct);
-				continue;
-			}
-			Shadow shadow = new Shadow(construct.frame(), construct.box());
-			boolean lives = lives(shadow);
+			boolean lives = live.contains(company);
 			if (construct.live() != lives) {
 				construct.live(lives);
 				hold(construct);
 			}
-			if (lives || seen(shadow, LATE) || construct.called > level.getGameTime()) {
+			if (needed.contains(company)) {
 				construct.lonely = 0;
 				Crew.disembark(level, construct);
-			} else if (++construct.lonely > PATIENCE) {
+			} else if (++construct.lonely <= PATIENCE) {
+				early.add(company);
+			}
+		}
+		for (ServerConstruct construct : List.copyOf(all())) {
+			if (construct.lonely > PATIENCE && !early.contains(companies.getOrDefault(construct.plot, construct.plot))) {
 				rest(construct);
 			}
 		}
@@ -958,24 +1006,45 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	// с диска и на диск
 
+	/** Поднимает её, а с ней и всех, с кем она соединена. */
 	private ServerConstruct wake(Ledger.Entry entry) {
+		IntList plots = links().company(entry.plot());
+		List<Ledger.Entry> company = ledger().resting.values().stream().filter(one -> plots.contains(one.plot())).toList();
+		boolean lives = company.stream().anyMatch(one -> lives(one.shadow()));
+		company.forEach(one -> raise(one, lives));
+		return find(entry.uuid());
+	}
+
+	private void raise(Ledger.Entry entry, boolean lives) {
 		ledger().resting.remove(entry.uuid());
 		ServerConstruct construct = new ServerConstruct(level, entry.uuid(), handles.next(), entry.plot(), Frame.of(entry.pose()));
 		construct.recall(entry);
-		construct.live(lives(entry.shadow()));
+		construct.live(lives);
 		entry.columns().forEach(construct::take);
 		add(construct);
 		cover(construct, construct.frame(), entry.box());
 		arriving.add(construct);
-		return construct;
 	}
 
 	private void arrive(ServerConstruct construct) {
 		arriving.remove(construct);
 		construct.changedAll();
 		tell(construct);
+		gather(construct);
 		Sky.spill(construct);
 		appeared(construct, Origin.LOADED);
+	}
+
+	/** Соединённые трогаются с места вместе: пока хоть одна ещё загружается, остальные её ждут. */
+	private void gather(ServerConstruct construct) {
+		List<ServerConstruct> company = links().company(construct);
+		boolean waits = !company.stream().allMatch(ServerConstruct::embodied);
+		for (ServerConstruct one : company) {
+			if (one.awaits != waits) {
+				one.awaits = waits;
+				hold(one);
+			}
+		}
 	}
 
 	/** Родилась ли она в этом тике из блоков, которые только что стояли в другом месте: игрок должен увидеть её в тот же миг. */
@@ -994,6 +1063,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		boolean born = !construct.embodied();
 		construct.tell(physics.orders(), physics.book());
 		track(construct);
+		if (born && construct.embodied()) {
+			links().born(construct.plot);
+		}
 		if (born && construct.embodied() && !construct.gone()) {
 			newborn.add(construct);
 			Crew.disembark(level, construct);
@@ -1025,8 +1097,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Кладёт конструкцию на диск вместе со всеми, кто на ней. */
 	public void rest(ServerConstruct construct) {
 		ledger().resting.put(construct.uuid, construct.entry());
-		ledger().setDirty();
-		record = true;
+		save();
 		Attached.untie(level, construct);
 		Crew.embark(level, construct);
 		drop(construct);
@@ -1129,6 +1200,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	@Override
 	public void changed(BlockPos pos) {
 		impacts.changed(pos);
+		if (ledger != null && !moving) {
+			links.changed(pos);
+		}
 		super.changed(pos);
 		if (physics != null && !Yard.contains(pos)) {
 			physics.terrain().changed(SectionPos.asLong(pos));

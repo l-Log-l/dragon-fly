@@ -1,6 +1,7 @@
 package dev.dragonfly.api;
 
 import dev.dragonfly.api.physics.Body;
+import dev.dragonfly.api.physics.Joint;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstructs;
@@ -208,6 +209,9 @@ public interface Construct {
 
 	/** Масса, силы, скорости. */
 	Body body();
+
+	/** Она сама и все, с кем её держат {@linkplain Joint соединения}, прямо или через других: машина вместе с колёсами. Мир не в счёт. */
+	List<Construct> connected();
 
 	/**
 	 * Отделяет от неё эти блоки: дальше они — своя конструкция.

@@ -107,14 +107,19 @@ impl World {
         let mut apart: BTreeSet<(usize, usize)> = BTreeSet::new();
         // связанные намертво и просыпаются вместе
         let mut bonds = Vec::new();
+        // соединённые с миром, которым велено с ним не сталкиваться
+        let mut through: BTreeSet<usize> = BTreeSet::new();
         for (_, joint) in self.joints.iter() {
-            if let (Some(a), Some(b)) = (joint.a.body, joint.b.body) {
-                let (a, b) = (place(a), place(b));
-                join(&mut root, a, b);
-                bonds.push((a, b));
-                if !joint.collide {
-                    apart.insert((a.min(b), a.max(b)));
+            match (joint.a.body.map(place), joint.b.body.map(place)) {
+                (Some(a), Some(b)) => {
+                    join(&mut root, a, b);
+                    bonds.push((a, b));
+                    if !joint.collide {
+                        apart.insert((a.min(b), a.max(b)));
+                    }
                 }
+                (Some(one), None) | (None, Some(one)) if !joint.collide => _ = through.insert(one),
+                _ => {}
             }
         }
         let close = |i: usize, k: usize, spare: f32| {
@@ -196,7 +201,8 @@ impl World {
                 let more = if body.asleep() { SPARE } else { 0.0 };
                 let space = wider(space, fine(more));
                 (solid, waits, wet) = self.survey(&space, &girth.wider(more));
-                // стена границы держит так же, как рельеф
+                solid &= !through.contains(&i);
+                // стена границы держит так же, как рельеф, и всякого
                 solid |= self.ground.walled(&space);
             }
             if solid {
@@ -231,7 +237,7 @@ impl World {
             let (g, _) = seat[first];
             if g != usize::MAX {
                 let ends = ends.map(|e| e.map(|i| seat[i].1));
-                groups[g].links.push(Link { id, joint: *joint, a: ends[0], b: ends[1], load: [[0.0; 3]; 2], broken: false });
+                groups[g].links.push(Link { id, joint: *joint, a: ends[0], b: ends[1], load: [[0.0; 3]; 2], tight: false, broken: false });
                 groups[g].substeps = groups[g].substeps.max(LEAST);
             }
         }

@@ -480,12 +480,12 @@ impl Space {
                 }
             }
 
-            Order::Joint { joint, a, a_point, a_turn, b, b_point, b_turn, loose, collide, turns } => {
+            Order::Joint { joint, a, a_point, a_turn, b, b_point, b_turn, loose, collide, swing } => {
                 let end = |body: u64, point, turn| End { body: (body != 0).then_some(body), point, turn };
                 let axes = [0, 1, 2, 3, 4, 5].map(|i| if loose >> i & 1 == 1 { Axis::Free } else { Axis::Locked });
                 let mut made = Joint::new(end(a, a_point, a_turn), end(b, b_point, b_turn), axes);
                 made.collide = collide;
-                made.wound(turns);
+                made.wound(swing);
                 if !self.world.add_joint_as(joint, made) {
                     return Err("номер занят, тела нет или оба конца на одном теле");
                 }
@@ -508,6 +508,9 @@ impl Space {
             Order::Idle { joint, axis } => self.axis(joint, axis, |j, i| j.drives[i] = None)?,
             Order::Strength { joint, force, torque } => {
                 self.world.joint_mut(joint).ok_or("такого шарнира нет")?.strength = [force.max(0.0), torque.max(0.0)];
+            }
+            Order::Clear { joint, low, high } => {
+                self.world.joint_mut(joint).ok_or("такого шарнира нет")?.clear = Some([low, high]);
             }
             Order::Detach { joint } => {
                 if !self.world.remove_joint(joint) {

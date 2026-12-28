@@ -1022,7 +1022,7 @@ impl World {
         let known = |id: Id| self.bodies.get(id).is_some();
         self.joints.iter().all(|(_, j)| [j.a.body, j.b.body].into_iter().flatten().all(known) && j.a.body != j.b.body)
             && self.memory.iter().all(|(&(a, b), m)| known(a) && (b == 0 || known(b)) && m.sound())
-            && self.joints.iter().all(|(_, j)| [&j.a, &j.b].into_iter().all(|end| end.turn.is_turn() && inside_world(end.point)))
+            && self.joints.iter().all(|(_, j)| [&j.a, &j.b].into_iter().all(|end| end.turn.is_turn() && inside_world(end.point)) && j.clear.iter().flatten().all(|&at| inside_world(at)))
             && self.bodies.iter().all(|(_, b)| b.sound())
             && self.cords.iter().all(|(_, c)| c.sound() && c.bodies().all(known))
             && self.ground.weights.all().iter().all(|sums| sums.mass <= MAX_BLOCK && sums.in_reach(1 << 10))

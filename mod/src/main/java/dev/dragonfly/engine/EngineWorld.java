@@ -161,13 +161,18 @@ public final class EngineWorld implements AutoCloseable {
 		return all.buffer;
 	}
 
+	/** Появился ли новый движок, и пора ли {@linkplain #follow переезжать}. */
+	public boolean outdated() {
+		return engine != Engines.current();
+	}
+
 	/**
 	 * Переезжает в новый движок, если он появился. Звать между {@link #finish} и {@link #start}.
 	 *
 	 * @return переехал ли
 	 */
 	public boolean follow() {
-		if (engine == Engines.current()) {
+		if (!outdated()) {
 			return false;
 		}
 		Engine next = Engines.enter();

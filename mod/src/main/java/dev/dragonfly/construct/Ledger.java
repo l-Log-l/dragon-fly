@@ -128,7 +128,9 @@ final class Ledger extends SavedData {
 			Codec.INT.optionalFieldOf("next_plot", 0).forGetter(l -> l.next),
 			Ruin.CODEC.listOf().optionalFieldOf("ruins", List.of()).forGetter(l -> List.copyOf(l.ruins.values())),
 			Trail.CODEC.optionalFieldOf("trail").forGetter(l -> Optional.of(l.trail)),
-			Glue.CODEC.optionalFieldOf("glue").forGetter(l -> Optional.of(l.glue))
+			Glue.CODEC.optionalFieldOf("glue").forGetter(l -> Optional.of(l.glue)),
+			// испортится одно соединение — пусть пропадут они, а не корабли
+			ServerJoint.CODEC.listOf().lenientOptionalFieldOf("joints", List.of()).forGetter(l -> l.joints.get())
 	).apply(i, Ledger::new));
 
 	static final SavedDataType<Ledger> TYPE = new SavedDataType<>("dragonfly_constructs", Ledger::new, CODEC, null);
@@ -144,18 +146,21 @@ final class Ledger extends SavedData {
 	/** Куда переехали блоки, которые помнят по координатам. */
 	final Trail trail;
 	final Glue glue;
+	/** Шарниры, какими они стали к этой минуте. */
+	Supplier<List<ServerJoint>> joints = List::of;
 
 	private Ledger() {
 		trail = new Trail();
 		glue = new Glue();
 	}
 
-	private Ledger(List<Entry> entries, int next, List<Ruin> ruins, Optional<Trail> trail, Optional<Glue> glue) {
+	private Ledger(List<Entry> entries, int next, List<Ruin> ruins, Optional<Trail> trail, Optional<Glue> glue, List<ServerJoint> joints) {
 		entries.forEach(entry -> resting.put(entry.uuid, entry));
 		ruins.forEach(ruin -> this.ruins.put(ruin.plot, ruin));
 		this.next = next;
 		this.trail = trail.orElseGet(Trail::new);
 		this.glue = glue.orElseGet(Glue::new);
+		this.joints = () -> joints;
 	}
 
 	private List<Entry> everything() {

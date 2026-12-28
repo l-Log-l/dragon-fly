@@ -63,7 +63,8 @@ public record Placement(Vec3i from, Rotation turn, Vec3i to) {
 		return new Frame(to.getX() + 0.5 - middle.x, to.getY(), to.getZ() + 0.5 - middle.z, quarter(turn).turn());
 	}
 
-	private static Frame quarter(Rotation turn) {
+	/** Поза, в которой всё лишь повёрнуто на столько четвертей. */
+	static Frame quarter(Rotation turn) {
 		return new Frame(0, 0, 0, new Quaterniond().rotateY(-Math.PI / 2 * turn.ordinal()));
 	}
 

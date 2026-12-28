@@ -116,6 +116,8 @@ public final class ServerConstruct extends Construct {
 	@Nullable Wave wave;
 	long waved;
 	boolean stays;
+	/** Ждёт ли она тех, с кем соединена: они ещё загружаются. */
+	boolean awaits;
 	/** Кого из её блоков достала вода. */
 	final Tide tide;
 
@@ -496,9 +498,12 @@ public final class ServerConstruct extends Construct {
 		}
 	}
 
-	/** Держать ли её тело на месте: мир вокруг замер, по ней ещё идёт волна, она закреплена или остановлены все. Посадить можно и тогда. */
+	/**
+	 * Держать ли её тело на месте: мир вокруг замер, не все соединённые с ней загрузились, по ней ещё идёт волна, она закреплена или остановлены
+	 * все. Посадить можно и тогда.
+	 */
 	boolean held() {
-		return !live || stays || pinned || landing == null && !Tuning.MOVE.get();
+		return !live || awaits || stays || pinned || landing == null && !Tuning.MOVE.get();
 	}
 
 	/**
@@ -619,6 +624,11 @@ public final class ServerConstruct extends Construct {
 	@Override
 	public Body body() {
 		return body;
+	}
+
+	@Override
+	public List<dev.dragonfly.api.Construct> connected() {
+		return List.copyOf(ServerConstructs.of(level).links().company(this));
 	}
 
 	@Override

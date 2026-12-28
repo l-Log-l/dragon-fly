@@ -51,6 +51,11 @@ const EAGER: f32 = 20.0;
 const BRAKE: f32 = 0.125;
 /// Быстрее пружина не качается, раз за подшаг: дальше шаг уже не различает качаний.
 const QUICKEST: f32 = 0.25;
+/// И сильнее этого не вязнет: она и так ползёт к месту минутами.
+const THICKEST: f32 = 1e3;
+/// На столько туже держит пружина, которая за подшаг проходит радиан своего качания; у медленной эта прибавка исчезает. С ней сколько угодно
+/// тугих пружин на одном теле его не раскачают, а просадка под грузом отходит от формулы на треть процента при трёх качаниях в секунду.
+const SOBER: f32 = 0.5;
 /// Обычное тяготение: в нём считается, что привод «сильнее веса вчетверо».
 const WEIGHT: f32 = 9.81;
 
@@ -306,6 +311,7 @@ impl Group {
             let link = &mut self.links[i as usize];
             let side = |end: Option<usize>| end.map_or((&Frame::WORLD, &Quat::IDENTITY), |i| (&desk.frames[i], &self.members[i].body.rot));
             stances[i as usize] = Some(link.joint.stance(side(link.a), side(link.b)));
+            link.tight = true;
         }
         let mut lots = take(&mut desk.lots);
         let (used, rest) = desk.heaps.deal(&mut lots);
@@ -617,8 +623,9 @@ impl Stage {
                 // Неявная пружина добавила бы затухания от себя. Здесь шаг подобран так, что тело проходит ровно столько, сколько по формуле:
                 // новая скорость — это прежняя без доли `lost` плюс `pull` на блок до цели.
                 let turn = 2.0 * PI * (hertz * time).min(QUICKEST);
+                let damping = damping.min(THICKEST);
                 let fade = damping * turn;
-                let lost = fading(2.0 * fade).clamp(1e-6, 0.9999);
+                let lost = fading(2.0 * fade);
                 let pull = if damping < 1.0 {
                     let (gone, wave) = (fading(fade), sine(0.5 * turn * (1.0 - damping * damping).sqrt()));
                     gone * gone + 4.0 * (1.0 - gone) * wave * wave
@@ -626,9 +633,27 @@ impl Stage {
                     let spread = damping + (damping * damping - 1.0).sqrt();
                     fading(turn / spread) * fading(turn * spread)
                 };
-                (pull * (to - place) / (time * lost), mass * lost / (1.0 - lost), able(most))
+                // Прежнюю скорость и путь можно возвращать хоть сразу, хоть уступая грузу. Здесь пружина уступает столько, чтобы и под ним
+                // проседать, как по формуле: на g/ω².
+                let square = turn * turn;
+                let firm = (square / pull.max(f32::MIN_POSITIVE) - 1.0).max(1e-6) + SOBER * square * square;
+                let keeps = 1.0 - lost - lost / firm;
+                let speed = keeps * self.rate(ends, stance, axis) + pull * (1.0 + firm) / (time * firm) * (to - place);
+                (speed, mass * firm, able(most))
             }
         }
+    }
+
+    /// Как быстро второй конец шарнира движется по этой оси относительно первого к началу подшага.
+    fn rate(&self, ends: [Option<usize>; 2], stance: &Stance, axis: usize) -> f32 {
+        let up = stance.axes[axis % 3];
+        let speed = |end: Option<usize>| {
+            let Some(i) = end else { return 0.0 };
+            let (velocity, spin) = self.members[i].own_speed();
+            let arm = blocks3(sub(stance.point, self.members[i].body.at));
+            dot3(&up, &if axis < 3 { add3(&velocity, &cross(&spin, &arm)) } else { spin })
+        };
+        speed(ends[1]) - speed(ends[0])
     }
 
     /// Сколько весит то, что двигает привод этой оси: масса (у поворота — момент инерции) и собственный вес (у поворота — его момент на

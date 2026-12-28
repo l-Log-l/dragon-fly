@@ -46,6 +46,7 @@ public interface dev.dragonfly.api.Construct
 	public abstract <T> T get(dev.dragonfly.api.ConstructData<T>)
 	public abstract <T> void set(dev.dragonfly.api.ConstructData<T>, T)
 	public abstract dev.dragonfly.api.physics.Body body()
+	public abstract java.util.List<dev.dragonfly.api.Construct> connected()
 	public abstract dev.dragonfly.api.Construct split(java.lang.Iterable<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
 	public abstract void land() throws dev.dragonfly.api.AssemblyException
 	public abstract void crumble()
@@ -165,6 +166,72 @@ public interface dev.dragonfly.api.physics.Body
 	public abstract double gravity()
 	public abstract void setGravity(double)
 	public abstract void setPinned(boolean)
+public interface dev.dragonfly.api.physics.Hook
+	public static dev.dragonfly.api.physics.Hook block(net.minecraft.core.BlockPos, net.minecraft.core.Direction...)
+	public static dev.dragonfly.api.physics.Hook at(net.minecraft.core.BlockPos, net.minecraft.world.phys.Vec3)
+	public static dev.dragonfly.api.physics.Hook air(net.minecraft.world.phys.Vec3)
+	public abstract net.minecraft.core.BlockPos pos()
+	public abstract net.minecraft.world.phys.Vec3 at()
+public interface dev.dragonfly.api.physics.Joint
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.physics.Joint$Gone> GONE
+	public static dev.dragonfly.api.physics.Joint$Plan weld(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook)
+	public static dev.dragonfly.api.physics.Joint$Plan hinge(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook, net.minecraft.core.Direction)
+	public static dev.dragonfly.api.physics.Joint$Plan hinge(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook, net.minecraft.world.phys.Vec3)
+	public static dev.dragonfly.api.physics.Joint$Plan slider(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook, net.minecraft.core.Direction)
+	public static dev.dragonfly.api.physics.Joint$Plan slider(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook, net.minecraft.world.phys.Vec3)
+	public static dev.dragonfly.api.physics.Joint$Plan ball(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook)
+	public static dev.dragonfly.api.physics.Joint$Plan custom(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook)
+	public static dev.dragonfly.api.physics.Joint get(net.minecraft.server.level.ServerLevel, java.util.UUID)
+	public static java.util.List<dev.dragonfly.api.physics.Joint> at(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos)
+	public static java.util.List<dev.dragonfly.api.physics.Joint> of(dev.dragonfly.api.Construct)
+	public abstract java.util.UUID uuid()
+	public abstract net.minecraft.server.level.ServerLevel level()
+	public abstract boolean exists()
+	public abstract boolean works()
+	public abstract dev.dragonfly.api.physics.Hook a()
+	public abstract dev.dragonfly.api.physics.Hook b()
+	public abstract double position()
+	public abstract double position(dev.dragonfly.api.physics.Way)
+	public abstract double force()
+	public abstract double torque()
+	public abstract void motor(dev.dragonfly.api.physics.Motor)
+	public abstract void motor(dev.dragonfly.api.physics.Way, dev.dragonfly.api.physics.Motor)
+	public abstract void remove()
+public interface dev.dragonfly.api.physics.Joint$Gone
+	public abstract void gone(dev.dragonfly.api.physics.Joint, dev.dragonfly.api.physics.Loss)
+public interface dev.dragonfly.api.physics.Joint$Plan
+	public abstract dev.dragonfly.api.physics.Joint$Plan free(dev.dragonfly.api.physics.Way...)
+	public abstract dev.dragonfly.api.physics.Joint$Plan range(double, double)
+	public abstract dev.dragonfly.api.physics.Joint$Plan range(dev.dragonfly.api.physics.Way, double, double)
+	public abstract dev.dragonfly.api.physics.Joint$Plan motor(dev.dragonfly.api.physics.Motor)
+	public abstract dev.dragonfly.api.physics.Joint$Plan motor(dev.dragonfly.api.physics.Way, dev.dragonfly.api.physics.Motor)
+	public abstract dev.dragonfly.api.physics.Joint$Plan strength(double)
+	public abstract dev.dragonfly.api.physics.Joint$Plan strength(double, double)
+	public abstract dev.dragonfly.api.physics.Joint$Plan collide(boolean)
+	public abstract dev.dragonfly.api.physics.Joint add(net.minecraft.server.level.ServerLevel)
+public final class dev.dragonfly.api.physics.Loss extends java.lang.Enum<dev.dragonfly.api.physics.Loss>
+	public static final dev.dragonfly.api.physics.Loss BROKEN
+	public static final dev.dragonfly.api.physics.Loss UNHOOKED
+	public static final dev.dragonfly.api.physics.Loss REMOVED
+	public static dev.dragonfly.api.physics.Loss[] values()
+	public static dev.dragonfly.api.physics.Loss valueOf(java.lang.String)
+public interface dev.dragonfly.api.physics.Motor
+	public static final dev.dragonfly.api.physics.Motor OFF
+	public static dev.dragonfly.api.physics.Motor speed(double)
+	public static dev.dragonfly.api.physics.Motor reach(double, double)
+	public static dev.dragonfly.api.physics.Motor spring(double, double, double)
+	public abstract dev.dragonfly.api.physics.Motor strength(double)
+	public abstract dev.dragonfly.api.physics.Motor weights(double)
+public final class dev.dragonfly.api.physics.Way extends java.lang.Enum<dev.dragonfly.api.physics.Way>
+	public static final dev.dragonfly.api.physics.Way X
+	public static final dev.dragonfly.api.physics.Way Y
+	public static final dev.dragonfly.api.physics.Way Z
+	public static final dev.dragonfly.api.physics.Way TURN_X
+	public static final dev.dragonfly.api.physics.Way TURN_Y
+	public static final dev.dragonfly.api.physics.Way TURN_Z
+	public static dev.dragonfly.api.physics.Way[] values()
+	public static dev.dragonfly.api.physics.Way valueOf(java.lang.String)
+	public boolean turns()
 public interface dev.dragonfly.api.settings.Setting<T>
 	public abstract net.minecraft.resources.Identifier id()
 	public abstract T get()

@@ -29,7 +29,7 @@ use kernel::volume::Volume;
 use std::collections::BTreeMap;
 
 /// С чего начинается снимок.
-const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD5");
+const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD6");
 
 /// Снимок не прочитан.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -216,7 +216,7 @@ fields! {
     Heap { fresh, old, since }
     Fence { low, high }
     End { body, point, turn }
-    Joint { a, b, axes, drives, collide, strength, turns, pushes, time, place, force, torque }
+    Joint { a, b, axes, drives, collide, clear, strength, turns, pushes, time, place, force, torque }
     Props { hold, first, second }
     Footing { spare, middle, bends }
     Lull { rest, props }
@@ -326,6 +326,7 @@ blanks!(
     f32 = 0.0,
     [f32; 3] = [0.0; 3],
     [i64; 3] = [0; 3],
+    [[i64; 3]; 2] = [[0; 3]; 2],
     [i32; 3] = [0; 3],
     Box<Lull> = Box::default(),
     Wear = Wear::default(),

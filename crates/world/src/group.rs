@@ -7,7 +7,7 @@
 use crate::body::{Being, Body, Swift};
 use crate::case::Case;
 use crate::cord::{Strung, Tug};
-use crate::joint::{Axis, Joint};
+use crate::joint::{Axis, Joint, RIM};
 use crate::math::{blocks, blocks3, columns, turned};
 use crate::medium::{Media, Place, Sea, Wade};
 use crate::heap::{Bench, Heaps, Lot, Strut};
@@ -346,6 +346,27 @@ impl Pair {
     }
 }
 
+/// Где двое соединённых друг друга не задевают, хотя вообще сталкиваются.
+struct Truce {
+    a: usize,
+    b: Option<usize>,
+    /// У самой оси, на которой одно вертится на другом, см. [`RIM`]: точка и ось. Без оси — вертится во все стороны.
+    pivot: Option<(Point, Option<V3>)>,
+    /// Внутри [`Joint::clear`].
+    clear: Option<[Point; 2]>,
+}
+
+impl Truce {
+    fn covers(&self, point: Point) -> bool {
+        let near = |(at, way): (Point, Option<V3>)| {
+            let away = blocks3(sub(point, at));
+            let along = way.map_or([0.0; 3], |way| scaled(&way, dot3(&way, &away)));
+            length(&sub3(&away, &along)) < RIM
+        };
+        self.pivot.is_some_and(near) || self.clear.is_some_and(|[low, high]| (0..3).all(|k| (low[k]..=high[k]).contains(&point[k])))
+    }
+}
+
 pub(crate) struct Link {
     pub id: Id,
     pub joint: Joint,
@@ -353,6 +374,8 @@ pub(crate) struct Link {
     pub b: Option<usize>,
     /// Импульс и момент импульса, переданные за тик, в осях мира.
     pub load: [V3; 2],
+    /// Решали ли его в этом тике. У спящих — нет, и сила у них прежняя.
+    pub tight: bool,
     pub broken: bool,
 }
 
@@ -493,6 +516,7 @@ pub(crate) struct Desk {
     found: Vec<bool>,
     /// Сколько за тик прошла самая быстрая точка каждого тела, не меньше, блоков: своя и та, что не дальше [`AROUND`] от него.
     paths: Vec<[f32; 2]>,
+    truces: Vec<Truce>,
     /// Кто движется, кого ведёт игра и кто спит: по биту.
     stirs: Vec<u8>,
     /// Насколько подшаг давит на каждого спящего не так, как во сне, и какие пары с какой силой давят друг на друга.
@@ -556,7 +580,7 @@ impl Group {
         let lived = if done < self.substeps { time * done as f32 } else { self.time };
         if done > 0 {
             self.roll(desk, lived / time);
-            for link in &mut self.links {
+            for link in self.links.iter_mut().filter(|link| link.tight) {
                 [link.joint.force, link.joint.torque] = link.load.map(|sum| scaled(&sum, 1.0 / lived));
             }
             self.unstring(lived);
@@ -895,6 +919,17 @@ impl Group {
             desk.cases.extend(self.members.iter().zip(&desk.frames).map(|(m, frame)| Some(Case::new(&m.body.bounds?, frame))));
             desk.found.clear();
             desk.found.resize(self.pairs.len(), false);
+            desk.truces.clear();
+            for Link { joint, a, b, .. } in self.links.iter().filter(|link| link.joint.collide) {
+                let turn = a.map_or(Quat::IDENTITY, |a| self.members[a].body.rot);
+                let pivot = joint.pivot(&turn, &b.map_or(Frame::WORLD, |b| desk.frames[b]));
+                // в паре мир всегда второй
+                let (a, b) = a.map_or((*b, None), |a| (Some(a), *b));
+                let clear = joint.clear.filter(|_| b.is_none());
+                if let (Some(a), true) = (a, pivot.is_some() || clear.is_some()) {
+                    desk.truces.push(Truce { a, b, pivot, clear });
+                }
+            }
         }
         loop {
             desk.stirs.clear();
@@ -972,16 +1007,18 @@ impl Group {
                 frames: std::mem::take(&mut desk.frames),
                 spaces: std::mem::take(&mut desk.spaces),
                 paths: std::mem::take(&mut desk.paths),
+                truces: std::mem::take(&mut desk.truces),
                 terrain: self.terrain.take(),
                 time,
             };
             let (game, found) = team.share(game, parts, ground, &mut desk.tools);
-            (self.members, desk.olds, desk.frames, desk.spaces, desk.paths, self.terrain) = (game.members, game.olds, game.frames, game.spaces, game.paths, game.terrain);
+            (self.members, desk.olds, desk.frames, desk.spaces, desk.paths) = (game.members, game.olds, game.frames, game.spaces, game.paths);
+            (desk.truces, self.terrain) = (game.truces, game.terrain);
             parts = found;
             parts.extend(spare);
         } else {
             let land = self.land(ground);
-            let near = Near { members: &self.members, olds: &desk.olds, frames: &desk.frames, spaces: &desk.spaces, paths: &desk.paths, land, ground, time };
+            let near = Near { members: &self.members, olds: &desk.olds, frames: &desk.frames, spaces: &desk.spaces, paths: &desk.paths, truces: &desk.truces, land, ground, time };
             parts[..used].iter_mut().for_each(|part| near.search(part, &mut desk.tools));
         }
         let mut woken = Vec::new();
@@ -1189,6 +1226,7 @@ pub(crate) struct Game {
     frames: Vec<Frame>,
     pub spaces: Vec<Option<[Point; 2]>>,
     paths: Vec<[f32; 2]>,
+    truces: Vec<Truce>,
     terrain: Option<Volume>,
     time: f32,
 }
@@ -1197,9 +1235,9 @@ impl Chore for Game {
     type Part = Part;
 
     fn act(&self, part: &mut Part, ground: &Ground, tools: &mut Tools, _: Option<&dyn Crew>) {
-        let Game { members, olds, frames, spaces, paths, terrain, time } = self;
+        let Game { members, olds, frames, spaces, paths, truces, terrain, time } = self;
         let land = terrain.as_ref().unwrap_or(&ground.terrain);
-        Near { members, olds, frames, spaces, paths, land, ground, time: *time }.search(part, tools);
+        Near { members, olds, frames, spaces, paths, truces, land, ground, time: *time }.search(part, tools);
     }
 }
 
@@ -1210,6 +1248,7 @@ struct Near<'a> {
     frames: &'a [Frame],
     spaces: &'a [Option<[Point; 2]>],
     paths: &'a [[f32; 2]],
+    truces: &'a [Truce],
     land: &'a Volume,
     ground: &'a Ground,
     time: f32,
@@ -1263,6 +1302,9 @@ impl Near<'_> {
         let touches = &mut tray.touches;
         if walled(0) {
             hold(&ground.fences, &body_a.volume, &Relative::from(anchor, frame_a, &body_a.before), &limits, &old.known, touches);
+        }
+        for truce in self.truces.iter().filter(|truce| (truce.a, truce.b) == (a, b) || b.is_some() && (Some(truce.a), truce.b) == (b, Some(a))) {
+            touches.retain(|touch| touch.is_wall() || !truce.covers(frame_b.point(add(anchor.map(from_block), touch.point))));
         }
         let memory = &mut pair.memory;
         memory.clear();

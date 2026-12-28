@@ -112,6 +112,7 @@ fn joints_go_on_from_a_snapshot() {
         if n == 1 {
             joint.axes[3] = Axis::Range { low: -1.0, high: 1.5 };
             joint.strength = [1e6, 1e6];
+            joint.clear = Some([at(-1.0, 0.0, 0.0), at(2.0, 3.0, 4.0)]);
         }
         w.add_joint(joint).unwrap();
     }

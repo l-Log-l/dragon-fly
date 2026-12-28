@@ -56,7 +56,7 @@ final class ServerBody implements Body {
 
 	/** Место, как бы его ни назвали, — в мире. */
 	private Vec3 place(Vec3 at) {
-		return finite(Constructs.toWorld(construct.level(), at), "место");
+		return Numbers.finite(Constructs.toWorld(construct.level(), at), "место");
 	}
 
 	@Override
@@ -66,13 +66,13 @@ final class ServerBody implements Body {
 
 	@Override
 	public void applyForce(Vec3 force, Vec3 at) {
-		Vec3 pull = finite(force, "сила"), point = place(at);
+		Vec3 pull = Numbers.finite(force, "сила"), point = place(at);
 		move(orders -> orders.push(construct.id, (float) pull.x, (float) pull.y, (float) pull.z, Pose.fixed(point.x), Pose.fixed(point.y), Pose.fixed(point.z)));
 	}
 
 	@Override
 	public void applyTorque(Vec3 torque) {
-		Vec3 twist = finite(torque, "момент");
+		Vec3 twist = Numbers.finite(torque, "момент");
 		move(orders -> orders.twist(construct.id, (float) twist.x, (float) twist.y, (float) twist.z));
 	}
 
@@ -83,7 +83,7 @@ final class ServerBody implements Body {
 
 	@Override
 	public void applyImpulse(Vec3 impulse, Vec3 at) {
-		Vec3 kick = finite(impulse, "импульс"), point = place(at);
+		Vec3 kick = Numbers.finite(impulse, "импульс"), point = place(at);
 		move(orders -> orders.strike(construct.id, (float) kick.x, (float) kick.y, (float) kick.z, Pose.fixed(point.x), Pose.fixed(point.y), Pose.fixed(point.z)));
 	}
 
@@ -91,14 +91,14 @@ final class ServerBody implements Body {
 
 	@Override
 	public void setVelocity(Vec3 velocity) {
-		finite(velocity, "скорость");
+		Numbers.finite(velocity, "скорость");
 		BodyView now = construct.view();
 		speed(velocity, now == null ? construct.spin() : new Vec3(now.spinX, now.spinY, now.spinZ));
 	}
 
 	@Override
 	public void setSpin(Vec3 spin) {
-		Vec3 turn = finite(spin, "вращение").scale(Math.PI / 180);
+		Vec3 turn = Numbers.finite(spin, "вращение").scale(Math.PI / 180);
 		BodyView now = construct.view();
 		speed(now == null ? construct.velocity() : new Vec3(now.velocityX, now.velocityY, now.velocityZ), turn);
 	}
@@ -117,10 +117,7 @@ final class ServerBody implements Body {
 
 	@Override
 	public void setGravity(double share) {
-		if (!Float.isFinite((float) share)) {
-			throw new IllegalArgumentException("Доля тяготения — не число: " + share);
-		}
-		construct.gravity(constructs().orders(), (float) share);
+		construct.gravity(constructs().orders(), (float) Numbers.finite(share, "доля тяготения"));
 	}
 
 	@Override
@@ -128,13 +125,5 @@ final class ServerBody implements Body {
 		if (construct.exists()) {
 			constructs().pin(construct, pinned);
 		}
-	}
-
-	/** Ошибку в расчётах мода лучше показать ему сразу, чем принять от него бесконечную силу. */
-	private static Vec3 finite(Vec3 value, String what) {
-		if (Float.isFinite((float) value.x) && Float.isFinite((float) value.y) && Float.isFinite((float) value.z)) {
-			return value;
-		}
-		throw new IllegalArgumentException("Не число: " + what + " " + value);
 	}
 }

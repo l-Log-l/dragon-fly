@@ -1,5 +1,6 @@
 package dev.dragonfly.client;
 
+import dev.dragonfly.Tuning;
 import dev.dragonfly.construct.Wave;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -92,6 +93,6 @@ final class Chime {
 
 	private void play(BlockPos cell, SoundEvent sound, float volume, float pitch) {
 		Vec3 at = construct.frame().out(cell.getX() + 0.5, cell.getY() + 0.5, cell.getZ() + 0.5);
-		construct.level().playLocalSound(at.x, at.y, at.z, sound, SoundSource.BLOCKS, volume, pitch, false);
+		construct.level().playLocalSound(at.x, at.y, at.z, sound, SoundSource.BLOCKS, (float) (volume * Tuning.VOLUME.get()), pitch, false);
 	}
 }

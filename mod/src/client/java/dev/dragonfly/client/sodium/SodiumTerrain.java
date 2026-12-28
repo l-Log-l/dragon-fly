@@ -1,5 +1,6 @@
 package dev.dragonfly.client.sodium;
 
+import dev.dragonfly.Tuning;
 import dev.dragonfly.client.render.Ground;
 import dev.dragonfly.client.render.Meshes;
 import dev.dragonfly.client.sodium.mixin.RenderSectionManagerAccessor;
@@ -20,7 +21,7 @@ import org.jspecify.annotations.Nullable;
 
 /** Секции мира, когда его рисует Sodium. */
 public final class SodiumTerrain {
-	/** Собирает и рисует ли Sodium и конструкции. {@code -Ddragonfly.fleet=false} — их, как и без него, собирает и рисует сама игра: так сверяют картинку. */
+	/** {@code -Ddragonfly.fleet=false} — то же, что выключенная {@link Tuning#fleet настройка}, но для сцен, где сверяют картинку. */
 	private static final boolean FLEET = !"false".equals(System.getProperty("dragonfly.fleet"));
 
 	/** Кто заведует всеми его секциями, а с ними и нашими. */
@@ -52,7 +53,7 @@ public final class SodiumTerrain {
 	}
 
 	private static @Nullable Fleet fleet() {
-		return FLEET && manager() instanceof Manager manager ? manager.dragonfly$fleet() : null;
+		return FLEET && Tuning.fleet() && manager() instanceof Manager manager ? manager.dragonfly$fleet() : null;
 	}
 
 	/** Кто собирает сетки конструкций, пока мир рисует Sodium. */

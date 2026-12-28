@@ -1,5 +1,6 @@
 package dev.dragonfly.client;
 
+import dev.dragonfly.Tuning;
 import net.minecraft.client.resources.sounds.AbstractTickableSoundInstance;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -33,7 +34,7 @@ final class Hum extends AbstractTickableSoundInstance {
 		x = hold.player.getX();
 		y = hold.player.getEyeY();
 		z = hold.player.getZ();
-		volume = left * (0.55f + 0.45f * (float) hold.strain);
+		volume = left * (0.55f + 0.45f * (float) hold.strain) * Tuning.VOLUME.get().floatValue();
 	}
 
 	@Override

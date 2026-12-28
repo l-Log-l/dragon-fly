@@ -1,5 +1,6 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.Tuning;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.block.Fluids;
 import dev.dragonfly.engine.protocol.Moved;
@@ -446,9 +447,9 @@ public final class ServerConstruct extends Construct {
 		}
 	}
 
-	/** Держать ли её тело на месте: мир вокруг замер, по ней ещё идёт волна, или она закреплена. */
+	/** Держать ли её тело на месте: мир вокруг замер, по ней ещё идёт волна, она закреплена или остановлены все. Посадить можно и тогда. */
 	boolean held() {
-		return !live || stays || pinned;
+		return !live || stays || pinned || landing == null && !Tuning.MOVE.get();
 	}
 
 	/**

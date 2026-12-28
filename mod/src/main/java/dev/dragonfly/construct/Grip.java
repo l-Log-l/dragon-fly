@@ -1,5 +1,6 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.content.Contents;
 import dev.dragonfly.entity.Ride;
@@ -21,7 +22,6 @@ final class Grip {
 	/** На столько дальше она может отстать или отлететь, пока не вырвалась, блоков. */
 	private static final double SLACK = 32;
 	/** Тяготение, блоков/с²: столько сил уходит на то, чтобы она просто висела. */
-	private static final double GRAVITY = 9.81;
 	/** Такими шагами цель подтягивается к игроку, если дальше мир уже не живёт, блоков. */
 	private static final double STEP = 4;
 	/** Пока взгляд отведён от взятой точки меньше этого, палуба под ногами висит на месте: точнее рука его не удержит. Блоков. */
@@ -102,7 +102,7 @@ final class Grip {
 	 * @throws AssemblyException она вырвалась, и вот почему
 	 */
 	boolean holds() throws AssemblyException {
-		if (!armed(player) || player.level() != construct.level()) {
+		if (!armed(player) || player.level() != construct.level() || !Tuning.MOVE.get()) {
 			return false;
 		}
 		reachable(player, construct, at);
@@ -129,7 +129,7 @@ final class Grip {
 		// вокруг точки в руке, а не вокруг центра масс: что игрок взял, то на прицеле и остаётся
 		Vec3 target = target(), way = target.subtract(held), whirl = construct.spin().cross(arm);
 		Vec3 go = Ride.host(player) == construct ? ridden(grasp, way, construct.velocity().add(whirl)) : grasp.along(way).add(carried(target));
-		tow.pull(go.subtract(whirl), spin, GRAVITY + grasp.push());
+		tow.pull(go.subtract(whirl), spin, Physics.gravity() + grasp.push());
 	}
 
 	/** Он сам стоит на ней, и цель от неё не отстаёт: насколько отведён взгляд, с такой скоростью она и летит. */

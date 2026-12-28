@@ -1,5 +1,6 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.net.GripPayload;
@@ -123,6 +124,10 @@ public final class Grips {
 
 	/** Вправе ли он её тронуть. */
 	private void allow(ServerPlayer player, ServerConstruct construct, Vec3 at) throws AssemblyException {
+		Assembly.allow(player);
+		if (!Tuning.MOVE.get()) {
+			throw Assembly.refusal("stopped");
+		}
 		ServerPlayer holder = holder(construct);
 		if (holder != null && holder != player) {
 			throw Assembly.refusal("taken", holder.getDisplayName());

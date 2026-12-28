@@ -1,5 +1,6 @@
 package dev.dragonfly.client.rubble;
 
+import dev.dragonfly.Tuning;
 import dev.dragonfly.block.Debris;
 import dev.dragonfly.block.Materials;
 import dev.dragonfly.client.ClientConstruct;
@@ -260,7 +261,7 @@ public final class Rubble {
 	private void puff(Crumb of, Vec3 at, Vec3 way, float size) {
 		Minecraft client = Minecraft.getInstance();
 		Look look = of.look;
-		if (client.options.particles().get() == ParticleStatus.MINIMAL || room(PUFFS, puffs.size(), 1) == 0 || walls.wet(at.x, at.y, at.z)) {
+		if (random.nextDouble() >= Tuning.DUST.get() || client.options.particles().get() == ParticleStatus.MINIMAL || room(PUFFS, puffs.size(), 1) == 0 || walls.wet(at.x, at.y, at.z)) {
 			return;
 		}
 		boolean rain = level.isRainingAt(cell.set(at.x, at.y + 1, at.z));
@@ -274,7 +275,7 @@ public final class Rubble {
 	}
 
 	private void chip(Crumb of, Vec3 at, Vec3 way) {
-		if (of.look.pieces() == 0 || !of.common() || room(CHIPS, chips.size(), 1) == 0 || Minecraft.getInstance().gameRenderer.getMainCamera().position().distanceTo(at) > FINE * Mth.nextDouble(random, 0.6, 1)) {
+		if (random.nextDouble() >= Tuning.CHIPS.get() || of.look.pieces() == 0 || !of.common() || room(CHIPS, chips.size(), 1) == 0 || Minecraft.getInstance().gameRenderer.getMainCamera().position().distanceTo(at) > FINE * Mth.nextDouble(random, 0.6, 1)) {
 			return;
 		}
 		Chip chip = new Chip(at.x, at.y, at.z, way.x, way.y, way.z, of, random);
@@ -283,7 +284,7 @@ public final class Rubble {
 	}
 
 	private void spark(Vec3 at, Vec3 way) {
-		if (!walls.wet(at.x, at.y, at.z)) {
+		if (Tuning.SPARKS.get() && !walls.wet(at.x, at.y, at.z)) {
 			sparks.add(new Spark(at.x, at.y, at.z, way.x, way.y, way.z, random));
 		}
 	}

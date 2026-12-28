@@ -1,6 +1,6 @@
 package dev.dragonfly.construct;
 
-import dev.dragonfly.Rules;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Bend;
@@ -37,7 +37,8 @@ public final class Physics implements AutoCloseable {
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/physics");
 	/** Игровых секунд в тике. От {@code /tick rate} не зависит: замедлилась игра — замедлилась и физика. */
 	private static final float TICK = 0.05f;
-	private static final float GRAVITY = 9.81f;
+	/** Настоящее тяготение, блоков/с². */
+	private static final double GRAVITY = 9.81;
 	/** Воздух у поверхности, кг в блоке, и какую его долю теряет каждый блок высоты. */
 	private static final float AIR = 1.225f, THINNING = 0.00012f;
 	/** Последний край мира: по сторонам — там же, где и у игры, а вверх и вниз — откуда она возвращает игроков. */
@@ -57,9 +58,6 @@ public final class Physics implements AutoCloseable {
 	 * такую его часть за тик, но не больше такой доли тика. Иначе одна запинка замедлила бы крушение в несколько раз.
 	 */
 	private static final double REPAY = 0.05, STRAIN = 0.2;
-
-	/** Сколько потоков считают в каждом измерении; 0 — решает движок. */
-	private static volatile int threads;
 
 	private final ServerLevel level;
 	private final ServerConstructs constructs;
@@ -102,12 +100,12 @@ public final class Physics implements AutoCloseable {
 		this.level = level;
 		this.constructs = constructs;
 		Settings settings = new Settings();
-		settings.gravity = GRAVITY;
+		settings.gravity = (float) gravity();
 		settings.bottom = level.getMinSectionY();
 		settings.top = level.getMaxSectionY() + 1;
 		settings.laws = FabricLoader.getInstance().isDevelopmentEnvironment();
-		settings.breaks = level.getGameRules().get(Rules.BREAK_BLOCKS);
-		settings.threads = threads;
+		settings.breaks = Tuning.BREAK_BLOCKS.get();
+		settings.threads = Tuning.THREADS.get();
 		world = new EngineWorld(settings, this::introduce);
 		introduce();
 	}
@@ -122,6 +120,11 @@ public final class Physics implements AutoCloseable {
 		terrain = new Terrain(level, orders, book);
 		constructs.all().forEach(ServerConstruct::disembody);
 		constructs.flesh().forget();
+	}
+
+	/** Тяготение для конструкций, блоков/с². Существ оно не касается: их водит игра. */
+	static double gravity() {
+		return GRAVITY * Tuning.GRAVITY.get() / 100;
 	}
 
 	EngineWorld world() {
@@ -207,6 +210,7 @@ public final class Physics implements AutoCloseable {
 
 	/** Отдаёт накопленное за тик и начинает шаг; считается он в фоне. */
 	void start() {
+		world.tune((float) gravity(), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
 		terrain.tell();
 		Walls now = Walls.of(level.getWorldBorder());
 		if (!now.equals(walls)) {
@@ -227,21 +231,10 @@ public final class Physics implements AutoCloseable {
 		if (!CLOCK || server.tickRateManager().isSprinting() || server instanceof GameTestServer) {
 			return 0;
 		}
-		long tick = server.tickRateManager().nanosecondsPerTick();
+		long tick = server.tickRateManager().nanosecondsPerTick(), most = tick * Tuning.TICK_SHARE.get() / 100;
 		long late = Math.max(0, Util.getNanos() - spent - (server.getNextTickTime() - tick));
-		long left = tick - spent - TAIL - (long) Math.min(late * REPAY, tick * STRAIN);
-		return (float) (Math.clamp(left, (long) (tick * LEAST), tick) / 1e9);
-	}
-
-	/** Во сколько потоков считать дальше, до конца игры; 0 — пусть решает движок. Числа от этого не меняются, только скорость. */
-	public static void threads(MinecraftServer server, int count) {
-		threads = count;
-		for (ServerLevel level : server.getAllLevels()) {
-			Physics physics = ServerConstructs.of(level).physics();
-			if (physics != null) {
-				physics.world.threads(count);
-			}
-		}
+		long left = most - spent - TAIL - (long) Math.min(late * REPAY, tick * STRAIN);
+		return (float) (Math.clamp(left, (long) (tick * LEAST), most) / 1e9);
 	}
 
 	void unloaded(ChunkPos chunk) {

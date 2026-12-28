@@ -2,6 +2,7 @@ package dev.dragonfly.client.sound;
 
 import com.mojang.blaze3d.audio.SoundBuffer;
 import com.mojang.logging.LogUtils;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.block.Debris;
 import dev.dragonfly.block.Materials;
 import dev.dragonfly.client.ClientConstructs;
@@ -265,21 +266,22 @@ public final class Studio {
 	 */
 	private void make(Minecraft client, Vec3 at, boolean rings, boolean answers, Work work) {
 		ClientLevel level = client.level;
-		if (level == null) {
+		if (level == null || Tuning.VOLUME.get() == 0) {
 			return;
 		}
+		boolean echo = Tuning.ECHO.get(), rooms = ROOMS && echo;
 		Vec3 ear = client.gameRenderer.getMainCamera().position();
 		if (around == null || !around.fits(ear, speaker.time())) {
 			around = new Surroundings(level, ear, speaker.time());
 		}
-		double far = ear.distanceTo(at), through = ROOMS ? Surroundings.through(level, ear, at) : 0;
-		Surroundings.Answers heard = around.answers(at, answers);
+		double far = ear.distanceTo(at), through = rooms ? Surroundings.through(level, ear, at) : 0;
+		Surroundings.Answers heard = around.answers(at, answers && echo);
 		long seed = level.getRandom().nextLong();
 		double now = speaker.time() + far / SPEED;
 		hands.execute(() -> {
 			try {
 				Random random = new Random(seed);
-				Room room = ROOMS && (rings || heard.echo().late() > 0.15) ? new Room(heard.echo(), rings, random) : null;
+				Room room = rooms && (rings || heard.echo().late() > 0.15) ? new Room(heard.echo(), rings, random) : null;
 				work.make(random, new Stage(level, at, ear, now, new Way(far, through, room), heard.slopes()));
 			} catch (RuntimeException broken) {
 				LOGGER.error("Can't make a sound", broken);

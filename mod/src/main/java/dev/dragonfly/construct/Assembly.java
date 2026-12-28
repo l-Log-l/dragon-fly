@@ -1,18 +1,41 @@
 package dev.dragonfly.construct;
 
-import dev.dragonfly.Rules;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.settings.Clerk;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.level.ChunkPos;
+import org.jspecify.annotations.Nullable;
 
 /** Сборка: блоки мира становятся конструкцией. Они уезжают во двор, а на их месте в тот же тик появляется тело. */
 public final class Assembly {
 	private Assembly() {
+	}
+
+	/**
+	 * Можно ли ему собирать, сажать, клеить и носить конструкции: {@link Tuning#BUILDERS}.
+	 *
+	 * @param who {@code null} — никто: сработал редстоун. Чей он, не узнать, поэтому под запретом и он
+	 */
+	public static void allow(@Nullable ServerPlayer who) throws AssemblyException {
+		if (Tuning.BUILDERS.get() == Tuning.Who.OPERATORS && (who == null || !Clerk.may(who, Permissions.COMMANDS_GAMEMASTER))) {
+			throw refusal("operators");
+		}
+	}
+
+	/** Не слишком ли много их уже. Обломков это не касается: их не просят, они случаются. */
+	static void fits(ServerLevel level) throws AssemblyException {
+		int most = Tuning.MOST_CONSTRUCTS.get();
+		if (most > 0 && ServerConstructs.count(level.getServer()) >= most) {
+			throw refusal("too_many_constructs", most);
+		}
 	}
 
 	/**
@@ -26,7 +49,7 @@ public final class Assembly {
 			throw refusal("too_long", 2 * Yard.REACH);
 		}
 		LongOpenHashSet blocks = new LongOpenHashSet();
-		Selection.box(level, box, level.getGameRules().get(Rules.MOST_BLOCKS), blocks);
+		Selection.box(level, box, Tuning.MOST_BLOCKS.get(), blocks);
 		return blocks;
 	}
 
@@ -36,7 +59,7 @@ public final class Assembly {
 	 * @throws AssemblyException как у {@link #assemble}, а ещё — если связанного слишком много
 	 */
 	public static ServerConstruct launch(ServerLevel level, BlockPos start) throws AssemblyException {
-		int most = level.getGameRules().get(Rules.MOST_BLOCKS);
+		int most = Tuning.MOST_BLOCKS.get();
 		Selection selection = new Selection(level, start, most);
 		selection.grow(Integer.MAX_VALUE);
 		if (selection.tooMany()) {
@@ -51,6 +74,7 @@ public final class Assembly {
 	 * @throws AssemblyException блоков нет, они уже чья-то часть, не загружены, за границей мира или занимают слишком много места
 	 */
 	public static ServerConstruct assemble(ServerLevel level, LongOpenHashSet chosen) throws AssemblyException {
+		fits(level);
 		if (!loaded(level, chosen)) {
 			throw refusal("not_loaded");
 		}

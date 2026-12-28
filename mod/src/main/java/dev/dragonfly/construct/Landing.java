@@ -30,8 +30,8 @@ final class Landing {
 	private static final double CREEP = 0.25;
 	/** Во скольких местах оставшегося поворота смотреть, как низко уйдёт её край. */
 	private static final int LOOKS = 8;
-	/** Сильнее моторы её не тянут, блоков/с²: тяготение, и ещё столько же сверху. */
-	private static final double PULL = 20;
+	/** Столько сил у моторов сверх тяготения, блоков/с². */
+	private static final double SPARE = 10;
 	/** Ближе этого она уже на месте; если упёрлась, хватит и второго, блоков. */
 	private static final double THERE = 1 / 64.0, ALMOST = 0.25;
 	/** Столько тиков она ещё пробует, если к месту больше не приближается. */
@@ -155,9 +155,9 @@ final class Landing {
 			ticks = 0;
 		}
 		// большой корабль так просто не остановить: быстрее он движется и вертится, только пока есть где затормозить
-		Vec3 go = most(way.scale(PACE), Math.min(Math.max(SWIFT, lift / 3), Math.sqrt(PULL * way.length())));
-		turn = most(turn.scale(PACE), way.y > ALMOST ? CREEP : Math.min(TURNING, Math.sqrt(2 * PULL / size * turn.length())));
-		tow.pull(go, turn, PULL);
+		Vec3 go = most(way.scale(PACE), Math.min(Math.max(SWIFT, lift / 3), Math.sqrt(2 * SPARE * way.length())));
+		turn = most(turn.scale(PACE), way.y > ALMOST ? CREEP : Math.min(TURNING, Math.sqrt(4 * SPARE / size * turn.length())));
+		tow.pull(go, turn, Physics.gravity() + SPARE);
 	}
 
 	/** На сколько выше места держать её середину, чтобы на оставшемся повороте ни один край не ушёл ниже дна этого места. */

@@ -1,5 +1,6 @@
 package dev.dragonfly.client;
 
+import dev.dragonfly.Tuning;
 import dev.dragonfly.construct.Patch;
 import dev.dragonfly.construct.Placement;
 import dev.dragonfly.content.Contents;
@@ -29,8 +30,6 @@ public final class Preview {
 	/** Больше линий не рисовать: вместо них — коробка. */
 	private static final int MOST_LINES = 6000;
 
-	/** Сколько блоков самое большее можно спустить разом: правило мира. */
-	private int most;
 	private final Scout<List<Outline.Line>> scout = new Scout<>(Preview::outline);
 	/** Коробка на движущейся конструкции: рисуется каждый кадр. */
 	private @Nullable AABB aboard;
@@ -46,15 +45,6 @@ public final class Preview {
 	private static List<Outline.Line> outline(LongOpenHashSet blocks) {
 		List<Outline.Line> lines = Outline.of(blocks);
 		return lines.size() <= MOST_LINES ? lines : Outline.of(Patch.around(blocks).box());
-	}
-
-	int most() {
-		return most;
-	}
-
-	void most(int blocks) {
-		most = blocks;
-		scout.forget();
 	}
 
 	/** Новый тик. Нарисованное здесь видно до следующего. */
@@ -112,6 +102,7 @@ public final class Preview {
 	}
 
 	private void building(ClientLevel level, BlockPos aimed) {
+		int most = Tuning.MOST_BLOCKS.get();
 		Scout.Found<List<Outline.Line>> found = scout.look(level, aimed, most);
 		if (found != null) {
 			draw(found.more(), found.tooMany() ? TOO_MANY : GOES);

@@ -2,6 +2,7 @@ package dev.dragonfly.client.sound;
 
 import com.mojang.blaze3d.audio.SoundBuffer;
 import dev.dragonfly.DragonFly;
+import dev.dragonfly.Tuning;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -41,7 +42,7 @@ final class Speaker {
 			super(DragonFly.id(name), SoundSource.BLOCKS, SoundInstance.createUnseededRandom());
 			events = new WeighedSoundEvents(identifier, subtitle);
 			sound = new Sound(made, ConstantFloat.of(1), ConstantFloat.of(1), 1, Sound.Type.FILE, false, false, Mth.ceil(range));
-			this.volume = (float) volume;
+			this.volume = (float) (volume * Tuning.VOLUME.get());
 			x = at.x;
 			y = at.y;
 			z = at.z;

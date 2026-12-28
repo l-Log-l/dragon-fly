@@ -98,10 +98,26 @@ public final class EngineWorld implements AutoCloseable {
 		stepping = true;
 	}
 
-	/** Сколько потоков считают; 0 — пусть решает движок. Ответ от этого не зависит, только скорость. */
-	public void threads(int count) {
-		settings.threads = count;
-		orders.threads(count);
+	/**
+	 * Законы, которые меняются на ходу. О том, что и так известно, движку не говорят, поэтому звать можно каждый тик.
+	 *
+	 * @param gravity тяготение, блоков/с²
+	 * @param breaks  ломают ли блоки удары
+	 * @param threads сколько потоков считают; 0 — пусть решает движок. Ответ от этого не зависит, только скорость
+	 */
+	public void tune(float gravity, boolean breaks, int threads) {
+		if (settings.gravity != gravity) {
+			settings.gravity = gravity;
+			orders.gravity(gravity);
+		}
+		if (settings.breaks != breaks) {
+			settings.breaks = breaks;
+			orders.breaks(breaks);
+		}
+		if (settings.threads != threads) {
+			settings.threads = threads;
+			orders.threads(threads);
+		}
 	}
 
 	/** Отчёт о шаге — действителен до следующего шага; {@code null}, если шага не было. */

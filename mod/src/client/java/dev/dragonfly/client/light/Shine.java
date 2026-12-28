@@ -5,6 +5,7 @@ import com.mojang.blaze3d.buffers.GpuBufferSlice;
 import com.mojang.blaze3d.buffers.Std140Builder;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.client.Ripple;
@@ -147,10 +148,10 @@ public final class Shine implements AutoCloseable {
 		return Math.round(light[ShipLight.LAMP]) | Math.round(light[ShipLight.SKY]) << 8;
 	}
 
-	/** Начинает кадр. {@code false} — видеокарта так не умеет: рисовать по-старому. */
+	/** Начинает кадр. {@code false} — видеокарта так не умеет или игрок так не хочет: рисовать по-старому. */
 	public boolean start(Vec3 camera) {
 		clear();
-		if (!buffer.works() || !Terrain.SODIUM && !ShipShader.works()) {
+		if (!Tuning.SHIP_LIGHT.get() || !buffer.works() || !Terrain.SODIUM && !ShipShader.works()) {
 			return false;
 		}
 		surroundings.next(buffer);

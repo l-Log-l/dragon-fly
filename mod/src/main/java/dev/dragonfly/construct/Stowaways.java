@@ -1,6 +1,6 @@
 package dev.dragonfly.construct;
 
-import dev.dragonfly.Rules;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -26,7 +26,7 @@ public final class Stowaways {
 
 	/** Раз в тик, перед чанками мира. */
 	public static void board(ServerLevel level, NaturalSpawner.SpawnState state, List<MobCategory> categories) {
-		if (categories.isEmpty() || !level.getGameRules().get(Rules.MOBS_ABOARD)) {
+		if (categories.isEmpty() || !Tuning.MOBS_ABOARD.get()) {
 			return;
 		}
 		for (ServerConstruct ship : ServerConstructs.of(level).all()) {

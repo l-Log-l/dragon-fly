@@ -2,12 +2,14 @@ package dev.dragonfly.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.construct.Physics;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.EngineException;
 import dev.dragonfly.engine.Engines;
 import dev.dragonfly.engine.protocol.Head;
+import dev.dragonfly.settings.Clerk;
 import java.io.IOException;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.Files;
@@ -58,10 +60,10 @@ public final class EngineCommand {
 		return 1;
 	}
 
-	/** Выключатель ускорения, чтобы было с чем сравнить: один поток — всё по очереди. */
+	/** Та же {@link Tuning#THREADS настройка}, только короче: с одним потоком всё считается по очереди, и есть с чем сравнить. */
 	private static int threads(CommandSourceStack source, int count) {
-		Physics.threads(source.getServer(), count);
-		source.sendSuccess(() -> count == 0 ? Component.translatable("commands.dragonfly.engine.threads.auto") : Component.translatable("commands.dragonfly.engine.threads", count), true);
+		Clerk.set(source.getServer(), Tuning.THREADS, count);
+		source.sendSuccess(() -> Clerk.said(Tuning.THREADS), true);
 		return 1;
 	}
 

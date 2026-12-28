@@ -1,6 +1,6 @@
 package dev.dragonfly.content;
 
-import dev.dragonfly.Rules;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.Glue;
@@ -25,6 +25,7 @@ public final class Shipyards {
 
 	/** Спускает всё, что связано с этим блоком. */
 	static void launch(ServerLevel level, BlockPos pos, @Nullable ServerPlayer who) throws AssemblyException {
+		Assembly.allow(who);
 		launched(Assembly.launch(level, pos), null, pos, false, who);
 	}
 
@@ -39,7 +40,7 @@ public final class Shipyards {
 	 * @return клетка двора, где этот блок теперь
 	 */
 	static BlockPos glued(ServerLevel level, BlockPos pos, @Nullable ServerPlayer who) throws AssemblyException {
-		return take(level, Selection.glued(level, ServerConstructs.of(level).glue().all(), pos, level.getGameRules().get(Rules.MOST_BLOCKS)), pos, true, who);
+		return take(level, Selection.glued(level, ServerConstructs.of(level).glue().all(), pos, Tuning.MOST_BLOCKS.get()), pos, true, who);
 	}
 
 	/** Склеена ли с этим блоком конструкции лишь её часть: шлюпка на палубе. */
@@ -55,6 +56,7 @@ public final class Shipyards {
 	}
 
 	private static BlockPos take(ServerLevel level, LongOpenHashSet blocks, BlockPos heart, boolean glued, @Nullable ServerPlayer who) throws AssemblyException {
+		Assembly.allow(who);
 		ServerConstruct whole = ServerConstructs.at(level, heart);
 		return launched(whole == null ? Assembly.assemble(level, blocks) : ServerConstructs.of(level).split(whole, blocks), whole, heart, glued, who);
 	}
@@ -78,6 +80,7 @@ public final class Shipyards {
 	 * @param heart блок, которым её сажают: в нём и сойдётся волна
 	 */
 	static void land(ServerConstruct construct, BlockPos heart, boolean glued, @Nullable ServerPlayer who) throws AssemblyException {
+		Assembly.allow(who);
 		ServerConstructs constructs = ServerConstructs.of(construct.level());
 		if (constructs.landing(construct)) {
 			constructs.letGo(construct);

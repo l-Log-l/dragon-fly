@@ -2,6 +2,7 @@ package dev.dragonfly.client;
 
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.client.render.GlueFilm;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.construct.Glue;
 import dev.dragonfly.construct.Patch;
 import dev.dragonfly.construct.Selection;
@@ -136,7 +137,7 @@ public final class GlueView {
 			Caption.say(wrong ? Component.translatable("item.dragonfly.glue.too_long", Patch.LONGEST).withStyle(ChatFormatting.RED) : sized("item.dragonfly.glue.second", next));
 			return true;
 		}
-		Scout.Found<Patch> found = whole && block != null ? scout.look(here, block, Preview.get().most()) : null;
+		Scout.Found<Patch> found = whole && block != null ? scout.look(here, block, Tuning.MOST_BLOCKS.get()) : null;
 		if (!whole) {
 			scout.forget();
 		}
@@ -144,7 +145,7 @@ public final class GlueView {
 			next = found.more();
 			wrong = found.tooMany() || next.longest() > Patch.LONGEST;
 			Caption.say(!wrong ? sized("item.dragonfly.glue.whole", next)
-					: Component.translatable(found.tooMany() ? "item.dragonfly.glue.endless" : "item.dragonfly.glue.too_long", found.tooMany() ? Preview.get().most() : Patch.LONGEST).withStyle(ChatFormatting.RED));
+					: Component.translatable(found.tooMany() ? "item.dragonfly.glue.endless" : "item.dragonfly.glue.too_long", found.tooMany() ? Tuning.MOST_BLOCKS.get() : Patch.LONGEST).withStyle(ChatFormatting.RED));
 		}
 		return found != null;
 	}
@@ -170,7 +171,7 @@ public final class GlueView {
 		}
 		long start = System.nanoTime();
 		try {
-			LongOpenHashSet blocks = Selection.glued(here, patches.keySet(), pos, Preview.get().most());
+			LongOpenHashSet blocks = Selection.glued(here, patches.keySet(), pos, Tuning.MOST_BLOCKS.get());
 			Selection.leave(here, blocks);
 			gathers = Component.translatable("block.dragonfly.cradle.gathers", blocks.size());
 		} catch (AssemblyException refused) {

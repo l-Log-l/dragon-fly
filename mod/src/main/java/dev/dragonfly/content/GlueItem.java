@@ -1,7 +1,8 @@
 package dev.dragonfly.content;
 
-import dev.dragonfly.Rules;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.Patch;
 import dev.dragonfly.construct.Selection;
 import dev.dragonfly.construct.ServerConstructs;
@@ -42,12 +43,17 @@ public final class GlueItem extends CornersItem {
 			return InteractionResult.PASS;
 		}
 		if (player instanceof ServerPlayer gluer) {
-			mark(gluer, gluer.level(), glue, hit.getBlockPos());
+			try {
+				Assembly.allow(gluer);
+				mark(gluer, gluer.level(), glue, hit.getBlockPos());
+			} catch (AssemblyException refused) {
+				refuse(gluer, gluer.level(), hit.getBlockPos(), refused.reason());
+			}
 		}
 		return InteractionResult.SUCCESS;
 	}
 
-	private static void mark(ServerPlayer player, ServerLevel level, ItemStack glue, BlockPos pos) {
+	private static void mark(ServerPlayer player, ServerLevel level, ItemStack glue, BlockPos pos) throws AssemblyException {
 		Corners known = Corners.of(glue, level);
 		glue.remove(Contents.CORNERS);
 		if (player.isSecondaryUseActive()) {
@@ -55,11 +61,7 @@ public final class GlueItem extends CornersItem {
 				say(player, "item.dragonfly.glue.forgotten");
 				return;
 			}
-			try {
-				stick(player, level, pos, around(level, pos));
-			} catch (AssemblyException refused) {
-				refuse(player, level, pos, refused.reason());
-			}
+			stick(player, level, pos, around(level, pos));
 			return;
 		}
 		Corners now = Corners.mark(known, level, pos);
@@ -73,7 +75,7 @@ public final class GlueItem extends CornersItem {
 
 	/** Коробка вокруг всего, что связано с этим блоком. */
 	private static Patch around(ServerLevel level, BlockPos pos) throws AssemblyException {
-		int most = level.getGameRules().get(Rules.MOST_BLOCKS);
+		int most = Tuning.MOST_BLOCKS.get();
 		Selection selection = new Selection(level, pos, most);
 		selection.grow(Integer.MAX_VALUE);
 		if (selection.tooMany() || selection.blocks().isEmpty()) {
@@ -103,6 +105,12 @@ public final class GlueItem extends CornersItem {
 				|| !level.mayInteract(player, patch.low()) || !level.mayInteract(player, patch.high())) {
 			return;
 		}
+		try {
+			Assembly.allow(player);
+		} catch (AssemblyException refused) {
+			say(player, refused.reason());
+			return;
+		}
 		if (ServerConstructs.of(level).unglue(patch)) {
 			sound(level, player.blockPosition(), SoundEvents.HONEY_BLOCK_BREAK, 1.2f);
 			say(player, "item.dragonfly.glue.torn");
@@ -110,12 +118,16 @@ public final class GlueItem extends CornersItem {
 	}
 
 	private static void refuse(ServerPlayer player, ServerLevel level, BlockPos pos, Component why) {
-		Shipyards.say(player, why);
+		say(player, why);
 		sound(level, pos, SoundEvents.HONEY_BLOCK_SLIDE, 0.6f);
 	}
 
 	private static void say(ServerPlayer player, String what, Object... parts) {
-		Shipyards.say(player, Component.translatable(what, parts));
+		say(player, Component.translatable(what, parts));
+	}
+
+	private static void say(ServerPlayer player, Component what) {
+		Shipyards.say(player, what);
 	}
 
 	private static void sound(ServerLevel level, BlockPos pos, SoundEvent sound, float pitch) {

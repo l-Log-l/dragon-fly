@@ -2,6 +2,7 @@ package dev.dragonfly.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.block.Materials;
 import dev.dragonfly.client.rubble.Rubble;
 import dev.dragonfly.client.sound.Studio;
@@ -27,7 +28,7 @@ import org.jspecify.annotations.Nullable;
  * кто стоит в своём месте.
  *
  * <p>Взгляд при этом только поворачивается, и мир вместе с рукой — как от урона у самой игры, — а прицел остаётся. Сила дрожи зависит
- * от того же ползунка «Наклон при уроне»: на нуле не трясёт совсем.
+ * от того же ползунка «Наклон при уроне» и от своего: на нуле не трясёт совсем.
  */
 public final class Quakes {
 	private static final Quakes INSTANCE = new Quakes();
@@ -172,7 +173,7 @@ public final class Quakes {
 	/** Поворачивает взгляд так, как его сейчас трясёт. */
 	public void turn(PoseStack stack) {
 		Minecraft client = Minecraft.getInstance();
-		double part = client.options.damageTiltStrength().get(), all = 0, pitch = 0, roll = 0, yaw = 0;
+		double part = client.options.damageTiltStrength().get() * Tuning.SHAKE.get(), all = 0, pitch = 0, roll = 0, yaw = 0;
 		if (shakes.isEmpty() || part == 0) {
 			return;
 		}

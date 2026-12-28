@@ -1,5 +1,6 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.api.Protection;
@@ -43,6 +44,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerChunkCache;
@@ -111,6 +113,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private boolean hurry;
 	/** Записать на диск, какие есть конструкции: появилась новая или пропала старая. */
 	private boolean record;
+	/** Стоят ли все: {@link Tuning#MOVE}. */
+	private boolean stopped = !Tuning.MOVE.get();
 	/** Прямо сейчас переезжает {@link Cargo груз}: что игра обычно откладывает на потом, надо сделать сразу. */
 	public boolean moving;
 	/** Места двора, которые сейчас подметают, и те, что подмести не вышло: до следующего запуска их не трогают. */
@@ -197,13 +201,6 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		handles.release(joint);
 	}
 
-	/** Сменилось правило: ломают ли удары блоки. */
-	public void breaks(boolean breaks) {
-		if (physics != null) {
-			physics.orders().breaks(breaks);
-		}
-	}
-
 	/** Сменилось, какие блоки под защитой: движку скажут заново. */
 	public void protectionChanged() {
 		if (physics != null) {
@@ -275,6 +272,16 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		for (long column : new LongOpenHashSet(construct.columns())) {
 			level.waitForEntities(new ChunkPos(column), 0);
 		}
+	}
+
+	/** Сколько конструкций на всём сервере, вместе с теми, что лежат на диске. */
+	static int count(MinecraftServer server) {
+		int all = 0;
+		for (ServerLevel level : server.getAllLevels()) {
+			ServerConstructs constructs = of(level);
+			all += constructs.all().size() + constructs.ledger().resting.size();
+		}
+		return all;
 	}
 
 	/** Свободное место двора; -1 — все заняты. Номера не повторяются ни в одном измерении: по месту видно, чьё оно, даже если измерение не названо. */
@@ -383,6 +390,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	 * @throws AssemblyException отделять нечего, или от неё ничего не останется, или больше нет места
 	 */
 	public ServerConstruct split(ServerConstruct whole, LongOpenHashSet blocks) throws AssemblyException {
+		Assembly.fits(level);
 		letGo(whole);
 		return parting.split(whole, blocks);
 	}
@@ -410,6 +418,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			construct.landing = Landing.begin(this, construct, who, heart, glued);
 			grips.release(construct);
 			pin(construct, false);
+			hold(construct);
 		}
 	}
 
@@ -426,6 +435,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			if (construct.wave != null && construct.wave.landing()) {
 				calm(construct);
 			}
+			hold(construct);
 		}
 	}
 
@@ -437,6 +447,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	 * @param stays стоять ли ей на месте, пока волна не пройдёт
 	 */
 	public void wave(ServerConstruct construct, Wave wave, boolean stays) {
+		if (!Tuning.WAVE.get()) {
+			return;
+		}
 		construct.wave = wave;
 		construct.waved = level.getGameTime();
 		construct.stays = stays;
@@ -549,6 +562,10 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (physics != null && physics.world().follow()) {
 			// новому движку могли рассказать не всё, а на палубах уже стоят
 			all().stream().filter(construct -> !construct.embodied() && !arriving.contains(construct)).toList().forEach(this::tell);
+		}
+		if (stopped == Tuning.MOVE.get()) {
+			stopped = !stopped;
+			all().forEach(this::hold);
 		}
 		if (physics != null) {
 			impacts.act();

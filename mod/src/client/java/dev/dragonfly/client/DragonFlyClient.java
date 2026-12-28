@@ -5,6 +5,7 @@ import dev.dragonfly.block.Materials;
 import dev.dragonfly.client.iris.ShaderPack;
 import dev.dragonfly.client.rubble.Rubble;
 import dev.dragonfly.client.rubble.RubbleView;
+import dev.dragonfly.client.settings.Desk;
 import dev.dragonfly.client.sound.Studio;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
@@ -13,7 +14,6 @@ import dev.dragonfly.net.GluePayload;
 import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
 import dev.dragonfly.net.LiftPayload;
-import dev.dragonfly.net.LimitPayload;
 import dev.dragonfly.net.MaterialsPayload;
 import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.QuakePayload;
@@ -42,6 +42,7 @@ public final class DragonFlyClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		Desk.register();
 		ClientPlayNetworking.registerGlobalReceiver(AppearPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).appear(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LiftPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).lift(payload));
 		ClientPlayNetworking.registerGlobalReceiver(DuskPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).dusk(payload));
@@ -52,7 +53,6 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(RoomsPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).rooms(payload));
 		ClientPlayNetworking.registerGlobalReceiver(BeaconPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).beacon(payload));
 		ClientPlayNetworking.registerGlobalReceiver(WavePayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).wave(payload));
-		ClientPlayNetworking.registerGlobalReceiver(LimitPayload.TYPE, (payload, context) -> Preview.get().most(payload.blocks()));
 		ClientPlayNetworking.registerGlobalReceiver(MaterialsPayload.TYPE, (payload, context) -> {
 			// у того, кто играет один, книга с сервером общая
 			if (!context.client().hasSingleplayerServer()) {

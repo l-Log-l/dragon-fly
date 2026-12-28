@@ -2,7 +2,7 @@ package dev.dragonfly.entity;
 
 import com.google.common.collect.Lists;
 import dev.dragonfly.DragonFly;
-import dev.dragonfly.Rules;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Grips;
 import dev.dragonfly.construct.ServerConstruct;
@@ -90,7 +90,7 @@ final class Blow {
 	 * @return ранен ли он сам
 	 */
 	static boolean hurt(ServerLevel level, Entity struck, @Nullable ServerConstruct wall, ResourceKey<DamageType> how, int damage) {
-		if (damage <= 0 || !level.getGameRules().get(Rules.HURT)) {
+		if (damage <= 0 || !Tuning.HURT.get()) {
 			return false;
 		}
 		ServerPlayer holder = wall == null ? null : Grips.holder(wall), blamed = wall == null ? null : ServerConstructs.of(level).grips().blamed(wall);
@@ -125,7 +125,7 @@ final class Blow {
 		double height = height(speed);
 		BlockPos under = height < FAINT ? null : Support.of(entity, ride);
 		// лодка, как и в игре, гасит любое падение
-		if (under != null && entity.level() instanceof ServerLevel level && !(entity instanceof AbstractBoat) && level.getGameRules().get(Rules.HURT)
+		if (under != null && entity.level() instanceof ServerLevel level && !(entity instanceof AbstractBoat) && Tuning.HURT.get()
 				&& !(ServerConstructs.of(level).get(ride.host) instanceof ServerConstruct deck && deck.carried())) {
 			BlockState state = level.getBlockState(under);
 			state.getBlock().fallOn(level, state, under, entity, height);

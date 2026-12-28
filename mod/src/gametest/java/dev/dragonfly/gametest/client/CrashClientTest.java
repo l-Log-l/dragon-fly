@@ -1,10 +1,11 @@
 package dev.dragonfly.gametest.client;
 
-import dev.dragonfly.Rules;
+import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.settings.Clerk;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -108,7 +109,7 @@ public class CrashClientTest implements FabricClientGameTest {
 	private static ServerConstruct assemble(ServerLevel level, BlockPos place) {
 		BlockPos middle = level.getHeightmapPos(Heightmap.Types.OCEAN_FLOOR, place);
 		long start = System.nanoTime();
-		level.getGameRules().set(Rules.MOST_BLOCKS, 1 << 20, level.getServer());
+		Clerk.set(level.getServer(), Tuning.MOST_BLOCKS, 1 << 20);
 		try {
 			LongOpenHashSet blocks = Assembly.box(level, middle.offset(-HALF, -DEEP, -HALF), middle.offset(HALF - 1, 40, HALF - 1));
 			long chosen = System.nanoTime();

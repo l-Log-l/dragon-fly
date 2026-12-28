@@ -23,8 +23,9 @@ mods() {
 		*) echo "$all" ;;
 	esac
 }
+journal() { echo ".cache/out/client-${1//[^a-zA-Z0-9_@+-]/_}.log"; }
 one() {
-	local code=0 log=.cache/out/client-${1//[^a-zA-Z0-9_@+-]/_}.log name=${1%%[@+]*} addon=
+	local code=0 log=$(journal "$1") name=${1%%[@+]*} addon=
 	case $name in :*) addon=$name name= ;; esac
 	(
 		case $1 in *@*) export PACK=${1#*@} ;; esac
@@ -38,6 +39,14 @@ one() {
 	ours "$1" | sed -E 's/^\[[^]]*\] //' | sort | uniq -c | sort -rn | cut -c1-300 | head -5
 	grep -aE "error:|AssertionError|MixinApply|InvalidInjection|НА ПАЛУБЕ|РАСКОЛ|УДАРЫ|СОХРАНЕНИЕ|ПРИЧАЛ|СВЕТ|ВОДА|ДОЖДЬ|ДОМ|КОМНАТА|РЕЛЬСЫ|КЛЕЙ|ГРАВИ-ПУШКА|ВОЛНА|ПАДЕНИЕ|ГРОХОТ|ПЫЛЬ|ОПОЗДАНИЕ|СЕТЬ|ЗАСТРЯЛО|ВИДЫ|ВЕРЁВКА|РИСОВАНИЕ|МЕХАНИЗМЫ|КНИГА|НА ВИД|ДРАЙВЕР|Exception" "$log" | grep -vE "Realms|Unknown variable|NoSuchFileException.*config|\[STDERR\]: \s*at " | cut -c1-400 | head -8
 	[ $code = 0 ]
+}
+# Ждёт, пока Gradle этой сцены настроится. Двое разом спорят за замок Loom: один прочтёт его недописанным, сочтёт брошенным и возьмётся
+# перестраивать кэш, который открыт у остальных.
+settled() {
+	for _ in $(seq 150); do
+		if grep -qsE "^(> Task|BUILD)" "$(journal "$1")" || ! kill -0 "$2" 2> /dev/null; then return; fi
+		sleep 0.4
+	done
 }
 failed=0 running=0
 # Ждёт, пока закончится любая из тех, что идут.
@@ -57,8 +66,10 @@ for set in $(for scene in "${scenes[@]}"; do echo "-$(mods "$scene")"; done | so
 	for scene in "${scenes[@]}"; do
 		[ "-$(mods "$scene")" = "$set" ] || continue
 		[ $running -lt "${MOST:-3}" ] || next
+		rm -f "$(journal "$scene")"
 		one "$scene" &
 		running=$((running + 1))
+		settled "$scene" $!
 	done
 	while [ $running -gt 0 ]; do next; done
 done

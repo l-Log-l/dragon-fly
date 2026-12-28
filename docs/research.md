@@ -705,6 +705,11 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
   [память и пересылка](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/08_data_transfer_optimization.html).
 - Rust на видеокарте: [rust-gpu 0.11](https://github.com/Rust-GPU/rust-gpu/releases), [LWN, 2026](https://lwn.net/Articles/1095731/),
   [ошибка NVIDIA с FloatControls2](https://forums.developer.nvidia.com/t/vulkan-nocontraction-results-change-when-a-module-declares-floatcontrols2-minimal-repro/389032).
+- VectorWare: обычный Rust на видеокарте, где [поток — группа из 32 нитей](https://vectorware.com/blog/threads-on-gpu), а [вектор разложен по
+  ним](https://vectorware.com/blog/simd-on-gpu); [против ручного CUDA](https://www.vectorware.com/blog/beating-cuda-with-ordinary-rust/) на 4–18 %
+  быстрее (их замер, декабрь 2026). Нам не годится: компилятора в открытом доступе нет, все замеры на NVIDIA, одинаковых битов не обещают, а
+  выигрыш — на тысячах независимых кусков. Годится урок про память: хэшу хватило крупных порций и чтения сплошным куском, чтобы вырасти с 76,8 до
+  103,3 ГБ/с. Движок написан на обычных потоках, поэтому попробовать, когда компилятор откроют, будет недорого.
 - Воксельные тела на видеокарте: [GPU Gems 3, гл. 29](https://developer.nvidia.com/gpugems/GPUGems3/gpugems3_ch29.html), [Unity, 2017](https://discussions.unity.com/t/ive-created-an-open-source-gpu-accelerated-voxel-physics-solver/660960.md),
   [движок Teardown](https://80.lv/articles/see-what-s-new-in-teardown-creator-s-custom-voxel-physics-engine).
 

@@ -410,16 +410,24 @@ public class RecipesTest {
 	}
 
 	/** Метеорит падает куда целились и взрывается. */
-	@GameTest(maxTicks = 100, skyAccess = true)
-	public void a_meteor_hits_its_mark(GameTestHelper test) throws AssemblyException {
+	@GameTest(maxTicks = 4000, skyAccess = true)
+	public void a_meteor_hits_its_mark(GameTestHelper test) {
 		open(test);
+		ServerLevel level = test.getLevel();
 		// летит он издалека, а вдали от игроков мир стоит — и конструкции вместе с ним
-		ChunkPos.rangeClosed(new ChunkPos(at(test, -60, 0, -36)), new ChunkPos(at(test, 8, 0, 8))).forEach(chunk -> test.getLevel().setChunkForced(chunk.x, chunk.z, true));
+		List<ChunkPos> way = ChunkPos.rangeClosed(new ChunkPos(at(test, -60, 0, -36)), new ChunkPos(at(test, 8, 0, 8))).toList();
+		way.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, true));
 		fill(test, 1, 1, 1, 6, 2, 6, Blocks.DIRT);
-		Construct meteor = Meteor.fall(test.getLevel(), Vec3.atCenterOf(at(test, 3, 2, 3)));
-		check(test, meteor.body().mass() > 10_000, "весит %.0f", meteor.body().mass());
+		long[] thrown = {-1};
 		play(test, t -> {
-			if (t < 20) {
+			if (thrown[0] < 0) {
+				// на занятой машине эти чанки грузятся дольше, чем он летит
+				if (way.stream().allMatch(chunk -> level.isPositionEntityTicking(chunk.getMiddleBlockPosition(0)))) {
+					thrown[0] = t;
+					Construct meteor = Meteor.fall(level, Vec3.atCenterOf(at(test, 3, 2, 3)));
+					check(test, meteor.body().mass() > 10_000, "весит %.0f", meteor.body().mass());
+				}
+			} else if (t < thrown[0] + 20) {
 				test.assertBlockPresent(Blocks.DIRT, 3, 2, 3);
 			} else if (test.getBlockState(new BlockPos(3, 2, 3)).isAir() && test.getBlockState(new BlockPos(3, 1, 3)).isAir()) {
 				done(test);

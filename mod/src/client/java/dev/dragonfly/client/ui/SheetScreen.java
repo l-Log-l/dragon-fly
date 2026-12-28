@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
  * не больше выбранного игроком; закрылся — возвращается прежнее. В настройках игры ничего не меняется.
  */
 public abstract class SheetScreen extends Screen {
-	/** На меньшем рядом с листом ничего не помещается. */
+	/** На меньшем просторно не бывает. */
 	private static final int WIDE = 560, HIGH = 315;
 	/** Мельче, чем в две точки экрана, буквы не читаются. */
 	private static final int LEAST = 2;
@@ -42,7 +42,7 @@ public abstract class SheetScreen extends Screen {
 		window.setGuiScale(Math.min(usual(), Math.max(fits, LEAST)));
 	}
 
-	/** Хватает ли места, чтобы рядом с листом было что-то ещё. */
+	/** Просторно ли на экране. */
 	protected final boolean roomy() {
 		return width >= WIDE;
 	}
@@ -100,16 +100,11 @@ public abstract class SheetScreen extends Screen {
 		graphics.drawString(font, sub, x + 1, y + 9, SHADE, false);
 		graphics.drawString(font, sub, x, y + 8, 0xFFD9ECDF, false);
 		super.render(graphics, mouseX, mouseY, part);
-		over(graphics, mouseX, mouseY, part);
 		Hint.draw(graphics, font, width, height);
 	}
 
 	/** То, что под кнопками. */
 	protected abstract void panel(GuiGraphics graphics, int mouseX, int mouseY);
-
-	/** То, что поверх них. */
-	protected void over(GuiGraphics graphics, int mouseX, int mouseY, float part) {
-	}
 
 	/** «Назад» — в левом углу. */
 	private final class Back extends Control {

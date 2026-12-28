@@ -1,7 +1,6 @@
 package dev.dragonfly.client.settings;
 
 import dev.dragonfly.DragonFly;
-import dev.dragonfly.client.ui.Button;
 import dev.dragonfly.client.ui.Column;
 import dev.dragonfly.client.ui.Field;
 import dev.dragonfly.client.ui.Paint;
@@ -15,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -28,19 +28,16 @@ import net.minecraft.util.Mth;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Настройки Dragon Fly и всех, кто построен на нём. На листе слева разделы, справа — то, что в открытом, а рядом с листом висит живой островок:
- * на нём видно и слышно, что настройка делает. Тесно — островок переезжает в окошко над разделами.
+ * Настройки Dragon Fly и всех, кто построен на нём: слева разделы, справа — то, что в открытом.
  */
 public final class SettingsScreen extends SheetScreen {
-	/** Шире этого лист не растёт: длинную карточку неудобно читать. Островку — от стольких до стольких. */
-	private static final int SHEET = 562, ISLE = 190, ISLE_MOST = 420;
-	private static final int PAD = 6;
+	/** Шире этого лист не растёт: длинную карточку неудобно читать. */
+	private static final int SHEET = 562, PAD = 6;
 
 	/** Какой раздел был открыт в прошлый раз и где в каждом остановились: экран закрывают, чтобы посмотреть, и открывают снова. */
 	private static Identifier lastOpen = DragonFly.id("effects");
 	private static final Map<Identifier, Double> PLACES = new HashMap<>();
 
-	private final Stage stage = new Stage();
 	private final List<Section> sections = new ArrayList<>();
 	private final List<Tab> tabs = new ArrayList<>();
 	private final Spring lit = new Spring(26, 0.7);
@@ -50,8 +47,6 @@ public final class SettingsScreen extends SheetScreen {
 	private @Nullable Field field;
 	/** Лист и столбец разделов на нём. */
 	private int left, top, wide, tall, narrow;
-	/** Островок. */
-	private int isleX, isleY, isleWide, isleTall;
 
 	public SettingsScreen(@Nullable Screen from) {
 		super(Component.translatable("screen.dragonfly.settings"), Component.translatable("screen.dragonfly.settings.short"), from);
@@ -63,18 +58,15 @@ public final class SettingsScreen extends SheetScreen {
 		lastOpen = section;
 	}
 
-	Stage stage() {
-		return stage;
-	}
-
 	@Override
 	protected int edge() {
-		return roomy() ? Math.max((width - SHEET - ISLE_MOST) / 2, 12) : super.edge();
+		return Math.max((width - SHEET) / 2, super.edge());
 	}
 
 	@Override
 	protected void init() {
 		super.init();
+		Sample.prepare();
 		field = null;
 		sections.clear();
 		Book.pages().forEach(page -> sections.add(new PageSection(page)));
@@ -82,34 +74,19 @@ public final class SettingsScreen extends SheetScreen {
 
 		left = edge();
 		top = head();
+		wide = width - 2 * left;
 		tall = height - top - (roomy() ? 8 : PAD);
-		Button drop = new Button(Component.translatable("screen.dragonfly.drop"), stage::drop).big();
-		int list = top + 10;
-		if (roomy()) {
-			isleWide = Mth.clamp(Math.max(width * 34 / 100, width - left - SHEET - 12), ISLE, ISLE_MOST);
-			wide = Math.min(width - left - isleWide, SHEET);
-			narrow = Mth.clamp(sections.stream().mapToInt(section -> font.width(section.title())).max().orElse(0) + 42, 100, 132);
-			isleX = left + wide;
-			isleY = 0;
-			isleTall = height;
-			drop.setWidth(Math.min(font.width(Paint.block(drop.getMessage())) + 44, isleWide - 20));
-			drop.setPosition(isleX + (isleWide - drop.getWidth()) / 2, height - 10 - Button.BIG);
-		} else {
-			wide = width - 2 * left;
-			narrow = Mth.clamp(wide * 3 / 10, 100, 132);
-			// картинка — 16:9, но низкому окну нужнее разделы
-			isleX = left + PAD;
-			isleY = top + PAD;
-			isleWide = narrow - PAD;
-			isleTall = Math.min(isleWide * 9 / 16, tall * 3 / 10);
-			drop.setRectangle(isleWide, Button.BIG, isleX, isleY + isleTall + 4);
-			list = drop.getBottom() + PAD;
-		}
-		addRenderableWidget(drop);
-		int room = top + tall - PAD - list;
+		// разделам — сколько просят их имена; в тесном окне не больше трети, лишь бы слова не рвались
+		narrow = Math.max(Mth.clamp(names("\n"), 100, Mth.clamp(wide * 3 / 10, 100, 132)), names(" "));
+		int list = top + (roomy() ? 10 : PAD), room = top + tall - PAD - list;
 		side = new Column(getTitle(), menu(room), left + PAD, list, narrow, room).under(this::light);
 		addRenderableWidget(side);
 		show();
+	}
+
+	/** Какой ширины просят имена разделов, если переносить их здесь. */
+	private int names(String by) {
+		return sections.stream().flatMap(section -> Stream.of(section.title().getString().split(by))).mapToInt(font::width).max().orElse(0) + 42;
 	}
 
 	/** Разделы под именами модов; единственному моду надпись не нужна. Не встают в эту высоту — справа останется место прокрутке. */
@@ -171,7 +148,6 @@ public final class SettingsScreen extends SheetScreen {
 
 	@Override
 	public void tick() {
-		stage.tick();
 		if (open.tick()) {
 			content.refit();
 		}
@@ -184,7 +160,6 @@ public final class SettingsScreen extends SheetScreen {
 		if (field != null && field.isFocused()) {
 			field.setFocused(false);
 		}
-		stage.close();
 		super.removed();
 	}
 
@@ -222,27 +197,9 @@ public final class SettingsScreen extends SheetScreen {
 		return super.keyPressed(event);
 	}
 
-	/** В просторном окне вокруг островка небо, и размытый мир под ним не нужен. */
-	@Override
-	public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float part) {
-		if (roomy()) {
-			stage.sky(graphics, width, height);
-		} else {
-			super.renderBackground(graphics, mouseX, mouseY, part);
-		}
-	}
-
 	@Override
 	protected void panel(GuiGraphics graphics, int mouseX, int mouseY) {
-		if (roomy()) {
-			stage.draw(graphics, isleX, isleY, isleWide, isleTall);
-		}
 		Paint.sheet(graphics, left, top, wide, tall);
-		if (!roomy()) {
-			new Shape(graphics).plate(isleX, isleY, isleWide, isleTall, 1, Paint.INK).show();
-			stage.sky(graphics, isleX + 1, isleY + 1, isleWide - 2, isleTall - 2);
-			stage.draw(graphics, isleX + 1, isleY + 1, isleWide - 2, isleTall - 2);
-		}
 	}
 
 	/** Приглушённая строка: чьи дальше разделы, какая это сборка. */

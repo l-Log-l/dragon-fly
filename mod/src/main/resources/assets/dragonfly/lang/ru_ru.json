@@ -143,7 +143,6 @@
 	"screen.dragonfly.settings": "Настройки Dragon Fly",
 	"screen.dragonfly.options": "Dragon Fly...",
 	"screen.dragonfly.volume": "Корабли и крушения",
-	"screen.dragonfly.drop": "Уронить ящик",
 	"screen.dragonfly.usual": "Вернуть обычное: %s",
 	"screen.dragonfly.write": "Нажмите, чтобы вписать точно: %s",
 	"screen.dragonfly.locked.rights": "Эта настройка серверная, для изменения нужны права на это действие.",

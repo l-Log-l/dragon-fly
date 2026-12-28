@@ -80,14 +80,13 @@ abstract class Card<T> implements Column.Row {
 	protected final void choose(T value) {
 		draft = null;
 		Desk.choose(entry, value);
-		screen.stage().chosen(entry);
+		Sample.play(entry);
 	}
 
 	protected final void feel(T value) {
 		if (!Desk.feel(entry, value)) {
 			draft = value;
 		}
-		screen.stage().felt(entry);
 	}
 
 	protected final <W extends AbstractWidget> W add(W widget) {
@@ -147,9 +146,6 @@ abstract class Card<T> implements Column.Row {
 		Font font = Minecraft.getInstance().font;
 		boolean locked = Desk.lock(entry) != Desk.Lock.OPEN;
 		boolean over = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height;
-		if (over) {
-			screen.stage().look(entry);
-		}
 		reset.visible = !locked && own();
 		Paint.card(graphics, x, y, width, height, over);
 		int left = x + PAD, at = y + PAD - 1;

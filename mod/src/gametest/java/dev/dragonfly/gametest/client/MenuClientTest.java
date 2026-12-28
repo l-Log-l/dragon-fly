@@ -96,8 +96,27 @@ public class MenuClientTest implements FabricClientGameTest {
 		context.waitTicks(1);
 		check(Math.abs(Tuning.VOLUME.get() - 0.6) < 0.05, "громкость %.2f, а потянули к 0,6", Tuning.VOLUME.get());
 		check(file().contains("volume=" + Tuning.VOLUME.get()), "громкость не записалась:\n%s", file());
+		tasted(volume);
 		context.waitTicks(4);
 		context.takeScreenshot("menu-5-changed");
+	}
+
+	/** Громкость выбирают на слух: отпустил ползунок — и слышен удар, а при нуле тихо. Мира вокруг ещё нет. */
+	private void tasted(AbstractWidget volume) {
+		try (Ear ear = new Ear(context)) {
+			point(volume, 0, 0.5);
+			input.pressMouse(LEFT);
+			context.waitTicks(40);
+			check(Tuning.VOLUME.get() == 0 && ear.sounds.isEmpty(), "громкость %.2f, а слышно %s", Tuning.VOLUME.get(), ear.sounds);
+			point(volume, 0.6, 0.5);
+			input.pressMouse(LEFT);
+			context.waitFor(client -> !ear.named("stone.hit").isEmpty(), 400);
+			click("setting.dragonfly.echo", Switch.class);
+			context.waitFor(client -> ear.named("stone.hit").size() == 2, 400);
+			Ear.Sound field = ear.named("stone.hit").getFirst(), cave = ear.named("stone.hit").getLast();
+			check(cave.data().length > field.data().length * 3 / 2, "в пещере удар звучит %d отсчётов, а в поле %d", cave.data().length, field.data().length);
+			click("setting.dragonfly.echo", Switch.class);
+		}
 	}
 
 	/** Точное число вписывают руками: Enter и щелчок мимо принимают его, Esc — отменяет. Потом всё разом возвращают к обычному. */

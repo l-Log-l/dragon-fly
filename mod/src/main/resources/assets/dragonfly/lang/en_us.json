@@ -143,7 +143,6 @@
 	"screen.dragonfly.settings": "Dragon Fly Settings",
 	"screen.dragonfly.options": "Dragon Fly...",
 	"screen.dragonfly.volume": "Ships & Crashes",
-	"screen.dragonfly.drop": "Drop a crate",
 	"screen.dragonfly.usual": "Back to default: %s",
 	"screen.dragonfly.write": "Click to type an exact value: %s",
 	"screen.dragonfly.locked.rights": "This is a server setting. You need permission to change it.",

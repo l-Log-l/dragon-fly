@@ -29,7 +29,7 @@ const FLAT: f32 = 1e-4;
 pub(crate) const MOST_LEAP: i64 = 64 * BLOCK;
 /// Больше стольких клеток за раз не просматривается, больше стольких изгибов не бывает: такую нить проще протянуть заново.
 const MOST_CELLS: u32 = 20_000;
-const MOST_BENDS: usize = 64;
+pub(crate) const MOST_BENDS: usize = 64;
 /// За столько кругов нить находит кратчайший путь, обычно за два-три. Не успела — доделает в следующий раз.
 const ROUNDS: usize = 12;
 /// Сдвиг вдоль ребра меньше этого — изгиб на месте.
@@ -128,6 +128,12 @@ impl Bend {
     /// Место в осях своего тела.
     pub fn point(&self) -> Point {
         self.rib.point(self.along)
+    }
+
+    /// Бывает ли такой изгиб: снимок мог быть испорчен.
+    pub(crate) fn sound(&self) -> bool {
+        let rib = &self.rib;
+        rib.axis < 3 && rib.out.iter().all(|out| out.abs() == 1) && rib.block.iter().all(|c| c.abs() < 1 << 30) && inside_world(self.point())
     }
 }
 
@@ -655,12 +661,7 @@ impl Path {
     }
 
     pub fn sound(&self) -> bool {
-        self.bends.len() <= MOST_BENDS + 1
-            && self.bends.iter().all(|bend| {
-                let rib = &bend.rib;
-                rib.axis < 3 && rib.out.iter().all(|out| out.abs() == 1) && rib.block.iter().all(|c| c.abs() < 1 << 30) && inside_world(bend.point())
-            })
-            && self.was.iter().all(|&at| inside_world(at))
+        self.bends.len() <= MOST_BENDS + 1 && self.bends.iter().all(Bend::sound) && self.was.iter().all(|&at| inside_world(at))
     }
 
     /// Узлы пути в мире и тела под ними, вместе с концами.

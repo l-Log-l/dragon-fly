@@ -498,7 +498,7 @@ public final class Orders extends Messages {
 		bytes.putFloat(strength);
 	}
 
-	/** Перецепить конец: 0 — первый, 1 — второй. */
+	/** Перецепить конец: 0 — первый, 1 — второй. Конец в руке можно вести каждый тик: спящих будит не это, а натяжение. */
 	public void hitch(long cord, int end, Tie to) {
 		ByteBuffer bytes = begin(51, 54);
 		bytes.putLong(cord);
@@ -529,7 +529,7 @@ public final class Orders extends Messages {
 		bytes.putFloat(rest);
 	}
 
-	/** Проложить верёвку по этим изгибам: так она шла, когда мир сохраняли. */
+	/** Проложить верёвку по этим изгибам: так она шла, когда мир сохраняли. Те, под которыми блока уже нет, пропускаются, а о земле, которая ещё не пришла, движок верит на слово и проверит, когда придёт. */
 	public void lay(long cord, Bends bends) {
 		ByteBuffer bytes = begin(54, 8 + bends.size());
 		bytes.putLong(cord);

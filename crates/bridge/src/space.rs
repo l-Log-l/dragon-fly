@@ -530,9 +530,7 @@ impl Space {
             Order::Pay { cord, rest } => held(self.world.pay(cord, rest))?,
             Order::Lay { cord, bends } => {
                 let bends = bends.iter().map(bent).collect::<Option<Vec<_>>>().ok_or("таких изгибов не бывает")?;
-                if !self.world.lay(cord, bends) {
-                    return Err("верёвки нет, или блоки, на которых она лежала, сменились");
-                }
+                held(self.world.lay(cord, bends))?;
             }
             Order::Untie { cord } => held(self.world.remove_cord(cord))?,
         }

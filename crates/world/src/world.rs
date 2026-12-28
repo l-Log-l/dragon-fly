@@ -14,7 +14,7 @@ use crate::route::Route;
 use crate::rubble::Rubble;
 use crate::save::{Tape, Whole};
 use crate::slots::{Id, Slots};
-use crate::taut::{Bend, MOST_LEAP};
+use crate::taut::{Bend, MOST_BENDS, MOST_LEAP};
 use crate::smash::{Cracked, Smashed, Wear, HEAL};
 use kernel::contact::Fence;
 use kernel::fixed::{inside_world, Point, BLOCK, FRAC, sub};
@@ -730,9 +730,17 @@ impl World {
         Some(cord)
     }
 
-    /// Ведёт конец верёвки: `false` — нет её или тела, за которое цепляют.
+    /// Ведёт конец верёвки: `false` — нет её или тела, за которое цепляют. Конец в руке двигать можно хоть каждый тик: спящих на другом конце
+    /// будит не это, а натяжение.
     pub fn hook(&mut self, id: Id, end: usize, hook: Tie) -> bool {
-        if end > 1 || !inside_world(hook.point) || !self.fastens(&[hook; 2]) {
+        if end > 1 || !inside_world(hook.point) {
+            return false;
+        }
+        if let Some(cord) = self.cords.get_mut(id).filter(|cord| hook.body.is_none() && cord.hooks[end].body.is_none()) {
+            (cord.hooks[end], cord.stray) = (hook, -1.0);
+            return true;
+        }
+        if !self.fastens(&[hook; 2]) {
             return false;
         }
         self.cord_mut(id).map(|cord| cord.hooks[end] = hook).is_some()
@@ -750,18 +758,15 @@ impl World {
         rest.is_finite() && self.cord_mut(id).map(|cord| cord.rest = rest.clamp(0.0, MOST_LENGTH)).is_some()
     }
 
-    /// Прокладывает верёвку по этим изгибам: так она шла, когда мир сохраняли. `false` — таких блоков или тел нет.
-    pub fn lay(&mut self, id: Id, bends: Vec<Bend>) -> bool {
-        let known = |bend: &Bend| {
-            let volume = match bend.body {
-                Some(body) => self.bodies.get(body).map(|body| &body.volume),
-                None => Some(&self.ground.terrain),
-            };
-            volume.is_some_and(|volume| bend.rib.stands(volume, &self.ground.blocks))
-        };
-        if !bends.iter().all(known) {
-            return false;
-        }
+    /// Прокладывает верёвку по этим изгибам: так она шла, когда мир сохраняли. Те, под которыми блока уже нет, пропускает, а тем, чья земля
+    /// ещё не пришла, верит на слово и проверит, когда придёт. `false` — нет самой верёвки.
+    pub fn lay(&mut self, id: Id, mut bends: Vec<Bend>) -> bool {
+        let Ground { terrain, blocks, .. } = &self.ground;
+        bends.truncate(MOST_BENDS);
+        bends.retain(|bend| bend.sound() && match bend.body {
+            Some(body) => self.bodies.get(body).is_some_and(|body| bend.rib.stands(&body.volume, blocks)),
+            None => terrain.find(bend.rib.block.map(|c| c >> 4)).is_none() || bend.rib.stands(terrain, blocks),
+        });
         self.cord_mut(id).map(|cord| cord.lay(bends)).is_some()
     }
 

@@ -461,3 +461,106 @@ fn a_crane_carries_its_load() {
     let (a, b) = (center(&w, beam), w.body(crane).unwrap().pose().at.map(|c| c as f64 / BLOCK as f64));
     assert!((a[0] - b[0] - 7.5).abs() < 0.5 && (a[1] - b[1] + 9.5).abs() < 0.05 && b[0] > 50.0, "балка {a:?} под краном {b:?}");
 }
+
+/// Конец несут в руке: пока верёвка провисает, спящему на другом конце до этого нет дела, а натянулась — просыпается.
+#[test]
+fn a_hand_carries_the_end_and_wakes_nobody() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 3, STONE);
+    let ship = body(&mut w, &brick([3, 2, 3], PINE), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+    let id = w.add_cord(Cord::new([on(ship, 3.0, 1.0, 1.5), sky(4.0, 1.5, 1.5)], 20.0)).unwrap();
+    run(&mut w, 60);
+    assert!(w.body(ship).unwrap().asleep(), "провисшая верёвка спать не мешает");
+    let mut woken = None;
+    for tick in 0..100 {
+        let x = 4.0 + 0.2 * tick as f64;
+        w.hook(id, 1, sky(x, 1.5, 1.5));
+        run(&mut w, 1);
+        let long = w.cord(id).unwrap().length as f64;
+        assert!((long - ((x - 3.0).powi(2) + 0.25).sqrt()).abs() < 0.02 || woken.is_some(), "верёвка идёт за рукой: {long} при {x}");
+        if woken.is_none() && !w.body(ship).unwrap().asleep() {
+            woken = Some(long);
+        }
+    }
+    let long = woken.expect("натянулась — разбудила");
+    println!("проснулся, когда до руки было {long:.2}");
+    assert!((19.5..21.0).contains(&long), "раньше времени не будит: {long}");
+}
+
+/// Узел на грани блока: за угол верёвка уходит в обход и своего блока, а не сквозь него.
+#[test]
+fn a_cord_goes_round_the_block_it_is_tied_to() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 2, AIR);
+    build(&mut w, [([0, 20, 0], STONE)]);
+    // узел чуть над западной гранью, а рука обходит блок с юга и уходит на восток
+    let knot = Hook { body: None, point: at(-5.0 / 64.0, 20.5, 0.5), cell: None };
+    let id = w.add_cord(Cord::new([knot, sky(-3.0, 20.5, 0.5)], 60.0)).unwrap();
+    run(&mut w, 2);
+    assert!(w.cord(id).unwrap().bends().is_empty(), "прямо от грани — без изгибов: {:?}", w.cord(id).unwrap().bends());
+    for step in 0..=60 {
+        // полкруга радиусом три вокруг блока
+        let angle = std::f64::consts::PI * (1.0 + step as f64 / 60.0);
+        w.hook(id, 1, sky(0.5 + 3.5 * angle.cos(), 20.5, 0.5 - 3.5 * angle.sin()));
+        run(&mut w, 1);
+    }
+    let cord = w.cord(id).unwrap();
+    // от узла вдоль грани до южного ребра, мимо него до восточного и оттуда к руке
+    let round = 1.0 / 16.0;
+    let (own, face) = (((0.5 + round as f64).powi(2) + (round as f64 - 5.0 / 64.0).powi(2)).sqrt(), 1.0 + 2.0 * round);
+    let rest = ((3.0f64 - round).powi(2) + (0.5 + round).powi(2)).sqrt();
+    println!("изгибов {}, длина {:.4}, по расчёту {:.4}", cord.bends().len(), cord.length, own + face + rest);
+    assert_eq!(cord.bends().len(), 2, "{:?}", cord.bends());
+    assert!((cord.length as f64 - own - face - rest).abs() < 0.01);
+}
+
+/// Мир загружают: верёвку проложили раньше, чем пришла земля, на которой она лежит. Земля та же — лежит, как лежала, а сменилась — ложится
+/// заново, и просить об этом никого не нужно.
+#[test]
+fn a_cord_is_laid_before_the_world_arrives() {
+    let ends = |step: f64| [sky(-3.0, 22.0 - step, 0.5), sky(4.0, 22.0 - step, 0.5)];
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 2, AIR);
+    build(&mut w, [([0, 20, 0], STONE)]);
+    let id = w.add_cord(Cord::new(ends(0.0), 100.0)).unwrap();
+    for step in 0..=8 {
+        let [a, b] = ends(step as f64);
+        w.hook(id, 0, a);
+        w.hook(id, 1, b);
+        run(&mut w, 1);
+    }
+    let (bends, long) = (w.cord(id).unwrap().bends().to_vec(), w.cord(id).unwrap().length);
+    assert_eq!(bends.len(), 2);
+    for stands in [true, false] {
+        let mut w = new_world();
+        let id = w.add_cord(Cord::new(ends(8.0), 100.0)).unwrap();
+        assert!(w.lay(id, bends.clone()), "земли ещё нет, и верёвке верят на слово");
+        for _ in 0..4 {
+            w.step(TICK);
+            assert_eq!(w.cord(id).unwrap().bends(), bends, "ждёт земли на прежнем месте");
+            for at in w.wanted().collect::<Vec<_>>() {
+                let block = |i: usize| stands && at == [0, 1, 0] && i == (4 << 8);
+                let s = section(&w, &(0..4096).map(|i| if block(i) { STONE } else { AIR }).collect::<Vec<_>>());
+                // земля приходит не вся сразу
+                if at[0] >= 0 {
+                    w.put_terrain(at, s);
+                }
+            }
+        }
+        for _ in 0..4 {
+            for at in w.wanted().collect::<Vec<_>>() {
+                let s = section(&w, &vec![AIR; 4096]);
+                w.put_terrain(at, s);
+            }
+            w.step(TICK);
+        }
+        let cord = w.cord(id).unwrap();
+        assert_eq!(cord.bends().len(), if stands { 2 } else { 0 }, "{:?}", cord.bends());
+        assert!(!stands || (cord.length - long).abs() < 1e-3);
+    }
+    // а знакомый блок, которого уже нет, изгиба не держит
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 2, AIR);
+    let id = w.add_cord(Cord::new(ends(8.0), 100.0)).unwrap();
+    assert!(w.lay(id, bends) && w.cord(id).unwrap().bends().is_empty(), "лежать не на чем");
+}

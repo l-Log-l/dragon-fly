@@ -158,5 +158,7 @@
 	"commands.dragonfly.setting.blind": "Your game has no Dragon Fly, there is nothing to open",
 	"screen.dragonfly.renew": "Reset This Page",
 	"screen.dragonfly.renew.sure": "Press Again to Reset",
-	"screen.dragonfly.settings.short": "settings"
+	"screen.dragonfly.settings.short": "settings",
+	"construct.dragonfly.refusal.too_tall": "Too tall: a construct can be at most %s blocks high",
+	"construct.dragonfly.refusal.not_allowed": "You are not allowed to assemble constructs here"
 }

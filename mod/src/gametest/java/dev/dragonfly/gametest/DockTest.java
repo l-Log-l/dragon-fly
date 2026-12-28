@@ -184,7 +184,7 @@ public class DockTest {
 			if (t == 5) {
 				ServerConstruct off;
 				try {
-					off = adopt(test, ServerConstructs.of(level).split(ship, corner));
+					off = adopt(test, ServerConstructs.of(level).split(ship, corner, null));
 				} catch (AssemblyException refused) {
 					throw test.assertionException(refused.reason());
 				}
@@ -201,7 +201,7 @@ public class DockTest {
 		floor(test);
 		test.setBlock(3, 1, 3, Blocks.LANTERN);
 		try {
-			ServerConstruct ship = Assembly.launch(test.getLevel(), test.absolutePos(new BlockPos(3, 1, 3)));
+			ServerConstruct ship = Assembly.launch(test.getLevel(), test.absolutePos(new BlockPos(3, 1, 3)), null);
 			adopt(test, ship);
 			throw test.assertionException(Component.literal("фонарь стал кораблём"));
 		} catch (AssemblyException refused) {

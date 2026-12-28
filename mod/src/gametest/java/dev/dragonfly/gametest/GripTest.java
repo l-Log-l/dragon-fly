@@ -51,7 +51,7 @@ public class GripTest {
 	private static final Set<UUID> PRIVATE = new HashSet<>();
 
 	static {
-		ConstructEvents.GRAB.register((player, construct) -> !PRIVATE.contains(construct.uuid));
+		ConstructEvents.GRAB.register((player, construct) -> !PRIVATE.contains(construct.uuid()));
 	}
 
 	/** Игрок с пушкой. Висит, где поставили: клиента, который бы его уронил, у него нет. */

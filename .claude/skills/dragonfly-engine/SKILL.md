@@ -68,6 +68,7 @@ description: Как работать над новым Dragon Fly — своим
 | Кусаются ли проверки | после коммита `bash tools/teeth.sh` | 3 мин, в фоне |
 | Скорость движка | `cargo run --release -q -p world --example speed куча машин`; груда от падения до сна — `speed загон весь 400` | 1 мин |
 | Замер против Sable | `python -X utf8 bench/run.py numbers` (сервер), `frames` (FPS), `chart.py`, `reel.py` | `bench/README.md` |
+| Не сломан ли API | `BUILD=.cache/shot2/mod/build python -X utf8 tools/api.py`; переменил нарочно — `--write`, с прошлой сборки — `--since МЕТКА` | секунды |
 | Правила игры 1.21.11 | `/e/mcsrc/mc.cmd -v 1.21.11_unobfuscated method\|callers\|grep …` | секунды |
 
 - `speed загон`: `разом` — груда спит только целиком, `потоков=1 потоков=8` — отпечатки обязаны совпасть, `часы=40` — предел по часам, как в игре,

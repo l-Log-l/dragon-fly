@@ -75,7 +75,7 @@ public final class ClientConstruct extends Construct {
 	public final Tint tint;
 
 	ClientConstruct(ClientConstructs home, AppearPayload payload) {
-		super(home.level(), payload.motion().id(), payload.plot(), Frame.of(payload.motion().pose()));
+		super(home.level(), payload.uuid(), payload.motion().id(), payload.plot(), Frame.of(payload.motion().pose()));
 		this.home = home;
 		chunks = payload.chunks();
 		flight = Flight.NONE.next(payload.motion().velocity(), payload.motion().spin(), payload.motion().center(), 0);
@@ -118,17 +118,30 @@ public final class ClientConstruct extends Construct {
 		return home.chunk(x, z);
 	}
 
+	@Override
+	public boolean exists() {
+		return home.get(id) == this;
+	}
+
+	@Override
+	public boolean ready() {
+		return whole && exists();
+	}
+
 	/** Скорость центра масс, блоков в секунду. */
+	@Override
 	public Vec3 velocity() {
 		return flight.velocity();
 	}
 
 	/** Угловая скорость, радиан в секунду, в осях мира. */
+	@Override
 	public Vec3 spin() {
 		return flight.spin();
 	}
 
 	/** Центр масс, от нуля. */
+	@Override
 	public Vec3 center() {
 		return flight.center();
 	}
@@ -292,6 +305,17 @@ public final class ClientConstruct extends Construct {
 		shown = from = to = goal;
 	}
 
+	/** Её не стало. Помнят её там, где сервер видел её в последний раз, и с той же скоростью: с ней разлетятся осколки. */
+	void perish() {
+		Moment last = moments.getLast();
+		moments.clear();
+		moments.add(last);
+		advance(last.frame);
+		advance(last.frame);
+		shown = last.frame;
+		ahead(last);
+	}
+
 	/** Где игрок сейчас видит эту точку двора. */
 	public Vec3 shown(double x, double y, double z) {
 		return shown.out(x - zero.getX(), y - zero.getY(), z - zero.getZ());
@@ -353,6 +377,7 @@ public final class ClientConstruct extends Construct {
 	}
 
 	/** Закреплена ли она в воздухе. */
+	@Override
 	public boolean pinned() {
 		return grip != null && grip.pinned();
 	}

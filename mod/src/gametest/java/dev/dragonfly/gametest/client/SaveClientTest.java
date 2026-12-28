@@ -2,6 +2,8 @@ package dev.dragonfly.gametest.client;
 
 import static dev.dragonfly.gametest.client.Deck.check;
 
+import com.mojang.serialization.Codec;
+import dev.dragonfly.api.ConstructData;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Frame;
@@ -21,10 +23,14 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -61,6 +67,9 @@ public class SaveClientTest implements FabricClientGameTest {
 	}
 
 	private static final List<String> KINDS = List.of("chicken", "item", "item_frame", "oak_boat", "pig");
+	/** Что записал на корабле чужой мод: одно он показывает игрокам, другое — нет. */
+	private static final ConstructData<String> PAINT = ConstructData.create(Identifier.fromNamespaceAndPath("dragonfly-test", "paint"), Codec.STRING, "без краски").shown(ByteBufCodecs.STRING_UTF8),
+			SECRET = ConstructData.create(Identifier.fromNamespaceAndPath("dragonfly-test", "secret"), Codec.STRING, "без тайны");
 
 	/** Пишется в потоке сервера; {@code null} — сейчас не пишется. */
 	private static volatile @Nullable List<State> log;
@@ -70,6 +79,15 @@ public class SaveClientTest implements FabricClientGameTest {
 
 	private static Vec3 place(Construct ship, Entity entity) {
 		return Deck.sole(ship, entity);
+	}
+
+	/** Что записанное на корабле видит игрок. */
+	private static String told(ClientGameTestContext context) {
+		context.waitFor(client -> !dev.dragonfly.api.Construct.all(client.level).isEmpty());
+		return context.computeOnClient(client -> {
+			var ship = dev.dragonfly.api.Construct.all(client.level).getFirst();
+			return ship.get(PAINT) + ", " + ship.get(SECRET);
+		});
 	}
 
 	private static Vec3 bearing(Construct ship, Entity entity) {
@@ -119,6 +137,14 @@ public class SaveClientTest implements FabricClientGameTest {
 			context.waitTicks(20);
 			server.runCommand("construct assemble 0 118 0 8 119 8");
 			context.waitFor(client -> !ClientConstructs.of(client.level).isEmpty());
+			check(told(context).equals("без краски, без тайны"), "%s: до всего игроку видно %s", name, told(context));
+			server.runOnServer(minecraft -> {
+				var ship = dev.dragonfly.api.Construct.all(minecraft.overworld()).getFirst();
+				ship.set(PAINT, "лазурь");
+				ship.set(SECRET, "клад");
+			});
+			context.waitTicks(3);
+			check(told(context).equals("лазурь, без тайны"), "%s: записанное дошло до игрока как %s", name, told(context));
 			Deck deck = new Deck(context, server);
 			for (int t = 0; t < 50; t++) {
 				deck.sail(VELOCITY, SPIN);
@@ -144,6 +170,9 @@ public class SaveClientTest implements FabricClientGameTest {
 				return ship == null ? null : place(ship, client.player.getRootVehicle());
 			});
 			check(entered != null, "%s: у себя игрок вошёл не на корабль", name);
+			check(told(context).equals("лазурь, без тайны"), "%s: после входа игроку видно %s", name, told(context));
+			String kept = game.getServer().computeOnServer(minecraft -> dev.dragonfly.api.Construct.all(minecraft.overworld()).getFirst().get(SECRET));
+			check(kept.equals("клад"), "%s: на сервере от записанного осталось %s", name, kept);
 			check(alone != boating, "%s: у себя игрок ожил раньше, чем под ним оказалась лодка", name);
 			Deck deck = new Deck(context, game.getServer());
 			for (int t = 0; t < 40; t++) {
@@ -169,6 +198,13 @@ public class SaveClientTest implements FabricClientGameTest {
 			}
 			check(entered.distanceTo(left.crew.get("player")) < 0.05, "%s: у себя игрок вошёл в %s, а был в %s", name, entered, left.crew.get("player"));
 			context.takeScreenshot("save-" + (boating ? "boat" : "deck") + "-later");
+			// время стоит, шагов физики нет, а угла палубы не стало: весить корабль и у сервера, и у игрока должен меньше, под конец это сверят
+			game.getServer().runCommand("tick freeze");
+			game.getServer().runOnServer(minecraft -> {
+				BlockPos[] corner = {null};
+				dev.dragonfly.api.Construct.all(minecraft.overworld()).getFirst().forEachBlock((pos, state) -> corner[0] = state.is(Blocks.OAK_PLANKS) ? pos.immutable() : corner[0]);
+				check(minecraft.overworld().removeBlock(corner[0], false), "%s: доски в палубе не нашлось", name);
+			});
 			return "вошёл через %d тиков, сдвиг не больше %.4f".formatted(states.indexOf(joined), worst);
 		}
 	}

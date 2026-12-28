@@ -85,3 +85,4 @@ accessible field net/minecraft/world/level/chunk/storage/RegionFileStorage folde
 accessible field net/minecraft/server/level/ServerLevel blockEvents Lit/unimi/dsi/fastutil/objects/ObjectLinkedOpenHashSet;
 accessible method net/minecraft/world/entity/ai/village/poi/PoiRecord acquireTicket ()Z
 accessible field net/minecraft/world/entity/animal/turtle/Turtle homePos Lnet/minecraft/core/BlockPos;
+accessible field net/minecraft/world/level/levelgen/structure/templatesystem/StructureTemplate palettes Ljava/util/List;

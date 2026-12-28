@@ -3,7 +3,8 @@ package dev.dragonfly.construct;
 import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.ConstructEvents;
-import dev.dragonfly.api.Protection;
+import dev.dragonfly.api.ConstructEvents.Origin;
+import dev.dragonfly.api.ConstructEvents.Reason;
 import dev.dragonfly.block.Fluids;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Filled;
@@ -25,6 +26,7 @@ import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.nio.file.Files;
@@ -51,9 +53,16 @@ import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.portal.TeleportTransition;
@@ -211,9 +220,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Спрашивает, что в этой секции под защитой, и говорит движку. {@code body} — чья она, 0 — мира; {@code at} — её номер у движка. */
 	public static void protect(ServerLevel level, SectionPos section, Orders orders, long body, SectionPos at, boolean first) {
-		Protection protection = new Protection(section);
-		ConstructEvents.PROTECT.invoker().protect(level, section, protection);
-		Mask mask = protection.mask();
+		Shield shield = new Shield(section);
+		ConstructEvents.PROTECT.invoker().protect(level, section, shield);
+		Mask mask = shield.mask();
 		if (!first || mask != Mask.NONE) {
 			orders.spare(body, at.x(), at.y(), at.z(), mask);
 		}
@@ -240,6 +249,22 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	}
 
 	// рождение и смерть
+
+	/** Она появилась, и всё, что для этого делает основа, уже сделано: пора узнать модам. */
+	void appeared(ServerConstruct construct, Origin origin) {
+		if (construct.exists() && !construct.introduced) {
+			construct.introduced = true;
+			ConstructEvents.APPEARED.invoker().appeared(construct, origin);
+		}
+	}
+
+	/** Её уже нет. */
+	private void vanished(ServerConstruct construct, Reason reason) {
+		if (construct.introduced) {
+			construct.introduced = false;
+			ConstructEvents.GONE.invoker().gone(construct, reason);
+		}
+	}
 
 	/**
 	 * Заводит пустую конструкцию на свободном месте двора. Прежде чем ставить туда блоки, надо дождаться её чанков ({@link #load}), а
@@ -387,12 +412,80 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/**
 	 * Отделяет от конструкции эти её блоки: дальше они — своя.
 	 *
-	 * @throws AssemblyException отделять нечего, или от неё ничего не останется, или больше нет места
+	 * @param who кто попросил; {@code null} — никто
+	 * @throws AssemblyException отделять нечего или нельзя, от неё ничего не останется, или больше нет места
 	 */
-	public ServerConstruct split(ServerConstruct whole, LongOpenHashSet blocks) throws AssemblyException {
+	public ServerConstruct split(ServerConstruct whole, LongOpenHashSet blocks, @Nullable ServerPlayer who) throws AssemblyException {
+		if (!whole.ready()) {
+			throw Assembly.refusal("nothing");
+		}
 		Assembly.fits(level);
 		letGo(whole);
-		return parting.split(whole, blocks);
+		return parting.split(whole, blocks, who);
+	}
+
+	/** Рассыпает её на вещи, как взрыв. Самой её не станет в конце тика. */
+	void crumble(ServerConstruct construct) {
+		tell(construct);
+		shed(construct);
+		impacts.crumble(construct.cells());
+		// осколки видно только там, где она: к следующему тику её уже нет
+		impacts.settle();
+		// вода из неё не вещь
+		wipe(construct);
+	}
+
+	/** Убирает её вместе с блоками. Сами они не выпадают, а всё, что лежало в них и висело на них, — выпадает. */
+	void erase(ServerConstruct construct) {
+		tell(construct);
+		shed(construct);
+		for (long cell : all(construct)) {
+			empty(BlockPos.of(cell));
+		}
+		wipe(construct);
+		trail().ashore(construct.plot, Placement.about(construct.zero, construct.frame()));
+		discard(construct);
+		vanished(construct, Reason.REMOVED);
+	}
+
+	/** Рамки и картины падают: держаться им больше не за что. Сами они заметили бы это через пять секунд, а конструкции тогда уже не будет. */
+	private void shed(ServerConstruct construct) {
+		for (Entity entity : Attached.within(level, construct.box().inflate(1).move(construct.zero))) {
+			if (Walking.stays(entity)) {
+				if (entity instanceof BlockAttachedEntity hanging) {
+					hanging.dropItem(level, null);
+				}
+				entity.discard();
+			}
+		}
+	}
+
+	/** Убирает блок, а из него вытряхивает всё, что внутри. */
+	private void empty(BlockPos pos) {
+		BlockState state = level.getBlockState(pos);
+		BlockEntity entity = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
+		if (entity instanceof BeehiveBlockEntity hive) {
+			hive.emptyAllLivingFromHive(null, state, BeehiveBlockEntity.BeeReleaseStatus.EMERGENCY);
+		}
+		level.setBlock(pos, Blocks.AIR.defaultBlockState(), Cargo.SILENT & ~Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS);
+		if (entity instanceof Container box && !box.isEmpty()) {
+			// ящик шалкера вещей из себя не высыпает: они выпадают вместе с ним
+			Block.dropResources(state, level, pos, entity);
+		}
+	}
+
+	/** Стирает всё, что в ней осталось. */
+	private void wipe(ServerConstruct construct) {
+		for (long cell : all(construct)) {
+			level.setBlock(BlockPos.of(cell), Blocks.AIR.defaultBlockState(), Cargo.SILENT);
+		}
+	}
+
+	/** Все её клетки, где не воздух, и растёкшаяся вода тоже. */
+	private static LongArrayList all(ServerConstruct construct) {
+		LongArrayList all = new LongArrayList();
+		construct.each(state -> !state.isAir(), (pos, state) -> all.add(pos.asLong()));
+		return all;
 	}
 
 	// посадка
@@ -507,6 +600,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		watching.land(construct, goal);
 		discard(construct);
 		cargo.announce();
+		vanished(construct, Reason.LANDED);
 	}
 
 	/** Где стоит конструкция, которая недавно стала блоками мира; {@code null} — такой не было. Клиент мог об этом ещё не узнать. */
@@ -584,6 +678,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			grips.tick();
 			landed.values().removeIf(one -> one.until < level.getGameTime());
 			List.copyOf(all()).forEach(construct -> construct.tide.tick());
+			for (ServerConstruct construct : List.copyOf(all())) {
+				if (construct.ready() && construct.live()) {
+					ConstructEvents.TICK.invoker().tick(construct);
+				}
+			}
 		}
 		if (hurry || level.getGameTime() % LOOK == 0 || stranded()) {
 			hurry = false;
@@ -594,7 +693,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			}
 		}
 		for (ServerConstruct construct : List.copyOf(arriving)) {
-			if (construct.arrived()) {
+			if (arriving.contains(construct) && construct.arrived()) {
 				arrive(construct);
 			}
 		}
@@ -631,12 +730,18 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				tell(construct);
 				if (construct.gone()) {
 					gone.add(construct);
+				} else if (!runs()) {
+					construct.weigh();
 				}
 			}
 			for (ServerConstruct construct : gone) {
-				// от неё ничего не осталось, но где она была, ещё помнят
-				trail().ashore(construct.plot, Placement.about(construct.zero, construct.frame()));
-				discard(construct);
+				if (construct.exists()) {
+					shed(construct);
+					// от неё ничего не осталось, но где она была, ещё помнят
+					trail().ashore(construct.plot, Placement.about(construct.zero, construct.frame()));
+					discard(construct);
+					vanished(construct, Reason.BROKEN);
+				}
 			}
 			ledger().setDirty();
 		}
@@ -755,7 +860,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			}
 		}
 		for (ServerConstruct construct : List.copyOf(all())) {
-			if (!construct.embodied()) {
+			if (!construct.ready()) {
 				continue;
 			}
 			if (construct.bounds().maxY < level.getMinY() - VOID) {
@@ -784,6 +889,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		new Cargo(level, construct.cells());
 		trail().ashore(construct.plot, Placement.about(construct.zero, construct.frame()));
 		discard(construct);
+		vanished(construct, Reason.LOST);
 	}
 
 	/** Стоит ли кто-то из игроков на замершем корабле: он только что вошёл, и мир вокруг вот-вот оживёт. */
@@ -855,9 +961,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private ServerConstruct wake(Ledger.Entry entry) {
 		ledger().resting.remove(entry.uuid());
 		ServerConstruct construct = new ServerConstruct(level, entry.uuid(), handles.next(), entry.plot(), Frame.of(entry.pose()));
-		construct.saved = entry;
-		construct.pinned = entry.pinned();
-		construct.motion(entry.velocity(), entry.spin());
+		construct.recall(entry);
 		construct.live(lives(entry.shadow()));
 		entry.columns().forEach(construct::take);
 		add(construct);
@@ -871,6 +975,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		construct.changedAll();
 		tell(construct);
 		Sky.spill(construct);
+		appeared(construct, Origin.LOADED);
 	}
 
 	/** Родилась ли она в этом тике из блоков, которые только что стояли в другом месте: игрок должен увидеть её в тот же миг. */
@@ -925,6 +1030,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		Attached.untie(level, construct);
 		Crew.embark(level, construct);
 		drop(construct);
+		vanished(construct, Reason.STORED);
 	}
 
 	/** Сервер останавливается. Дальше чанки уйдут на диск в каком попало порядке, поэтому команда занимает свои места заранее. */
@@ -939,13 +1045,10 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	// корабль, которого ждёт игрок
 
-	private @Nullable ServerConstruct find(UUID uuid) {
-		for (ServerConstruct construct : all()) {
-			if (construct.uuid.equals(uuid)) {
-				return construct;
-			}
-		}
-		return null;
+	/** Лежит ли она на диске или ещё только поднимается с него. */
+	public boolean stored(UUID uuid) {
+		ServerConstruct construct = find(uuid);
+		return construct == null ? ledger().resting.containsKey(uuid) : !construct.ready();
 	}
 
 	/** Где этот корабль; {@code null} — такого больше нет. */
@@ -967,7 +1070,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (!construct.embodied() && (now || construct.loaded())) {
 			bring(construct);
 		}
-		return construct.embodied() ? construct : null;
+		return construct.ready() ? construct : null;
 	}
 
 	/** Поднимает с диска корабль, чья это клетка двора, и ждёт его; {@code null} — корабля там больше нет. */
@@ -983,7 +1086,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				bring(construct);
 			}
 		}
-		return construct;
+		return construct == null || !construct.exists() ? null : construct;
 	}
 
 	private Ledger.@Nullable Entry resting(BlockPos yard) {
@@ -1118,7 +1221,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		motion(construct, velocity, spin);
 	}
 
-	private void motion(ServerConstruct construct, Vec3 velocity, Vec3 spin) {
+	void motion(ServerConstruct construct, Vec3 velocity, Vec3 spin) {
 		construct.order(physicsNow().orders(), orders -> orders.motion(construct.id, (float) velocity.x, (float) velocity.y, (float) velocity.z, (float) spin.x, (float) spin.y, (float) spin.z));
 	}
 

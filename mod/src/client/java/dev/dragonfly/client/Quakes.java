@@ -5,7 +5,6 @@ import dev.dragonfly.Tuning;
 import dev.dragonfly.block.Materials;
 import dev.dragonfly.client.rubble.Rubble;
 import dev.dragonfly.client.sound.Studio;
-import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Tremor;
 import dev.dragonfly.net.QuakePayload;
 import dev.dragonfly.net.RubblePayload;
@@ -111,7 +110,9 @@ public final class Quakes {
 		}
 		Vec3 middle = Vec3.ZERO;
 		for (RubblePayload.Piece piece : payload.pieces()) {
-			middle = middle.add(Constructs.toWorld(client.level, Vec3.atCenterOf(piece.pos())).scale(1.0 / payload.pieces().size()));
+			Vec3 at = Vec3.atCenterOf(piece.pos());
+			ClientConstruct whose = ClientConstructs.of(client.level).whose(at.x, at.z);
+			middle = middle.add((whose == null ? at : whose.toWorld(at)).scale(1.0 / payload.pieces().size()));
 		}
 		int blocks = payload.pieces().size() * payload.each();
 		if (heard(client, RubblePayload.TYPE, middle, blocks, Studio.crushes(blocks))) {

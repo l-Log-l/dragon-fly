@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.opengl.GL11;
 
 /** Куб обсидиана падает на разное: пылит, крошится и звучит то, во что он врезался. */
@@ -81,6 +82,10 @@ public class DustClientTest implements FabricClientGameTest {
 			for (int i = 0; i < grounds.size(); i++) {
 				fall(context, boat, i * APART, i, grounds.get(i));
 			}
+			if (Chosen.has("crumbs")) {
+				alone(context, boat, grounds.size() * APART, false);
+				alone(context, boat, (grounds.size() + 1) * APART, true);
+			}
 			game.getClientWorld().waitForChunksRender();
 		}
 	}
@@ -97,6 +102,31 @@ public class DustClientTest implements FabricClientGameTest {
 			}
 			return best / 1e6;
 		});
+	}
+
+	/**
+	 * Одинокое стекло падает и разбивается всё: к тому мигу, когда это показывает экран, его самого у игрока уже нет, а осколки и треск — есть.
+	 *
+	 * @param company летит ли рядом ещё что-нибудь: без других кораблей экран ничего не ждёт
+	 */
+	private static void alone(ClientGameTestContext context, Boat boat, int x, boolean company) {
+		boat.run("tp @a " + x + ".5 -58 9.5 180 10", "setblock " + x + " -59 9 barrier", "fill %d -61 -5 %d -60 5 obsidian".formatted(x - 5, x + 5));
+		context.waitTicks(25);
+		Ear ear = new Ear(context);
+		if (company) {
+			boat.run("setblock %d -30 -9 red_wool".formatted(x), "construct assemble %d -30 -9 %d -30 -9".formatted(x, x));
+		}
+		boat.run("setblock %d -40 0 glass".formatted(x), "construct assemble %d -40 0 %d -40 0".formatted(x, x));
+		int most = 0, near = 0;
+		for (int tick = 0; tick < 70; tick++) {
+			context.waitTick();
+			most = Math.max(most, context.computeOnClient(client -> Rubble.of(client.level).size()));
+			near = Math.max(near, context.computeOnClient(client -> Seen.near(new Vec3(x + 0.5, -58.5, 0.5), 2)));
+		}
+		ear.close();
+		System.out.printf("ПЫЛЬ стекло само по себе%s: кусков до %d, у места падения %d, слышно %s%n", company ? " при соседе" : "", most, near, ear.sounds.stream().filter(sound -> !sound.name().contains("bits")).toList());
+		check(most > 3 && near > 0, "стекло разбилось целиком, а кусков %d, из них где надо — %d", most, near);
+		check(!ear.named("impact.glass.debris").isEmpty(), "стекло разбилось целиком, а треска нет: %s", ear.sounds);
 	}
 
 	private static void fall(ClientGameTestContext context, Boat boat, int x, int number, Ground ground) {

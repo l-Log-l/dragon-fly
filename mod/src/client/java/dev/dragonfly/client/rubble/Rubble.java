@@ -183,7 +183,7 @@ public final class Rubble {
 		Vec3 middle = Vec3.ZERO;
 		for (RubblePayload.Piece piece : payload.pieces()) {
 			Vec3 at = Vec3.atCenterOf(piece.pos());
-			Hull ship = place.owner(at.x, at.z);
+			Hull ship = place.whose(at.x, at.z);
 			at = ship == null ? at : ship.toWorld(at.x, at.y, at.z);
 			places.add(at);
 			middle = middle.add(at.scale(1.0 / payload.pieces().size()));
@@ -193,7 +193,7 @@ public final class Rubble {
 			RubblePayload.Piece piece = payload.pieces().get(i);
 			Vec3 at = places.get(i);
 			double amount = amount(at) * more;
-			Hull ship = place.owner(piece.pos().getX(), piece.pos().getZ());
+			Hull ship = place.whose(piece.pos().getX(), piece.pos().getZ());
 			// куски корабля летят дальше вместе с ним, а разбрасывает их от середины пролома туда, где свободно
 			Vec3 with = ship == null ? Vec3.ZERO : ship.speed(at).scale(0.5);
 			Vec3 free = under(at) ? open : new Vec3(0, 1, 0);

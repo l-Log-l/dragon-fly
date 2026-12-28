@@ -158,5 +158,7 @@
 	"commands.dragonfly.setting.blind": "В вашей игре нет Dragon Fly, открывать нечего",
 	"screen.dragonfly.renew": "Вернуть обычные",
 	"screen.dragonfly.renew.sure": "Нажмите ещё раз, чтобы вернуть",
-	"screen.dragonfly.settings.short": "настройки"
+	"screen.dragonfly.settings.short": "настройки",
+	"construct.dragonfly.refusal.too_tall": "Слишком высоко: конструкция бывает не выше %s блоков",
+	"construct.dragonfly.refusal.not_allowed": "Собирать конструкции здесь нельзя"
 }

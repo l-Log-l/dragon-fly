@@ -21,6 +21,9 @@ public interface Place {
 	/** Чьи блоки лежат в этом столбце; {@code null} — самого мира. */
 	@Nullable Hull owner(double x, double z);
 
+	/** Чьи блоки там лежали: тела, которое разбилось целиком, уже нет, а осколки его ещё впереди. */
+	@Nullable Hull whose(double x, double z);
+
 	/** Мокро ли в этой точке. {@code cell} — её клетка. */
 	boolean wet(BlockPos cell, double x, double y, double z);
 

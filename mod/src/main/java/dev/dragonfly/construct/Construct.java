@@ -1,14 +1,21 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.api.ConstructData;
+import dev.dragonfly.api.physics.Body;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.engine.protocol.CellMasses;
 import dev.dragonfly.engine.protocol.CellShapes;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.States;
+import dev.dragonfly.net.DataPayload;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.entity.Entity;
@@ -18,13 +25,16 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniondc;
 import org.jspecify.annotations.Nullable;
 
-/** Конструкция: блоки на своём месте двора и поза, по которой они видны и осязаемы в мире. */
-public abstract class Construct implements Nests.Settler, Hull {
+/** Конструкция: блоки на своём месте двора и поза, по которой они видны и осязаемы в мире. Для чужих модов она — {@link dev.dragonfly.api.Construct}. */
+public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Settler, Hull {
 	/** Бит в одной коробке секции и сами эти биты. */
 	private static final int PART = 24, BOX = (1 << PART) - 1;
 
+	/** Имя, которое переживает перезапуск и одинаково у всех; {@link #id} новый при каждой загрузке. */
+	public final UUID uuid;
 	/** Номер её тела в движке. Не повторяется никогда. */
 	public final long id;
 	public final int plot;
@@ -51,19 +61,32 @@ public abstract class Construct implements Nests.Settler, Hull {
 	/** Секции, где среди блоков может быть жидкость: бассейн, грядка, ступенька в воде. */
 	private final LongOpenHashSet pools = new LongOpenHashSet();
 	private Rooms rooms = Rooms.NONE;
+	/** Что записали на ней моды. */
+	protected final Satchel satchel;
 
-	protected Construct(Level level, long id, int plot, Frame frame) {
+	protected Construct(Level level, UUID uuid, long id, int plot, Frame frame) {
 		this.level = level;
+		this.uuid = uuid;
 		this.id = id;
 		this.plot = plot;
 		this.frame = frame;
 		before = frame;
 		zero = Yard.zero(plot, level.getMinY(), level.getHeight());
+		satchel = new Satchel(level.registryAccess());
 	}
 
+	@Override
+	public final UUID uuid() {
+		return uuid;
+	}
+
+	@Override
 	public Level level() {
 		return level;
 	}
+
+	/** Готова ли она: все её блоки здесь, и движок о ней знает. О прочих моды не узнают. */
+	public abstract boolean ready();
 
 	@Override
 	public Frame frame() {
@@ -116,6 +139,7 @@ public abstract class Construct implements Nests.Settler, Hull {
 	}
 
 	/** Спит ли её тело: оно неподвижно, и движок его не считает. */
+	@Override
 	public boolean asleep() {
 		return false;
 	}
@@ -147,6 +171,23 @@ public abstract class Construct implements Nests.Settler, Hull {
 	/** Замерла ли она вместе со всеми, кто на ней: мир вокруг не тикает. */
 	public boolean frozen() {
 		return false;
+	}
+
+	@Override
+	public boolean ticking() {
+		return !frozen();
+	}
+
+	/** Угловая скорость, радиан в секунду, в осях мира. */
+	public abstract Vec3 spin();
+
+	/** Центр масс в осях конструкции, от её нуля. */
+	public abstract Vec3 center();
+
+	@Override
+	public Vec3 velocityAt(Vec3 at) {
+		Vec3 middle = center();
+		return velocity().add(spin().cross(Constructs.toWorld(level, at).subtract(frame.out(middle.x, middle.y, middle.z))));
 	}
 
 	/** Сколько тиков сервера прошло для неё за этот тик: у игрока часы подводятся, и время конструкций идёт чуть неровно. */
@@ -233,6 +274,35 @@ public abstract class Construct implements Nests.Settler, Hull {
 	/** Секции двора, где есть блоки. */
 	protected LongSet occupied() {
 		return sections.keySet();
+	}
+
+	/** Перебирает её блоки, подходящие под условие, и те, что появились в этот же тик. Место — одно и то же, изменчивое. */
+	protected void each(Predicate<BlockState> which, BiConsumer<BlockPos, BlockState> then) {
+		LongOpenHashSet places = new LongOpenHashSet(sections.keySet());
+		places.addAll(changed);
+		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+		for (long key : places) {
+			SectionPos at = SectionPos.of(key);
+			LevelChunk chunk = chunk(at.x(), at.z());
+			int index = level.getSectionIndexFromSectionY(at.y());
+			LevelChunkSection section = chunk == null || index < 0 || index >= level.getSectionsCount() ? null : chunk.getSection(index);
+			if (section == null || section.hasOnlyAir() || !section.maybeHas(which)) {
+				continue;
+			}
+			for (int i = 0; i < 4096; i++) {
+				BlockState state = section.getBlockState(i & 15, i >> 8, i >> 4 & 15);
+				if (which.test(state)) {
+					then.accept(pos.set(at.minBlockX() + (i & 15), at.minBlockY() + (i >> 8), at.minBlockZ() + (i >> 4 & 15)), state);
+				}
+			}
+		}
+	}
+
+	@Override
+	public void forEachBlock(BiConsumer<BlockPos, BlockState> each) {
+		if (exists()) {
+			each(state -> !state.isAir() && !runs(state), (pos, state) -> each.accept(pos.immutable(), state));
+		}
 	}
 
 	protected void forgetBlocks() {
@@ -367,6 +437,7 @@ public abstract class Construct implements Nests.Settler, Hull {
 		return frame.out(x - zero.getX(), y - zero.getY(), z - zero.getZ());
 	}
 
+	@Override
 	public Vec3 toWorld(Vec3 yard) {
 		return toWorld(yard.x, yard.y, yard.z);
 	}
@@ -377,8 +448,29 @@ public abstract class Construct implements Nests.Settler, Hull {
 		return frame.in(x, y, z).add(zero.getX(), zero.getY(), zero.getZ());
 	}
 
+	@Override
 	public Vec3 toYard(Vec3 world) {
 		return toYard(world.x, world.y, world.z);
+	}
+
+	@Override
+	public Vec3 turnToWorld(Vec3 way) {
+		return frame.turnOut(way);
+	}
+
+	@Override
+	public Vec3 turnToYard(Vec3 way) {
+		return frame.turnIn(way);
+	}
+
+	@Override
+	public Quaterniondc turn() {
+		return frame.turn();
+	}
+
+	@Override
+	public AABB yard() {
+		return box.move(zero);
 	}
 
 	public AABB toYard(AABB world) {
@@ -392,5 +484,56 @@ public abstract class Construct implements Nests.Settler, Hull {
 	/** Номер секции двора от нуля конструкции. */
 	public SectionPos section(SectionPos yard) {
 		return SectionPos.of(yard.x() - (zero.getX() >> 4), yard.y() - (zero.getY() >> 4), yard.z() - (zero.getZ() >> 4));
+	}
+
+	// что говорят о ней моды
+
+	@Override
+	public <T> T get(ConstructData<T> data) {
+		return satchel.get((Datum<T>) data);
+	}
+
+	/** Сервер рассказал, что на ней записано. */
+	public void heard(DataPayload news) {
+		satchel.heard(news);
+	}
+
+	@Override
+	public <T> void set(ConstructData<T> data, T value) {
+		throw away();
+	}
+
+	@Override
+	public Body body() {
+		throw away();
+	}
+
+	@Override
+	public dev.dragonfly.api.Construct split(Iterable<BlockPos> blocks) throws AssemblyException {
+		throw away();
+	}
+
+	@Override
+	public void land() throws AssemblyException {
+		throw away();
+	}
+
+	@Override
+	public void crumble() {
+		throw away();
+	}
+
+	@Override
+	public void remove() {
+		throw away();
+	}
+
+	private static UnsupportedOperationException away() {
+		return new UnsupportedOperationException("Это умеет только сервер, а здесь — конструкция, какой её видит игрок: проверьте level.isClientSide()");
+	}
+
+	@Override
+	public String toString() {
+		return "Construct[" + uuid + " в " + level.dimension().identifier() + "]";
 	}
 }

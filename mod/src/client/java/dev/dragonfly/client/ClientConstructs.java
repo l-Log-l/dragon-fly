@@ -14,6 +14,7 @@ import dev.dragonfly.entity.Walking;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
 import dev.dragonfly.net.BlowPayload;
+import dev.dragonfly.net.DataPayload;
 import dev.dragonfly.net.DuskPayload;
 import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
@@ -42,6 +43,7 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkPacketData;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -58,6 +60,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	private static final int AGAIN = 200;
 	/** Столько тиков экран загрузки ждёт того, на чём игрок сидит. Приходит оно сразу за кораблём, а не пришло — игроку его и не покажут. */
 	private static final int PATIENCE = 20;
+	/** Столько тиков помнят погибшую: вести о её осколках ждут, пока экран дойдёт до того мига, а чья это была клетка, знает только она. */
+	private static final int MEMORY = 40;
 
 	private final ClientLevel level;
 	private final Clock clock = new Clock();
@@ -82,6 +86,12 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	private final List<Ghost> ghosts = new ArrayList<>();
 	/** Только что собранные, на чьём месте ещё видно блоки мира. */
 	private final Swaps swaps = new Swaps();
+
+	private record Late(ClientConstruct construct, long until) {
+	}
+
+	/** Те, кого только что не стало. */
+	private final List<Late> late = new ArrayList<>();
 	/** Сидит ли игрок по словам сервера и сколько тиков он уже ждёт того, на чём сидит. */
 	private boolean seated;
 	private int waited;
@@ -168,6 +178,14 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		}
 	}
 
+	/** Моды показали, что записали на ней. */
+	void data(DataPayload payload) {
+		ClientConstruct construct = get(payload.body());
+		if (construct != null) {
+			construct.heard(payload);
+		}
+	}
+
 	/** Корпус конструкции изнутри. */
 	void rooms(RoomsPayload payload) {
 		ClientConstruct construct = get(payload.id());
@@ -212,7 +230,23 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		ClientConstruct construct = get(payload.id());
 		if (construct != null) {
 			drop(construct);
+			construct.perish();
+			late.add(new Late(construct, ticks + MEMORY));
 		}
+	}
+
+	/** Чьи блоки лежат в этом столбце двора или лежали только что; {@code null} — ничьи, это сам мир. */
+	public @Nullable ClientConstruct whose(double x, double z) {
+		int plot = Yard.plot(Mth.floor(x), Mth.floor(z));
+		ClientConstruct construct = onPlot(plot);
+		if (construct == null) {
+			for (Late one : late) {
+				if (one.construct.plot == plot) {
+					return one.construct;
+				}
+			}
+		}
+		return construct;
 	}
 
 	void beacon(BeaconPayload payload) {
@@ -300,6 +334,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		clock.tick(drawn);
 		drawn = false;
 		bury(Ghost::over);
+		late.removeIf(one -> one.until < ticks);
 		if (isEmpty()) {
 			return;
 		}
@@ -483,6 +518,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		all().forEach(construct -> construct.model.close());
 		ghosts.forEach(Ghost::close);
 		ghosts.clear();
+		late.clear();
 		Shine.leave();
 		if (world != null) {
 			world.close();

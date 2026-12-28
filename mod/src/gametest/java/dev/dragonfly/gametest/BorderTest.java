@@ -51,7 +51,7 @@ public class BorderTest {
 		int wall = test.absolutePos(new BlockPos(16, 0, 0)).getX();
 		wall(test, wall);
 		fill(test, 17, 2, 12, 18, 2, 13, Blocks.OAK_PLANKS);
-		check(test, "beyond".equals(refusal(() -> Assembly.launch(level, test.absolutePos(new BlockPos(17, 2, 12))))), "за границей собрано");
+		check(test, "beyond".equals(refusal(() -> Assembly.launch(level, test.absolutePos(new BlockPos(17, 2, 12)), null))), "за границей собрано");
 		check(test, "beyond".equals(refusal(() -> Assembly.assemble(level, Assembly.box(level, test.absolutePos(new BlockPos(15, 2, 12)), test.absolutePos(new BlockPos(18, 2, 13)))))),
 				"по обе стороны границы собрано");
 		fill(test, 4, 3, 4, 8, 3, 7, Blocks.IRON_BLOCK);

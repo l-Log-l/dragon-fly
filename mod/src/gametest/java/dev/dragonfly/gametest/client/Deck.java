@@ -37,7 +37,7 @@ record Deck(ClientGameTestContext context, TestServerContext server) {
 	void launch(int x, int y, int z) {
 		server.runOnServer(minecraft -> {
 			try {
-				Assembly.launch(minecraft.overworld(), new BlockPos(x, y, z));
+				Assembly.launch(minecraft.overworld(), new BlockPos(x, y, z), null);
 			} catch (AssemblyException refused) {
 				throw new AssertionError(refused.reason().getString());
 			}

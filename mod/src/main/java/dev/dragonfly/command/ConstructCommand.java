@@ -57,12 +57,12 @@ public final class ConstructCommand {
 	}
 
 	private static int assemble(CommandSourceStack source, BlockPos from, BlockPos to) {
-		return report(source, () -> assembled(Assembly.assemble(source.getLevel(), Assembly.box(source.getLevel(), from, to))));
+		return report(source, () -> assembled(Assembly.assemble(source.getLevel(), Assembly.box(source.getLevel(), from, to), source.getPlayer())));
 	}
 
 	/** Спускает всё, что связано с этим блоком. */
 	private static int launch(CommandSourceStack source, BlockPos block) {
-		return report(source, () -> assembled(Assembly.launch(source.getLevel(), block)));
+		return report(source, () -> assembled(Assembly.launch(source.getLevel(), block, source.getPlayer())));
 	}
 
 	/** Сажает ближайшую. */

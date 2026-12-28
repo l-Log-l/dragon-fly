@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.."
 mkdir -p .cache/out
 code=0
-timeout 170 bash tools/gradle.sh runGameTest ${1:+-Ponly="$1"} > .cache/out/server.log 2>&1 || code=$?
+timeout 170 bash tools/gradle.sh :runGameTest ${1:+-Ponly="$1"} > .cache/out/server.log 2>&1 || code=$?
 # предупреждение нашего мода — тоже неудача: например, движок пропустил приказ
 ours() { grep -E "(WARN|ERROR)\] \(dragonfly/" .cache/out/server.log; }
 if [ $code = 0 ] && ours > /dev/null; then code=3; fi

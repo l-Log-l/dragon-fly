@@ -60,7 +60,7 @@ public final class Shipyard {
 
 	static {
 		ServerTickEvents.START_WORLD_TICK.register(level -> MORNING.removeIf(BooleanSupplier::getAsBoolean));
-		ConstructEvents.PARTED.register((whole, piece) -> FLEETS.values().stream().filter(fleet -> fleet.contains(whole)).forEach(fleet -> fleet.add(piece)));
+		ConstructEvents.PARTED.register((whole, piece) -> FLEETS.values().stream().filter(fleet -> fleet.contains(whole)).forEach(fleet -> fleet.add((ServerConstruct) piece)));
 	}
 
 	private Shipyard() {
@@ -151,7 +151,7 @@ public final class Shipyard {
 	/** Спускает всё, что связано с этим блоком. */
 	static ServerConstruct launch(GameTestHelper test, int x, int y, int z) {
 		try {
-			return adopt(test, Assembly.launch(test.getLevel(), test.absolutePos(new BlockPos(x, y, z))));
+			return adopt(test, Assembly.launch(test.getLevel(), test.absolutePos(new BlockPos(x, y, z)), null));
 		} catch (AssemblyException refused) {
 			throw test.assertionException(refused.reason());
 		}

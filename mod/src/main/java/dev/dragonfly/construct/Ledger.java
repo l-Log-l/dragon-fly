@@ -17,6 +17,7 @@ import java.util.stream.LongStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
@@ -82,8 +83,10 @@ final class Ledger extends SavedData {
 	 * @param box     коробка её блоков, от нуля
 	 * @param columns чанки двора с её блоками
 	 * @param pinned  закреплена ли она там, где висит
+	 * @param gravity какая доля тяготения на неё действует
+	 * @param data    что записали на ней моды, см. {@link Satchel}
 	 */
-	record Entry(UUID uuid, int plot, Pose pose, Vec3 velocity, Vec3 spin, AABB box, List<Long> columns, List<Hold> holds, boolean pinned) {
+	record Entry(UUID uuid, int plot, Pose pose, Vec3 velocity, Vec3 spin, AABB box, List<Long> columns, List<Hold> holds, boolean pinned, float gravity, CompoundTag data) {
 		static final Codec<Entry> CODEC = RecordCodecBuilder.create(i -> i.group(
 				UUIDUtil.CODEC.fieldOf("uuid").forGetter(Entry::uuid),
 				Codec.INT.fieldOf("plot").forGetter(Entry::plot),
@@ -93,7 +96,9 @@ final class Ledger extends SavedData {
 				BOX.fieldOf("box").forGetter(Entry::box),
 				Codec.LONG.listOf().fieldOf("columns").forGetter(Entry::columns),
 				Hold.CODEC.listOf().optionalFieldOf("holds", List.of()).forGetter(Entry::holds),
-				Codec.BOOL.optionalFieldOf("pinned", false).forGetter(Entry::pinned)
+				Codec.BOOL.optionalFieldOf("pinned", false).forGetter(Entry::pinned),
+				Codec.FLOAT.optionalFieldOf("gravity", 1f).forGetter(Entry::gravity),
+				CompoundTag.CODEC.optionalFieldOf("data", new CompoundTag()).forGetter(Entry::data)
 		).apply(i, Entry::new));
 
 		/** Задевает ли её эта коробка мира. */

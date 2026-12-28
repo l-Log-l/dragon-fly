@@ -1,8 +1,10 @@
 package dev.dragonfly.construct;
 
+import dev.dragonfly.Faults;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.construct.Blows.Blow;
 import dev.dragonfly.engine.protocol.Cracked;
+import dev.dragonfly.engine.protocol.Pose;
 import dev.dragonfly.engine.protocol.Smashed;
 import dev.dragonfly.engine.protocol.Struck;
 import dev.dragonfly.net.QuakePayload;
@@ -20,6 +22,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.TntBlock;
+import net.minecraft.world.level.block.entity.BeehiveBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.phys.Vec3;
@@ -31,11 +34,23 @@ final class Impacts {
 	private static final int SHOWN = 32, SEEN = 128;
 	/** Столько тиков движок помнит трещину, и столько же её показывает игра. */
 	private static final int HEAL = 400;
+	/** Так движок зовёт границу мира. */
+	private static final long EDGE = -1;
 
 	private record Broken(long of, BlockPos block, long by, float speed) {
 	}
 
 	private record Damaged(long of, BlockPos block, float part) {
+	}
+
+	/** Удар, каким его видят моды. */
+	private record Knock(ServerLevel level, List<dev.dragonfly.api.Construct> constructs, List<BlockPos> blocks, Vec3 point, double speed, double energy,
+			double impulse) implements ConstructEvents.Hit {
+	}
+
+	/** Блок, который сейчас сломается, каким его видят моды. */
+	private record Breaking(ServerLevel level, BlockPos pos, BlockState state, @Nullable ServerConstruct construct, @Nullable ServerConstruct by,
+			double speed) implements ConstructEvents.Smash {
 	}
 
 	private static final class Crack {
@@ -53,6 +68,8 @@ final class Impacts {
 	private final Charges charges;
 	private final List<Broken> broken = new ArrayList<>();
 	private final List<Damaged> damaged = new ArrayList<>();
+	/** Удары этого тика; пусто, если моды о них не спрашивали. */
+	private final List<Knock> knocks = new ArrayList<>();
 	/** Что за этот тик разлетелось на осколки. */
 	private final List<RubblePayload.Piece> rubble = new ArrayList<>();
 	private final Blows blows = new Blows();
@@ -71,6 +88,31 @@ final class Impacts {
 
 	void struck(Struck now) {
 		blows.struck(now);
+		if (ConstructEvents.HIT.invoker() != Faults.HUSH) {
+			note(now);
+		}
+	}
+
+	private void note(Struck now) {
+		List<dev.dragonfly.api.Construct> who = new ArrayList<>(2);
+		List<BlockPos> blocks = new ArrayList<>(2);
+		if (meet(now.a, new BlockPos(now.blockAX, now.blockAY, now.blockAZ), who, blocks) && meet(now.b, new BlockPos(now.blockBX, now.blockBY, now.blockBZ), who, blocks)) {
+			Vec3 point = new Vec3(Pose.blocks(now.pointX), Pose.blocks(now.pointY), Pose.blocks(now.pointZ));
+			knocks.add(new Knock(level, List.copyOf(who), List.copyOf(blocks), point, now.speed, now.energy, now.impulse));
+		}
+	}
+
+	/** Записывает одного из тех, кто столкнулся. {@code false} — его уже нет. */
+	private boolean meet(long body, BlockPos block, List<dev.dragonfly.api.Construct> who, List<BlockPos> blocks) {
+		if (body == EDGE) {
+			return true;
+		}
+		ServerConstruct construct = body == 0 ? null : constructs.get(body);
+		if (construct != null) {
+			who.add(construct);
+		}
+		blocks.add(construct == null ? block : construct.zero.offset(block));
+		return body == 0 || construct != null;
 	}
 
 	void smashed(Smashed now) {
@@ -84,6 +126,13 @@ final class Impacts {
 	// что случилось в игре
 
 	void act() {
+		for (Knock one : knocks) {
+			// кого мод убрал после первого же удара, того остальные уже не касаются
+			if (one.constructs.stream().allMatch(dev.dragonfly.api.Construct::exists)) {
+				ConstructEvents.HIT.invoker().hit(one);
+			}
+		}
+		knocks.clear();
 		sound();
 		broken.forEach(this::smash);
 		broken.clear();
@@ -125,7 +174,11 @@ final class Impacts {
 			return;
 		}
 		ServerConstruct of = constructs.get(one.of), by = constructs.get(one.by);
-		ConstructEvents.SMASH.invoker().smash(level, pos, state, of, by, one.speed);
+		ConstructEvents.SMASH.invoker().smash(new Breaking(level, pos, state, of, by, one.speed));
+		if (level.getBlockState(pos) != state) {
+			// мод уже решил, что будет вместо него
+			return;
+		}
 		if (charges.takes(state)) {
 			ServerPlayer blamed = by == null ? null : constructs.grips().blamed(by);
 			charges.burst(pos, of, blamed != null || of == null ? blamed : constructs.grips().blamed(of));
@@ -137,6 +190,9 @@ final class Impacts {
 
 	/** Ломает блок так, как это сделал бы взрыв: вещи из него и в нём выпадают. Чужой динамит от удара загорается. */
 	private void remove(BlockPos pos, BlockState state, boolean struck) {
+		if (level.getBlockEntity(pos) instanceof BeehiveBlockEntity hive) {
+			hive.emptyAllLivingFromHive(null, state, BeehiveBlockEntity.BeeReleaseStatus.EMERGENCY);
+		}
 		if (!struck || !(state.getBlock() instanceof TntBlock) || !TntBlock.prime(level, pos)) {
 			spoils.take(pos, state);
 			state.spawnAfterBreak(level, pos, ItemStack.EMPTY, false);

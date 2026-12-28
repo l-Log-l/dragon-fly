@@ -1,0 +1,183 @@
+public final class dev.dragonfly.api.AssemblyException extends java.lang.Exception
+	public dev.dragonfly.api.AssemblyException(net.minecraft.network.chat.Component)
+	public net.minecraft.network.chat.Component reason()
+public final class dev.dragonfly.api.Blueprint
+	public dev.dragonfly.api.Blueprint()
+	public static dev.dragonfly.api.Blueprint load(net.minecraft.server.level.ServerLevel, net.minecraft.resources.Identifier)
+	public dev.dragonfly.api.Blueprint set(net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState)
+	public dev.dragonfly.api.Blueprint set(net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState, net.minecraft.nbt.CompoundTag)
+	public net.minecraft.world.level.block.state.BlockState get(net.minecraft.core.BlockPos)
+	public net.minecraft.nbt.CompoundTag contents(net.minecraft.core.BlockPos)
+	public void forEachBlock(java.util.function.BiConsumer<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>)
+	public int size()
+public interface dev.dragonfly.api.Construct
+	public static dev.dragonfly.api.Construct at(net.minecraft.world.level.Level, net.minecraft.core.BlockPos)
+	public static dev.dragonfly.api.Construct under(net.minecraft.world.entity.Entity)
+	public static java.util.List<dev.dragonfly.api.Construct> near(net.minecraft.world.level.Level, net.minecraft.world.phys.AABB)
+	public static java.util.List<dev.dragonfly.api.Construct> all(net.minecraft.world.level.Level)
+	public static dev.dragonfly.api.Construct get(net.minecraft.world.level.Level, java.util.UUID)
+	public static boolean stored(net.minecraft.server.level.ServerLevel, java.util.UUID)
+	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.world.phys.Vec3)
+	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.core.BlockPos)
+	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos) throws dev.dragonfly.api.AssemblyException
+	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos, net.minecraft.server.level.ServerPlayer) throws dev.dragonfly.api.AssemblyException
+	public static dev.dragonfly.api.Construct assemble(net.minecraft.server.level.ServerLevel, java.lang.Iterable<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
+	public static dev.dragonfly.api.Construct assemble(net.minecraft.server.level.ServerLevel, java.lang.Iterable<net.minecraft.core.BlockPos>, net.minecraft.server.level.ServerPlayer) throws dev.dragonfly.api.AssemblyException
+	public static dev.dragonfly.api.Construct build(net.minecraft.server.level.ServerLevel, dev.dragonfly.api.Blueprint, net.minecraft.world.phys.Vec3) throws dev.dragonfly.api.AssemblyException
+	public static dev.dragonfly.api.Construct build(net.minecraft.server.level.ServerLevel, dev.dragonfly.api.Blueprint, net.minecraft.world.phys.Vec3, org.joml.Quaterniondc) throws dev.dragonfly.api.AssemblyException
+	public abstract java.util.UUID uuid()
+	public abstract net.minecraft.world.level.Level level()
+	public abstract boolean exists()
+	public abstract boolean ticking()
+	public abstract boolean asleep()
+	public abstract boolean pinned()
+	public abstract net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.phys.Vec3)
+	public default net.minecraft.world.phys.Vec3 toWorld(net.minecraft.core.BlockPos)
+	public abstract net.minecraft.world.phys.Vec3 toYard(net.minecraft.world.phys.Vec3)
+	public abstract net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.world.phys.Vec3)
+	public default net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.core.Direction)
+	public abstract net.minecraft.world.phys.Vec3 turnToYard(net.minecraft.world.phys.Vec3)
+	public abstract org.joml.Quaterniondc turn()
+	public abstract net.minecraft.world.phys.AABB bounds()
+	public abstract net.minecraft.world.phys.AABB yard()
+	public abstract void forEachBlock(java.util.function.BiConsumer<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>)
+	public abstract net.minecraft.world.phys.Vec3 velocity()
+	public abstract net.minecraft.world.phys.Vec3 velocityAt(net.minecraft.world.phys.Vec3)
+	public abstract <T> T get(dev.dragonfly.api.ConstructData<T>)
+	public abstract <T> void set(dev.dragonfly.api.ConstructData<T>, T)
+	public abstract dev.dragonfly.api.physics.Body body()
+	public abstract dev.dragonfly.api.Construct split(java.lang.Iterable<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
+	public abstract void land() throws dev.dragonfly.api.AssemblyException
+	public abstract void crumble()
+	public abstract void remove()
+public interface dev.dragonfly.api.ConstructData<T>
+	public static <T> dev.dragonfly.api.ConstructData<T> create(net.minecraft.resources.Identifier, com.mojang.serialization.Codec<T>, T)
+	public abstract dev.dragonfly.api.ConstructData<T> shown(net.minecraft.network.codec.StreamCodec<? super net.minecraft.network.RegistryFriendlyByteBuf, T>)
+	public abstract dev.dragonfly.api.ConstructData<T> inherited()
+	public abstract net.minecraft.resources.Identifier id()
+	public abstract T usual()
+public final class dev.dragonfly.api.ConstructEvents
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Appeared> APPEARED
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Gone> GONE
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Parted> PARTED
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Tick> TICK
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Knocked> HIT
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Smashed> SMASH
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Protect> PROTECT
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Assemble> ASSEMBLE
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Grab> GRAB
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Moved> RELOCATED
+public interface dev.dragonfly.api.ConstructEvents$Appeared
+	public abstract void appeared(dev.dragonfly.api.Construct, dev.dragonfly.api.ConstructEvents$Origin)
+public interface dev.dragonfly.api.ConstructEvents$Assemble
+	public abstract void assemble(dev.dragonfly.api.ConstructEvents$Request)
+public interface dev.dragonfly.api.ConstructEvents$Gone
+	public abstract void gone(dev.dragonfly.api.Construct, dev.dragonfly.api.ConstructEvents$Reason)
+public interface dev.dragonfly.api.ConstructEvents$Grab
+	public abstract boolean grab(net.minecraft.server.level.ServerPlayer, dev.dragonfly.api.Construct)
+public interface dev.dragonfly.api.ConstructEvents$Hit
+	public abstract net.minecraft.server.level.ServerLevel level()
+	public abstract java.util.List<dev.dragonfly.api.Construct> constructs()
+	public abstract java.util.List<net.minecraft.core.BlockPos> blocks()
+	public abstract net.minecraft.world.phys.Vec3 point()
+	public abstract double speed()
+	public abstract double energy()
+	public abstract double impulse()
+public interface dev.dragonfly.api.ConstructEvents$Knocked
+	public abstract void hit(dev.dragonfly.api.ConstructEvents$Hit)
+public interface dev.dragonfly.api.ConstructEvents$Moved
+	public abstract void moved(net.minecraft.server.level.ServerLevel, java.util.function.UnaryOperator<net.minecraft.core.BlockPos>)
+public final class dev.dragonfly.api.ConstructEvents$Origin extends java.lang.Enum<dev.dragonfly.api.ConstructEvents$Origin>
+	public static final dev.dragonfly.api.ConstructEvents$Origin ASSEMBLED
+	public static final dev.dragonfly.api.ConstructEvents$Origin PARTED
+	public static final dev.dragonfly.api.ConstructEvents$Origin BUILT
+	public static final dev.dragonfly.api.ConstructEvents$Origin LOADED
+	public static dev.dragonfly.api.ConstructEvents$Origin[] values()
+	public static dev.dragonfly.api.ConstructEvents$Origin valueOf(java.lang.String)
+public interface dev.dragonfly.api.ConstructEvents$Parted
+	public abstract void parted(dev.dragonfly.api.Construct, dev.dragonfly.api.Construct)
+public interface dev.dragonfly.api.ConstructEvents$Protect
+	public abstract void protect(net.minecraft.server.level.ServerLevel, net.minecraft.core.SectionPos, dev.dragonfly.api.Protection)
+public final class dev.dragonfly.api.ConstructEvents$Reason extends java.lang.Enum<dev.dragonfly.api.ConstructEvents$Reason>
+	public static final dev.dragonfly.api.ConstructEvents$Reason LANDED
+	public static final dev.dragonfly.api.ConstructEvents$Reason BROKEN
+	public static final dev.dragonfly.api.ConstructEvents$Reason LOST
+	public static final dev.dragonfly.api.ConstructEvents$Reason STORED
+	public static final dev.dragonfly.api.ConstructEvents$Reason REMOVED
+	public static dev.dragonfly.api.ConstructEvents$Reason[] values()
+	public static dev.dragonfly.api.ConstructEvents$Reason valueOf(java.lang.String)
+public interface dev.dragonfly.api.ConstructEvents$Request
+	public abstract net.minecraft.server.level.ServerLevel level()
+	public abstract net.minecraft.server.level.ServerPlayer player()
+	public abstract dev.dragonfly.api.Construct from()
+	public abstract void forEachBlock(java.util.function.Consumer<net.minecraft.core.BlockPos>)
+	public abstract void refuse(net.minecraft.network.chat.Component)
+public interface dev.dragonfly.api.ConstructEvents$Smash
+	public abstract net.minecraft.server.level.ServerLevel level()
+	public abstract net.minecraft.core.BlockPos pos()
+	public abstract net.minecraft.world.level.block.state.BlockState state()
+	public abstract dev.dragonfly.api.Construct construct()
+	public abstract dev.dragonfly.api.Construct by()
+	public abstract double speed()
+public interface dev.dragonfly.api.ConstructEvents$Smashed
+	public abstract void smash(dev.dragonfly.api.ConstructEvents$Smash)
+public interface dev.dragonfly.api.ConstructEvents$Tick
+	public abstract void tick(dev.dragonfly.api.Construct)
+public interface dev.dragonfly.api.Embodied
+	public abstract java.util.List<dev.dragonfly.api.Embodied$Limb> limbs()
+	public default void pressed(int, net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)
+	public default boolean rooted()
+public final class dev.dragonfly.api.Embodied$Limb extends java.lang.Record
+	public dev.dragonfly.api.Embodied$Limb(java.util.List<net.minecraft.world.phys.AABB>, net.minecraft.world.phys.Vec3, org.joml.Quaterniondc, net.minecraft.world.phys.Vec3, float, net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)
+	public final java.lang.String toString()
+	public final int hashCode()
+	public final boolean equals(java.lang.Object)
+	public java.util.List<net.minecraft.world.phys.AABB> boxes()
+	public net.minecraft.world.phys.Vec3 at()
+	public org.joml.Quaterniondc turn()
+	public net.minecraft.world.phys.Vec3 way()
+	public float mass()
+	public net.minecraft.world.phys.Vec3 low()
+	public net.minecraft.world.phys.Vec3 high()
+public interface dev.dragonfly.api.Protection
+	public static void changed(net.minecraft.server.level.ServerLevel)
+	public abstract void all()
+	public abstract void block(net.minecraft.core.BlockPos)
+	public abstract void where(java.util.function.Predicate<net.minecraft.core.BlockPos>)
+public interface dev.dragonfly.api.Relocated
+	public abstract void relocated(java.util.function.UnaryOperator<net.minecraft.core.BlockPos>, net.minecraft.world.level.block.Rotation)
+public interface dev.dragonfly.api.ShipPart
+	public abstract net.minecraft.world.level.block.state.BlockState placed(net.minecraft.world.level.block.state.BlockState, boolean)
+public interface dev.dragonfly.api.physics.Body
+	public abstract double mass()
+	public abstract net.minecraft.world.phys.Vec3 center()
+	public abstract net.minecraft.world.phys.Vec3 velocity()
+	public abstract net.minecraft.world.phys.Vec3 spin()
+	public abstract void applyForce(net.minecraft.world.phys.Vec3)
+	public abstract void applyForce(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)
+	public default void applyForce(net.minecraft.world.phys.Vec3, net.minecraft.core.BlockPos)
+	public abstract void applyTorque(net.minecraft.world.phys.Vec3)
+	public abstract void applyImpulse(net.minecraft.world.phys.Vec3)
+	public abstract void applyImpulse(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)
+	public default void applyImpulse(net.minecraft.world.phys.Vec3, net.minecraft.core.BlockPos)
+	public abstract void setVelocity(net.minecraft.world.phys.Vec3)
+	public abstract void setSpin(net.minecraft.world.phys.Vec3)
+	public abstract double gravity()
+	public abstract void setGravity(double)
+	public abstract void setPinned(boolean)
+public interface dev.dragonfly.api.settings.Setting<T>
+	public abstract net.minecraft.resources.Identifier id()
+	public abstract T get()
+	public abstract T usual()
+	public abstract dev.dragonfly.api.settings.Setting<T> then(java.util.function.Consumer<T>)
+public interface dev.dragonfly.api.settings.SettingsPage
+	public static dev.dragonfly.api.settings.SettingsPage create(net.minecraft.resources.Identifier, net.minecraft.world.level.ItemLike)
+	public abstract dev.dragonfly.api.settings.SettingsPage$Shelf player()
+	public abstract dev.dragonfly.api.settings.SettingsPage$Shelf world()
+	public abstract dev.dragonfly.api.settings.SettingsPage$Shelf server()
+	public abstract dev.dragonfly.api.settings.SettingsPage heading(java.lang.String)
+public interface dev.dragonfly.api.settings.SettingsPage$Shelf
+	public abstract dev.dragonfly.api.settings.Setting<java.lang.Boolean> toggle(java.lang.String, boolean)
+	public abstract dev.dragonfly.api.settings.Setting<java.lang.Integer> number(java.lang.String, int, int, int)
+	public abstract dev.dragonfly.api.settings.Setting<java.lang.Double> part(java.lang.String, double)
+	public abstract <E extends java.lang.Enum<E>> dev.dragonfly.api.settings.Setting<E> choice(java.lang.String, E)

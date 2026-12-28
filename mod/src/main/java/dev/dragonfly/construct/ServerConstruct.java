@@ -1,8 +1,13 @@
 package dev.dragonfly.construct;
 
 import dev.dragonfly.Tuning;
+import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.api.ConstructData;
+import dev.dragonfly.api.physics.Body;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.block.Fluids;
+import dev.dragonfly.engine.EngineWorld;
+import dev.dragonfly.engine.protocol.BodyView;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
@@ -10,14 +15,13 @@ import dev.dragonfly.entity.Figure;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
@@ -29,7 +33,6 @@ import net.minecraft.world.level.block.BrushableBlock;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -41,9 +44,8 @@ public final class ServerConstruct extends Construct {
 	/** Через столько тиков падает песок, оставшийся без опоры: как в игре. */
 	private static final int SPILL = 2;
 
-	/** Имя, которое переживает перезапуск; {@link #id} новый при каждой загрузке. */
-	public final UUID uuid;
 	private final ServerLevel level;
+	private final ServerBody body = new ServerBody(this);
 
 	/** Чанки двора, на которые взят билет: с её блоками и те, к краю которых блоки подошли вплотную. */
 	private final LongOpenHashSet columns = new LongOpenHashSet();
@@ -54,6 +56,10 @@ public final class ServerConstruct extends Construct {
 	private Vec3 spin = Vec3.ZERO;
 	private float mass;
 	private @Nullable Vec3 center;
+	/** Сменились ли её блоки с тех пор, как движок назвал её массу и центр. */
+	private boolean altered;
+	/** Доля тяготения, которая на неё действует. */
+	private float gravity = 1;
 	private boolean asleep;
 	/** Летела и не сдвинулась: ждёт, пока загрузится мир вокруг. Скорость при ней, а время её стоит, и для тех, кто на ней, тоже. */
 	private boolean waits;
@@ -84,6 +90,8 @@ public final class ServerConstruct extends Construct {
 	private boolean embodied;
 	/** Нет ли её уже самой: села, рассыпалась или легла на диск. */
 	private boolean removed;
+	/** Знают ли о ней моды: кому не сказали, что она появилась, тому незачем и знать, что её не стало. */
+	boolean introduced;
 	/** Что велели телу, пока его ещё нет. */
 	private final List<Consumer<Orders>> waiting = new ArrayList<>();
 	/** Запись, из которой её поднимают; {@code null}, когда тело уже есть. */
@@ -112,9 +120,8 @@ public final class ServerConstruct extends Construct {
 	final Tide tide;
 
 	ServerConstruct(ServerLevel level, UUID uuid, long id, int plot, Frame frame) {
-		super(level, id, plot, frame);
+		super(level, uuid, id, plot, frame);
 		this.level = level;
-		this.uuid = uuid;
 		tide = new Tide(this);
 	}
 
@@ -128,12 +135,23 @@ public final class ServerConstruct extends Construct {
 		return level.getChunkSource().getChunkNow(x, z);
 	}
 
+	@Override
+	public boolean exists() {
+		return !removed;
+	}
+
+	@Override
+	public boolean ready() {
+		return embodied && !removed;
+	}
+
 	/** Скорость центра масс, блоков в секунду. */
+	@Override
 	public Vec3 velocity() {
 		return velocity;
 	}
 
-	/** Угловая скорость, радиан в секунду, в осях мира. */
+	@Override
 	public Vec3 spin() {
 		return spin;
 	}
@@ -158,6 +176,7 @@ public final class ServerConstruct extends Construct {
 	}
 
 	/** Закреплена ли она там, где висит. */
+	@Override
 	public boolean pinned() {
 		return pinned;
 	}
@@ -173,8 +192,51 @@ public final class ServerConstruct extends Construct {
 	}
 
 	/** Центр масс в осях конструкции, от её нуля; пока движок его не назвал — середина коробки. */
+	@Override
 	public Vec3 center() {
 		return center == null ? box().getCenter() : center;
+	}
+
+	/** Какой её видит движок сейчас, когда исполнил уже все приказы этого тика; {@code null} — он о ней ещё не знает. */
+	@Nullable BodyView view() {
+		EngineWorld engine = ready() ? ServerConstructs.of(level).engine() : null;
+		if (engine == null) {
+			return null;
+		}
+		engine.questions().body(id);
+		ByteBuffer answer = engine.ask();
+		if (answer.get() == 0) {
+			return null;
+		}
+		BodyView view = new BodyView();
+		view.read(answer);
+		return view;
+	}
+
+	/** Узнаёт массу и центр масс, если блоки сменились: сам движок расскажет о них лишь после шага, а при {@code /tick freeze} шагов нет. */
+	void weigh() {
+		BodyView view = altered ? view() : null;
+		if (view != null) {
+			altered = false;
+			mass = view.mass;
+			center = center(view.centerX, view.centerY, view.centerZ);
+		}
+	}
+
+	private static Vec3 center(long x, long y, long z) {
+		return new Vec3(Pose.blocks(x), Pose.blocks(y), Pose.blocks(z));
+	}
+
+	float gravity() {
+		return gravity;
+	}
+
+	/** Какая доля тяготения на неё действует. */
+	void gravity(Orders orders, float share) {
+		gravity = share;
+		if (embodied) {
+			order(orders, told -> told.weight(id, share));
+		}
 	}
 
 	/** Новый тик: где она теперь, скажет движок. Промолчит — она не сдвинулась. */
@@ -244,6 +306,8 @@ public final class ServerConstruct extends Construct {
 	void inherit(ServerConstruct whole) {
 		motion(whole.velocity, whole.spin);
 		center = whole.center();
+		gravity = whole.gravity;
+		whole.satchel.share(satchel);
 	}
 
 	// чанки двора
@@ -371,25 +435,6 @@ public final class ServerConstruct extends Construct {
 		return cells;
 	}
 
-	/** Перебирает такие её блоки. */
-	private void each(Predicate<BlockState> which, BiConsumer<BlockPos, BlockState> then) {
-		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-		for (long key : occupied()) {
-			SectionPos at = SectionPos.of(key);
-			LevelChunk chunk = chunk(at.x(), at.z());
-			LevelChunkSection section = chunk == null ? null : chunk.getSection(level.getSectionIndexFromSectionY(at.y()));
-			if (section == null || !section.maybeHas(which)) {
-				continue;
-			}
-			for (int i = 0; i < 4096; i++) {
-				BlockState state = section.getBlockState(i & 15, i >> 8, i >> 4 & 15);
-				if (which.test(state)) {
-					then.accept(pos.set(at.minBlockX() + (i & 15), at.minBlockY() + (i >> 8), at.minBlockZ() + (i >> 4 & 15)), state);
-				}
-			}
-		}
-	}
-
 	/** Она опрокинулась: на чём лежал песок, то теперь у него сбоку или над головой. Каждый такой блок сам решит, падать ли ему. */
 	private void spill() {
 		each(state -> state.getBlock() instanceof FallingBlock || state.getBlock() instanceof BrushableBlock,
@@ -416,6 +461,7 @@ public final class ServerConstruct extends Construct {
 		if (!hasNews()) {
 			return;
 		}
+		altered = true;
 		if (embodied) {
 			super.tell(orders, book);
 			return;
@@ -425,6 +471,9 @@ public final class ServerConstruct extends Construct {
 		if (saved != null) {
 			kept = saved.holds();
 			saved = null;
+		}
+		if (gravity != 1) {
+			orders.weight(id, gravity);
 		}
 		super.tell(orders, book);
 		if (kept != null) {
@@ -469,7 +518,19 @@ public final class ServerConstruct extends Construct {
 
 	/** Что о ней записать на диск; {@code null} — она ещё не родилась. */
 	Ledger.@Nullable Entry entry() {
-		return embodied ? new Ledger.Entry(uuid, plot, frame().pose(), velocity, spin, box(), List.copyOf(columns), holds(), pinned) : saved;
+		if (embodied) {
+			return new Ledger.Entry(uuid, plot, frame().pose(), velocity, spin, box(), List.copyOf(columns), holds(), pinned, gravity, satchel.save());
+		}
+		return saved == null ? null : new Ledger.Entry(uuid, plot, saved.pose(), velocity, spin, saved.box(), saved.columns(), saved.holds(), pinned, gravity, satchel.save());
+	}
+
+	/** Её подняли с диска, но тела у неё ещё нет. */
+	void recall(Ledger.Entry entry) {
+		saved = entry;
+		pinned = entry.pinned();
+		gravity = entry.gravity();
+		motion(entry.velocity(), entry.spin());
+		satchel.load(entry.data());
 	}
 
 	private List<Ledger.Hold> holds() {
@@ -508,7 +569,8 @@ public final class ServerConstruct extends Construct {
 		velocity = new Vec3(now.velocityX, now.velocityY, now.velocityZ);
 		spin = new Vec3(now.spinX, now.spinY, now.spinZ);
 		mass = now.mass;
-		center = new Vec3(Pose.blocks(now.centerX), Pose.blocks(now.centerY), Pose.blocks(now.centerZ));
+		center = center(now.centerX, now.centerY, now.centerZ);
+		altered = false;
 		asleep = now.asleep;
 		moved = true;
 		Frame next = Frame.of(now.pose);
@@ -550,5 +612,43 @@ public final class ServerConstruct extends Construct {
 			refitted = unlike;
 		}
 		rooms(now);
+	}
+
+	// что с ней делают моды
+
+	@Override
+	public Body body() {
+		return body;
+	}
+
+	@Override
+	public <T> void set(ConstructData<T> data, T value) {
+		satchel.set((Datum<T>) data, value);
+	}
+
+	@Override
+	public ServerConstruct split(Iterable<BlockPos> blocks) throws AssemblyException {
+		return ServerConstructs.of(level).split(this, Assembly.cells(blocks), null);
+	}
+
+	@Override
+	public void land() throws AssemblyException {
+		if (ready()) {
+			ServerConstructs.of(level).land(this, null, null, false);
+		}
+	}
+
+	@Override
+	public void crumble() {
+		if (ready()) {
+			ServerConstructs.of(level).crumble(this);
+		}
+	}
+
+	@Override
+	public void remove() {
+		if (ready()) {
+			ServerConstructs.of(level).erase(this);
+		}
 	}
 }

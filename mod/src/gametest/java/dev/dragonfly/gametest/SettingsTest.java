@@ -62,7 +62,7 @@ public class SettingsTest {
 
 	private static String refused(GameTestHelper test, int x, int y, int z) {
 		try {
-			Shipyard.adopt(test, Assembly.launch(test.getLevel(), test.absolutePos(new BlockPos(x, y, z))));
+			Shipyard.adopt(test, Assembly.launch(test.getLevel(), test.absolutePos(new BlockPos(x, y, z)), null));
 			return "собрано";
 		} catch (AssemblyException why) {
 			String key = ((TranslatableContents) why.reason().getContents()).getKey();

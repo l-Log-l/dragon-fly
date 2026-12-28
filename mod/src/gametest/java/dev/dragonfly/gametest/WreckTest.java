@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -47,17 +48,17 @@ public class WreckTest {
 	/** Эти блоки под защитой: ударам их ломать не разрешено. */
 	private static final Block SACRED = Blocks.TINTED_GLASS;
 	/** Куски, отвалившиеся от каждой конструкции. */
-	private static final Map<Long, List<ServerConstruct>> PIECES = new HashMap<>();
+	private static final Map<UUID, List<ServerConstruct>> PIECES = new HashMap<>();
 	/** Все взрывы всех проверок. */
 	public static final List<ServerExplosion> BURSTS = new ArrayList<>();
 
 	static {
-		ConstructEvents.PARTED.register((whole, piece) -> PIECES.computeIfAbsent(whole.id, id -> new ArrayList<>()).add(piece));
+		ConstructEvents.PARTED.register((whole, piece) -> PIECES.computeIfAbsent(whole.uuid(), id -> new ArrayList<>()).add((ServerConstruct) piece));
 		ConstructEvents.PROTECT.register((level, section, protection) -> protection.where(pos -> level.getBlockState(pos).is(SACRED)));
 	}
 
 	private static List<ServerConstruct> pieces(ServerConstruct whole) {
-		return PIECES.getOrDefault(whole.id, List.of());
+		return PIECES.getOrDefault(whole.uuid, List.of());
 	}
 
 	private static int count(ServerConstruct construct, Block block) {

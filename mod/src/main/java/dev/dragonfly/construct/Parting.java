@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -84,8 +85,8 @@ final class Parting {
 		later.forEach(whole -> orders.doubt(whole.id));
 	}
 
-	/** Отделяет кусок по просьбе игрока. */
-	ServerConstruct split(ServerConstruct whole, LongOpenHashSet cells) throws AssemblyException {
+	/** Отделяет кусок по просьбе игрока или мода. */
+	ServerConstruct split(ServerConstruct whole, LongOpenHashSet cells, @Nullable ServerPlayer who) throws AssemblyException {
 		LongOpenHashSet rest = whole.cells();
 		cells.retainAll(rest);
 		Selection.leave(level, cells);
@@ -95,6 +96,7 @@ final class Parting {
 		if (cells.size() == rest.size()) {
 			throw Assembly.refusal("whole");
 		}
+		Assembly.ask(level, who, whole, cells);
 		int plot = constructs.freePlot();
 		if (plot < 0) {
 			throw Assembly.refusal("no_room");
@@ -135,7 +137,13 @@ final class Parting {
 			constructs.tell(piece.whole);
 			constructs.walking().part(piece.whole, piece.construct);
 			constructs.grips().part(piece.whole, piece.construct);
-			ConstructEvents.PARTED.invoker().parted(piece.whole, piece.construct);
+		}
+		// моды — когда разошлись все: в ответ они могут сделать что угодно
+		for (Piece piece : pieces) {
+			if (piece.whole.exists() && piece.construct.exists()) {
+				ConstructEvents.PARTED.invoker().parted(piece.whole, piece.construct);
+			}
+			constructs.appeared(piece.construct, ConstructEvents.Origin.PARTED);
 		}
 	}
 }

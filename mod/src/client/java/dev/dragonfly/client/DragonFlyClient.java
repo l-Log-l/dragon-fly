@@ -11,6 +11,7 @@ import dev.dragonfly.client.settings.SettingsScreen;
 import dev.dragonfly.client.sound.Studio;
 import dev.dragonfly.net.AppearPayload;
 import dev.dragonfly.net.BeaconPayload;
+import dev.dragonfly.net.DataPayload;
 import dev.dragonfly.net.DuskPayload;
 import dev.dragonfly.net.GluePayload;
 import dev.dragonfly.net.GripPayload;
@@ -63,6 +64,7 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(VanishPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).vanish(payload));
 		ClientPlayNetworking.registerGlobalReceiver(LandPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).land(payload));
 		ClientPlayNetworking.registerGlobalReceiver(RidePayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).ride(payload));
+		ClientPlayNetworking.registerGlobalReceiver(DataPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).data(payload));
 		ClientPlayNetworking.registerGlobalReceiver(RoomsPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).rooms(payload));
 		ClientPlayNetworking.registerGlobalReceiver(BeaconPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).beacon(payload));
 		ClientPlayNetworking.registerGlobalReceiver(WavePayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).wave(payload));

@@ -2,6 +2,7 @@ package dev.dragonfly.construct;
 
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.net.AppearPayload;
+import dev.dragonfly.net.DataPayload;
 import dev.dragonfly.net.DuskPayload;
 import dev.dragonfly.net.GripPayload;
 import dev.dragonfly.net.LandPayload;
@@ -104,6 +105,15 @@ final class Watching {
 		}
 	}
 
+	/** Рассказывает, что моды записали на конструкциях за этот тик. */
+	private void news() {
+		for (ServerConstruct construct : constructs.all()) {
+			for (DataPayload news : construct.satchel.news(construct.id)) {
+				construct.watchers.keySet().forEach(player -> ServerPlayNetworking.send(player, news));
+			}
+		}
+	}
+
 	private static MotionPayload.Motion motion(ServerConstruct construct) {
 		return new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin(), construct.center(), construct.rooms().fills());
 	}
@@ -147,6 +157,8 @@ final class Watching {
 		landed.removeIf(one -> one.left == 0);
 		// раньше чанков: как только придёт последний, игрок начнёт считать свет, а в нём и то, где внутри не видно моря
 		refit();
+		// раньше знакомств: новым зрителям расскажут сразу всё
+		news();
 		for (ServerConstruct construct : constructs.all()) {
 			construct.watchers.keySet().removeIf(this::gone);
 			if (construct.embodied()) {
@@ -214,7 +226,8 @@ final class Watching {
 	private LongOpenHashSet greet(ServerConstruct construct, ServerPlayer player) {
 		LongOpenHashSet given = new LongOpenHashSet();
 		construct.watchers.put(player, given);
-		ServerPlayNetworking.send(player, new AppearPayload(construct.plot, step, construct.columns().size(), motion(construct), construct.from));
+		ServerPlayNetworking.send(player, new AppearPayload(construct.uuid, construct.plot, step, construct.columns().size(), motion(construct), construct.from));
+		construct.satchel.all(construct.id).forEach(data -> ServerPlayNetworking.send(player, data));
 		if (!construct.rooms().cells().isEmpty()) {
 			RoomsPayload.of(construct, construct.rooms().cells().keySet(), true).forEach(part -> ServerPlayNetworking.send(player, part));
 		}

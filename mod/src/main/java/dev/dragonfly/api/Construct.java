@@ -1,0 +1,232 @@
+package dev.dragonfly.api;
+
+import dev.dragonfly.api.physics.Body;
+import dev.dragonfly.construct.Assembly;
+import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.entity.Ride;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.ApiStatus;
+import org.joml.Quaterniondc;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * Конструкция: постройка, которая движется целиком. Есть и на сервере, и у игрока.
+ *
+ * <p>Её блоки — настоящие блоки того же измерения, только стоят они далеко за краем мира, во дворе. Там они тикают, горят и хранят вещи, а
+ * видны и осязаемы там, где конструкция сейчас. Поэтому у каждого места на ней два адреса, во дворе и в мире; переводят один в другой
+ * {@link #toWorld} и {@link #toYard}.
+ *
+ * <pre>{@code
+ * Construct ship = Construct.at(level, pos);
+ * if (ship != null) {
+ * 	ship.body().applyForce(new Vec3(0, 40_000, 0), pos);
+ * }
+ * }</pre>
+ *
+ * <p>Звать — из потока своего мира: сервера или игры. Ссылку на конструкцию, которой больше нет, хранить можно: она ответит последним, что
+ * знала, а приказы пропустит. Надолго лучше запоминать {@link #uuid()}.
+ */
+@ApiStatus.NonExtendable
+public interface Construct {
+	// найти
+
+	/** Чей это блок. {@code null} — обычный блок мира. */
+	static @Nullable Construct at(Level level, BlockPos pos) {
+		return Constructs.at(level, pos);
+	}
+
+	/** С какой конструкцией он едет: стоит на ней, сидит или висит. {@code null} — ни с какой. */
+	static @Nullable Construct under(Entity entity) {
+		return Ride.host(entity);
+	}
+
+	/** Чью коробку задевает эта коробка мира. */
+	static List<Construct> near(Level level, AABB box) {
+		return Constructs.of(level).near(box).stream().filter(one -> one.ready()).<Construct>map(one -> one).toList();
+	}
+
+	/** Все, кто сейчас здесь: на сервере — загруженные, у игрока — те, что он видит. */
+	static List<Construct> all(Level level) {
+		return Constructs.of(level).all().stream().filter(one -> one.ready()).<Construct>map(one -> one).toList();
+	}
+
+	/** По её постоянному номеру. {@code null} — её нет или она лежит на диске, см. {@link #stored}. */
+	static @Nullable Construct get(Level level, UUID uuid) {
+		dev.dragonfly.construct.Construct found = Constructs.of(level).find(uuid);
+		return found != null && found.ready() ? found : null;
+	}
+
+	/** Лежит ли она на диске, потому что рядом никого нет. Подойдёт игрок — вернётся сама, и об этом скажет {@link ConstructEvents#APPEARED}. */
+	static boolean stored(ServerLevel level, UUID uuid) {
+		return ServerConstructs.of(level).stored(uuid);
+	}
+
+	/** Где это место в мире. Место мира вернётся как есть, поэтому спросить можно о любом. */
+	static Vec3 toWorld(Level level, Vec3 at) {
+		return Constructs.toWorld(level, at);
+	}
+
+	/** Где в мире середина этого блока. */
+	static Vec3 toWorld(Level level, BlockPos block) {
+		return Constructs.toWorld(level, Vec3.atCenterOf(block));
+	}
+
+	// собрать
+
+	/**
+	 * Спускает постройку: всё, что связано с этим блоком, кроме земли. Блоки уезжают со всем, что в них лежит и на них висит. Места у них
+	 * теперь другие: чтобы узнать, где прежний блок, переведите его середину {@link #toYard}.
+	 *
+	 * @throws AssemblyException спускать нечего или нельзя; что сказать игроку — в {@link AssemblyException#reason()}
+	 */
+	static Construct launch(ServerLevel level, BlockPos block) throws AssemblyException {
+		return Assembly.launch(level, block, null);
+	}
+
+	/** То же по просьбе игрока: проверит и его права. */
+	static Construct launch(ServerLevel level, BlockPos block, ServerPlayer who) throws AssemblyException {
+		Assembly.allow(who);
+		return Assembly.launch(level, block, who);
+	}
+
+	/**
+	 * Собирает конструкцию ровно из этих блоков мира. Что в них не связано между собой, тут же разойдётся само.
+	 *
+	 * @throws AssemblyException блоков нет, они уже на конструкции, не загружены или занимают слишком много места
+	 */
+	static Construct assemble(ServerLevel level, Iterable<BlockPos> blocks) throws AssemblyException {
+		return Assembly.assemble(level, Assembly.cells(blocks), null);
+	}
+
+	/** То же по просьбе игрока: проверит и его права. */
+	static Construct assemble(ServerLevel level, Iterable<BlockPos> blocks, ServerPlayer who) throws AssemblyException {
+		Assembly.allow(who);
+		return Assembly.assemble(level, Assembly.cells(blocks), who);
+	}
+
+	/**
+	 * Строит конструкцию по чертежу: блоков в мире для этого не нужно. Занято ли место, не проверяется: что окажется внутри другого, то
+	 * физика мягко вытолкнет.
+	 *
+	 * @param at где в мире окажется середина блока (0, 0, 0) чертежа. Выше потолка мира тоже можно
+	 * @throws AssemblyException чертёж пуст или слишком велик, или это место за границей мира
+	 */
+	static Construct build(ServerLevel level, Blueprint plan, Vec3 at) throws AssemblyException {
+		return Assembly.build(level, plan, at, null);
+	}
+
+	/** То же, но повёрнутую вокруг этого места. */
+	static Construct build(ServerLevel level, Blueprint plan, Vec3 at, Quaterniondc turn) throws AssemblyException {
+		return Assembly.build(level, plan, at, turn);
+	}
+
+	// что это
+
+	/** Постоянный номер: тот же и после перезапуска, и у игрока. Кусок, который отвалился, получает новый. */
+	UUID uuid();
+
+	Level level();
+
+	/** Есть ли она ещё: не села, не рассыпалась и не легла на диск. */
+	boolean exists();
+
+	/** Живёт ли она: тикает ли мир вокруг. Иначе её только видно. У игрока — всегда «да». */
+	boolean ticking();
+
+	/** Спит ли: неподвижна, и считать её не нужно. Проснётся сама, когда что-нибудь случится. */
+	boolean asleep();
+
+	/** Закреплена ли в воздухе, см. {@link Body#setPinned}. */
+	boolean pinned();
+
+	// где это
+
+	/** Место двора — в мир. */
+	Vec3 toWorld(Vec3 yard);
+
+	/** Середина её блока — в мир. */
+	default Vec3 toWorld(BlockPos block) {
+		return toWorld(Vec3.atCenterOf(block));
+	}
+
+	/** Место мира — во двор. */
+	Vec3 toYard(Vec3 world);
+
+	/** Направление двора — в мир: куда на самом деле смотрит то, что на борту смотрит на север. */
+	Vec3 turnToWorld(Vec3 way);
+
+	default Vec3 turnToWorld(Direction side) {
+		return turnToWorld(side.getUnitVec3());
+	}
+
+	/** Направление мира — во двор. */
+	Vec3 turnToYard(Vec3 way);
+
+	/** Как она повёрнута. Не хранить: вместе с конструкцией поворот не меняется. */
+	Quaterniondc turn();
+
+	/** Прямая коробка мира вокруг неё. */
+	AABB bounds();
+
+	/** Коробка её блоков во дворе. */
+	AABB yard();
+
+	/** Перебирает её блоки: место во дворе и что там стоит. Растёкшаяся вода не в счёт. */
+	void forEachBlock(BiConsumer<BlockPos, BlockState> each);
+
+	/** Скорость центра масс, блоков в секунду. */
+	Vec3 velocity();
+
+	/**
+	 * С какой скоростью движется это её место, блоков в секунду: край вертящейся конструкции быстрее середины.
+	 *
+	 * @param at место в мире или во дворе
+	 */
+	Vec3 velocityAt(Vec3 at);
+
+	// свои данные
+
+	/** Что на ней записано; ничего — обычное значение. У игрока — только то, что {@linkplain ConstructData#shown показано}. */
+	<T> T get(ConstructData<T> data);
+
+	/** Записывает. Сохранится само, а если надо — само дойдёт до игроков. Только на сервере. */
+	<T> void set(ConstructData<T> data, T value);
+
+	// дальше — только на сервере
+
+	/** Масса, силы, скорости. */
+	Body body();
+
+	/**
+	 * Отделяет от неё эти блоки: дальше они — своя конструкция.
+	 *
+	 * @param blocks места во дворе
+	 * @throws AssemblyException отделять нечего, или от неё ничего не останется
+	 */
+	Construct split(Iterable<BlockPos> blocks) throws AssemblyException;
+
+	/**
+	 * Сажает: она подойдёт к ближайшему месту на сетке мира, и её блоки снова станут блоками мира. Это займёт секунду-другую.
+	 *
+	 * @throws AssemblyException она несётся, или рядом нет места
+	 */
+	void land() throws AssemblyException;
+
+	/** Рассыпает на вещи, как взрыв. Исчезнет она в конце тика. */
+	void crumble();
+
+	/** Убирает вместе с блоками. Сами блоки не выпадут, а то, что лежало в них и висело на них, — выпадет: чужие вещи не пропадают. */
+	void remove();
+}

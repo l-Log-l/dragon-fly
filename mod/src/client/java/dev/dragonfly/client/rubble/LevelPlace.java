@@ -39,6 +39,11 @@ record LevelPlace(ClientLevel level) implements Place {
 	}
 
 	@Override
+	public @Nullable Hull whose(double x, double z) {
+		return ClientConstructs.of(level).whose(x, z);
+	}
+
+	@Override
 	public boolean wet(BlockPos cell, double x, double y, double z) {
 		FluidState fluid = level.getFluidState(cell);
 		return !fluid.isEmpty() && !Depths.at(level, cell.immutable(), x, y, z, fluid).isEmpty();

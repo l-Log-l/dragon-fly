@@ -15,8 +15,11 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.ToIntBiFunction;
 import java.util.stream.Stream;
@@ -37,6 +40,7 @@ public abstract class Constructs<C extends Construct> {
 	private static final Comparator<Construct> OLDER = Comparator.comparingLong(construct -> construct.id);
 
 	private final Long2ObjectLinkedOpenHashMap<C> byId = new Long2ObjectLinkedOpenHashMap<>();
+	private final Map<UUID, C> byName = new HashMap<>();
 	/** Меняется только целиком: чья это клетка двора, спрашивают и фоновые потоки. */
 	private volatile Int2ObjectOpenHashMap<C> byPlot = new Int2ObjectOpenHashMap<>();
 	private final Nests<C> nests = new Nests<>();
@@ -257,6 +261,11 @@ public abstract class Constructs<C extends Construct> {
 		return byId.get(id);
 	}
 
+	/** По имени, которое переживает перезапуск. */
+	public @Nullable C find(UUID uuid) {
+		return byName.get(uuid);
+	}
+
 	public @Nullable C at(int x, int z) {
 		return byPlot.get(Yard.plot(x, z));
 	}
@@ -271,6 +280,7 @@ public abstract class Constructs<C extends Construct> {
 			inhabit(true);
 		}
 		byId.put(construct.id, construct);
+		byName.put(construct.uuid, construct);
 		Int2ObjectOpenHashMap<C> plots = byPlot.clone();
 		plots.put(construct.plot, construct);
 		byPlot = plots;
@@ -279,6 +289,7 @@ public abstract class Constructs<C extends Construct> {
 
 	protected void remove(C construct) {
 		byId.remove(construct.id);
+		byName.remove(construct.uuid, construct);
 		Int2ObjectOpenHashMap<C> plots = byPlot.clone();
 		plots.remove(construct.plot);
 		byPlot = plots;

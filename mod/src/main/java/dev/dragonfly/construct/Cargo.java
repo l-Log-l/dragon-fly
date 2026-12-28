@@ -1,6 +1,9 @@
 package dev.dragonfly.construct;
 
 import com.mojang.logging.LogUtils;
+import dev.dragonfly.Faults;
+import dev.dragonfly.api.ConstructEvents;
+import dev.dragonfly.api.Relocated;
 import dev.dragonfly.api.ShipPart;
 import dev.dragonfly.entity.Attached;
 import dev.dragonfly.entity.Recall;
@@ -12,6 +15,7 @@ import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
@@ -38,6 +42,7 @@ import net.minecraft.world.ticks.LevelTicks;
 import net.minecraft.world.ticks.ScheduledTick;
 import net.minecraft.world.ticks.TickContainerAccess;
 import net.minecraft.world.ticks.LevelChunkTicks;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
 /**
@@ -226,18 +231,33 @@ final class Cargo {
 		for (int i = 0; i < places.size(); i++) {
 			Recall.owned(level, BlockPos.of(there.of(places.getLong(i))), owners.getInt(i));
 		}
-		if (!isEmpty() && Yard.contains(at(0)) && !Yard.contains(there.of(at(0)))) {
-			// корабля больше нет: переехали все его клетки, и пустые тоже
-			int plot = Yard.plot(at(0).getX(), at(0).getZ());
-			Recall.moved(level, pos -> Yard.plot(pos.getX(), pos.getZ()) == plot ? there.of(pos) : null);
-		} else if (!places.isEmpty()) {
-			Recall.moved(level, pos -> cells.contains(pos.asLong()) ? there.of(pos) : null);
+		if (!places.isEmpty() || ashore(there)) {
+			Recall.moved(level, pos -> moved(there, pos));
 		}
 		if (there != Placement.STAY) {
 			ServerConstructs constructs = ServerConstructs.of(level);
 			constructs.trail().moved(places, there);
 			constructs.glue().moved(level, order, there);
 		}
+	}
+
+	/** Стала ли конструкция блоками мира: тогда переехали все клетки её места, и пустые тоже. */
+	private boolean ashore(Placement there) {
+		return !isEmpty() && Yard.contains(at(0)) && !Yard.contains(there.of(at(0)));
+	}
+
+	/** Куда переехала эта клетка; {@code null} — она никуда не ехала. */
+	private @Nullable BlockPos moved(Placement there, BlockPos pos) {
+		boolean goes = ashore(there) ? Yard.contains(pos) && Yard.plot(pos.getX(), pos.getZ()) == Yard.plot(at(0).getX(), at(0).getZ()) : cells.contains(pos.asLong());
+		return goes ? there.of(pos) : null;
+	}
+
+	/** То же для модов: новый адрес по прежнему. */
+	private UnaryOperator<BlockPos> addresses(Placement there) {
+		return pos -> {
+			BlockPos to = moved(there, pos);
+			return to == null ? pos : to;
+		};
 	}
 
 	private void move(Placement there) {
@@ -253,6 +273,13 @@ final class Cargo {
 					entity.loadCustomOnly(TagValueInput.create(problems.forChild(entity.problemPath()), level.registryAccess(), content.tag));
 					entity.setComponents(content.components);
 					entity.setChanged();
+				}
+			}
+		}
+		if (there != Placement.STAY) {
+			for (Content content : contents) {
+				if (level.getBlockEntity(there.of(at(content.cell))) instanceof Relocated one) {
+					Faults.call(one, () -> one.relocated(addresses(there), there.turn()));
 				}
 			}
 		}
@@ -284,8 +311,9 @@ final class Cargo {
 		return wet && state.hasProperty(BlockStateProperties.WATERLOGGED) ? state.setValue(BlockStateProperties.WATERLOGGED, true) : state;
 	}
 
-	/** Говорит всем на обоих местах, что блоки ушли отсюда туда: и прежним соседям, и новым, и им самим. */
+	/** Говорит всем на обоих местах, что блоки ушли отсюда туда: и прежним соседям, и новым, и им самим. А сначала — модам: соседи могут спросить и их. */
 	void announce() {
+		ConstructEvents.RELOCATED.invoker().moved(level, addresses(place));
 		for (int i = 0; i < order.size(); i++) {
 			BlockPos from = at(i);
 			if (!edge(from)) {

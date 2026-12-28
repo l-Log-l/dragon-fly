@@ -26,7 +26,7 @@ public final class Shipyards {
 	/** Спускает всё, что связано с этим блоком. */
 	static void launch(ServerLevel level, BlockPos pos, @Nullable ServerPlayer who) throws AssemblyException {
 		Assembly.allow(who);
-		launched(Assembly.launch(level, pos), null, pos, false, who);
+		launched(Assembly.launch(level, pos, who), null, pos, false, who);
 	}
 
 	/** Берёт ровно то, что в коробке: в мире — спускает, на конструкции — отделяет. */
@@ -58,7 +58,7 @@ public final class Shipyards {
 	private static BlockPos take(ServerLevel level, LongOpenHashSet blocks, BlockPos heart, boolean glued, @Nullable ServerPlayer who) throws AssemblyException {
 		Assembly.allow(who);
 		ServerConstruct whole = ServerConstructs.at(level, heart);
-		return launched(whole == null ? Assembly.assemble(level, blocks) : ServerConstructs.of(level).split(whole, blocks), whole, heart, glued, who);
+		return launched(whole == null ? Assembly.assemble(level, blocks, who) : ServerConstructs.of(level).split(whole, blocks, who), whole, heart, glued, who);
 	}
 
 	/**

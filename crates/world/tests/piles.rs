@@ -3,7 +3,6 @@
 mod common;
 use common::*;
 use kernel::rot::Quat;
-use kernel::section::CELLS;
 use world::group::Material;
 use world::slots::Id;
 use world::{Settings, World};
@@ -84,41 +83,11 @@ fn threads_do_not_change_a_single_bit() {
     }
 }
 
-/// Ящики 3×3×3 сыплются в загон 31×31 со стенами в 18 блоков, каждый со своей скоростью и вращением.
-fn pen(settings: Settings, count: i32, states: &[u32]) -> (World, Vec<Id>) {
-    let mut w = scene_world(settings);
-    for (x, z) in (-2..3).flat_map(|x| (-2..3).map(move |z| (x, z))) {
-        for y in -1..5 {
-            let cell = |i: i32| (x * 16 + (i & 15), y * 16 + (i >> 8), z * 16 + (i >> 4 & 15));
-            let state = |(x, y, z): (i32, i32, i32)| if y < 0 || x.abs().max(z.abs()) == 16 && y < 18 { STONE } else { AIR };
-            let states: Vec<u32> = (0..CELLS as i32).map(|i| state(cell(i))).collect();
-            let s = section(&w, &states);
-            w.put_terrain([x, y, z], s);
-        }
-    }
-    // свой счёт случайных чисел: на любой машине одни и те же
-    let mut seed = 7u32;
-    let mut any = |most: f32| {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        ((seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * most
-    };
-    let ids = (0..count).map(|i| {
-        let place = at((-14 + i % 6 * 5) as f64, (6 + i / 36 * 4) as f64, (-14 + i / 6 % 6 * 5) as f64);
-        let id = body(&mut w, &brick([3; 3], states[i as usize * 7 % states.len()]), place, Quat::IDENTITY);
-        let b = w.body_mut(id).unwrap();
-        b.velocity = [any(4.0), any(4.0), any(4.0)];
-        b.spin = [any(2.0), any(2.0), any(2.0)];
-        id
-    });
-    let ids = ids.collect();
-    (w, ids)
-}
-
 /// Большую кучу решают приближённо, и всё равно она ложится, ни во что не проваливается и засыпает — даже если камень в ней лежит на шерсти.
 #[test]
 fn a_big_pile_settles_down_and_falls_asleep() {
     for states in [&[STONE][..], &[STONE, ICE, WOOL, SLAB][..]] {
-        let (mut w, ids) = pen(Settings { laws: true, effort: f32::INFINITY, ..Settings::default() }, 200, states);
+        let (mut w, ids) = pen(Settings { laws: true, effort: f32::INFINITY, ..Settings::default() }, 200, states, 7);
         let (mut deepest, mut sweeps, mut slept) = (0.0f32, 0, None);
         // обычно хватает 280 тиков, но падение падению рознь
         for tick in 0..600 {
@@ -146,7 +115,7 @@ fn a_big_pile_settles_down_and_falls_asleep() {
 #[test]
 fn helpers_do_not_change_a_single_bit() {
     let run = |threads: usize| {
-        let (mut w, ids) = pen(Settings { threads, ..Settings::default() }, 150, &[STONE, ICE, WOOL, SLAB]);
+        let (mut w, ids) = pen(Settings { threads, ..Settings::default() }, 150, &[STONE, ICE, WOOL, SLAB], 7);
         let mut most = 0;
         for _ in 0..70 {
             w.step(TICK);

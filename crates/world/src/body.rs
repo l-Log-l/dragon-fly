@@ -3,11 +3,11 @@
 use crate::flood::Hold;
 use crate::math::{blocks, blocks3, columns, fine, principal, tamed, turn_by, turned};
 use crate::medium::{into, Around, Wake};
+use crate::footing::{Footing, Push, STILL};
 use crate::save::{pass_volume, Tape};
 use crate::skin::Skin;
 use crate::slots::Id;
 use crate::spin::{midway, steady};
-use crate::world::{CALM, REST};
 use kernel::fixed::{add, from_block, from_units, inside_world, sub, Point, FAR, UNITS};
 use kernel::hull::Hull;
 use kernel::mass::{section_offset, Sums, PER_KILOGRAM};
@@ -73,13 +73,6 @@ impl Default for Being {
     }
 }
 
-impl Being {
-    /// Наибольшая сила вдоль каждой оси, в любую сторону.
-    pub(crate) fn strength(&self) -> V3 {
-        [0, 1, 2].map(|k| self.might[1][k].max(-self.might[0][k]))
-    }
-}
-
 /// Сбили не дальше этого, блоков, — значит, мотор справился.
 const HELD: f32 = 1.0 / 512.0;
 /// Клетка существа. Таблица блоков о таком состоянии не знает: форма у него всегда своя.
@@ -136,11 +129,29 @@ pub struct Body {
     pub(crate) around: Around,
 
     /// Сила и момент, с которыми оно прожило последний тик. Уснувшее лежит под ними и дальше, см. [`Body::stirred`].
-    pub(crate) load: [V3; 2],
+    pub(crate) load: Push,
     /// Сколько секунд тело почти не движется.
     pub(crate) quiet: f32,
-    /// Номер спящей группы; 0 — не спит.
+    /// Его разбудил только толчок соседей, и с места оно ещё не сошло.
+    pub(crate) startled: bool,
+    /// Его разбудила сверка всей кучи: силы вокруг оно только уточняет, а не меняет.
+    pub(crate) sworn: bool,
+    /// 0 — не спит, а у спящих одинаков у тех, кто проснётся только вместе. Всё, что ниже, — о спящем, см. [`crate::rest`].
     pub(crate) bed: u32,
+    /// На чём оно лежит.
+    pub(crate) footing: Footing,
+    /// Уснуло ли оно лёжа на твёрдом и само по себе, а не на плаву, на весу или вместе с теми, с кем связано.
+    pub(crate) lies: bool,
+    /// Импульс, который приняла за него опора.
+    pub(crate) stir: Push,
+    /// Насколько давление соседей, которые уснули позже или ушли, не то, с каким засыпало оно.
+    pub(crate) skew: Push,
+    /// То же о тех, кто рядом не спит: в среднем за последний тик.
+    pub(crate) heft: Push,
+    /// Сколько секунд оно терпит то, о чём не знают те, на ком оно лежит. 0 — такого нет.
+    pub(crate) owes: f32,
+    /// Игра сменила ему блоки или переставила его: кто на нём спит, тем пора проверить опору.
+    pub(crate) touched: bool,
 }
 
 /// Тело в `f32` на время подшага: всё от его центра масс.
@@ -182,9 +193,18 @@ impl Body {
             being: Being { from: pose, ..Being::default() },
             wrecks: 0,
             around: Around::default(),
-            load: [[0.0; 3]; 2],
+            load: STILL,
             quiet: 0.0,
+            startled: false,
             bed: 0,
+            footing: Footing::default(),
+            lies: false,
+            stir: STILL,
+            skew: STILL,
+            heft: STILL,
+            owes: 0.0,
+            sworn: false,
+            touched: false,
         }
     }
 
@@ -216,6 +236,16 @@ impl Body {
 
     pub fn is_being(&self) -> bool {
         self.kind == Kind::Being
+    }
+
+    /// Не свободно, но едет: его ведёт игра.
+    pub(crate) fn is_driven_on(&self) -> bool {
+        !self.is_free() && (self.velocity != [0.0; 3] || self.spin != [0.0; 3])
+    }
+
+    /// Может ли оно сдвинуться в этом тике, если его никто не разбудит.
+    pub(crate) fn goes(&self) -> bool {
+        !self.asleep() && !self.held && (self.is_free() || self.is_driven_on())
     }
 
     /// Где в мире ноль тела.
@@ -295,6 +325,7 @@ impl Body {
         self.before = self.frame();
         self.begin_tick();
         self.around.wake.known = false;
+        self.touched = true;
     }
 
     /// Скорость точки мира, закреплённой на теле.
@@ -304,25 +335,17 @@ impl Body {
 
     /// Какие скорости даёт телу импульс в точке мира.
     pub(crate) fn kick(&self, impulse: &V3, point: Point) -> (V3, V3) {
-        let twist = cross(&blocks3(sub(point, self.at)), impulse);
-        (scaled(impulse, 1.0 / self.mass), self.spin_from(&self.principal_in_world(), &twist))
+        self.answer(&[*impulse, cross(&blocks3(sub(point, self.at)), impulse)])
+    }
+
+    /// Какие скорости даёт телу импульс с таким моментом вокруг центра масс, а сила — какие ускорения.
+    pub(crate) fn answer(&self, push: &Push) -> (V3, V3) {
+        (scaled(&push[0], 1.0 / self.mass), self.spin_from(&self.principal_in_world(), &push[1]))
     }
 
     /// Быстрее чего ни одна точка тела с такими скоростями не движется.
     pub(crate) fn pace(&self, velocity: &V3, spin: &V3) -> f32 {
         length(velocity) + length(spin) * self.reach
-    }
-
-    /// Давит ли на спящее не то, с чем оно уснуло. Мелочь не в счёт: за время, которого хватает, чтобы уснуть, она не разогнала бы
-    /// тело до заметной скорости.
-    pub(crate) fn stirred(&self) -> bool {
-        self.rouses(&sub3(&self.force, &self.load[0]), &sub3(&self.torque, &self.load[1]))
-    }
-
-    /// Разогнала бы его такая прибавка силы и момента.
-    pub(crate) fn rouses(&self, force: &V3, torque: &V3) -> bool {
-        let spin = self.spin_from(&self.principal_in_world(), torque);
-        self.is_free() && !self.held && self.pace(&scaled(force, 1.0 / self.mass), &spin) * REST > CALM
     }
 
     /// Силы отработали своё: на следующий тик их зададут заново. Спящее помнит те, с которыми уснуло.
@@ -336,14 +359,19 @@ impl Body {
     /// Удар: импульс (кг·блок/с) в точке мира.
     pub fn strike(&mut self, impulse: V3, point: Point) {
         if self.is_free() {
-            let (velocity, spin) = self.kick(&impulse, point);
-            self.velocity = add3(&self.velocity, &velocity);
-            self.spin = add3(&self.spin, &spin);
-            // удар достался телу, а не воде: она примет свою долю в ближайшем подшаге
-            let wake = &mut self.around.wake;
-            wake.velocity = add3(&wake.velocity, &velocity);
-            wake.spin = add3(&wake.spin, &spin);
+            self.shove(&[impulse, cross(&blocks3(sub(point, self.at)), &impulse)]);
         }
+    }
+
+    /// То же, когда известен момент импульса вокруг центра масс.
+    pub(crate) fn shove(&mut self, push: &Push) {
+        let (velocity, spin) = self.answer(push);
+        self.velocity = add3(&self.velocity, &velocity);
+        self.spin = add3(&self.spin, &spin);
+        // удар достался телу, а не воде: она примет свою долю в ближайшем подшаге
+        let wake = &mut self.around.wake;
+        wake.velocity = add3(&wake.velocity, &velocity);
+        wake.spin = add3(&wake.spin, &spin);
     }
 
     /// Сила (Н) в точке мира на весь ближайший тик.
@@ -483,11 +511,18 @@ impl Body {
         for vector in [&mut self.velocity, &mut self.spin, &mut self.force, &mut self.torque] {
             tape.pass(vector);
         }
-        tape.pass(&mut self.load);
-        for number in [&mut self.gravity, &mut self.quiet] {
+        for push in [&mut self.load, &mut self.stir, &mut self.skew, &mut self.heft] {
+            tape.pass(push);
+        }
+        for number in [&mut self.gravity, &mut self.quiet, &mut self.owes] {
             tape.pass(number);
         }
+        tape.pass(&mut self.footing);
+        tape.pass(&mut self.lies);
         tape.pass(&mut self.bed);
+        tape.pass(&mut self.startled);
+        tape.pass(&mut self.sworn);
+        tape.pass(&mut self.touched);
         tape.pass(&mut self.held);
         tape.pass(&mut self.gentle);
         tape.pass(&mut self.wrecks);
@@ -541,7 +576,9 @@ impl Body {
         let Being { might, from, way, turn, pull, load, strayed, .. } = &self.being;
         let numbers = [&self.velocity, &self.spin, &self.force, &self.torque, &self.around.wake.push, &self.around.wake.twist, way, turn, pull, load, strayed];
         let cabins = self.around.skin.as_ref().map_or(0, |s| s.cabins.len());
-        numbers.iter().all(|v| v.iter().all(|c| c.is_finite()))
+        numbers.into_iter().chain([&self.load, &self.stir, &self.skew, &self.heft].into_iter().flatten()).all(|v| v.iter().all(|c| c.is_finite()))
+            && self.footing.sound()
+            && self.owes >= 0.0
             && (0..3).all(|k| might[0][k].is_finite() && might[1][k].is_finite() && might[0][k] <= 0.0 && might[1][k] >= 0.0)
             && inside_world(from.at)
             && from.rot.is_turn()

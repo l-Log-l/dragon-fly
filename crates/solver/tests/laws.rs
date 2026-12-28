@@ -2,7 +2,7 @@
 
 use solver::crew::{Crew, Work};
 use solver::laws::{judge, outside};
-use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE};
+use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE, PROMISE};
 use solver::problem::{Allowed, Inertia, Problem, Row};
 use solver::small::{cross, dot3, V3, V6};
 use std::sync::{Arc, Mutex};
@@ -473,8 +473,8 @@ fn load(s: &Scene) -> f32 {
     s.problem.groups.iter().filter(|g| g.count == 1).map(|g| s.problem.rows[g.first_row as usize].push).sum()
 }
 
-/// Большую кучу решают приближённо, но честно: скорости отвечают импульсам, импульсы разрешены, а нарушена худшая связь не больше чем
-/// вдвое против обещанного.
+/// Большую кучу решают приближённо, но честно: скорости отвечают импульсам, импульсы разрешены, а худшая связь нарушена не сильнее
+/// обещанного.
 #[test]
 fn a_crowd_is_solved_roughly_but_honestly() {
     let mut r = Random(5);
@@ -489,7 +489,7 @@ fn a_crowd_is_solved_roughly_but_honestly() {
         let masses: Vec<f32> = s.bodies.iter().map(|b| b.mass).collect();
         let verdict = judge(&s.problem, &masses, &y);
         assert!(outside(&s.problem) < 1e-6 && verdict.imbalance < 8.0 * verdict.grain, "раунд {round}: {verdict:?}");
-        assert!(verdict.miss < 2.0 * report.error as f64 + 8.0 * verdict.grain, "раунд {round}: {verdict:?}, {report:?}");
+        assert!(verdict.miss < PROMISE * report.error as f64 + 8.0 * verdict.grain, "раунд {round}: {verdict:?}, {report:?}");
         assert!(verdict.energy_after <= verdict.energy_before * (1.0 + 1e-5) + 1e-3, "раунд {round}: {verdict:?}");
         worst = worst.max(verdict.miss / (report.error as f64).max(1e-6));
     }

@@ -16,7 +16,7 @@ use kernel::rot::{Frame, Quat};
 use kernel::support::{Spot, Support, DEPTH, FAR, PLACE};
 use solver::crew::Crew;
 use solver::laws::{judge, outside};
-use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE};
+use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE, PROMISE};
 use solver::problem::{Allowed, Problem, Row};
 use solver::small::{add3, cross, dot3, scaled, V3, V6};
 use std::mem::{swap, take};
@@ -429,8 +429,13 @@ impl Stage {
             _ => 1.0,
         };
         bench.before.clear();
-        for row in &mut bench.problem.rows {
-            row.impulse *= fade;
+        for (r, row) in bench.problem.rows.iter_mut().enumerate() {
+            // касания идут первыми, по три строки. Спящий помнит, как на него давили, и чужая забывчивость его бы разбудила
+            let leans = |grip: &Grip| {
+                let c = &self.contacts[grip.at as usize];
+                [Some(c.a), c.b].into_iter().flatten().any(|i| self.members[i].body.asleep())
+            };
+            row.impulse *= if fade == 1.0 || grips.get(r / 3).is_some_and(leans) { 1.0 } else { fade };
             bench.before.push(row.impulse);
         }
 
@@ -617,7 +622,7 @@ impl Stage {
         let memory = &self.olds[c.pair];
         // импульс прошлого подшага — на длину нынешнего
         let scale = if memory.time > 0.0 { time / memory.time } else { 0.0 };
-        let push = scaled(&c.start, scale);
+        let push = c.weight.unwrap_or(scaled(&c.start, scale));
         let felt = |k: usize| Problem::felt_mass(&bench.arms[k * count..][..count]) * FIRMNESS;
         let side = felt(1).min(felt(2));
         let row = |target: f32, stiffness: f32, impulse: f32, own: f32, low: f32| Row::rigid(target - own, stiffness, impulse, low, f32::INFINITY);
@@ -715,8 +720,8 @@ impl Bench {
         }
         if ground.laws {
             let verdict = judge(&self.problem, &self.masses, &self.y);
-            // большую кучу решают приближённо, но нарушена она не больше чем вдвое против обещанного
-            let promised = if report.loose { 2.0 * report.error as f64 } else { 0.0 };
+            // большую кучу решают приближённо, но не хуже обещанного
+            let promised = if report.loose { PROMISE * report.error as f64 } else { 0.0 };
             let error = verdict.imbalance.max(verdict.miss - promised) - 8.0 * verdict.grain;
             tally.worst = tally.worst.max(error);
             tally.broken += (error > 1e-3 || outside(&self.problem) > 1e-6) as u32;

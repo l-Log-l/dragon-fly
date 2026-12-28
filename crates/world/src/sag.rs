@@ -19,6 +19,7 @@ use crate::math::{blocks3, columns, fine};
 use crate::plow::{middle, WRECKS};
 use crate::slots::Id;
 use crate::smash::{Smashed, CRUMBLE, CRUSH, LAND};
+use crate::watch::{clock, Phase};
 use crate::world::REST;
 use kernel::fixed::{add, from_block, from_units, sub, Point, UNITS};
 use kernel::rot::Frame;
@@ -77,6 +78,7 @@ impl Seat<'_> {
 impl Group {
     /// Проверяет опору у тех, кто замер, и ломает раздавленное: в следующем тике тело просядет. `time` — длина последнего подшага.
     pub(crate) fn sag(&mut self, ground: &Ground, desk: &Desk, time: f32) {
+        let _clock = clock(Phase::Sag);
         let mut holes = Vec::new();
         for near in desk.contacts.chunk_by(|a, b| a.pair == b.pair) {
             let both = [Some(near[0].a), near[0].b];

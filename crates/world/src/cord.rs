@@ -445,15 +445,12 @@ impl Group {
             let change = if gone.abs() > STEADY * strung.cord.calm { strung.cord.stiffness() * gone } else { 0.0 };
             for pull in strung.pulls.iter().filter(|_| change != 0.0) {
                 let body = &members[pull.member].body;
-                if body.asleep() && body.rouses(&scaled(&pull.force, change), &scaled(&pull.torque, change)) {
+                if body.asleep() && body.rouses(&[scaled(&pull.force, change), scaled(&pull.torque, change)]) {
                     woken.push(body.bed);
                 }
             }
         }
-        for member in members.iter_mut().filter(|m| m.body.bed != 0 && woken.contains(&m.body.bed)) {
-            member.body.bed = 0;
-            member.body.quiet = 0.0;
-        }
+        self.lift_beds(woken);
     }
 
     /// Запоминает натяжение и рвёт перетянутые верёвки.

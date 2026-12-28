@@ -11,12 +11,14 @@ use crate::math::{blocks, blocks3, columns, turned};
 use crate::medium::{Media, Place, Sea, Wade};
 use crate::heap::{Bench, Heaps, Lot, Strut};
 use crate::pool::{Chore, Team};
+use crate::footing::{Props, Push, STILL};
 use crate::route::Route;
 use crate::rubble::Rubble;
 use crate::slots::{Id, WALL};
 use crate::smash::{Scene, Smashed, Wear, CRUMBLE, ROUNDS};
 use crate::taut::Loom;
-use crate::world::{wider, CALM};
+use crate::watch::{clock, Phase};
+use crate::world::wider;
 use kernel::contact::{find, hold, Fence, Known, Limits, Relative, Scratch, Touch, SKIN};
 use kernel::fixed::{add, from_block, sub, Point, BLOCK, UNITS};
 use kernel::mass::Weights;
@@ -106,6 +108,8 @@ pub(crate) struct Ground {
     pub laws: bool,
     /// Ломаются ли блоки от ударов.
     pub breaks: bool,
+    /// Куча из стольких тел спит только целиком, см. [`crate::rest`].
+    pub small: usize,
     /// Как [`crate::Settings::heights`].
     pub heights: [i32; 2],
     /// Прочность самого слабого материала, Дж.
@@ -216,6 +220,13 @@ pub(crate) struct Member {
     pub sea: Sea,
     /// Номер связной кучи в последнем подшаге.
     pub island: u32,
+    /// Спит с краю: не всех его соседей взяли в группу, и земли под ним она не знает. Опереться о такого можно, а разбудить — только ценой
+    /// остатка тика.
+    pub edge: bool,
+    /// Его куча мала, и вся она здесь: номер у неё общий. Просыпается такая только целиком.
+    pub pile: Option<u32>,
+    /// Уснёт в конце тика: номер того, что проснётся только вместе.
+    pub nap: Option<u32>,
 }
 
 impl Member {
@@ -231,24 +242,56 @@ impl Member {
             (self.body.velocity, self.body.spin)
         }
     }
+
+    /// Ведёт ли его игра туда, где спит `other`: такой силе опора не помеха.
+    fn shoves(&self, other: &Member) -> bool {
+        !self.waits && self.body.is_driven_on() && other.body.asleep()
+    }
 }
 
-/// Что помнится о касаниях пары между подшагами: имена и импульсы.
+/// Что помнится о паре между подшагами: имена касаний и импульсы.
 #[derive(Default, Clone)]
 pub(crate) struct Memory {
     pub known: Vec<Known>,
     pub pushes: Vec<V3>,
     pub time: f32,
+    /// То же, что [`Pair::lull`]: здесь, пока группы нет.
+    pub lull: Option<Box<Lull>>,
 }
 
 impl Memory {
-    /// Забывает всё, но место под списки оставляет.
+    /// Забывает касания, но место под списки оставляет.
     fn clear(&mut self) {
         self.known.clear();
         self.pushes.clear();
         self.time = 0.0;
     }
+
+    pub fn lull(&self) -> &Lull {
+        self.lull.as_deref().unwrap_or(&AWAKE)
+    }
+
+    pub fn sound(&self) -> bool {
+        let Lull { rest, props, .. } = self.lull();
+        let numbers = rest.iter().flatten().chain(&self.pushes).flatten();
+        self.known.len() == self.pushes.len() && numbers.chain([&self.time]).all(|c| c.is_finite()) && props.iter().all(Props::sound)
+    }
 }
+
+/// Что помнит пара, пока кто-то из двух спит или вот-вот уснёт, см. [`crate::rest`]. У бодрых этого нет: пары перебирают в каждом подшаге, и
+/// каждый лишний байт у них заметен.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Lull {
+    /// Сила, с которой на каждое из двух давило другое, когда оно уснуло.
+    pub rest: [Push; 2],
+    /// Чем держится каждое из двух за другое.
+    pub props: [Props; 2],
+    /// Импульс, который каждое получило от другого за нынешний тик.
+    pub flow: [Push; 2],
+}
+
+/// У бодрых.
+static AWAKE: Lull = Lull { rest: [STILL; 2], props: [Props { hold: 0.0, first: [0.0; 3], second: [0.0; 6] }; 2], flow: [STILL; 2] };
 
 pub(crate) struct Pair {
     pub a: usize,
@@ -256,6 +299,17 @@ pub(crate) struct Pair {
     pub memory: Memory,
     /// Удары этой пары за тик: место в [`Group::hits`] и энергия самого сильного касания. Второй — о стену границы мира.
     pub hits: [Option<(u32, f32)>; 2],
+    pub lull: Option<Box<Lull>>,
+}
+
+impl Pair {
+    pub fn new(a: usize, b: Option<usize>, mut memory: Memory) -> Pair {
+        Pair { a, b, lull: memory.lull.take(), memory, hits: [None; 2] }
+    }
+
+    pub fn lull(&self) -> &Lull {
+        self.lull.as_deref().unwrap_or(&AWAKE)
+    }
 }
 
 pub(crate) struct Link {
@@ -327,6 +381,8 @@ pub(crate) struct Group {
     pub clock: Option<[Instant; 2]>,
     /// Где её остановили: как в [`Cut`].
     pub cut: Option<(u32, u32)>,
+    /// Разбудили того, кто [с краю](Member::edge): дальше — в следующем тике, вместе с его соседями.
+    pub halted: bool,
     pub tally: Tally,
     /// Расчёт оборвался на ошибке: тела остались, где были.
     pub failed: bool,
@@ -368,6 +424,8 @@ pub(crate) struct Contact {
     pub grinds: bool,
     /// Импульс прошлого подшага.
     pub start: V3,
+    /// Одно из двух спит на другом, а то — нет: импульс, с которым оно на нём лежит, см. [`Group::burden`].
+    pub weight: Option<V3>,
     /// Он же, а после решения — нынешний.
     pub push: V3,
     /// Его доля вдоль нормали.
@@ -395,6 +453,12 @@ pub(crate) struct Desk {
     /// Что пары помнили до подшага и у каких пар это уже сохранено: подшаг, где что-то сломалось, считается заново.
     pub olds: Vec<Memory>,
     kept: Vec<bool>,
+    /// Коробки тел и у каких пар касания в этом подшаге уже найдены.
+    spaces: Vec<Option<[Point; 2]>>,
+    found: Vec<bool>,
+    /// Насколько подшаг давит на каждого спящего не так, как во сне, и какие пары с какой силой давят друг на друга.
+    pub changes: Vec<Push>,
+    pub presses: Vec<(usize, [Push; 2])>,
     pub loom: Loom,
     /// Найденные импульсы: верёвок, моторов существ и всех строк шарниров — от какого считать дальше и какой передан за подшаг.
     pub tugged: Vec<(Tug, f32)>,
@@ -434,8 +498,9 @@ impl Group {
         desk.pressed.resize(self.members.len(), [0.0; 3]);
         desk.bruises.clear();
         desk.bruises.resize(self.members.len(), Bruise::default());
+        self.lie();
         let mut done = 0;
-        while done < self.substeps && (done == 0 || !self.over(ground, done, 0)) {
+        while done < self.substeps && !self.halted && (done == 0 || !self.over(ground, done, 0)) {
             desk.first = done == 0;
             if !self.substep(ground, desk, time, done) {
                 break;
@@ -463,11 +528,9 @@ impl Group {
         }
         for (member, first) in self.members.iter_mut().zip(first) {
             let body = &mut member.body;
-            let speed = body.pace(&body.velocity, &body.spin);
             let gain = body.pace(&sub3(&body.velocity, &first.0), &sub3(&body.spin, &first.1));
             let sways = member.sea.place != Place::Dry && gain > SWAY * lived;
-            let quiet = speed < CALM && !sways && !body.around.cargo.pouring;
-            body.quiet = if quiet { body.quiet + lived } else { 0.0 };
+            body.linger(sways || body.around.cargo.pouring, lived);
             body.relax();
         }
         // кого тянет лебёдка, тот не спит, как бы медленно она ни шла
@@ -476,6 +539,10 @@ impl Group {
         }
         if ground.breaks && done == self.substeps {
             self.sag(ground, desk, time);
+        }
+        if done > 0 {
+            self.doze(ground, desk, time, done);
+            self.weigh(time * done as f32);
         }
     }
 
@@ -542,24 +609,28 @@ impl Group {
         let mut round = 0;
         loop {
             if round < SEARCHES {
+                let patching = clock(Phase::Patch);
                 self.patch_up(ground);
+                drop(patching);
                 desk.contacts.clear();
                 self.string(ground, desk, time, round > 0);
-                self.touch(ground, desk, time);
+                self.touch(ground, desk, time, true);
             } else {
                 self.thin(ground, desk);
             }
-            self.collide(ground, desk, time);
+            let mut whole = self.respond(ground, desk, time);
             round += 1;
-            if !ground.breaks || !self.smash(ground, desk, time) {
+            if whole && (!ground.breaks || !self.smash(ground, desk, time)) {
                 break;
             }
-            if round > ROUNDS {
+            if whole && round > ROUNDS {
                 self.burst(ground, desk);
-                self.collide(ground, desk, time);
-                break;
+                whole = self.respond(ground, desk, time);
+                if whole {
+                    break;
+                }
             }
-            if self.over(ground, done, round) {
+            if !whole || self.over(ground, done, round) {
                 // касания пары помнят прежними: новых импульсов ещё нет
                 for (p, pair) in self.pairs.iter_mut().enumerate().filter(|(p, _)| desk.kept[*p]) {
                     std::mem::swap(&mut pair.memory, &mut desk.olds[p]);
@@ -567,15 +638,18 @@ impl Group {
                 return false;
             }
         }
+        let _clock = clock(Phase::Move);
         self.plow(ground, desk, time);
         self.commit(desk, time);
         self.travel(desk, time);
         self.wind(time);
+        self.tire(desk);
         true
     }
 
     /// Скорости подшага, когда касания известны. Меняет только рабочее место: до [`Group::commit`] всё можно посчитать заново.
-    fn collide(&mut self, ground: &Ground, desk: &mut Desk, time: f32) {
+    pub(crate) fn collide(&mut self, ground: &Ground, desk: &mut Desk, time: f32) {
+        let looking = clock(Phase::Look);
         desk.held.clear();
         desk.tugged.clear();
         desk.willed.clear();
@@ -597,6 +671,7 @@ impl Group {
             desk.wades.push(wade);
         }
         self.islands(desk);
+        self.burden(desk, time);
 
         desk.moves.clear();
         desk.settled.clear();
@@ -611,6 +686,8 @@ impl Group {
             desk.moves.push((add3(&speed.0, &drift.0), add3(&speed.1, &drift.1)));
         }
         desk.loose.clone_from(&desk.settled);
+        drop(looking);
+        let _clock = clock(Phase::Solve);
         self.resolve(ground, desk, time);
     }
 
@@ -738,20 +815,28 @@ impl Group {
         });
     }
 
-    /// Ищет касания и будит спящих, которых тронули.
-    fn touch(&mut self, ground: &Ground, desk: &mut Desk, time: f32) {
-        let spaces: Vec<_> = self.members.iter().map(|m| m.body.space()).collect();
-        let mut done = vec![false; self.pairs.len()];
+    /// Ищет касания пар, где кто-то движется: всех заново (`fresh`) или только тех, кто с прошлого раза проснулся. Спящего, которого задело
+    /// тело, ведомое игрой, будит.
+    pub(crate) fn touch(&mut self, ground: &Ground, desk: &mut Desk, time: f32, fresh: bool) {
+        let _clock = clock(Phase::Touch);
+        if fresh {
+            desk.spaces.clear();
+            desk.spaces.extend(self.members.iter().map(|m| m.body.space()));
+            desk.found.clear();
+            desk.found.resize(self.pairs.len(), false);
+        }
+        let (spaces, mut found) = (std::mem::take(&mut desk.spaces), std::mem::take(&mut desk.found));
         loop {
             let mut list = std::mem::take(&mut desk.list);
             list.clear();
             for p in 0..self.pairs.len() {
                 let (a, b) = (self.pairs[p].a, self.pairs[p].b);
                 let moves = |i: usize| self.members[i].moves();
-                if done[p] || !moves(a) && !b.is_some_and(moves) {
+                let shoves = |i: usize, k: usize| self.members[i].shoves(&self.members[k]);
+                if found[p] || !moves(a) && !b.is_some_and(|b| moves(b) || shoves(a, b) || shoves(b, a)) {
                     continue;
                 }
-                done[p] = true;
+                found[p] = true;
                 if !desk.kept[p] {
                     desk.kept[p] = true;
                     std::mem::swap(&mut self.pairs[p].memory, &mut desk.olds[p]);
@@ -771,18 +856,14 @@ impl Group {
             let woken = self.hunt(ground, desk, &list, &spaces, time);
             desk.list = list;
             if woken.is_empty() {
-                return;
+                break;
             }
-            for member in &mut self.members {
-                if woken.contains(&member.body.bed) {
-                    member.body.bed = 0;
-                    member.body.quiet = 0.0;
-                }
-            }
+            self.lift_beds(woken);
         }
+        (desk.spaces, desk.found) = (spaces, found);
     }
 
-    /// Ищет касания этих пар; длинный список — вместе со свободными потоками. Отвечает, какие спящие кучи разбудить.
+    /// Ищет касания этих пар; длинный список — вместе со свободными потоками. Отвечает, кого разбудить: их номера, как у [`Body::bed`].
     fn hunt(&mut self, ground: &Ground, desk: &mut Desk, list: &[usize], spaces: &[Option<[Point; 2]>], time: f32) -> Vec<u32> {
         let team = desk.team.clone().filter(|_| list.len() >= 2 * PART);
         let size = if team.is_some() { PART } else { list.len().max(1) };
@@ -820,18 +901,9 @@ impl Group {
         for part in &mut parts[..used] {
             for ((&p, memory), meets) in part.list.iter().zip(&mut part.memories).zip(&part.meets) {
                 self.pairs[p].memory = std::mem::take(memory);
-                if !meets {
-                    continue;
-                }
-                let (a, b) = (self.pairs[p].a, self.pairs[p].b);
-                for (i, other) in [(Some(a), b), (b, Some(a))] {
-                    let Some(body) = i.map(|i| &self.members[i].body).filter(|body| body.asleep() && body.is_free()) else { continue };
-                    // спящему кораблю всё равно, что у борта пасётся корова
-                    let might = other.map(|i| &self.members[i].body).filter(|other| other.is_being()).map(|other| other.being.strength());
-                    if might.is_none_or(|might| body.rouses(&might, &[0.0; 3])) {
-                        woken.push(body.bed);
-                    }
-                }
+                let (a, Some(b)) = (self.pairs[p].a, self.pairs[p].b) else { continue };
+                let shoved = [(a, b), (b, a)].into_iter().filter(|&(i, k)| *meets && self.members[i].shoves(&self.members[k]));
+                woken.extend(shoved.map(|(_, k)| self.members[k].body.bed));
             }
             desk.contacts.append(&mut part.contacts);
             self.effort += part.effort;
@@ -1148,6 +1220,7 @@ impl Near<'_> {
                 gentle,
                 grinds: false,
                 start,
+                weight: None,
                 push: start,
                 load: 0.0,
                 drag: [0.0; 3],
@@ -1157,7 +1230,6 @@ impl Near<'_> {
             };
             (contact.approach, contact.slip) = closing(self.members, |i| self.members[i].own_speed(), &contact);
             contact.grab();
-            // спящий должен проснуться до удара, а не после: иначе удар достался бы скале
             meets |= contact.stuck || touch.gap <= SKIN || blocks(touch.gap - SKIN) <= 1.5 * contact.approach * time;
             contacts.push(contact);
         }

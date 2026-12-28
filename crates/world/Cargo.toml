@@ -9,5 +9,9 @@ publish.workspace = true
 kernel = { path = "../kernel" }
 solver = { path = "../solver" }
 
+[features]
+# Наблюдатель для разработки, см. src/watch.rs. В готовую сборку не входит.
+watch = []
+
 [lints.rust]
 unsafe_code = "forbid"

@@ -14,5 +14,8 @@ kernel = { path = "../kernel" }
 solver = { path = "../solver" }
 world = { path = "../world" }
 
+[features]
+watch = ["world/watch"]
+
 [lints.rust]
 unsafe_code = "deny"

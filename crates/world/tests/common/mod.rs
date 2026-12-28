@@ -219,6 +219,45 @@ pub fn body(w: &mut World, cells: &[([i32; 3], u32)], at: Point, rot: Quat) -> I
     id
 }
 
+/// Ящики 3×3×3 сыплются в загон 31×31 со стенами в 18 блоков слоями по 36, каждый со своей скоростью и вращением: та же сцена, что в
+/// `bench/`. Числа в `states` берутся по очереди, но вразбивку.
+pub fn pen(settings: Settings, count: i32, states: &[u32], seed: u32) -> (World, Vec<Id>) {
+    let mut w = scene_world(settings);
+    // и над самым верхним слоем: где мира нет, там ящик ждёт его, а не падает
+    let top = (6 + (count - 1) / 36 * 4 + 6) / 16 + 1;
+    for (x, z) in (-2..3).flat_map(|x| (-2..3).map(move |z| (x, z))) {
+        for y in -1..top.max(5) {
+            let cell = |i: i32| (x * 16 + (i & 15), y * 16 + (i >> 8), z * 16 + (i >> 4 & 15));
+            let state = |(x, y, z): (i32, i32, i32)| if y < 0 || x.abs().max(z.abs()) == 16 && y < 18 { STONE } else { AIR };
+            let states: Vec<u32> = (0..CELLS as i32).map(|i| state(cell(i))).collect();
+            let s = section(&w, &states);
+            w.put_terrain([x, y, z], s);
+        }
+    }
+    // свой счёт случайных чисел: на любой машине одни и те же
+    let mut seed = seed;
+    let mut any = |most: f32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * most
+    };
+    let ids = (0..count).map(|i| {
+        let place = at((-14 + i % 6 * 5) as f64, (6 + i / 36 * 4) as f64, (-14 + i / 6 % 6 * 5) as f64);
+        let id = body(&mut w, &brick([3; 3], states[i as usize * 7 % states.len()]), place, Quat::IDENTITY);
+        let b = w.body_mut(id).unwrap();
+        b.velocity = [any(4.0), any(4.0), any(4.0)];
+        b.spin = [any(2.0), any(2.0), any(2.0)];
+        id
+    });
+    let ids = ids.collect();
+    (w, ids)
+}
+
+/// Не выпал ли ящик за стену загона.
+pub fn penned(w: &World, id: Id) -> bool {
+    let [x, _, z] = center(w, id);
+    x.abs() < 16.0 && z.abs() < 16.0
+}
+
 pub fn at(x: f64, y: f64, z: f64) -> Point {
     [x, y, z].map(|c| (c * BLOCK as f64) as i64)
 }

@@ -22,6 +22,7 @@ one small -p world --lib --test motion --test border --test joints --test extrem
 one saving -p world --test saving --test piles & runs+=($!)
 one water -p world --test water & runs+=($!)
 one walk -p world --test walking & runs+=($!)
+one naps -p world --test naps & runs+=($!)
 one quarrels -p world --test quarrels & runs+=($!)
 one loader -p loader -p solver & runs+=($!)
 for run in "${runs[@]}"; do

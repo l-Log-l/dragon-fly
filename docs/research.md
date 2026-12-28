@@ -32,10 +32,26 @@
 | Ньютон с сопряжёнными градиентами | [2407.00046](https://arxiv.org/html/2407.00046v1), [IPC-PNCG](https://arxiv.org/pdf/2604.19892), [MERL](https://shadow.merl.com/publications/docs/TR2018-120.pdf), [QPALM](https://arxiv.org/pdf/1911.02934), [негладкий Ньютон](https://arxiv.org/pdf/1907.04587.pdf) | Проверено и отброшено: при массах, разнящихся в сто раз, не сходится за разумное число шагов |
 | Одна связь за раз, большими пачками | [SIMD в Box2D](https://box2d.org/posts/2024/08/simd-matters/), [Box2D 3.0](https://box2d.org/posts/2024/08/releasing-box2d-3.0), [SIMD для столкновений](https://box2d.org/posts/2026/07/simd-for-collision/), [Solver2D](https://box2d.org/posts/2024/02/solver2d/), [AVBD](https://graphics.cs.utah.edu/research/projects/avbd/Augmented_VBD-SIGGRAPH25_RTL.pdf), [тела с аффинной формой](https://arxiv.org/pdf/2609.02675) | Опоры обходятся слоями, где все тела разные. По восемь сразу — следующий шаг |
 | Касания, которые можно не искать заново | [Box3D](https://github.com/erincatto/box3d), [его описание](https://box2d.org/documentation3d/group__collision.html) | В очереди: между подшагами тело почти не сдвинулось |
-| Когда пора спать | [Roblox](https://about.roblox.com/newsroom/2020/07/roblox-physics-building-better-sleep-system) | У них — по истории места, у нас — по скорости и по силам, которые остались |
+| Когда пора спать | [Roblox](https://about.roblox.com/newsroom/2020/07/roblox-physics-building-better-sleep-system), [их же пороги](https://create.roblox.com/docs/physics/sleep-system) | У них — по истории места, у нас — по скорости и по силам, которые остались |
 | Трение качения | [Box2D 3.1](https://box2d.org/posts/2025/04/box2d-3.1), [PhysX](https://forums.developer.nvidia.com/t/torsion-friction-and-rolling-friction-physx-backend/192764) | Ящик на двух углах перестаёт качаться |
 
 Патенты рядом, их формул не брать: US 11170143, US 9613449, US 7079145, US 10614257, US 11210833.
+
+## Сон больших куч
+
+Почти все движки усыпляют остров целиком, и одно дрожащее тело не даёт спать всем: так у [Box2D](https://box2d.org/posts/2023/10/simulation-islands/),
+[Rapier](https://rapier.rs/docs/user_guides/rust/rigid_body_sleeping/), [DigitalRune](https://digitalrune.github.io/DigitalRune-Documentation/html/059ddf90-e473-470c-a59c-ee26feff7d12.htm),
+[Unity](https://docs.unity.com/en-us/engine/6000.3/manual/physics-section/physics-overview/physics-optimization/cpu/rigidbody-sleeping),
+[Genesis](https://genesis-world.readthedocs.io/en/latest/user_guide/theory/hibernation.html).
+
+| Что | Источник | Что взяли |
+|---|---|---|
+| Спать по одному | [Roblox, 2025](https://devforum.roblox.com/t/improved-sleep-system-enhancing-accuracy-consistency-and-performance/3587885) | Соседей будит только заметная сила. У них порог один на всех, у нас — доля того, что ещё примут опоры |
+| Слить покоящиеся в одно тело | [Coevoet, Benchekroun, Kry, 2020](https://eulaliecoevoet.github.io/AdaptiveMerging) | Как чувствовать, что силы внутри слитого переменились: сравнивать с теми, при которых слили. Сливать не стали: блоки ломаются поштучно |
+| Удар по слоям снизу вверх | [Guendelman и др., 2003](https://graphics.stanford.edu/papers/rigid_bodies-sig03) | Засыпают тоже снизу вверх: каждому нужно на чём лежать |
+| Когда груда стоит | [неуравновешенная сила](https://ideas.repec.org/a/eee/phsmap/v668y2025ics0378437125002560.html), [физика груды](https://arxiv.org/pdf/2405.10958), [трение почти на пределе](https://arxiv.org/pdf/cond-mat/0506497), [арки](https://arxiv.org/pdf/1110.4793) | Силы в груде идут арками, и много трения занято почти целиком: сколько опора ещё примет, меряется незанятым трением |
+
+Готового способа «спать по одному, а будить по доле силы опор» поиск не нашёл. Малая куча у нас спит целиком, как у всех.
 
 ## Сравнение движков
 
@@ -52,6 +68,14 @@
   [Jolt](https://jrouwe.github.io/JoltPhysics).
 - Jolt предупреждает: порядок тел из потоков случаен. У нас группы собираются обратно в исходном порядке, биты одинаковы при
   любом числе потоков (`tests/piles.rs`).
+- **Одна куча на много потоков.** Обычный путь — раскраска: связи одного цвета не делят тел
+  ([Box2D 3](https://box2d.org/posts/2024/08/simd-matters/), [разбор](https://dev.to/wrencalloway/the-interesting-part-of-box2d-v3-isnt-the-cache-its-the-graph-coloring-10o2),
+  [Vivace](https://history.siggraph.org/?p=210613), [раскраска для Гаусса — Зейделя](https://erkaman.github.io/posts/gauss_seidel_graph_coloring.html)).
+  [Jolt](https://ayinzhang.github.io/en/2026/01/17/2026-1-17-Godot%20Jolt%20Parallel%20Comparison) делит большой остров на части. Взяли деление
+  [по месту](https://arxiv.org/pdf/2403.17261): соседи считаются одним потоком, и данные не бегают между ядрами. Порядок швов выбран заранее,
+  поэтому ответ не зависит от числа потоков, как и [у Box2D](https://box2d.org/posts/2024/08/determinism/).
+- **Ждать, не засыпая.** Проход по куче длится десятки микросекунд, столько же стоит разбудить поток. Так же поступает
+  [llama.cpp](https://app.semanticdiff.com/gh/ngxson/llama.cpp/commit/74d4f5b041ad837153b0e90fc864b8290e01d8d5): сначала опрос, потом сон.
 
 ## Вода и воздух
 
@@ -266,7 +290,7 @@
 | Что | Источник | Что взяли |
 |---|---|---|
 | Столкновения к сроку | [O'Sullivan, Dingliana](https://gv2.scss.tcd.ie/cosulliv/Pubs/grace.pdf), [ACM](https://gv2.scss.tcd.ie/cosulliv/Pubs/acmcollisions.pdf), [CASA 2009](https://cg.informatik.uni-freiburg.de/publications/2009_CASA_timecriticalCollisionHandling.pdf) | Замедлить крушение заметно меньше, чем огрубить его: точность не трогаем |
-| Повторяемость | [lockstep](https://gafferongames.com/post/deterministic_lockstep/), [BeamNG](https://documentation.beamng.com/beamng_tech/deterministic_mode), [2611.12692](https://arxiv.org/pdf/2611.12692) | Предел в операциях, а не в часах: ответ не зависит от машины |
+| Повторяемость | [lockstep](https://gafferongames.com/post/deterministic_lockstep/), [BeamNG](https://documentation.beamng.com/beamng_tech/deterministic_mode), [2611.12692](https://arxiv.org/pdf/2611.12692) | В проверках предел — в операциях. В игре — по часам, а места остановок записываются, и повтор точен |
 
 ## Трение и вращение
 
@@ -570,6 +594,19 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
 - PhysX обещает выигрыш с [нескольких тысяч тел](https://nvidia-omniverse.github.io/PhysX/physx/5.4.0/docs/GPURigidBodies.html); готового порога, где видеокарта обгоняет
   процессор, не нашлось — надо мерить. Свежий взгляд на касания без перебора: [ComFree-Sim](https://arxiv.org/pdf/2603.12185).
 - [Патент US 10614541](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10614541) — о смешанном счёте на процессоре и видеокарте: его приёмов не брать.
+
+**Замер (28.12.2026): физику на видеокарту не переносим.** На RTX 5060 одна посылка туда и обратно через Vulkan стоит 45–55 мкс, а после перерыва
+в тик — до 250; тридцать подряд — 2,3 мс. Кругов в тике десятки, и каждый ждёт прошлого: подшагов от 4, в каждом — поиск касаний и до
+трёх решений. Больше десятой части тысяча ящиков так не выиграет, зато видеокарта отнимет время у кадров, а на сервере её обычно нет. Потоки
+процессора дали больше: 52,8 → 32,1 мс на тик, и ответ при любом их числе тот же до бита. Осмысленно отдать ей видимое: осколки и пыль.
+
+- Цена обращений: [arXiv 2604.02344](https://arxiv.org/html/2604.02344v1), [отдельная вычислительная очередь](https://docs.vulkan.org/samples/latest/samples/performance/async_compute/README.html),
+  [приоритет очередей](https://docs.vulkan.org/tutorial/latest/Advanced_Vulkan_Compute/08_Asynchronous_Compute/04_queue_priority.html), [ожидание](https://docs.vulkan.org/samples/latest/samples/performance/wait_idle/README.html),
+  [память и пересылка](https://docs.vulkan.org/tutorial/latest/ML_Inference/Third_Party_Libraries/08_data_transfer_optimization.html).
+- Rust на видеокарте: [rust-gpu 0.11](https://github.com/Rust-GPU/rust-gpu/releases), [LWN, 2026](https://lwn.net/Articles/1095731/),
+  [ошибка NVIDIA с FloatControls2](https://forums.developer.nvidia.com/t/vulkan-nocontraction-results-change-when-a-module-declares-floatcontrols2-minimal-repro/389032).
+- Воксельные тела на видеокарте: [GPU Gems 3, гл. 29](https://developer.nvidia.com/gpugems/GPUGems3/gpugems3_ch29.html), [Unity, 2017](https://discussions.unity.com/t/ive-created-an-open-source-gpu-accelerated-voxel-physics-solver/660960.md),
+  [движок Teardown](https://80.lv/articles/see-what-s-new-in-teardown-creator-s-custom-voxel-physics-engine).
 
 ## Бедствия
 

@@ -26,6 +26,7 @@ use crate::group::{closing, price, state_at, Contact, Desk, Ground, Group, FOREV
 use crate::math::{blocks, blocks3, columns, fine};
 use crate::plow::WRECKS;
 use crate::slots::{Id, WALL};
+use crate::watch::{clock, Phase};
 use crate::world::{around, wider, SKIRT};
 use kernel::fixed::{add, block, sub, Point, BLOCK};
 use kernel::mass::PER_KILOGRAM;
@@ -167,6 +168,7 @@ impl Plane {
 impl Group {
     /// Ломает то, что не выдержало удара. `true` — что-то сломано: скорости уже другие, подшаг надо считать заново.
     pub(crate) fn smash(&mut self, ground: &Ground, desk: &mut Desk, time: f32) -> bool {
+        let _clock = clock(Phase::Smash);
         // за удар совершается не больше этой работы: слабые касания дальше не идут
         let work: f32 = desk.contacts.iter().filter(|c| c.wounds()).map(|c| c.load * c.approach.max(0.0) + length(&c.drag) * c.slip).sum();
         if work <= ground.weakest * SCRATCH {

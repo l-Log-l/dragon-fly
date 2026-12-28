@@ -8,9 +8,10 @@
 
 use crate::body::{Being, Body};
 use crate::cord::{Cord, Hook, Reel};
-use crate::group::{Ground, Material, Memory};
+use crate::group::{Ground, Lull, Material, Memory};
 use crate::joint::{Axis, Drive, End, Joint};
 use crate::medium::{Air, Liquid};
+use crate::footing::{Footing, Props};
 use crate::rubble::Heap;
 use crate::slots::{Id, Slots};
 use crate::smash::Wear;
@@ -28,7 +29,7 @@ use kernel::volume::Volume;
 use std::collections::BTreeMap;
 
 /// С чего начинается снимок.
-const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD4");
+const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD5");
 
 /// Снимок не прочитан.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -210,13 +211,16 @@ fields! {
     Liquid { density, drag, flow, calm }
     Air { density, drag, sea, thinning, wind }
     // число потоков — дело машины, а не мира
-    Settings { gravity, heights, laws, breaks, effort }
+    Settings { gravity, heights, laws, breaks, effort, naps }
     Wear { taken, strength, when, state }
     Heap { fresh, old, since }
     Fence { low, high }
     End { body, point, turn }
     Joint { a, b, axes, drives, collide, strength, turns, pushes, time, place, force, torque }
-    Memory { known, pushes, time }
+    Props { hold, first, second }
+    Footing { spare, middle, bends }
+    Lull { rest, props }
+    Memory { known, pushes, time, lull }
     Being { might, rides, from, way, turn, pull, load, strayed, bruise, by }
     Hook { body, point, cell }
     Reel { speed, most, range }
@@ -276,6 +280,12 @@ impl<T: Field + Blank> Field for Option<T> {
     }
 }
 
+impl<T: Field> Field for Box<T> {
+    fn pass(&mut self, tape: &mut Tape) {
+        (**self).pass(tape);
+    }
+}
+
 impl<T: Field + Blank> Field for Vec<T> {
     fn pass(&mut self, tape: &mut Tape) {
         if T::TAG != 0 {
@@ -317,6 +327,7 @@ blanks!(
     [f32; 3] = [0.0; 3],
     [i64; 3] = [0; 3],
     [i32; 3] = [0; 3],
+    Box<Lull> = Box::default(),
     Wear = Wear::default(),
     Bend = Bend::default(),
     Frame = Frame::WORLD,
@@ -525,7 +536,7 @@ impl Whole<'_> {
         tape.pass(&mut ground.effort);
         tape.pass(&mut ground.laws);
         tape.pass(&mut ground.breaks);
-        ground.heights = self.settings.heights;
+        (ground.heights, ground.small) = (self.settings.heights, self.settings.small());
         tape.pass(&mut ground.fences);
         let mut wear: Vec<((Id, [i32; 3]), Wear)> = std::mem::take(&mut ground.wear).into_iter().collect();
         tape.pass(&mut wear);

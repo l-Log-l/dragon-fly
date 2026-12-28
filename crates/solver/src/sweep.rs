@@ -9,6 +9,8 @@
 //!   Niebe, Erleben, 2010): нагрузка доходит до низа кучи за несколько проходов, а не за десятки.
 //! * **С памятью.** Начинают с импульсов прошлого подшага, и недоделанное доделывает следующий.
 //! * **Трение идёт за прижатием.** Его предел берётся по силе, найденной в этом же проходе: заранее её в падающей куче не угадать.
+//! * **Мимо холостых.** Семь опор из десяти в падающей груде ничего не держат: тела рядом, но расходятся. Чтобы увидеть это, хватает одной
+//!   скорости вдоль нормали, остального у такой опоры не считают.
 //! * **Вместе.** Куча поделена на доли, и проход по ним идёт в несколько потоков ([`crate::crew`]). Ответ от их числа не зависит.
 //!
 //! Тяжёлое на лёгком проходам не даётся: до низа такая нагрузка доходит слишком долго. Такую кучу [`crate::newton`] доводит
@@ -23,11 +25,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 /// Шесть чисел и два пустых места: восемь процессор складывает парой действий.
 type V8 = [f32; 8];
 
-/// Опора, готовая к счёту.
-#[derive(Clone, Copy, Default)]
+/// Опора, готовая к счёту. Впереди — то, чего хватает холостой.
+#[derive(Clone, Copy, Default, Debug)]
+#[repr(C)]
 struct Touch {
-    /// Плечи строк: нормаль и две касательные, у первого тела и у второго.
-    arms: [[V8; 3]; 2],
+    /// Плечи нормали: у первого тела и у второго.
+    norm: [V8; 2],
+    /// Скорость вдоль нормали, с которой опора без импульса остаётся без него. У липкой и у той, что тянет, такой нет: бесконечность.
+    idle: f32,
     /// Места тел среди тел участка. Если тело одно, на втором месте — ничьё, с нулевыми плечами.
     bodies: [u32; 2],
     /// Номер связи и первой её строки в задаче.
@@ -48,6 +53,8 @@ struct Touch {
     soft: f32,
     low: f32,
     high: f32,
+    /// Плечи двух касательных.
+    side: [[V8; 2]; 2],
 }
 
 /// Связь, которая не опора: её строки считаются по одной.
@@ -139,34 +146,38 @@ const HANDS: usize = 4;
 /// Меньшая доля подвижности — уже округление: направление ничего не двигает.
 const FLOOR: f32 = 1e-6;
 
+/// Скорость тела. Нуля с минусом в ней нет, и нулевой импульс не меняет в ней ни бита.
 #[inline]
 fn wide(v: &V6) -> V8 {
-    [v[0], v[1], v[2], v[3], v[4], v[5], 0.0, 0.0]
+    [v[0] + 0.0, v[1] + 0.0, v[2] + 0.0, v[3] + 0.0, v[4] + 0.0, v[5] + 0.0, 0.0, 0.0]
 }
 
-/// Скорости трёх строк. Порядок сложений задан явно: биты одни на любой машине.
+/// Скорость одной строки. Порядок сложений задан явно: биты одни на любой машине.
 #[inline]
-fn speeds(arms: &[[V8; 3]; 2], a: &V8, b: &V8) -> [f32; 3] {
-    [0, 1, 2].map(|i| {
-        let mut sum = [0.0f32; 8];
-        for k in 0..8 {
-            sum[k] = arms[0][i][k] * a[k] + arms[1][i][k] * b[k];
-        }
-        (sum[0] + sum[4]) + (sum[1] + sum[5]) + (sum[2] + sum[3])
-    })
-}
-
-#[inline]
-fn pushed(arms: &[V8; 3], v: &mut V8, by: &[f32; 3]) {
+fn speed(arms: [&V8; 2], a: &V8, b: &V8) -> f32 {
+    let mut sum = [0.0f32; 8];
     for k in 0..8 {
-        v[k] += (arms[0][k] * by[0] + arms[1][k] * by[1]) + arms[2][k] * by[2];
+        sum[k] = arms[0][k] * a[k] + arms[1][k] * b[k];
+    }
+    (sum[0] + sum[4]) + (sum[1] + sum[5]) + (sum[2] + sum[3])
+}
+
+impl Touch {
+    /// Толкает тела этим импульсом.
+    #[inline]
+    fn push(&self, a: &mut V8, b: &mut V8, by: &[f32; 3]) {
+        for (v, (norm, side)) in [a, b].into_iter().zip(self.norm.iter().zip(&self.side)) {
+            for k in 0..8 {
+                v[k] += (norm[k] * by[0] + side[0][k] * by[1]) + side[1][k] * by[2];
+            }
+        }
     }
 }
 
-/// Подбирает импульс одной опоры. Отвечает, насколько она была нарушена, блоков в секунду.
+/// Подбирает импульс одной опоры. Отвечает, насколько она была нарушена, блоков в секунду. `along` — скорость вдоль нормали.
 #[inline]
-fn fix(touch: &Touch, a: &mut V8, b: &mut V8, push: &mut [f32; 3]) -> f32 {
-    let speed = speeds(&touch.arms, a, b);
+fn fix(touch: &Touch, along: f32, a: &mut V8, b: &mut V8, push: &mut [f32; 3]) -> f32 {
+    let speed = [along, speed([&touch.side[0][0], &touch.side[1][0]], a, b), speed([&touch.side[0][1], &touch.side[1][1]], a, b)];
     // нормаль
     let short = touch.target[0] - speed[0] - touch.soft * push[0];
     let ease = touch.ease / (1.0 + touch.ease * touch.soft);
@@ -178,7 +189,10 @@ fn fix(touch: &Touch, a: &mut V8, b: &mut V8, push: &mut [f32; 3]) -> f32 {
     let [p, q, r] = touch.hold;
     let mut x = push[1] + (p * short[0] + q * short[1]);
     let mut y = push[2] + (q * short[0] + r * short[1]);
-    if x * x + y * y > grip * grip {
+    if grip == 0.0 {
+        // не прижатая не трёт вовсе
+        (x, y) = (0.0, 0.0);
+    } else if x * x + y * y > grip * grip {
         x = push[1] + touch.slip * short[0];
         y = push[2] + touch.slip * short[1];
         let size = (x * x + y * y).sqrt();
@@ -189,8 +203,7 @@ fn fix(touch: &Touch, a: &mut V8, b: &mut V8, push: &mut [f32; 3]) -> f32 {
     }
     let by = [along, x - push[1], y - push[2]];
     *push = [want, x, y];
-    pushed(&touch.arms[0], a, &by);
-    pushed(&touch.arms[1], b, &by);
+    touch.push(a, b, &by);
     (along.abs() / ease).max((by[1] * by[1] + by[2] * by[2]).sqrt() / touch.slip)
 }
 
@@ -236,18 +249,15 @@ impl Line {
                 self.eases.extend((0..group.rows as usize).map(|i| 1.0 / alike(i, i).max(f32::MIN_POSITIVE)));
                 continue;
             }
-            let mut wides = [[[0.0; 8]; 3]; 2];
-            for n in 0..count {
-                for i in 0..3 {
-                    wides[n][i] = wide(&arms[i * count + n]);
-                }
-            }
+            // у того, кого нет, плечи нулевые
+            let wides = [0, 1, 2].map(|i| [0, 1].map(|n| if n < count { wide(&arms[i * count + n]) } else { [0.0; 8] }));
             let (a, b, c) = (alike(1, 1), alike(1, 2), alike(2, 2));
             // касательные связаны через вращение тел; вдоль одной тело может быть куда подвижнее, чем вдоль другой
             let most = ((a + c) * 0.5 + ((a - c) * (a - c) * 0.25 + b * b).sqrt()).max(f32::MIN_POSITIVE);
             let whole = (a * c - b * b).max(most * most * FLOOR);
             self.touches[*places.next().expect("опоры сосчитаны") as usize] = Touch {
-                arms: wides,
+                norm: wides[0],
+                side: [0, 1].map(|n| [wides[1][n], wides[2][n]]),
                 bodies: [bodies[0], bodies[1]],
                 group: g,
                 first_row: group.first_row,
@@ -338,12 +348,16 @@ impl Line {
             if let Allowed::Contact { hold, rub, .. } = allowed {
                 (touch.cling, touch.rub) = (hold, rub);
             }
+            touch.idle = if touch.cling == 0.0 && touch.low == 0.0 { touch.target[0] } else { f32::INFINITY };
             let push = permitted(allowed, rows, &wish(first, 3));
             let push = [push[0], push[1], push[2]];
             self.presses.now.push(push);
             if push != [0.0; 3] {
-                pushed(&touch.arms[0], held.at(touch.bodies[0]), &push);
-                pushed(&touch.arms[1], held.at(touch.bodies[1]), &push);
+                let [a, b] = touch.bodies;
+                let (mut one, mut two) = (*held.at(a), *held.at(b));
+                touch.push(&mut one, &mut two, &push);
+                *held.at(a) = one;
+                *held.at(b) = two;
             }
         }
     }
@@ -354,7 +368,12 @@ impl Line {
         for (touch, push) in self.touches.iter().zip(&mut self.presses.now) {
             let [a, b] = touch.bodies;
             let (mut one, mut two) = (*held.at(a), *held.at(b));
-            worst = worst.max(fix(touch, &mut one, &mut two, push));
+            let along = speed([&touch.norm[0], &touch.norm[1]], &one, &two);
+            if *push == [0.0; 3] && along >= touch.idle {
+                *push = [0.0; 3];
+                continue;
+            }
+            worst = worst.max(fix(touch, along, &mut one, &mut two, push));
             *held.at(a) = one;
             *held.at(b) = two;
         }
@@ -665,5 +684,55 @@ impl Sweeps {
         }
         let goal = lock(&heap.goal);
         (goal.time, goal.worst)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Мимо холостых опор проходят, не считая их до конца. Это верно, только если и весь счёт не сменил бы у них ни бита.
+    #[test]
+    fn an_idle_touch_changes_nothing() {
+        let mut seed = 5u32;
+        let mut any = |size: f32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 8) as f32 / (1 << 23) as f32 - 1.0) * size
+        };
+        let (mut idle, mut busy) = (0, 0);
+        for round in 0..20_000 {
+            // тела от килограмма до сотен тонн, стоящие и летящие; у каждой четвёртой опоры второе тело — рельеф
+            let scale = [1.0, 0.01, 1e-4][round % 3];
+            let mut arm = |real: bool| wide(&[0; 6].map(|_| if real { any(scale) } else { 0.0 }));
+            let there = round % 4 != 0;
+            let touch = Touch {
+                norm: [arm(true), arm(there)],
+                side: [[arm(true), arm(true)], [arm(there), arm(there)]],
+                aside: [any(scale), any(scale)],
+                ease: 1.0 + any(0.9),
+                hold: [2.0, any(0.5), 2.0],
+                slip: 0.5,
+                target: [any(1.0), any(1.0), any(1.0)],
+                rub: any(1.0).abs(),
+                soft: any(0.01).abs(),
+                high: f32::INFINITY,
+                ..Touch::default()
+            };
+            let fast = [0.0, 1e-30, 1.0, 1e4][round % 4];
+            let mut free = |real: bool| wide(&[0; 6].map(|_| if real { any(fast) } else { -0.0 }));
+            let was = [free(true), free(there)];
+            let along = speed([&touch.norm[0], &touch.norm[1]], &was[0], &was[1]);
+            let (mut now, mut push) = (was, [0.0; 3]);
+            let [one, two] = &mut now;
+            let error = fix(&touch, along, one, two, &mut push);
+            if along < touch.target[0] {
+                busy += 1;
+                continue;
+            }
+            idle += 1;
+            let bits = |v: &[V8; 2]| v.map(|v| v.map(f32::to_bits));
+            assert_eq!((bits(&now), push.map(f32::to_bits), error), (bits(&was), [0; 3], 0.0), "{along} {touch:?}");
+        }
+        assert!(idle > 5000 && busy > 5000, "{idle} {busy}");
     }
 }

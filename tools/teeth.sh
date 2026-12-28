@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Кусаются ли проверки: возвращает старые ошибки по одной и смотрит, кто упадёт. Около трёх минут.
+# Кусаются ли проверки: вносит ошибки по одной, старые и нарочные, и смотрит, кто упадёт. Около пяти минут.
 # Портит не рабочую папку, а отдельную копию последнего коммита: .cache/was.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,4 +35,13 @@ sleep="-p world --test naps"
 try "толчок не будит" crates/world/src/rest.rs '            if struck.is_empty() {' '            if time > 0.0 || struck.is_empty() {' "$sleep"
 try "долги забыты" crates/world/src/rest.rs '            body.owes += time;' '            body.owes += 0.0 * time;' "$sleep"
 try "весы спят по частям" crates/world/src/rest.rs 'const SMALL: usize = 64;' 'const SMALL: usize = 1;' "$sleep"
+sieve="-p world --test sifting"
+try "путь вдвое короче" crates/world/src/group.rs 'desk.paths[i][1] += run + swing * (body.reach + AROUND);' 'desk.paths[i][1] += (run + swing * (body.reach + AROUND)) * 0.5;' "$sieve"
+try "граница забыта" crates/world/src/group.rs '&& !walled(BLOCK);' ';' "$sieve"
+try "правка блоков не видна" crates/kernel/src/contact/sieve.rs 'let same = base.editions[0] == a.edition() && base.editions[2] == blocks.edition();' 'let same = true; if base.spare >= 0 { return true; }' "$sieve"
+try "просвет шире настоящего" crates/world/src/group.rs 'free = one.apart(two) - AIR;' 'free = one.apart(two) - AIR + 0.25;' "$sieve"
+passes="-p solver --test laws"
+idle='touch.idle = if touch.cling == 0.0 && touch.low == 0.0 { touch.target[0] } else { f32::INFINITY };'
+try "мимо липкой" crates/solver/src/sweep.rs "$idle" 'touch.idle = if touch.cling == 0.0 { touch.target[0] } else { f32::INFINITY };' "$passes"
+try "мимо трения" crates/solver/src/sweep.rs "$idle" 'touch.idle = if touch.low == 0.0 { touch.target[0] } else { f32::INFINITY };' "$passes"
 exit $missed

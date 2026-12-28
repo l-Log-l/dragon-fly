@@ -9,7 +9,7 @@
 
 use crate::problem::{Group, Problem};
 
-/// Тело, до которого от опоры ещё не дошли.
+/// Тело, до которого от опоры ещё не дошли; вместо второго тела — его нет.
 const LOST: u32 = u32::MAX;
 /// Тело стоит на рельефе или само служит опорой остальным.
 const ROOT: u32 = u32::MAX - 1;
@@ -17,6 +17,8 @@ const ROOT: u32 = u32::MAX - 1;
 /// Дерево опор. Память между вызовами не освобождается.
 #[derive(Default, Clone)]
 pub struct Tree {
+    /// Кто с кем связан и насколько жёстко. Связей, которые ничего не держат, тут нет: в куче их большинство.
+    ties: Vec<(u32, u32, f32)>,
     /// Связи по телам: соседи тела `b` — `near[ends[b]..ends[b + 1]]`.
     ends: Vec<u32>,
     near: Vec<u32>,
@@ -29,26 +31,32 @@ pub struct Tree {
     load: Vec<f32>,
     /// Насколько запаздывает опора под телом, раундов.
     late: Vec<f32>,
+    /// Тела, до которых опора не дошла: сначала тяжёлые, из равных — с меньшим номером.
+    heavy: Vec<u32>,
 }
 
 impl Tree {
     /// Число раундов для самого тяжёлого груза. `firm` — жёсткость связи номер такой-то, ноль — не держит; `masses` — `1/√m`.
     pub fn burden(&mut self, problem: &Problem, masses: &[f32], firm: impl Fn(usize, &Group) -> f32) -> f32 {
         let count = masses.len();
+        self.ties.clear();
+        for (g, group) in problem.groups.iter().enumerate() {
+            let firm = firm(g, group);
+            if firm > 0.0 {
+                let bodies = &group.bodies[..group.count as usize];
+                match bodies {
+                    [body] => self.ties.push((*body, LOST, firm)),
+                    [first, others @ ..] => self.ties.extend(others.iter().map(|other| (*first, *other, firm))),
+                    [] => {}
+                }
+            }
+        }
         self.near.clear();
         self.ends.clear();
         self.ends.resize(count + 1, 0);
-        let pairs = |group: &Group| {
-            let bodies = group.bodies;
-            (1..group.count as usize).map(move |k| (bodies[0] as usize, bodies[k] as usize))
-        };
-        for (g, group) in problem.groups.iter().enumerate() {
-            if firm(g, group) > 0.0 {
-                for (a, b) in pairs(group) {
-                    self.ends[a] += 1;
-                    self.ends[b] += 1;
-                }
-            }
+        for &(a, b, _) in self.ties.iter().filter(|tie| tie.1 != LOST) {
+            self.ends[a as usize] += 1;
+            self.ends[b as usize] += 1;
         }
         let mut sum = 0;
         for end in &mut self.ends {
@@ -56,14 +64,10 @@ impl Tree {
             *end = sum;
         }
         self.near.resize(sum as usize, 0);
-        for (g, group) in problem.groups.iter().enumerate() {
-            if firm(g, group) > 0.0 {
-                for (a, b) in pairs(group) {
-                    for (from, to) in [(a, b), (b, a)] {
-                        self.ends[from] -= 1;
-                        self.near[self.ends[from] as usize] = to as u32;
-                    }
-                }
+        for &(a, b, _) in self.ties.iter().filter(|tie| tie.1 != LOST) {
+            for (from, to) in [(a, b), (b, a)] {
+                self.ends[from as usize] -= 1;
+                self.near[self.ends[from as usize] as usize] = to;
             }
         }
 
@@ -72,29 +76,32 @@ impl Tree {
         self.hold.clear();
         self.hold.resize(count, 0.0);
         self.order.clear();
-        for (g, group) in problem.groups.iter().enumerate() {
-            let (firm, body) = (firm(g, group), group.bodies[0]);
-            if group.count == 1 && firm > 0.0 {
-                self.hold[body as usize] += firm;
-                if self.parent[body as usize] == LOST {
-                    self.parent[body as usize] = ROOT;
-                    self.order.push(body);
-                }
+        for &(body, _, firm) in self.ties.iter().filter(|tie| tie.1 == LOST) {
+            self.hold[body as usize] += firm;
+            if self.parent[body as usize] == LOST {
+                self.parent[body as usize] = ROOT;
+                self.order.push(body);
             }
         }
         let mut next = 0;
+        // место в списке тяжёлых; пока оно ноль, списка ещё нет
+        let mut place = 0;
         while self.order.len() < count {
             if next == self.order.len() {
-                // в воздухе всё держится на самом тяжёлом
-                let mut heavy = LOST;
-                for body in 0..count {
-                    if self.parent[body] == LOST && (heavy == LOST || masses[body] < masses[heavy as usize]) {
-                        heavy = body as u32;
-                    }
+                // в воздухе всё держится на самом тяжёлом из тех, до кого ещё не дошли
+                if place == 0 {
+                    self.heavy.clear();
+                    self.heavy.extend((0..count as u32).filter(|&body| self.parent[body as usize] == LOST));
+                    self.heavy.sort_by(|&a, &b| masses[a as usize].total_cmp(&masses[b as usize]));
                 }
-                self.parent[heavy as usize] = ROOT;
-                self.hold[heavy as usize] = f32::INFINITY;
-                self.order.push(heavy);
+                while self.parent[self.heavy[place] as usize] != LOST {
+                    place += 1;
+                }
+                let body = self.heavy[place];
+                place += 1;
+                self.parent[body as usize] = ROOT;
+                self.hold[body as usize] = f32::INFINITY;
+                self.order.push(body);
             }
             let body = self.order[next];
             next += 1;
@@ -105,13 +112,11 @@ impl Tree {
                 }
             }
         }
-        for (g, group) in problem.groups.iter().enumerate() {
-            for (a, b) in pairs(group) {
-                if self.parent[a] == b as u32 {
-                    self.hold[a] += firm(g, group);
-                } else if self.parent[b] == a as u32 {
-                    self.hold[b] += firm(g, group);
-                }
+        for &(a, b, firm) in self.ties.iter().filter(|tie| tie.1 != LOST) {
+            if self.parent[a as usize] == b {
+                self.hold[a as usize] += firm;
+            } else if self.parent[b as usize] == a {
+                self.hold[b as usize] += firm;
             }
         }
 

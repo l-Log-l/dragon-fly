@@ -496,6 +496,35 @@ fn a_crowd_is_solved_roughly_but_honestly() {
     println!("нарушено не больше {worst:.2} от обещанного");
 }
 
+/// Мимо опор, которые ничего не держат, проходы не считая идут дальше. Липкая и та, чей предел трения задан заранее, держат и без прижатия,
+/// хотя тело от них уходит: груда без земли падает, а её верхний этаж висит — одни ящики на клею, другие на трении.
+#[test]
+fn a_touch_that_pulls_is_not_passed_by() {
+    let mut s = crowd(&mut Random(8), 5, |_, _| 1000.0, 0.0);
+    for group in s.problem.groups.iter().filter(|group| group.count == 1) {
+        s.problem.rows[group.first_row as usize].target = -1e6;
+    }
+    let weight = 1000.0 * -DOWN;
+    let sticky = |body: u32| body % 2 == 0;
+    for body in 100..125 {
+        for (x, z) in corners(0.5) {
+            if sticky(body) {
+                s.contact(&[(body, [x, 0.5, z])], [0.0, -1.0, 0.0], 0.0, 0.0);
+                s.glue(weight);
+            } else {
+                // стенки по бокам ящика не касаются, но трутся
+                s.contact(&[(body, [x, 0.0, z])], [-2.0 * x, 0.0, 0.0], -1e6, weight);
+            }
+        }
+    }
+    let (y, report) = s.solve_with(&Settings { loose: 1e-4, passes: 200, ..Settings::default() });
+    assert!(report.loose, "{report:?}");
+    for body in 0..125 {
+        let (speed, want) = (s.speed(body, &y).0[1], if body < 100 { DOWN } else { 0.0 });
+        assert!((speed - want).abs() < 2e-3, "ящик {body}, липкий {}: скорость {speed} вместо {want}", sticky(body));
+    }
+}
+
 /// Дать проходам время — и ответ точный.
 #[test]
 fn patient_passes_reach_the_exact_answer() {

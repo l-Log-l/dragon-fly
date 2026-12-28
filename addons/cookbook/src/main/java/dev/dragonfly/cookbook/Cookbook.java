@@ -49,6 +49,7 @@ public final class Cookbook implements ModInitializer {
 		Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, id("tab"), FabricItemGroup.builder().title(Component.translatable("itemGroup.dragonfly_cookbook"))
 				.icon(() -> new ItemStack(BEARING)).displayItems((parameters, entries) -> BLOCKS.forEach(entries::accept)).build());
 		CookbookSettings.init();
+		CookbookCommands.register();
 		Toss.register();
 		Wand.register();
 		Owners.register();

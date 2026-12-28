@@ -4,10 +4,6 @@ import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.api.Protection;
 import java.util.ArrayList;
 import java.util.List;
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.minecraft.commands.Commands;
-import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
@@ -53,14 +49,6 @@ public final class Claims extends SavedData {
 				}
 			});
 		});
-		//endregion
-		CommandRegistrationCallback.EVENT.register((dispatcher, access, side) -> dispatcher.register(Commands.literal("cookbook").then(Commands.literal("claim")
-				.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)).then(Commands.argument("from", BlockPosArgument.blockPos()).then(Commands.argument("to", BlockPosArgument.blockPos())
-						.executes(c -> {
-							BlockPos from = BlockPosArgument.getBlockPos(c, "from"), to = BlockPosArgument.getBlockPos(c, "to");
-							of(c.getSource().getLevel()).add(c.getSource().getLevel(), BoundingBox.fromCorners(from, to));
-							c.getSource().sendSuccess(() -> Component.translatable("cookbook.dragonfly_cookbook.claim"), true);
-							return 1;
-						}))))));
 	}
+	//endregion
 }

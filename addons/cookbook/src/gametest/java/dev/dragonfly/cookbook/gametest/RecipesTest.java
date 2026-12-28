@@ -282,7 +282,8 @@ public class RecipesTest {
 			double expected = (150_000 / ship.body().mass() - 9.81) * 0.5, gained = ship.velocity().y - before[0];
 			ship.remove();
 			// чуть меньше расчётного: тормозит воздух
-			test.assertTrue(Math.abs(gained - expected) < 0.05, Component.literal("за полсекунды набрал " + gained + ", а должен " + expected));
+			test.assertTrue(Math.abs(gained - expected) < 0.05,
+					Component.literal("за полсекунды набрал " + gained + ", а должен " + expected));
 			test.succeed();
 		});
 	}

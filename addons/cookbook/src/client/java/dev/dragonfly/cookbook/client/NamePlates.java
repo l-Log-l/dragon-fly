@@ -28,10 +28,10 @@ public final class NamePlates {
 				if (name.isEmpty() || !scene.sees(box.inflate(0, 1, 0))) {
 					continue;
 				}
-				// toWorld говорит, где корабль виден в этом кадре, поэтому надпись едет без рывков. Висит она в мире и не кренится
+				// где корабль виден в этом кадре, поэтому надпись едет без рывков. Висит она в мире и не кренится
 				Vec3 over = ship.toWorld(ship.yard().getCenter()).add(0, box.getYsize() / 2, 0);
-				scene.at(over, here -> here.nodes().submitNameTag(here.poses(), Vec3.ZERO, 0, Component.literal(name), true, LightTexture.FULL_BRIGHT,
-						here.camera().pos.distanceToSqr(over), here.camera()));
+				scene.at(over, here -> here.nodes().submitNameTag(here.poses(), Vec3.ZERO, 0, Component.literal(name), true,
+						LightTexture.FULL_BRIGHT, here.camera().pos.distanceToSqr(over), here.camera()));
 			}
 		});
 	}

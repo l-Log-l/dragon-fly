@@ -50,8 +50,9 @@ abstract class MoverBlock extends MachineBlock {
 		boolean apart = part != Construct.at(level, pos);
 		if (signal > 0 && !apart) {
 			try {
-				// забрать всё, что держится за тот блок. Что не дальше самого привода — стена, на которой он висит: она остаётся
-				Construct.launch(level, held, at -> at.subtract(pos).get(way.getAxis()) * way.getAxisDirection().getStep() <= 0);
+				// забрать всё, что держится за тот блок. Стена, на которой висит сам привод, остаётся: она не дальше него
+				int ahead = way.getAxisDirection().getStep();
+				Construct.launch(level, held, at -> at.subtract(pos).get(way.getAxis()) * ahead <= 0);
 			} catch (AssemblyException refused) {
 				level.playSound(null, pos, SoundEvents.DISPENSER_FAIL, SoundSource.BLOCKS, 1, 1.2F);
 				return 0;

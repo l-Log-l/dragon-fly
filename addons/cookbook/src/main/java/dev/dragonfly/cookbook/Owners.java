@@ -12,8 +12,9 @@ import net.minecraft.world.entity.player.Player;
 /** Рецепт: у корабля есть хозяин, и чужим его не взять. */
 public final class Owners {
 	//region owner-data
-	/** Кто собрал; {@code null} — никто: сам отвалился или построен командой. Кусок, который отвалится, останется его же. */
-	public static final ConstructData<UUID> OWNER = ConstructData.<UUID>create(Cookbook.id("owner"), UUIDUtil.CODEC, null).inherited();
+	/** Кто собрал; {@code null} — никто: построен командой или редстоуном. Кусок, который отвалится, останется его же. */
+	public static final ConstructData<UUID> OWNER =
+			ConstructData.<UUID>create(Cookbook.id("owner"), UUIDUtil.CODEC, null).inherited();
 	//endregion
 
 	private Owners() {

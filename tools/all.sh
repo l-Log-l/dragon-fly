@@ -10,8 +10,9 @@ mkdir -p $out
 {
 	for addon in '' :cookbook; do
 		[ $# -eq 0 ] || break
-		SHOT=shot2 bash tools/shot.sh bash tools/game.sh $addon '' 40 > $out/all-server$addon.txt 2>&1
-		echo "сервер$addon: код $?, $(grep -oE 'All [0-9]+ required tests passed|[0-9]+ required tests failed' $out/all-server$addon.txt | tail -1)" >> $out/all.txt
+		log=$out/all-server${addon:+-${addon#:}}.txt
+		SHOT=shot2 bash tools/shot.sh bash tools/game.sh $addon '' 40 > "$log" 2>&1
+		echo "сервер$addon: код $?, $(grep -oE 'All [0-9]+ required tests passed|[0-9]+ required tests failed' "$log" | tail -1)" >> $out/all.txt
 	done
 	SHOT=shot2 bash tools/shot.sh bash tools/gradle.sh test > $out/all-unit.txt 2>&1
 	echo "юнит-тесты: код $?" >> $out/all.txt

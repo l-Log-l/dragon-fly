@@ -1,17 +1,13 @@
 package dev.dragonfly.cookbook;
 
-import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import com.mojang.serialization.Codec;
 import dev.dragonfly.api.Construct;
 import dev.dragonfly.api.ConstructEvents;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -20,7 +16,6 @@ import net.minecraft.world.phys.Vec3;
 
 /** Рецепт: дом, который найдётся, даже если уплыл. {@code /cookbook home set} — запомнить место под ногами, {@code /cookbook home} — вернуться. */
 public final class Homes extends SavedData {
-	private static final SimpleCommandExceptionType NONE = new SimpleCommandExceptionType(Component.translatable("cookbook.dragonfly_cookbook.home.none"));
 	private static final SavedDataType<Homes> TYPE = new SavedDataType<>("dragonfly_cookbook_homes", () -> new Homes(Map.of()),
 			Codec.unboundedMap(UUIDUtil.STRING_CODEC, BlockPos.CODEC).xmap(Homes::new, homes -> homes.floors), null);
 
@@ -67,20 +62,6 @@ public final class Homes extends SavedData {
 			homes.floors.replaceAll((who, floor) -> moved.apply(floor));
 			homes.setDirty();
 		});
-		//endregion
-		CommandRegistrationCallback.EVENT.register((dispatcher, access, side) -> dispatcher.register(Commands.literal("cookbook").then(Commands.literal("home")
-				.executes(c -> {
-					ServerPlayer player = c.getSource().getPlayerOrException();
-					if (!of(player.level()).go(player)) {
-						throw NONE.create();
-					}
-					return 1;
-				})
-				.then(Commands.literal("set").executes(c -> {
-					ServerPlayer player = c.getSource().getPlayerOrException();
-					of(player.level()).set(player);
-					c.getSource().sendSuccess(() -> Component.translatable("cookbook.dragonfly_cookbook.home.set"), false);
-					return 1;
-				})))));
 	}
+	//endregion
 }

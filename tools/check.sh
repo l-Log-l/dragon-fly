@@ -8,6 +8,7 @@ if ! timeout 170 bash tools/gradle.sh compileGametestJava compileTestJava > .cac
 	exit 1
 fi
 python -X utf8 tools/api.py || exit 1
+python -X utf8 tools/recipes.py --check || exit 1
 (bash tools/game.sh; bash tools/game.sh :cookbook) &
 (timeout 170 bash tools/gradle.sh test > .cache/out/unit.log 2>&1; echo "мост: код $?"; grep -E "FAILED|Error:" -A3 .cache/out/unit.log | head -20) &
 [ $# -gt 0 ] && bash tools/scenes.sh "$@" &

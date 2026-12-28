@@ -27,7 +27,8 @@ def key():
     sys.exit("git не знает входа в GitHub: сначала `git push` руками")
 
 
-def call(method, url, body=None, kind="application/json"):
+def call(method, url, body=None, kind="application/json", absent=None):
+    """Ответ GitHub. absent — какой код значит «такого нет», а не ошибку: тогда None."""
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     ask = urllib.request.Request(url, data, method=method, headers={
         "Authorization": "Bearer " + key(), "Accept": "application/vnd.github+json", "Content-Type": kind,
@@ -36,6 +37,8 @@ def call(method, url, body=None, kind="application/json"):
         with urllib.request.urlopen(ask, timeout=120) as answer:
             return json.loads(answer.read() or b"null")
     except urllib.error.HTTPError as error:
+        if error.code == absent:
+            return None
         sys.exit(f"{method} {url.split('?')[0]}: {error.code} {error.read().decode(errors='replace')[:400]}")
 
 

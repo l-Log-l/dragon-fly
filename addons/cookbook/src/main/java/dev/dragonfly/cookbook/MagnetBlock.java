@@ -43,7 +43,8 @@ public final class MagnetBlock extends MachineBlock {
 		Vec3 face = Construct.toWorld(level, Vec3.atCenterOf(pos).relative(way, 0.501));
 		Vec3 look = ship == null ? way.getUnitVec3() : ship.turnToWorld(way);
 		// обычный луч игры видит и корабли: точка встречи — в мире, а блок — тот самый, во дворе
-		BlockHitResult hit = level.clip(new ClipContext(face, face.add(look.scale(REACH)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
+		BlockHitResult hit = level.clip(new ClipContext(face, face.add(look.scale(REACH)),
+				ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
 		Construct prey = Construct.at(level, hit.getBlockPos());
 		if (prey == null || prey == ship || !level.getBlockState(hit.getBlockPos()).is(MAGNETIC)) {
 			return 2;

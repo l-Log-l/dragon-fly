@@ -15,7 +15,8 @@ import net.minecraft.world.item.Items;
 public final class ShipNames {
 	//region names
 	/** Имя корабля. {@code shown}: его знают и те, кто корабль видит. */
-	public static final ConstructData<String> NAME = ConstructData.create(Cookbook.id("name"), Codec.STRING, "").shown(ByteBufCodecs.STRING_UTF8);
+	public static final ConstructData<String> NAME =
+			ConstructData.create(Cookbook.id("name"), Codec.STRING, "").shown(ByteBufCodecs.STRING_UTF8);
 
 	public static void register() {
 		UseBlockCallback.EVENT.register((player, level, hand, hit) -> {

@@ -6,6 +6,7 @@
 		"GameTestHelperAccessor",
 		"MobAccessor",
 		"PlayerAccessor",
+		"PlayerChunkSenderAccessor",
 		"ServerExplosionAccessor",
 		"ServerExplosionMixin",
 		"ServerGamePacketListenerImplAccessor",

@@ -1147,7 +1147,7 @@ public class Walking {
 		}
 		if (waits(entity)) {
 			// игрок только появляется, и место его уже отсчитано от этой конструкции
-			follow(entity);
+			follow(entity, ride);
 			return;
 		}
 		if (entity.isLocalInstanceAuthoritative()) {
@@ -1162,6 +1162,14 @@ public class Walking {
 		if (!own(entity)) {
 			follow(entity, ride);
 		}
+	}
+
+	/** Игрока перенесли на конструкцию, когда она была в позе {@code then}, а увидел он её только что: за это время она ушла, и он с ней. */
+	public void board(Entity entity, Construct construct, Frame then) {
+		Ride ride = Ride.now(entity);
+		Ride.shift(entity, then, construct.frame());
+		ride.told = construct.id;
+		follow(entity, ride);
 	}
 
 	/** Сервер переставил существо: дальше оно едет с той конструкцией, которую он назвал. */

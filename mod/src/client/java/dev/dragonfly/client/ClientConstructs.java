@@ -7,6 +7,7 @@ import dev.dragonfly.client.render.Ghost;
 import dev.dragonfly.client.render.Swap;
 import dev.dragonfly.client.render.Swaps;
 import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.Placement;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Settings;
@@ -61,6 +62,8 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 	private static final int AGAIN = 200;
 	/** Столько тиков экран загрузки ждёт того, на чём игрок сидит. Приходит оно сразу за кораблём, а не пришло — игроку его и не покажут. */
 	private static final int PATIENCE = 20;
+	/** Столько тиков перенесённый игрок ждёт блоков корабля. Не пришли за пять секунд — хуже стоять посреди неба, чем упасть. */
+	private static final int BOARD = 100;
 	/** Столько тиков помнят погибшую: вести о её осколках ждут, пока экран дойдёт до того мига, а чья это была клетка, знает только она. */
 	private static final int MEMORY = 40;
 
@@ -93,6 +96,10 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 
 	/** Те, кого только что не стало. */
 	private final List<Late> late = new ArrayList<>();
+	/** Корабль, на который игрока перенесли, а блоков его ещё нет, и до какого тика их ждать; 0 — никакой. */
+	private long boarding, patience;
+	/** Где был этот корабль, когда игрока переносили; {@code null}, если игрок его уже видит. */
+	private @Nullable Frame then;
 	/** Сидит ли игрок по словам сервера и сколько тиков он уже ждёт того, на чём сидит. */
 	private boolean seated;
 	private int waited;
@@ -110,7 +117,7 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 			@Override
 			protected boolean waits(Entity entity) {
 				LocalPlayer player = Minecraft.getInstance().player;
-				return player != null && !player.connection.hasClientLoaded() && entity == player.getRootVehicle();
+				return player != null && entity == player.getRootVehicle() && (!player.connection.hasClientLoaded() || boards());
 			}
 
 			@Override
@@ -150,6 +157,11 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		add(construct);
 		for (LevelChunk chunk : chunksOf(construct.plot)) {
 			construct.changedColumn(chunk.getPos().x, chunk.getPos().z);
+		}
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (construct.id == boarding && then != null && player != null) {
+			walking.board(player, construct, then);
+			then = null;
 		}
 	}
 
@@ -313,10 +325,26 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		Entity entity = level.getEntity(payload.entity());
 		if (entity instanceof LocalPlayer) {
 			seated = payload.seated();
+			if (payload.placed().isPresent()) {
+				boarding = payload.host();
+				patience = ticks + BOARD;
+				then = get(boarding) == null ? Frame.of(payload.placed().get()) : null;
+			} else if (payload.host() != boarding) {
+				boarding = 0;
+			}
 		}
 		if (entity != null) {
 			walking.told(entity, payload.host(), payload.fresh());
 		}
+	}
+
+	/** Перенесли ли игрока на корабль раньше, чем пришли его блоки: сквозь такую палубу он бы упал, поэтому ждёт. Но не вечно. */
+	private boolean boards() {
+		ClientConstruct construct = get(boarding);
+		if (construct != null && construct.whole() || ticks > patience) {
+			boarding = 0;
+		}
+		return boarding != 0;
 	}
 
 	/** Пора ли игроку ожить: корабль, на котором он появился, уже под ним, как и лодка, в которой он сидел. Спрашивают раз в тик. */

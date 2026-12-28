@@ -100,6 +100,9 @@ pub(crate) const REST: f32 = 0.5;
 pub(crate) const CALM: f32 = 0.02;
 /// Запас сверх пути тела: на столько его может отбросить за тот же тик.
 pub(crate) const SPARE: f32 = 1.0;
+/// Рельеф просят ещё на столько дальше: какие силы приложат в следующем тике и толкнут ли тело, заранее не известно. Блок за тик — это тяга
+/// в 40 g или лишние 20 блоков/с.
+const AHEAD: f32 = 1.0;
 /// Сильнее существ не бывает, Н.
 const MIGHTIEST: f32 = 1e12;
 /// Касания ищутся заранее, пока между телами ещё есть столько блоков.
@@ -954,7 +957,7 @@ impl World {
         // кто роет, тому нужна и следующая секция: от неё зависит, как крепко держит порода, см. `Group::hold`
         let digs: BTreeSet<Id> = self.smashed.iter().filter(|s| s.body.is_none()).filter_map(|s| s.by).collect();
         for (id, body) in self.bodies.iter().filter(|(_, b)| b.is_free() && !b.is_being() && !b.held && !b.asleep()) {
-            let route = Route::new(body, self.ground.gravity, time).spared(SPARE);
+            let route = Route::new(body, self.ground.gravity, time).spared(SPARE + AHEAD);
             let (Some(space), Some(girth)) = (route.space(body), route.girth(body)) else { continue };
             let (space, girth) = (wider(space, fine(SKIRT)), girth.wider(SKIRT));
             let [low, high] = around(&space);

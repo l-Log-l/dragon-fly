@@ -39,6 +39,7 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -852,7 +853,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void placed(ServerPlayer player) {
 		rouse(player.getBoundingBox().inflate(1));
 		walking.placed(player);
-		tellRide(player, player, false);
+		tellRide(player, player, false, Optional.ofNullable(Ride.host(player)).map(host -> host.frame().pose()));
 		hurry = true;
 	}
 
@@ -862,9 +863,13 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	 * @param fresh он только что его увидел
 	 */
 	public void tellRide(Entity entity, ServerPlayer player, boolean fresh) {
+		tellRide(entity, player, fresh, Optional.empty());
+	}
+
+	private void tellRide(Entity entity, ServerPlayer player, boolean fresh, Optional<Pose> placed) {
 		Ride ride = Ride.of(entity);
 		if (ride != null && (ride.host() != 0 || !fresh) && ServerPlayNetworking.canSend(player, RidePayload.TYPE)) {
-			ServerPlayNetworking.send(player, new RidePayload(entity.getId(), ride.host(), fresh, entity.isPassenger()));
+			ServerPlayNetworking.send(player, new RidePayload(entity.getId(), ride.host(), fresh, entity.isPassenger(), placed));
 		}
 	}
 

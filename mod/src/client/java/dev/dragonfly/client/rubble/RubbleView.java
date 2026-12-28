@@ -29,6 +29,7 @@ import net.minecraft.client.renderer.rendertype.TextureTransform;
 import net.minecraft.client.renderer.state.CameraRenderState;
 import net.minecraft.client.renderer.state.LevelRenderState;
 import net.minecraft.client.renderer.state.SkyRenderState;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -65,9 +66,9 @@ public final class RubbleView {
 	private static final float MOON = 0.35f;
 	private static final Identifier WHITE = DragonFly.id("textures/effect/white.png");
 
-	private static final RenderPipeline PIPELINE = pipeline("dust").withSampler("Sampler2").withBlend(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA).withDepthTestFunction(DepthTestFunction.LEQUAL_DEPTH_TEST).build();
+	private static final RenderPipeline PIPELINE = world("dust").withSampler("Sampler2").withBlend(BlendFunction.TRANSLUCENT_PREMULTIPLIED_ALPHA).withDepthTestFunction(DepthTestFunction.LEQUAL_DEPTH_TEST).build();
 	/** То же, но на холст: см. {@link DustSheet}. */
-	private static final RenderPipeline CANVAS = pipeline("dust_canvas").withShaderDefine("DRAGONFLY_CANVAS", DustSheet.SIDE).withoutBlend().withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST).build();
+	private static final RenderPipeline CANVAS = world("dust_canvas").withShaderDefine("DRAGONFLY_CANVAS", DustSheet.SIDE).withoutBlend().withDepthTestFunction(DepthTestFunction.NO_DEPTH_TEST).build();
 	/** Свет этого кадра: откуда и какого цвета, и куда смотрит глаз. Шейдер получает его на месте матрицы картинки. */
 	private static final Matrix4f SKY = new Matrix4f();
 	private static final RenderType TYPE = RenderType.create("dragonfly_dust", setup(PIPELINE).useLightmap().createRenderSetup());
@@ -94,14 +95,20 @@ public final class RubbleView {
 	private RubbleView() {
 	}
 
-	private static RenderPipeline.Builder pipeline(String name) {
-		RenderPipeline.Builder pipeline = RenderPipeline.builder().withLocation(DragonFly.id("pipeline/" + name)).withVertexShader(DragonFly.id("core/dust")).withFragmentShader(DragonFly.id("core/dust"))
-				.withShaderDefine("DRAGONFLY_FRAMES", Puff.FRAMES).withSampler("Sampler0").withSampler("DepthSampler")
+	/** Чем рисуется пыль, где бы она ни летела: шейдер, {@link #picture картинка} и глубина того, что уже нарисовано. */
+	public static RenderPipeline.Builder pipeline(String name) {
+		return RenderPipeline.builder().withLocation(DragonFly.id("pipeline/" + name)).withVertexShader(DragonFly.id("core/dust")).withFragmentShader(DragonFly.id("core/dust"))
+				.withShaderDefine("DRAGONFLY_FRAMES", Puff.FRAMES).withSampler("Sampler0").withSampler("DepthSampler").withUniform("DynamicTransforms", UniformType.UNIFORM_BUFFER)
 				.withVertexFormat(DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS).withCull(false).withDepthWrite(false);
-		for (String uniform : new String[] {"DynamicTransforms", "Projection", "Fog", "Globals"}) {
-			pipeline.withUniform(uniform, UniformType.UNIFORM_BUFFER);
-		}
-		return pipeline;
+	}
+
+	private static RenderPipeline.Builder world(String name) {
+		return pipeline(name).withUniform("Projection", UniformType.UNIFORM_BUFFER).withUniform("Fog", UniformType.UNIFORM_BUFFER).withUniform("Globals", UniformType.UNIFORM_BUFFER);
+	}
+
+	public static AbstractTexture picture() {
+		DustPicture.prepare();
+		return Minecraft.getInstance().getTextureManager().getTexture(DustPicture.ID);
 	}
 
 	private static RenderSetup.RenderSetupBuilder setup(RenderPipeline pipeline) {

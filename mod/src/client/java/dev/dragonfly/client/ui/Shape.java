@@ -13,7 +13,7 @@ import org.joml.Matrix3x2f;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Фигура из многих прямоугольников, отданная экрану одним куском: плашка со срезанными углами, верёвка с витками. По одному игра сверяла бы
+ * Фигура из многих граней, отданная экрану одним куском: плашка со срезанными углами, верёвка с витками, облака. По одной игра сверяла бы
  * их между собой, чтобы разложить по слоям, — а верёвка это сотни. Внутри фигуры кто добавлен позже, тот и сверху. Места — дробные: движется
  * всё по точкам экрана, а не меню.
  */
@@ -21,9 +21,9 @@ public final class Shape implements GuiElementRenderState {
 	private final GuiGraphics graphics;
 	private final Matrix3x2f pose;
 	private final @Nullable ScreenRectangle scissor;
-	/** По четыре края и по два цвета, верхний и нижний, на прямоугольник. */
-	private float[] edges = new float[64];
-	private int[] colors = new int[32];
+	/** По четыре угла на грань — левый верхний, левый нижний, правый нижний, правый верхний, — и у каждого свой цвет. */
+	private float[] corners = new float[128];
+	private int[] colors = new int[64];
 	private int count;
 	private float left = Float.MAX_VALUE, top = Float.MAX_VALUE, right = -Float.MAX_VALUE, bottom = -Float.MAX_VALUE;
 	private @Nullable ScreenRectangle bounds;
@@ -40,25 +40,31 @@ public final class Shape implements GuiElementRenderState {
 
 	/** Сверху вниз один цвет переходит в другой. */
 	public Shape fade(float x0, float y0, float x1, float y1, int from, int to) {
-		if (x0 >= x1 || y0 >= y1) {
-			return this;
-		}
-		if (4 * count == edges.length) {
-			edges = Arrays.copyOf(edges, 2 * edges.length);
+		return x0 >= x1 || y0 >= y1 ? this : quad(x0, y0, x0, y1, x1, y1, x1, y0, from, to, to, from);
+	}
+
+	/** Четырёхугольник, какой угодно, и в каждом углу свой цвет. Обходить против часовой стрелки: левый верхний, левый нижний и дальше. */
+	public Shape quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, int color0, int color1, int color2, int color3) {
+		if (4 * count == colors.length) {
+			corners = Arrays.copyOf(corners, 2 * corners.length);
 			colors = Arrays.copyOf(colors, 2 * colors.length);
 		}
-		int at = 4 * count;
-		edges[at] = x0;
-		edges[at + 1] = y0;
-		edges[at + 2] = x1;
-		edges[at + 3] = y1;
-		colors[2 * count] = from;
-		colors[2 * count++ + 1] = to;
-		left = Math.min(left, x0);
-		top = Math.min(top, y0);
-		right = Math.max(right, x1);
-		bottom = Math.max(bottom, y1);
+		corner(4 * count, x0, y0, color0);
+		corner(4 * count + 1, x1, y1, color1);
+		corner(4 * count + 2, x2, y2, color2);
+		corner(4 * count + 3, x3, y3, color3);
+		count++;
 		return this;
+	}
+
+	private void corner(int at, float x, float y, int color) {
+		corners[2 * at] = x;
+		corners[2 * at + 1] = y;
+		colors[at] = color;
+		left = Math.min(left, x);
+		top = Math.min(top, y);
+		right = Math.max(right, x);
+		bottom = Math.max(bottom, y);
 	}
 
 	/** Плашка, углы которой срезаны лесенкой в столько точек. */
@@ -98,13 +104,8 @@ public final class Shape implements GuiElementRenderState {
 
 	@Override
 	public void buildVertices(VertexConsumer to) {
-		for (int i = 0; i < count; i++) {
-			float x0 = edges[4 * i], y0 = edges[4 * i + 1], x1 = edges[4 * i + 2], y1 = edges[4 * i + 3];
-			int from = colors[2 * i], low = colors[2 * i + 1];
-			to.addVertexWith2DPose(pose, x0, y0).setColor(from);
-			to.addVertexWith2DPose(pose, x0, y1).setColor(low);
-			to.addVertexWith2DPose(pose, x1, y1).setColor(low);
-			to.addVertexWith2DPose(pose, x1, y0).setColor(from);
+		for (int i = 0; i < 4 * count; i++) {
+			to.addVertexWith2DPose(pose, corners[2 * i], corners[2 * i + 1]).setColor(colors[i]);
 		}
 	}
 

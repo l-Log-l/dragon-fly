@@ -20,8 +20,10 @@ import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -54,6 +56,9 @@ public final class Studio {
 	private static final int TOGETHER = 4;
 	/** Осколок тише этого не слышен. */
 	private static final double FAINT = 0.004;
+	/** Из настроек удар слышно так, будто он в стольких блоках, а кругом чистое поле или пещера: её стены отвечают порознь, потом все вместе. */
+	private static final double BESIDE = 8;
+	private static final Room.Echo CAVE = new Room.Echo(new double[] {0.021, 0.034, 0.052, 0.087, 0.131}, new double[] {0.42, 0.33, 0.27, 0.2, 0.13}, 14, 1.9, 0.55);
 	/** Мод, который сам считает эхо и стены для каждого звука: второй раз этого не нужно. */
 	private static final boolean ROOMS = !FabricLoader.getInstance().isModLoaded("sound_physics_remastered");
 
@@ -68,6 +73,8 @@ public final class Studio {
 	}, new ThreadPoolExecutor.DiscardOldestPolicy());
 	private final Speaker speaker = new Speaker();
 	private final Long2ObjectOpenHashMap<List<Knock>> knocks = new Long2ObjectOpenHashMap<>();
+	/** Осколки на островке в настройках. */
+	private final List<Knock> shown = new ArrayList<>();
 	private @Nullable Records records;
 	private @Nullable Surroundings around;
 	private @Nullable ClientLevel level;
@@ -101,11 +108,12 @@ public final class Studio {
 			return;
 		}
 		if (records == null && level != null && !ClientConstructs.of(level).all().isEmpty()) {
-			warm(client, level);
+			around = new Surroundings(level, client.gameRenderer.getMainCamera().position(), speaker.time());
+			warm(client);
 		}
 		speaker.tick(client.getSoundManager());
 		if (!knocks.isEmpty()) {
-			knocks.values().forEach(this::patter);
+			knocks.values().forEach(all -> patter(client, all));
 			knocks.clear();
 		}
 	}
@@ -118,8 +126,10 @@ public final class Studio {
 	}
 
 	/** Первый удар не должен опоздать: к нему всё уже прочитано и разогрето. */
-	private void warm(Minecraft client, ClientLevel level) {
-		around = new Surroundings(level, client.gameRenderer.getMainCamera().position(), speaker.time());
+	public void warm(Minecraft client) {
+		if (records != null) {
+			return;
+		}
 		Records records = records(client);
 		List<Records.Whose> common = Stream.of(Blocks.STONE, Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.OAK_PLANKS, Blocks.SAND, Blocks.GRAVEL, Blocks.DEEPSLATE, Blocks.GLASS, Blocks.IRON_BLOCK,
 				Blocks.OAK_LEAVES, Blocks.SNOW_BLOCK, Blocks.WHITE_WOOL, Blocks.ICE).map(block -> records.whose(client.getSoundManager(), block.defaultBlockState())).toList();
@@ -148,12 +158,16 @@ public final class Studio {
 
 	/** Одно ударилось о другое. */
 	public void strike(Minecraft client, QuakePayload payload, Tremor tremor) {
+		make(client, payload.at(), true, payload.energy() >= Tremor.LEAST, hit(client, payload, tremor));
+	}
+
+	private Work hit(Minecraft client, QuakePayload payload, Tremor tremor) {
 		Records records = records(client);
 		Records.Whose ground = records.whose(client.getSoundManager(), payload.ground()), fallen = records.whose(client.getSoundManager(), payload.fallen());
 		Blow blow = new Blow(payload.energy(), payload.mass());
 		String name = "impact." + (ground.kind() == Debris.NOTHING ? fallen : ground).kind().getSerializedName() + ".hit";
 		boolean heavy = payload.energy() >= Tremor.LEAST;
-		make(client, payload.at(), true, heavy, (random, stage) -> {
+		return (random, stage) -> {
 			Voice one = records.voice(ground), other = records.voice(fallen);
 			double soft = Foley.soft(one, other);
 			Tape dry = Foley.strike(blow, one, other, random), under = Foley.thump(blow, records.depth(), soft, random);
@@ -169,21 +183,28 @@ public final class Studio {
 				top.add(low, 0, 1);
 			}
 			stage.play(name, "subtitles.dragonfly.impact", top, tremor.loud(), tremor.carries());
-		});
+		};
 	}
 
 	/** Сломались блоки: хрустит каждый своим голосом. */
 	public void crush(Minecraft client, RubblePayload payload, Vec3 at) {
+		Work work = crunch(client, payload);
+		if (work != null) {
+			make(client, at, true, false, work);
+		}
+	}
+
+	private @Nullable Work crunch(Minecraft client, RubblePayload payload) {
 		Records records = records(client);
 		Map<Records.Whose, Integer> many = new HashMap<>();
 		payload.pieces().forEach(piece -> many.merge(records.whose(client.getSoundManager(), piece.what()), payload.each(), Integer::sum));
 		List<Map.Entry<Records.Whose, Integer>> most = many.entrySet().stream().filter(one -> one.getKey().kind() != Debris.NOTHING)
 				.sorted(Map.Entry.<Records.Whose, Integer>comparingByValue().reversed()).limit(VOICES).toList();
 		if (most.isEmpty()) {
-			return;
+			return null;
 		}
 		int all = most.stream().mapToInt(Map.Entry::getValue).sum();
-		make(client, at, true, false, (random, stage) -> {
+		return (random, stage) -> {
 			Tape dry = new Tape(2.2);
 			for (Map.Entry<Records.Whose, Integer> one : most) {
 				Voice voice = records.voice(one.getKey());
@@ -194,7 +215,7 @@ public final class Studio {
 			Tape top = stage.tape(dry, Foley.crushed(all) / dry.loud());
 			stage.way.carry(top, new Tape(0));
 			stage.play("impact." + most.getFirst().getKey().kind().getSerializedName() + ".debris", "subtitles.dragonfly.debris", top, 1, crushes(all));
-		});
+		};
 	}
 
 	/** Докуда слышен хруст стольких блоков. */
@@ -216,27 +237,33 @@ public final class Studio {
 		if (far > RATTLES) {
 			return;
 		}
-		Records.Whose whose = records(client).whose(client.getSoundManager(), of);
-		double loud = Foley.knock(Records.heavy(whose.kind()), size, speed);
-		if (loud * (1 - far / RATTLES) > FAINT) {
+		Knock knock = knock(client, of, size, speed, on, moment, at);
+		if (knock.loud * (1 - far / RATTLES) > FAINT) {
 			long cell = BlockPos.containing(at).asLong() & BlockPos.asLong(-1 << TOGETHER, -1 << TOGETHER, -1 << TOGETHER);
-			knocks.computeIfAbsent(cell, key -> new ArrayList<>()).add(new Knock(whose, size, loud, Records.hard(Materials.debris(on)) < 0.4, moment, at));
+			knocks.computeIfAbsent(cell, key -> new ArrayList<>()).add(knock);
 		}
 	}
 
+	private Knock knock(Minecraft client, BlockState of, double size, double speed, BlockState on, double moment, Vec3 at) {
+		Records.Whose whose = records(client).whose(client.getSoundManager(), of);
+		return new Knock(whose, size, Foley.knock(Records.heavy(whose.kind()), size, speed), Records.hard(Materials.debris(on)) < 0.4, moment, at);
+	}
+
 	/** Всё, что стукнуло рядом за один тик, звучит вместе. */
-	private void patter(List<Knock> all) {
-		Minecraft client = Minecraft.getInstance();
-		Records records = records(client);
-		all.sort(Comparator.comparingDouble(Knock::loud).reversed());
-		List<Knock> heard = List.copyOf(all.subList(0, Math.min(all.size(), KNOCKS)));
+	private void patter(Minecraft client, List<Knock> all) {
 		Vec3 at = Vec3.ZERO;
 		double sum = 0;
-		for (Knock one : heard) {
+		for (Knock one : all) {
 			at = at.add(one.at.scale(one.loud));
 			sum += one.loud;
 		}
-		make(client, at.scale(1 / sum), false, false, (random, stage) -> {
+		make(client, at.scale(1 / sum), false, false, rattle(client, all));
+	}
+
+	private Work rattle(Minecraft client, List<Knock> all) {
+		Records records = records(client);
+		List<Knock> heard = all.stream().sorted(Comparator.comparingDouble(Knock::loud).reversed()).limit(KNOCKS).toList();
+		return (random, stage) -> {
 			Tape hard = new Tape(0.6), soft = new Tape(0.6);
 			for (Knock one : heard) {
 				Voice voice = records.voice(one.whose);
@@ -249,7 +276,42 @@ public final class Studio {
 			Tape top = stage.tape(hard.high(260), Foley.BIT);
 			stage.way.carry(top, new Tape(0));
 			stage.play("impact." + heard.getFirst().whose.kind().getSerializedName() + ".bits", null, top, 1, RATTLES);
-		});
+		};
+	}
+
+	// из настроек: мира вокруг нет, а услышать, что получится, надо
+
+	/** @param cave отвечает ли удару пещера */
+	public void show(Minecraft client, QuakePayload payload, boolean cave) {
+		aside(cave, hit(client, payload, new Tremor(payload.energy(), payload.mass())));
+	}
+
+	public void show(Minecraft client, RubblePayload payload) {
+		Work work = crunch(client, payload);
+		if (work != null) {
+			aside(false, work);
+		}
+	}
+
+	/** Осколок на островке стукнулся; прозвучат они разом, см. {@link #showKnocks}. */
+	public void showKnock(Minecraft client, BlockState of, double size, double speed, BlockState on, double moment) {
+		Knock knock = knock(client, of, size, speed, on, moment, Vec3.ZERO);
+		if (knock.loud * (1 - BESIDE / RATTLES) > FAINT) {
+			shown.add(knock);
+		}
+	}
+
+	public void showKnocks(Minecraft client) {
+		if (!shown.isEmpty()) {
+			aside(false, rattle(client, shown));
+			shown.clear();
+		}
+	}
+
+	private void aside(boolean cave, Work work) {
+		if (Tuning.VOLUME.get() > 0) {
+			collect(ThreadLocalRandom.current().nextLong(), work, random -> new Stage(null, null, Vec3.ZERO, speaker.time(), new Way(BESIDE, 0, cave && Tuning.ECHO.get() ? new Room(CAVE, true, random) : null), List.of()));
+		}
 	}
 
 	// как это делается
@@ -278,31 +340,38 @@ public final class Studio {
 		Surroundings.Answers heard = around.answers(at, answers && echo);
 		long seed = level.getRandom().nextLong();
 		double now = speaker.time() + far / SPEED;
+		collect(seed, work, random -> {
+			Room room = rooms && (rings || heard.echo().late() > 0.15) ? new Room(heard.echo(), rings, random) : null;
+			return new Stage(level, at, ear, now, new Way(far, through, room), heard.slopes());
+		});
+	}
+
+	private void collect(long seed, Work work, Function<Random, Stage> stage) {
 		hands.execute(() -> {
 			try {
 				Random random = new Random(seed);
-				Room room = rooms && (rings || heard.echo().late() > 0.15) ? new Room(heard.echo(), rings, random) : null;
-				work.make(random, new Stage(level, at, ear, now, new Way(far, through, room), heard.slopes()));
+				work.make(random, stage.apply(random));
 			} catch (RuntimeException broken) {
 				LOGGER.error("Can't make a sound", broken);
 			}
 		});
 	}
 
-	/** Место, где звук прозвучит, и всё, что с ним случится по дороге оттуда. {@code when} — в какой тик он дойдёт. */
+	/** Место, где звук прозвучит, и всё, что с ним случится по дороге оттуда. {@code when} — в какой тик он дойдёт. Нет места — звук из настроек. */
 	private final class Stage {
 		/** Дальний склон отвечает из такой дали от игрока, а слышно его как будто за столько: так сторона есть, а громкость своя. */
 		private static final double ASIDE = 12, OVER = 48;
 		/** Громче, чем в жизни: за осколками его иначе не расслышать. */
 		private static final double CLEAR = 2.5;
 
-		private final ClientLevel level;
-		private final Vec3 at, ear;
+		private final @Nullable ClientLevel level;
+		private final @Nullable Vec3 at;
+		private final Vec3 ear;
 		private final double when;
 		private final List<Surroundings.Slope> slopes;
 		final Way way;
 
-		Stage(ClientLevel level, Vec3 at, Vec3 ear, double when, Way way, List<Surroundings.Slope> slopes) {
+		Stage(@Nullable ClientLevel level, @Nullable Vec3 at, Vec3 ear, double when, Way way, List<Surroundings.Slope> slopes) {
 			this.level = level;
 			this.at = at;
 			this.ear = ear;
@@ -341,7 +410,7 @@ public final class Studio {
 			}
 		}
 
-		private void play(String name, @Nullable String subtitle, Tape tape, double when, Vec3 at, double volume, double range) {
+		private void play(String name, @Nullable String subtitle, Tape tape, double when, @Nullable Vec3 at, double volume, double range) {
 			short[] data = tape.master();
 			if (data.length == 0) {
 				return;
@@ -350,7 +419,9 @@ public final class Studio {
 			bytes.asShortBuffer().put(data);
 			Minecraft client = Minecraft.getInstance();
 			client.execute(() -> {
-				if (client.level == level) {
+				if (at == null) {
+					speaker.play(name, subtitle, bytes, tape.rate, (int) when, null, volume * Math.max(1 - way.far() / range, 0), range);
+				} else if (client.level == level) {
 					speaker.play(name, subtitle, bytes, tape.rate, (int) when, at, volume, range);
 				}
 			});

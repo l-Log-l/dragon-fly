@@ -3,12 +3,8 @@ package dev.dragonfly.client.rubble;
 import dev.dragonfly.Tuning;
 import dev.dragonfly.block.Debris;
 import dev.dragonfly.block.Materials;
-import dev.dragonfly.client.ClientConstruct;
-import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.client.rubble.Look.Shape;
-import dev.dragonfly.client.sound.Studio;
-import dev.dragonfly.construct.Construct;
-import dev.dragonfly.construct.Constructs;
+import dev.dragonfly.construct.Hull;
 import dev.dragonfly.construct.Tremor;
 import dev.dragonfly.net.QuakePayload;
 import dev.dragonfly.net.RubblePayload;
@@ -17,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ParticleStatus;
@@ -38,7 +33,6 @@ import org.jspecify.annotations.Nullable;
  * нечего — шесть синусов.
  */
 public final class Rubble {
-	private static final Rubble INSTANCE = new Rubble();
 	/** Больше стольких клубов, осколков и искр сразу не бывает, и чем их больше, тем скупее прибавляются новые. */
 	private static final int PUFFS = 700, CHIPS = 1100, SPARKS = 320;
 	/** Дальше стольких блоков осколков уже не разглядеть. */
@@ -73,20 +67,38 @@ public final class Rubble {
 	private final BlockPos.MutableBlockPos cell = new BlockPos.MutableBlockPos();
 	/** Свет клеток: в старшей половине — когда его прочли. */
 	private final Long2LongOpenHashMap lights = new Long2LongOpenHashMap();
-	private @Nullable ClientLevel level;
-	private Walls walls;
-	private RandomSource random = RandomSource.create();
+	private final Place place;
+	private final Walls walls;
+	private final RandomSource random;
 	private long time;
 	/** Край последнего упавшего, когда это было и куда от него свободно. */
 	private @Nullable Rim rim;
 	private long when;
 	private Vec3 open = new Vec3(0, 1, 0);
 
-	private Rubble() {
+	private static @Nullable Rubble here;
+
+	public Rubble(Place place) {
+		this.place = place;
+		walls = new Walls(place);
+		random = place.random();
 	}
 
-	public static Rubble get() {
-		return INSTANCE;
+	/** Вокруг игрока. */
+	public static Rubble of(ClientLevel level) {
+		if (here == null || !(here.place instanceof LevelPlace now) || now.level() != level) {
+			here = new Rubble(new LevelPlace(level));
+		}
+		return here;
+	}
+
+	/** Тик мира, в котором игрок. */
+	public static void tick(Minecraft client) {
+		if (client.level == null) {
+			here = null;
+		} else if (!client.isPaused() && client.level.tickRateManager().runsNormally()) {
+			of(client.level).tick();
+		}
 	}
 
 	/** Сколько всего сейчас летает и лежит. */
@@ -113,14 +125,11 @@ public final class Rubble {
 	 *
 	 * @param first не тише ли недавних: скрежет — это много ударов подряд, и каждый кольца не поднимает
 	 */
-	public void strike(Minecraft client, QuakePayload blow, Tremor tremor, boolean first) {
-		double amount = amount(client, blow.at());
-		if (amount == 0) {
-			return;
-		}
+	public void strike(QuakePayload blow, Tremor tremor, boolean first) {
+		double amount = amount(blow.at());
 		Vec3 at = blow.at(), up = new Vec3(blow.normal().x(), blow.normal().y(), blow.normal().z());
-		ClientConstruct ship = blow.body() == 0 ? null : ClientConstructs.of(level).get(blow.body());
-		Crumb ground = Crumb.of(level, blow.ground().isAir() ? blow.fallen() : blow.ground(), BlockPos.containing(at));
+		Hull ship = blow.body() == 0 ? null : place.hull(blow.body());
+		Crumb ground = Crumb.of(place, blow.ground().isAir() ? blow.fallen() : blow.ground(), BlockPos.containing(at));
 		open = up;
 		when = time;
 		rim = Rim.of(walls, ship, at, up, tremor.size(), Math.min(amount, 1), ground, random);
@@ -169,14 +178,13 @@ public final class Rubble {
 	}
 
 	/** Блоки сломались: каждый рассыпается там, где стоял. */
-	public void scatter(Minecraft client, RubblePayload payload) {
-		if (level == null || level != client.level) {
-			return;
-		}
+	public void scatter(RubblePayload payload) {
 		List<Vec3> places = new ArrayList<>();
 		Vec3 middle = Vec3.ZERO;
 		for (RubblePayload.Piece piece : payload.pieces()) {
-			Vec3 at = Constructs.toWorld(level, Vec3.atCenterOf(piece.pos()));
+			Vec3 at = Vec3.atCenterOf(piece.pos());
+			Hull ship = place.owner(at.x, at.z);
+			at = ship == null ? at : ship.toWorld(at.x, at.y, at.z);
 			places.add(at);
 			middle = middle.add(at.scale(1.0 / payload.pieces().size()));
 		}
@@ -184,17 +192,14 @@ public final class Rubble {
 		for (int i = 0; i < places.size(); i++) {
 			RubblePayload.Piece piece = payload.pieces().get(i);
 			Vec3 at = places.get(i);
-			double amount = amount(client, at) * more;
-			if (amount == 0) {
-				continue;
-			}
-			Construct ship = Constructs.at(level, piece.pos());
+			double amount = amount(at) * more;
+			Hull ship = place.owner(piece.pos().getX(), piece.pos().getZ());
 			// куски корабля летят дальше вместе с ним, а разбрасывает их от середины пролома туда, где свободно
 			Vec3 with = ship == null ? Vec3.ZERO : ship.speed(at).scale(0.5);
 			Vec3 free = under(at) ? open : new Vec3(0, 1, 0);
 			Vec3 away = at.subtract(middle).normalize().add(free.scale(0.8));
 			double fast = 0.06 + Math.min(piece.speed(), 60) / 20.0 * 0.17;
-			Crumb crumb = Crumb.of(level, piece.what(), BlockPos.containing(at));
+			Crumb crumb = Crumb.of(place, piece.what(), BlockPos.containing(at));
 			AABB box = box(piece.what(), piece.pos());
 			// из-под широкого клубы выходят крупнее, и нужно их меньше
 			double grand = under(at) ? Math.max(rim.grand(), 1) : 1;
@@ -226,23 +231,19 @@ public final class Rubble {
 
 	/** Осколки забора рождаются в самом заборе, а не по всей его клетке. */
 	private AABB box(BlockState what, BlockPos pos) {
-		VoxelShape shape = what.getShape(level, pos);
+		VoxelShape shape = what.getShape(place.blocks(), pos);
 		return shape.isEmpty() ? new AABB(0, 0, 0, 1, 1, 1) : shape.bounds();
 	}
 
-	private Vec3 inside(@Nullable Construct ship, BlockPos pos, AABB box) {
+	private Vec3 inside(@Nullable Hull ship, BlockPos pos, AABB box) {
 		double x = pos.getX() + Mth.lerp(random.nextDouble(), box.minX, box.maxX), y = pos.getY() + Mth.lerp(random.nextDouble(), box.minY, box.maxY), z = pos.getZ() + Mth.lerp(random.nextDouble(), box.minZ, box.maxZ);
 		return ship == null ? new Vec3(x, y, z) : ship.toWorld(x, y, z);
 	}
 
 	/** Какую долю всего задуманного здесь стоит показать. */
-	private double amount(Minecraft client, Vec3 at) {
-		if (level == null || level != client.level) {
-			return 0;
-		}
-		double far = client.gameRenderer.getMainCamera().position().distanceTo(at);
-		ParticleStatus most = client.options.particles().get();
-		return Mth.clamp(1.6 - far / 100, 0.25, 1) * (most == ParticleStatus.ALL ? 1 : most == ParticleStatus.DECREASED ? FEWER : FEWEST);
+	private double amount(Vec3 at) {
+		ParticleStatus most = Minecraft.getInstance().options.particles().get();
+		return Mth.clamp(1.6 - place.far(at) / 100, 0.25, 1) * (most == ParticleStatus.ALL ? 1 : most == ParticleStatus.DECREASED ? FEWER : FEWEST);
 	}
 
 	/** Дробное число: 2,3 — это чаще два, а иногда три. */
@@ -259,12 +260,11 @@ public final class Rubble {
 	// рождение
 
 	private void puff(Crumb of, Vec3 at, Vec3 way, float size) {
-		Minecraft client = Minecraft.getInstance();
 		Look look = of.look;
-		if (random.nextDouble() >= Tuning.DUST.get() || client.options.particles().get() == ParticleStatus.MINIMAL || room(PUFFS, puffs.size(), 1) == 0 || walls.wet(at.x, at.y, at.z)) {
+		if (random.nextDouble() >= Tuning.DUST.get() || Minecraft.getInstance().options.particles().get() == ParticleStatus.MINIMAL || room(PUFFS, puffs.size(), 1) == 0 || walls.wet(at.x, at.y, at.z)) {
 			return;
 		}
-		boolean rain = level.isRainingAt(cell.set(at.x, at.y + 1, at.z));
+		boolean rain = place.rains(cell.set(at.x, at.y + 1, at.z));
 		if (rain && random.nextFloat() > WET) {
 			return;
 		}
@@ -275,7 +275,7 @@ public final class Rubble {
 	}
 
 	private void chip(Crumb of, Vec3 at, Vec3 way) {
-		if (random.nextDouble() >= Tuning.CHIPS.get() || of.look.pieces() == 0 || !of.common() || room(CHIPS, chips.size(), 1) == 0 || Minecraft.getInstance().gameRenderer.getMainCamera().position().distanceTo(at) > FINE * Mth.nextDouble(random, 0.6, 1)) {
+		if (random.nextDouble() >= Tuning.CHIPS.get() || of.look.pieces() == 0 || !of.common() || room(CHIPS, chips.size(), 1) == 0 || place.far(at) > FINE * Mth.nextDouble(random, 0.6, 1)) {
 			return;
 		}
 		Chip chip = new Chip(at.x, at.y, at.z, way.x, way.y, way.z, of, random);
@@ -347,7 +347,7 @@ public final class Rubble {
 		if (known != 0 && time - (known >>> 32) < LIT + (key & 1)) {
 			return (int) known;
 		}
-		int now = LevelRenderer.getLightColor(level, cell);
+		int now = place.light(cell);
 		if (lights.size() >= CELLS) {
 			lights.clear();
 		}
@@ -361,22 +361,12 @@ public final class Rubble {
 
 	// жизнь
 
-	public void tick(Minecraft client) {
-		if (level != client.level) {
-			level = client.level;
-			puffs.clear();
-			chips.clear();
-			sparks.clear();
-			lights.clear();
-			rim = null;
-			walls = level == null ? null : new Walls(level);
-		}
-		if (level == null || client.isPaused() || !level.tickRateManager().runsNormally() || puffs.isEmpty() && chips.isEmpty() && sparks.isEmpty()) {
+	public void tick() {
+		if (size() == 0) {
 			lights.clear();
 			return;
 		}
 		time++;
-		random = level.getRandom();
 		puffs.removeIf(puff -> !roll(puff));
 		chips.removeIf(chip -> !fly(chip));
 		sparks.removeIf(spark -> !burn(spark));
@@ -434,7 +424,7 @@ public final class Rubble {
 	private boolean fly(Chip chip) {
 		remember(chip);
 		chip.tumble();
-		if (++chip.age >= chip.life || chip.y < level.getMinY() - 16) {
+		if (++chip.age >= chip.life || chip.y < place.blocks().getMinY() - 16) {
 			return false;
 		}
 		if (chip.rests) {
@@ -470,7 +460,7 @@ public final class Rubble {
 	private void step(Chip chip, double part, double bounce, double moment) {
 		double nextY = chip.y + chip.wayY * part;
 		if (walls.solid(chip.x, nextY, chip.z)) {
-			ClientConstruct deck = walls.hull;
+			Hull deck = walls.hull;
 			knock(chip, Math.abs(chip.wayY), moment);
 			if (chip.wayY < 0) {
 				double free = chip.y, stuck = nextY;
@@ -516,11 +506,11 @@ public final class Rubble {
 	/** Слышно каждый осколок: обо что он стукнулся, помнят {@link Walls стены}. */
 	private void knock(Chip chip, double fast, double moment) {
 		if (fast > QUIET) {
-			Studio.get().knock(Minecraft.getInstance(), chip.of.state, 2 * Math.max(chip.wide, chip.deep), 20 * fast, walls.hit(), moment, chip.x, chip.y, chip.z);
+			place.knock(chip.of.state, 2 * Math.max(chip.wide, chip.deep), 20 * fast, walls.hit(), moment, chip.x, chip.y, chip.z);
 		}
 	}
 
-	private void land(Chip chip, double y, @Nullable ClientConstruct deck) {
+	private void land(Chip chip, double y, @Nullable Hull deck) {
 		chip.y = y;
 		chip.lie();
 		chip.y += chip.high;
@@ -534,7 +524,7 @@ public final class Rubble {
 	/** Лежащий на палубе едет вместе с ней. А из-под лежащего могли выбить и опору. */
 	private void rest(Chip chip) {
 		if (chip.deck != null) {
-			if (Constructs.at(level, chip.spot.x, chip.spot.z) != chip.deck) {
+			if (place.owner(chip.spot.x, chip.spot.z) != chip.deck) {
 				chip.deck = null;
 				chip.rests = false;
 				return;

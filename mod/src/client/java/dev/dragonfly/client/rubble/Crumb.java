@@ -5,7 +5,6 @@ import dev.dragonfly.block.Debris;
 import dev.dragonfly.block.Materials;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -44,10 +43,9 @@ final class Crumb {
 	}
 
 	/** @param pos где он стоял: от этого зависит цвет травы и листвы */
-	static Crumb of(ClientLevel level, BlockState state, BlockPos pos) {
-		Minecraft client = Minecraft.getInstance();
-		int tint = state.is(Blocks.GRASS_BLOCK) ? -1 : ARGB.opaque(client.getBlockColors().getColor(state, level, pos, 0));
-		return new Crumb(state, client.getBlockRenderer().getBlockModelShaper().getParticleIcon(state), tint);
+	static Crumb of(Place place, BlockState state, BlockPos pos) {
+		int tint = state.is(Blocks.GRASS_BLOCK) ? -1 : ARGB.opaque(place.tint(state, pos));
+		return new Crumb(state, Minecraft.getInstance().getBlockRenderer().getBlockModelShaper().getParticleIcon(state), tint);
 	}
 
 	/** Лежит ли картинка там же, где у всех блоков: у сундуков и им подобных бывает иначе. */

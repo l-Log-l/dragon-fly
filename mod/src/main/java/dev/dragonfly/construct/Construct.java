@@ -21,7 +21,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /** Конструкция: блоки на своём месте двора и поза, по которой они видны и осязаемы в мире. */
-public abstract class Construct implements Nests.Settler {
+public abstract class Construct implements Nests.Settler, Hull {
 	/** Бит в одной коробке секции и сами эти биты. */
 	private static final int PART = 24, BOX = (1 << PART) - 1;
 
@@ -65,6 +65,7 @@ public abstract class Construct implements Nests.Settler {
 		return level;
 	}
 
+	@Override
 	public Frame frame() {
 		return frame;
 	}
@@ -75,6 +76,7 @@ public abstract class Construct implements Nests.Settler {
 	}
 
 	/** Коробка её блоков, от нуля. */
+	@Override
 	public AABB box() {
 		return box;
 	}
@@ -153,6 +155,7 @@ public abstract class Construct implements Nests.Settler {
 	}
 
 	/** Скорость этого места конструкции, блоков за тик сервера: средняя за весь тик. */
+	@Override
 	public Vec3 speed(Vec3 at) {
 		return speed(at, before, frame, 1);
 	}
@@ -359,6 +362,7 @@ public abstract class Construct implements Nests.Settler {
 	// места
 
 	/** Точка двора — где она в мире. */
+	@Override
 	public Vec3 toWorld(double x, double y, double z) {
 		return frame.out(x - zero.getX(), y - zero.getY(), z - zero.getZ());
 	}
@@ -368,6 +372,7 @@ public abstract class Construct implements Nests.Settler {
 	}
 
 	/** Точка мира — где она во дворе. */
+	@Override
 	public Vec3 toYard(double x, double y, double z) {
 		return frame.in(x, y, z).add(zero.getX(), zero.getY(), zero.getZ());
 	}

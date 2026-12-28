@@ -18,6 +18,7 @@ import dev.dragonfly.client.render.SceneDepth;
 import dev.dragonfly.client.rubble.Look.Shape;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -39,6 +40,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Рисует то, что разлетелось. Осколки — вместе с существами, тем же способом, что и они. Всё прозрачное — пыль, стекло, искры — одним
@@ -69,8 +71,20 @@ public final class RubbleView {
 	/** Свет этого кадра: откуда и какого цвета, и куда смотрит глаз. Шейдер получает его на месте матрицы картинки. */
 	private static final Matrix4f SKY = new Matrix4f();
 	private static final RenderType TYPE = RenderType.create("dragonfly_dust", setup(PIPELINE).useLightmap().createRenderSetup());
-	/** Что видит глаз: доля тика, куда он смотрит, где у него право и верх и сколько точек экрана занимает блок, если до него блок. */
-	private record Gaze(Vec3 eye, float part, Vector3f ahead, Vector3f right, Vector3f up, float scale) {
+	/**
+	 * Что видит глаз.
+	 *
+	 * @param part  доля тика
+	 * @param high  тангенс половины угла, под которым он видит всё от верха до низа
+	 * @param wide  и от края до края
+	 * @param scale сколько точек экрана занимает блок, если до него блок
+	 */
+	public record Gaze(Vec3 eye, float part, Vector3f ahead, Vector3f right, Vector3f up, float high, float wide, float scale) {
+		/** @param turn как он повёрнут; {@code points} — сколько точек в высоту у того, на чём рисуют */
+		public static Gaze of(Vec3 eye, float part, Quaternionf turn, float high, float wide, int points) {
+			return new Gaze(eye, part, turn.transform(new Vector3f(0, 0, -1)), turn.transform(new Vector3f(1, 0, 0)), turn.transform(new Vector3f(0, 1, 0)), high, wide, points / (2 * high));
+		}
+
 		/** Сколько точек займёт такая ширина на таком месте. */
 		float pixels(float wide, float x, float y, float z) {
 			return wide * scale / Math.max(x * ahead.x + y * ahead.y + z * ahead.z, 0.1f);
@@ -111,18 +125,20 @@ public final class RubbleView {
 
 	// осколки
 
-	public static void solid(MultiBufferSource to, Vec3 eye, float part) {
+	public static void solid(Rubble rubble, MultiBufferSource to, Vec3 eye, float part) {
 		if (ShaderPack.on()) {
-			glow(Rubble.get().sparks(), eye, part);
+			glow(rubble.sparks(), eye, part);
 		}
-		List<Chip> chips = Rubble.get().chips();
-		if (chips.isEmpty()) {
-			return;
+		if (!rubble.chips().isEmpty()) {
+			solid(rubble, to.getBuffer(RenderTypes.entityCutoutNoCull(TextureAtlas.LOCATION_BLOCKS)), eye, part);
 		}
-		VertexConsumer quads = to.getBuffer(RenderTypes.entityCutoutNoCull(TextureAtlas.LOCATION_BLOCKS));
+	}
+
+	/** Осколки — в чужую сетку; места в ней отсчитаны от глаза. */
+	public static void solid(Rubble rubble, VertexConsumer quads, Vec3 eye, float part) {
 		Vector3f[] sides = {new Vector3f(), new Vector3f(), new Vector3f()};
 		Quaternionf turn = new Quaternionf();
-		for (Chip chip : chips) {
+		for (Chip chip : rubble.chips()) {
 			if (chip.of.look.shape() != Shape.PLATE) {
 				float left = chip.left(part);
 				chip.old.nlerp(chip.turn, part, turn);
@@ -174,19 +190,34 @@ public final class RubbleView {
 
 	// пыль, стекло и искры
 
-	public static void clear(LevelRenderState world, float part) {
-		Rubble rubble = Rubble.get();
+	public static void clear(Rubble rubble, LevelRenderState world, float part) {
+		if (rubble.size() == 0) {
+			return;
+		}
+		Window window = Minecraft.getInstance().getWindow();
+		float high = (float) Math.tan(Math.toRadians(Minecraft.getInstance().options.fov().get()) / 2);
+		Gaze gaze = Gaze.of(world.cameraRenderState.pos, part, world.cameraRenderState.orientation, high, high * window.getWidth() / window.getHeight(), window.getHeight());
+		boolean pack = ShaderPack.on();
+		clear(rubble, gaze, sky(world), pack ? PACK_SCREENS : SCREENS, !pack, () -> !SceneDepth.take() ? null : pack ? new DustSheet(Pack.INK) : new Straight(Tesselator.getInstance().begin(TYPE.mode(), TYPE.format())));
+	}
+
+	/**
+	 * Всё прозрачное, от дальнего к ближнему.
+	 *
+	 * @param sun  откуда светит
+	 * @param most больше стольких экранов, положенных друг на друга, пыль не закрасит
+	 * @param hot  вместе ли с искрами
+	 * @param open куда рисовать: спрашивают, только если есть что; {@code null} — некуда
+	 */
+	public static void clear(Rubble rubble, Gaze gaze, Vector3f sun, float most, boolean hot, Supplier<@Nullable Ink> open) {
 		List<Puff> puffs = rubble.puffs();
 		List<Chip> chips = rubble.chips();
 		List<Spark> sparks = rubble.sparks();
-		Vec3 eye = world.cameraRenderState.pos;
+		Vec3 eye = gaze.eye;
+		float part = gaze.part, high = gaze.high, wide = gaze.wide;
 		long[] order = new long[puffs.size() + sparks.size() + chips.size()];
 		int count = 0;
 		float screens = 0;
-		Window window = Minecraft.getInstance().getWindow();
-		float high = (float) Math.tan(Math.toRadians(Minecraft.getInstance().options.fov().get()) / 2), wide = high * window.getWidth() / window.getHeight();
-		Quaternionf stands = world.cameraRenderState.orientation;
-		Gaze gaze = new Gaze(eye, part, stands.transform(new Vector3f(0, 0, -1)), stands.transform(new Vector3f(1, 0, 0)), stands.transform(new Vector3f(0, 1, 0)), window.getHeight() / (2 * high));
 		Vector3f ahead = gaze.ahead;
 		for (int i = 0; i < puffs.size(); i++) {
 			Puff puff = puffs.get(i);
@@ -198,22 +229,20 @@ public final class RubbleView {
 				screens += aside > far * Mth.sqrt(high * high + wide * wide) ? 0 : Math.min(puff.size / (far * high), 1) * Math.min(puff.size / (far * wide), 1);
 			}
 		}
-		boolean pack = ShaderPack.on();
-		float most = pack ? PACK_SCREENS : SCREENS, keeps = most / Math.max(screens, most);
+		float keeps = most / Math.max(screens, most);
 		for (int i = 0; i < chips.size(); i++) {
 			if (chips.get(i).of.look.shape() == Shape.PLATE) {
 				order[count++] = key(chips.get(i), eye, 1, i);
 			}
 		}
-		for (int i = 0; i < sparks.size() && !pack; i++) {
+		for (int i = 0; i < sparks.size() && hot; i++) {
 			order[count++] = key(sparks.get(i), eye, 2, i);
 		}
-		if (count == 0 || !SceneDepth.take()) {
+		Ink to = count == 0 ? null : open.get();
+		if (to == null) {
 			return;
 		}
 		Arrays.sort(order, 0, count);
-		Vector3f sun = sky(world);
-		Ink to = pack ? new DustSheet(Pack.INK) : new Straight(Tesselator.getInstance().begin(TYPE.mode(), TYPE.format()));
 		for (int i = 0; i < count; i++) {
 			int kind = (int) (order[i] >> 24 & 3), index = (int) (order[i] & 0xffffff);
 			switch (kind) {

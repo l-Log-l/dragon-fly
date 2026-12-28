@@ -5,7 +5,7 @@ import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Номера тел: поколение в старших 32 битах, место в младших. Место служит много раз, номер — никогда, даже в другом измерении. */
-final class Handles {
+public final class Handles {
 	private static final AtomicInteger GENERATION = new AtomicInteger();
 	/**
 	 * Столько тиков освободившееся место пустует. О новой конструкции игроку говорят сразу, а что прежняя села — только к концу тика, и
@@ -18,17 +18,17 @@ final class Handles {
 	private final LongArrayFIFOQueue resting = new LongArrayFIFOQueue();
 	private int places, tick;
 
-	long next() {
+	public long next() {
 		int place = free.isEmpty() ? places++ : free.popInt();
 		return (long) GENERATION.incrementAndGet() << 32 | place;
 	}
 
-	void release(long handle) {
+	public void release(long handle) {
 		resting.enqueue((long) (tick + REST) << 32 | handle & 0xFFFFFFFFL);
 	}
 
 	/** Раз в тик. */
-	void tick() {
+	public void tick() {
 		tick++;
 		while (!resting.isEmpty() && (int) (resting.firstLong() >> 32) - tick <= 0) {
 			free.push((int) resting.dequeueLong());

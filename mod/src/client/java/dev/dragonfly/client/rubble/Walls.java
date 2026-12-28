@@ -2,10 +2,7 @@ package dev.dragonfly.client.rubble;
 
 import dev.dragonfly.block.Debris;
 import dev.dragonfly.block.Materials;
-import dev.dragonfly.client.ClientConstruct;
-import dev.dragonfly.client.ClientConstructs;
-import dev.dragonfly.construct.Depths;
-import net.minecraft.client.multiplayer.ClientLevel;
+import dev.dragonfly.construct.Hull;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.state.BlockState;
@@ -19,23 +16,23 @@ final class Walls {
 	/** Так отвечает {@link #surface}, если вокруг одна порода или если земля далеко внизу. */
 	static final double CLOSED = Double.POSITIVE_INFINITY, OPEN = Double.NEGATIVE_INFINITY;
 
-	private final ClientLevel level;
+	private final Place place;
 	private final BlockPos.MutableBlockPos cell = new BlockPos.MutableBlockPos();
-	/** Корабль, в который упёрся последний вопрос {@link #solid}. */
-	@Nullable ClientConstruct hull;
+	/** Тело, в которое упёрся последний вопрос {@link #solid}. */
+	@Nullable Hull hull;
 
-	Walls(ClientLevel level) {
-		this.level = level;
+	Walls(Place place) {
+		this.place = place;
 	}
 
-	/** Твёрдо ли в этой точке: блок мира это или корабля. */
+	/** Твёрдо ли в этой точке: блок мира это или тела. */
 	boolean solid(double x, double y, double z) {
 		hull = null;
 		cell.set(x, y, z);
-		if (fills(level.getBlockState(cell), x - cell.getX(), y - cell.getY(), z - cell.getZ())) {
+		if (fills(place.blocks().getBlockState(cell), x - cell.getX(), y - cell.getY(), z - cell.getZ())) {
 			return true;
 		}
-		for (ClientConstruct ship : ClientConstructs.of(level).about(x, y, z)) {
+		for (Hull ship : place.near(x, y, z)) {
 			if (ship.bounds().contains(x, y, z) && within(ship, x, y, z)) {
 				hull = ship;
 				return true;
@@ -50,21 +47,21 @@ final class Walls {
 
 	/** Блок, в который упёрся последний вопрос {@link #solid}. */
 	BlockState hit() {
-		return level.getBlockState(cell);
+		return place.blocks().getBlockState(cell);
 	}
 
-	/** Есть ли в этой точке блок этого корабля. */
-	boolean within(ClientConstruct ship, double x, double y, double z) {
+	/** Есть ли в этой точке блок этого тела. */
+	boolean within(Hull ship, double x, double y, double z) {
 		Vec3 yard = ship.toYard(x, y, z);
 		cell.set(yard.x, yard.y, yard.z);
-		return fills(level.getBlockState(cell), yard.x - cell.getX(), yard.y - cell.getY(), yard.z - cell.getZ());
+		return fills(place.blocks().getBlockState(cell), yard.x - cell.getX(), yard.y - cell.getY(), yard.z - cell.getZ());
 	}
 
 	private boolean fills(BlockState state, double x, double y, double z) {
 		if (state.isAir()) {
 			return false;
 		}
-		VoxelShape shape = state.getCollisionShape(level, cell);
+		VoxelShape shape = state.getCollisionShape(place.blocks(), cell);
 		if (shape == Shapes.block()) {
 			return true;
 		}
@@ -77,8 +74,7 @@ final class Walls {
 	}
 
 	boolean wet(double x, double y, double z) {
-		cell.set(x, y, z);
-		return !level.getFluidState(cell).isEmpty() && !Depths.at(level, cell.immutable(), x, y, z, level.getFluidState(cell)).isEmpty();
+		return place.wet(cell.set(x, y, z), x, y, z);
 	}
 
 	/**
@@ -121,9 +117,9 @@ final class Walls {
 				return otherwise;
 			}
 			BlockPos pos = BlockPos.containing(lower);
-			BlockState state = level.getBlockState(pos);
+			BlockState state = place.blocks().getBlockState(pos);
 			if (!state.isAir() && !state.liquid() && Materials.debris(state) != Debris.LEAVES) {
-				return Crumb.of(level, state, pos);
+				return Crumb.of(place, state, pos);
 			}
 		}
 		return otherwise;

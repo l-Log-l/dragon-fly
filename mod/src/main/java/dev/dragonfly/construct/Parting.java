@@ -2,10 +2,10 @@ package dev.dragonfly.construct;
 
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.ConstructEvents;
+import dev.dragonfly.engine.Report;
 import dev.dragonfly.engine.protocol.Loose;
 import dev.dragonfly.engine.protocol.Orders;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Раскол. Самый большой кусок остаётся прежней конструкцией, а всё, что за него больше не держится, улетает отдельными — с той же
@@ -43,22 +44,14 @@ final class Parting {
 		this.constructs = constructs;
 	}
 
-	/** Читает кусок: за записью идут его секции. */
-	void loose(Loose now, ByteBuffer report) {
+	Report.@Nullable Cells loose(Loose now) {
 		ServerConstruct whole = constructs.get(now.body);
-		LongOpenHashSet cells = new LongOpenHashSet(whole == null ? 0 : now.count);
-		for (int part = now.parts; part > 0; part--) {
-			int x = report.getInt() << 4, y = report.getInt() << 4, z = report.getInt() << 4;
-			for (int row = 0; row < 256; row++) {
-				for (int bits = report.getShort() & 0xffff; bits != 0 && whole != null; bits &= bits - 1) {
-					cells.add(BlockPos.asLong(whole.zero.getX() + x + Integer.numberOfTrailingZeros(bits), whole.zero.getY() + y + (row >> 4),
-							whole.zero.getZ() + z + (row & 15)));
-				}
-			}
+		if (whole == null) {
+			return null;
 		}
-		if (whole != null) {
-			loose.add(new Fragment(whole, cells));
-		}
+		LongOpenHashSet cells = new LongOpenHashSet(now.count);
+		loose.add(new Fragment(whole, cells));
+		return (x, y, z) -> cells.add(BlockPos.asLong(whole.zero.getX() + x, whole.zero.getY() + y, whole.zero.getZ() + z));
 	}
 
 	void act(Impacts impacts) {

@@ -1,6 +1,6 @@
 package dev.dragonfly.client.rubble;
 
-import dev.dragonfly.client.ClientConstruct;
+import dev.dragonfly.construct.Hull;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.util.Mth;
@@ -48,7 +48,7 @@ record Rim(Vec3 middle, Vec3 up, List<Spot> spots, double radius, double step) {
 	 * @param size   а если нет — половина его ширины
 	 * @param detail чем дальше оно от глаз, тем меньше мест хватит, от 0 до 1
 	 */
-	static Rim of(Walls walls, @Nullable ClientConstruct ship, Vec3 at, Vec3 up, double size, double detail, Crumb ground, RandomSource random) {
+	static Rim of(Walls walls, @Nullable Hull ship, Vec3 at, Vec3 up, double size, double detail, Crumb ground, RandomSource random) {
 		Vec3 side = (Math.abs(up.y) < 0.9 ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0)).cross(up).normalize(), ahead = up.cross(side);
 		Outline outline = ship == null ? null : new Outline(ship.frame(), ship.box(), up);
 		Vec3[] ways = new Vec3[LOOKS + 1];
@@ -99,7 +99,7 @@ record Rim(Vec3 middle, Vec3 up, List<Spot> spots, double radius, double step) {
 	}
 
 	/** Лежит ли упавшее у самой земли в этом месте. */
-	private static boolean close(Walls walls, ClientConstruct ship, Vec3 ground, Vec3 up) {
+	private static boolean close(Walls walls, Hull ship, Vec3 ground, Vec3 up) {
 		Vec3 low = ground.add(up.scale(0.3)), high = ground.add(up.scale(CLOSE));
 		return walls.within(ship, low.x, low.y, low.z) || walls.within(ship, high.x, high.y, high.z);
 	}

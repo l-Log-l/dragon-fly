@@ -122,7 +122,7 @@ public class DustClientTest implements FabricClientGameTest {
 			hit = hit == 0 && !ear.named(".hit").isEmpty() ? tick : hit;
 			if (hit != 0) {
 				worst = Math.max(worst, spent);
-				most = Math.max(most, context.computeOnClient(client -> Rubble.get().size()));
+				most = Math.max(most, context.computeOnClient(client -> Rubble.of(client.level).size()));
 				if (tick - hit == 7) {
 					cost[0] = frame(context);
 				}

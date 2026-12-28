@@ -1,7 +1,7 @@
 package dev.dragonfly.client.rubble;
 
-import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.rubble.Look.Shape;
+import dev.dragonfly.construct.Hull;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.phys.Vec3;
@@ -27,7 +27,7 @@ final class Chip extends Bit {
 	final float phase;
 	boolean rests;
 	/** Палуба, на которую он лёг, и где на ней, во дворе. */
-	@Nullable ClientConstruct deck;
+	@Nullable Hull deck;
 	Vec3 spot = Vec3.ZERO;
 
 	Chip(double x, double y, double z, double wayX, double wayY, double wayZ, Crumb of, RandomSource random) {

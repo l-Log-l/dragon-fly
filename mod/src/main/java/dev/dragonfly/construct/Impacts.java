@@ -1,8 +1,8 @@
 package dev.dragonfly.construct;
 
 import dev.dragonfly.api.ConstructEvents;
+import dev.dragonfly.construct.Blows.Blow;
 import dev.dragonfly.engine.protocol.Cracked;
-import dev.dragonfly.engine.protocol.Pose;
 import dev.dragonfly.engine.protocol.Smashed;
 import dev.dragonfly.engine.protocol.Struck;
 import dev.dragonfly.net.QuakePayload;
@@ -10,11 +10,7 @@ import dev.dragonfly.net.RubblePayload;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 import java.util.stream.IntStream;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
@@ -23,7 +19,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.TntBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.gameevent.GameEvent;
@@ -36,19 +31,11 @@ final class Impacts {
 	private static final int SHOWN = 32, SEEN = 128;
 	/** Столько тиков движок помнит трещину, и столько же её показывает игра. */
 	private static final int HEAL = 400;
-	/** Слышно не больше стольких ударов за тик, а одну и ту же пару — не чаще раза в столько тиков. */
-	private static final int HEARD = 8, PAUSE = 4;
+
 	private record Broken(long of, BlockPos block, long by, float speed) {
 	}
 
 	private record Damaged(long of, BlockPos block, float part) {
-	}
-
-	/** Удар двух тел за тик. {@code normal} — от второго к первому. */
-	private record Blow(long a, long b, BlockPos blockA, BlockPos blockB, Vec3 point, Vec3 normal, double energy, double mass) {
-	}
-
-	private record Pair(long a, long b) {
 	}
 
 	private static final class Crack {
@@ -68,10 +55,7 @@ final class Impacts {
 	private final List<Damaged> damaged = new ArrayList<>();
 	/** Что за этот тик разлетелось на осколки. */
 	private final List<RubblePayload.Piece> rubble = new ArrayList<>();
-	private final Map<Pair, Blow> blows = new HashMap<>();
-	/** Когда пара тел ударялась в последний раз и с какой силой. */
-	private final Map<Pair, Blow> heard = new HashMap<>();
-	private long quietUntil;
+	private final Blows blows = new Blows();
 	private final Long2ObjectOpenHashMap<Crack> cracks = new Long2ObjectOpenHashMap<>();
 	/** Номера трещин отрицательные: положительные игра раздаёт тем, кто копает. */
 	private int lastCrack = Integer.MIN_VALUE;
@@ -86,12 +70,7 @@ final class Impacts {
 	// что сказал движок
 
 	void struck(Struck now) {
-		if (now.energy >= Tremor.QUIET) {
-			// масса, у которой с такой скоростью как раз столько энергии: столько и остановилось
-			blows.put(new Pair(Math.min(now.a, now.b), Math.max(now.a, now.b)), new Blow(now.a, now.b, new BlockPos(now.blockAX, now.blockAY, now.blockAZ),
-					new BlockPos(now.blockBX, now.blockBY, now.blockBZ), new Vec3(Pose.blocks(now.pointX), Pose.blocks(now.pointY), Pose.blocks(now.pointZ)),
-					new Vec3(now.normalX, now.normalY, now.normalZ), now.energy, 2 * now.energy / (now.speed * now.speed)));
-		}
+		blows.struck(now);
 	}
 
 	void smashed(Smashed now) {
@@ -105,9 +84,7 @@ final class Impacts {
 	// что случилось в игре
 
 	void act() {
-		if (!blows.isEmpty()) {
-			sound();
-		}
+		sound();
 		broken.forEach(this::smash);
 		broken.clear();
 		charges.tick();
@@ -215,30 +192,11 @@ final class Impacts {
 	// звук
 
 	private void sound() {
-		long now = level.getGameTime();
-		if (now >= quietUntil) {
-			heard.clear();
-			quietUntil = now + PAUSE;
-		}
-		List<Blow> loudest = new ArrayList<>(blows.values());
-		blows.clear();
-		loudest.sort(Comparator.comparingDouble(Blow::energy).reversed());
-		int left = HEARD;
-		for (Blow blow : loudest) {
-			Pair pair = new Pair(Math.min(blow.a, blow.b), Math.max(blow.a, blow.b));
-			Blow last = heard.get(pair);
-			// лёгкое дребезжит, и каждый его стук отдельно не слышен
-			if (blow.energy < Tremor.LEAST && last != null && blow.energy < last.energy * 4) {
-				continue;
-			}
-			if (left-- == 0) {
-				break;
-			}
-			heard.put(pair, blow);
+		for (Blow blow : blows.loud(level.getGameTime())) {
 			quake(blow);
-			BlockState a = state(blow.a, blow.blockA), loud = a == null ? state(blow.b, blow.blockB) : a;
+			BlockState a = state(blow.a(), blow.blockA()), loud = a == null ? state(blow.b(), blow.blockB()) : a;
 			if (loud != null) {
-				level.gameEvent(GameEvent.HIT_GROUND, blow.point, GameEvent.Context.of(loud));
+				level.gameEvent(GameEvent.HIT_GROUND, blow.point(), GameEvent.Context.of(loud));
 			}
 		}
 	}
@@ -246,13 +204,11 @@ final class Impacts {
 	/** Рассказывает об ударе всем, кому его слышно. */
 	private void quake(Blow told) {
 		Blow blow = fallen(told);
-		Tremor tremor = new Tremor(blow.energy, blow.mass);
-		double reach = tremor.reach();
-		BlockState air = Blocks.AIR.defaultBlockState();
-		QuakePayload message = new QuakePayload(constructs.step(), middle(blow, tremor.size()), blow.normal.toVector3f(), (float) blow.energy, (float) blow.mass,
-				Objects.requireNonNullElse(state(blow.b, blow.blockB), air), Objects.requireNonNullElse(state(blow.a, blow.blockA), air), Math.max(blow.a, 0));
+		ServerConstruct one = constructs.get(blow.a());
+		QuakePayload message = blow.told(constructs.step(), one == null ? null : one.frame(), one == null ? Vec3.ZERO : one.center(), state(blow.b(), blow.blockB()), state(blow.a(), blow.blockA()));
+		double reach = new Tremor(blow.energy(), blow.mass()).reach();
 		for (ServerPlayer player : level.players()) {
-			if (player.getEyePosition().closerThan(blow.point, reach) && ServerPlayNetworking.canSend(player, QuakePayload.TYPE)) {
+			if (player.getEyePosition().closerThan(blow.point(), reach) && ServerPlayNetworking.canSend(player, QuakePayload.TYPE)) {
 				ServerPlayNetworking.send(player, message);
 			}
 		}
@@ -260,25 +216,8 @@ final class Impacts {
 
 	/** Из двух конструкций падает та, что легче, а порядок у движка свой: без этого ядро, пробившее палубу, пылило бы вниз. */
 	private Blow fallen(Blow blow) {
-		ServerConstruct a = constructs.get(blow.a), b = constructs.get(blow.b);
-		boolean other = a != null && b != null && !b.pinned() && (a.pinned() || b.mass() < a.mass());
-		return other ? new Blow(blow.b, blow.a, blow.blockB, blow.blockA, blow.point, blow.normal.reverse(), blow.energy, blow.mass) : blow;
-	}
-
-	/**
-	 * Ударяется обычно угол, а грохочет и пылит всё, что упало: место удара сдвигают под его середину, но не дальше того, что остановилось. Если
-	 * упавшее накренилось, прижато не всё его дно, и середина прижатого — там, где до земли остался блок.
-	 */
-	private Vec3 middle(Blow blow, double size) {
-		ServerConstruct one = constructs.get(blow.a);
-		if (one == null) {
-			return blow.point;
-		}
-		Vec3 center = one.center(), aside = one.frame().out(center.x, center.y, center.z).subtract(blow.point);
-		aside = aside.subtract(blow.normal.scale(aside.dot(blow.normal)));
-		Vec3 up = one.frame().turnIn(blow.normal);
-		double flat = Math.min(Math.max(Math.abs(up.x), Math.max(Math.abs(up.y), Math.abs(up.z))), 1), lean = Math.sqrt(1 - flat * flat) / flat;
-		return blow.point.add(aside.scale(Math.min(1, Math.min(1.5 * size, 1 / Math.max(lean, 1e-6)) / Math.max(aside.length(), 1e-6))));
+		ServerConstruct a = constructs.get(blow.a()), b = constructs.get(blow.b());
+		return a != null && b != null && !b.pinned() && (a.pinned() || b.mass() < a.mass()) ? blow.reversed() : blow;
 	}
 
 	private @Nullable BlockState state(long body, BlockPos block) {

@@ -1,15 +1,25 @@
 package dev.dragonfly.block;
 
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import dev.dragonfly.DragonFly;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import java.io.IOException;
+import java.io.Reader;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -19,6 +29,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.ExtraCodecs;
+import net.minecraft.util.StrictJsonParser;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.level.block.Block;
@@ -151,6 +162,28 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 		sheets = List.copyOf(theirs);
 		resolve();
 		BlockTraits.forget();
+	}
+
+	/**
+	 * В главном меню датапаков ещё нет, а островку в настройках уже надо знать, что сколько весит и что бьётся: ему хватит материалов самого мода.
+	 * Как только мир откроется, их сменят настоящие.
+	 */
+	public static void prepare() {
+		if (!sheets.isEmpty()) {
+			return;
+		}
+		Path folder = FabricLoader.getInstance().getModContainer(DragonFly.ID).flatMap(mod -> mod.findPath("data/dragonfly/dragonfly/materials")).orElseThrow();
+		List<Sheet> own = new ArrayList<>();
+		try (Stream<Path> files = Files.list(folder)) {
+			for (Path file : files.sorted().toList()) {
+				try (Reader text = Files.newBufferedReader(file)) {
+					own.add(Sheet.CODEC.parse(JsonOps.INSTANCE, StrictJsonParser.parse(text)).getOrThrow());
+				}
+			}
+		} catch (IOException broken) {
+			throw new UncheckedIOException(broken);
+		}
+		accept(own);
 	}
 
 	/** Раскладывает материалы по блокам. Звать, когда теги уже на месте. */

@@ -86,10 +86,10 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(QuakePayload.TYPE, (payload, context) -> quakes.await(payload.step(), () -> quakes.strike(context.client(), payload)));
 		ClientPlayNetworking.registerGlobalReceiver(RubblePayload.TYPE, (payload, context) -> quakes.await(payload.step(), () -> quakes.scatter(context.client(), payload)));
 		ClientTickEvents.END_CLIENT_TICK.register(quakes::tick);
-		ClientTickEvents.END_CLIENT_TICK.register(Rubble.get()::tick);
+		ClientTickEvents.END_CLIENT_TICK.register(Rubble::tick);
 		ClientTickEvents.END_CLIENT_TICK.register(Studio.get()::tick);
-		WorldRenderEvents.AFTER_ENTITIES.register(context -> RubbleView.solid(context.consumers(), context.worldState().cameraRenderState.pos, part()));
-		WorldRenderEvents.END_MAIN.register(context -> RubbleView.clear(context.worldState(), part()));
+		WorldRenderEvents.AFTER_ENTITIES.register(context -> RubbleView.solid(Rubble.of(Minecraft.getInstance().level), context.consumers(), context.worldState().cameraRenderState.pos, part()));
+		WorldRenderEvents.END_MAIN.register(context -> RubbleView.clear(Rubble.of(Minecraft.getInstance().level), context.worldState(), part()));
 
 		GlueView glue = GlueView.get();
 		ClientPlayNetworking.registerGlobalReceiver(GluePayload.TYPE, (payload, context) -> glue.show(context.client().level, payload.patches()));

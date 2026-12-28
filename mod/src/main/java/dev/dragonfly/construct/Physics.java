@@ -3,7 +3,7 @@ package dev.dragonfly.construct;
 import dev.dragonfly.Tuning;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.engine.EngineWorld;
-import dev.dragonfly.engine.protocol.Bend;
+import dev.dragonfly.engine.Report;
 import dev.dragonfly.engine.protocol.Cracked;
 import dev.dragonfly.engine.protocol.Filled;
 import dev.dragonfly.engine.protocol.Head;
@@ -13,10 +13,7 @@ import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pressed;
 import dev.dragonfly.engine.protocol.Settings;
 import dev.dragonfly.engine.protocol.Smashed;
-import dev.dragonfly.engine.protocol.Snapped;
 import dev.dragonfly.engine.protocol.Struck;
-import dev.dragonfly.engine.protocol.Strung;
-import dev.dragonfly.engine.protocol.Torn;
 import dev.dragonfly.terrain.Terrain;
 import java.nio.ByteBuffer;
 import net.fabricmc.loader.api.FabricLoader;
@@ -33,14 +30,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /** Физика одного измерения: мир движка, рельеф для него и разговор с ним раз в тик. */
-public final class Physics implements AutoCloseable {
+public final class Physics implements AutoCloseable, Report.Listener {
 	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/physics");
 	/** Игровых секунд в тике. От {@code /tick rate} не зависит: замедлилась игра — замедлилась и физика. */
-	private static final float TICK = 0.05f;
+	public static final float TICK = 0.05f;
 	/** Настоящее тяготение, блоков/с². */
 	private static final double GRAVITY = 9.81;
 	/** Воздух у поверхности, кг в блоке, и какую его долю теряет каждый блок высоты. */
-	private static final float AIR = 1.225f, THINNING = 0.00012f;
+	public static final float AIR = 1.225f, THINNING = 0.00012f;
 	/** Последний край мира: по сторонам — там же, где и у игры, а вверх и вниз — откуда она возвращает игроков. */
 	private static final int EDGE = (int) WorldBorder.MAX_CENTER_COORDINATE, HIGHEST = Level.MAX_ENTITY_SPAWN_Y;
 
@@ -83,24 +80,13 @@ public final class Physics implements AutoCloseable {
 		}
 	}
 
-	private final Head head = new Head();
-	private final Moved moved = new Moved();
-	private final Filled filled = new Filled();
-	private final Struck struck = new Struck();
-	private final Smashed smashed = new Smashed();
-	private final Cracked cracked = new Cracked();
-	private final Loose loose = new Loose();
-	private final Snapped snapped = new Snapped();
-	private final Pressed pressed = new Pressed();
-	private final Strung strung = new Strung();
-	private final Bend bend = new Bend();
-	private final Torn torn = new Torn();
+	private final Report report = new Report();
 
 	Physics(ServerLevel level, ServerConstructs constructs) {
 		this.level = level;
 		this.constructs = constructs;
 		Settings settings = new Settings();
-		settings.gravity = (float) gravity();
+		settings.gravity = gravity();
 		settings.bottom = level.getMinSectionY();
 		settings.top = level.getMaxSectionY() + 1;
 		settings.laws = FabricLoader.getInstance().isDevelopmentEnvironment();
@@ -123,8 +109,13 @@ public final class Physics implements AutoCloseable {
 	}
 
 	/** Тяготение для конструкций, блоков/с². Существ оно не касается: их водит игра. */
-	static double gravity() {
-		return GRAVITY * Tuning.GRAVITY.get() / 100;
+	static float gravity() {
+		return gravity(Tuning.GRAVITY.get());
+	}
+
+	/** Столько сотых от настоящего. */
+	public static float gravity(int part) {
+		return (float) (GRAVITY * part / 100);
 	}
 
 	EngineWorld world() {
@@ -145,72 +136,73 @@ public final class Physics implements AutoCloseable {
 
 	/** Итоги последнего шага. */
 	public Head head() {
-		return head;
+		return report.head;
 	}
 
 	/** Забирает посчитанный шаг: новые позы, удары, просьбы движка. */
 	boolean settle() {
-		ByteBuffer report = world.finish();
-		if (report == null) {
+		ByteBuffer told = world.finish();
+		if (told == null) {
 			return false;
 		}
-		head.read(report);
-		for (int i = report.getInt(); i > 0; i--) {
-			moved.read(report);
-			constructs.moved(moved);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			filled.read(report);
-			constructs.filled(filled);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			struck.read(report);
-			constructs.impacts().struck(struck);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			smashed.read(report);
-			constructs.impacts().smashed(smashed);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			cracked.read(report);
-			constructs.impacts().cracked(cracked);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			loose.read(report);
-			constructs.parting().loose(loose, report);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			snapped.read(report);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			pressed.read(report);
-			constructs.flesh().pressed(pressed);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			strung.read(report);
-			for (int j = strung.bends; j > 0; j--) {
-				bend.read(report);
-			}
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			torn.read(report);
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			terrain.want(report.getInt(), report.getInt(), report.getInt());
-		}
-		for (int i = report.getInt(); i > 0; i--) {
-			terrain.forgotten(report.getInt(), report.getInt(), report.getInt());
-		}
-		for (String text : EngineWorld.texts(report)) {
-			LOG.warn("{}: {}", level.dimension().identifier(), text);
-		}
+		report.read(told, this);
 		constructs.refit(world);
 		return true;
 	}
 
+	@Override
+	public void moved(Moved now) {
+		constructs.moved(now);
+	}
+
+	@Override
+	public void filled(Filled now) {
+		constructs.filled(now);
+	}
+
+	@Override
+	public void struck(Struck now) {
+		constructs.impacts().struck(now);
+	}
+
+	@Override
+	public void smashed(Smashed now) {
+		constructs.impacts().smashed(now);
+	}
+
+	@Override
+	public void cracked(Cracked now) {
+		constructs.impacts().cracked(now);
+	}
+
+	@Override
+	public Report.@Nullable Cells loose(Loose now) {
+		return constructs.parting().loose(now);
+	}
+
+	@Override
+	public void pressed(Pressed now) {
+		constructs.flesh().pressed(now);
+	}
+
+	@Override
+	public void wanted(int x, int y, int z) {
+		terrain.want(x, y, z);
+	}
+
+	@Override
+	public void forgotten(int x, int y, int z) {
+		terrain.forgotten(x, y, z);
+	}
+
+	@Override
+	public void trouble(String text) {
+		LOG.warn("{}: {}", level.dimension().identifier(), text);
+	}
+
 	/** Отдаёт накопленное за тик и начинает шаг; считается он в фоне. */
 	void start() {
-		world.tune((float) gravity(), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
+		world.tune(gravity(), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
 		terrain.tell();
 		Walls now = Walls.of(level.getWorldBorder());
 		if (!now.equals(walls)) {

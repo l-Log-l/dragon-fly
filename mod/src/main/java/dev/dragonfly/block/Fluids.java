@@ -4,8 +4,6 @@ import dev.dragonfly.engine.protocol.Orders;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.world.attribute.EnvironmentAttributes;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -66,11 +64,10 @@ public final class Fluids {
 	}
 
 	/** Рассказывает движку обо всех. */
-	static void tell(Orders orders, Level level) {
+	static void tell(Orders orders, boolean fastLava) {
 		kinds().forEach((fluid, kind) -> {
 			if (fluid.is(FluidTags.LAVA)) {
-				// в Незере лава течёт втрое быстрее, как и в самой игре
-				orders.liquid(kind, LAVA, 1, level.environmentAttributes().getDimensionValue(EnvironmentAttributes.FAST_LAVA) ? 0.28f : 0.093f, 1);
+				orders.liquid(kind, LAVA, 1, fastLava ? 0.28f : 0.093f, 1);
 			} else {
 				orders.liquid(kind, WATER, 1, 1.4f, 0.3f);
 			}

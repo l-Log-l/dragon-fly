@@ -134,6 +134,8 @@ impl<const N: usize> Held<'_, N> {
     }
 }
 
+/// Помощников у груды не больше: пятый и дальше дольше ждут своей очереди у швов, чем считают, и быстрее с ними не выходит.
+const HANDS: usize = 4;
 /// Меньшая доля подвижности — уже округление: направление ничего не двигает.
 const FLOOR: f32 = 1e-6;
 
@@ -632,7 +634,7 @@ impl Sweeps {
         let work: Arc<dyn Work> = heap.clone();
         heap.relay.run(&**heap, || {
             if let Some(crew) = crew {
-                crew.call(work.clone(), crew.hands().min(self.parts - 1));
+                crew.call(work.clone(), crew.hands().min(self.parts - 1).min(HANDS));
             }
         });
         if let Some(crew) = crew {

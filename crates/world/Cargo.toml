@@ -15,3 +15,7 @@ watch = []
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[[example]]
+name = "phases"
+required-features = ["watch"]

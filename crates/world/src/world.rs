@@ -48,11 +48,13 @@ pub struct Settings {
     pub eager: bool,
     /// Засыпает ли в груде каждое тело само. Иначе — только вся груда разом: так медленнее, это для сравнения.
     pub naps: bool,
+    /// Помнить ли, чем тела способны коснуться, пока не сдвинулись, или всякий раз искать заново: ответ тот же до бита, это для сравнения.
+    pub sieve: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { gravity: 10.0, heights: [-4, 20], laws: false, breaks: true, effort: 0.6, threads: 0, greeting: Greeting::default(), eager: false, naps: true }
+        Settings { gravity: 10.0, heights: [-4, 20], laws: false, breaks: true, effort: 0.6, threads: 0, greeting: Greeting::default(), eager: false, naps: true, sieve: true }
     }
 }
 
@@ -150,6 +152,7 @@ impl World {
                 effort: settings.effort,
                 limit: Limit::Count,
                 laws: settings.laws,
+                sieve: settings.sieve,
                 breaks: settings.breaks,
                 small: settings.small(),
                 heights: settings.heights,

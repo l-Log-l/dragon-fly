@@ -76,13 +76,25 @@ fn burnt() -> f64 {
             #[link(name = "kernel32")]
             unsafe extern "system" {
                 pub safe fn GetCurrentProcess() -> isize;
-                pub safe fn GetProcessTimes(process: isize, born: &mut [u32; 2], died: &mut [u32; 2], kernel: &mut [u32; 2], user: &mut [u32; 2]) -> i32;
+                pub safe fn QueryProcessCycleTime(process: isize, cycles: &mut u64) -> i32;
             }
         }
-        let [mut born, mut died, mut kernel, mut user] = [[0u32; 2]; 4];
-        system::GetProcessTimes(system::GetCurrentProcess(), &mut born, &mut died, &mut kernel, &mut user);
-        // младшая и старшая половины, единица — 100 нс
-        [kernel, user].map(|t| (t[0] as u64 | (t[1] as u64) << 32) as f64 / 1e4).iter().sum()
+        /// Тактов счётчика в миллисекунде.
+        static PACE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        // Само время система ведёт кусками по 16 мс, а такты — точно. Их темп снимается один раз, пока работает один этот поток.
+        let cycles = || {
+            let mut cycles = 0;
+            system::QueryProcessCycleTime(system::GetCurrentProcess(), &mut cycles);
+            cycles
+        };
+        let pace = *PACE.get_or_init(|| {
+            let (start, was) = (Instant::now(), cycles());
+            while start.elapsed() < Duration::from_millis(100) {
+                std::hint::spin_loop();
+            }
+            (cycles() - was) as f64 / (start.elapsed().as_secs_f64() * 1e3)
+        });
+        cycles() as f64 / pace
     }
     #[cfg(not(windows))]
     {
@@ -98,6 +110,7 @@ fn main() {
     let one = |name: &str, usual: i32| said(name).last().copied().unwrap_or(usual);
     let clock = said("часы=").last().copied();
     rank::take(one("важность=", 1));
+    burnt();
     for neighbours in several("соседей=", vec![0, 15]) {
         for threads in several("потоков=", vec![1, 2, 4, 8]) {
             let effort = if clock.is_some() { Settings::default().effort } else { f32::INFINITY };

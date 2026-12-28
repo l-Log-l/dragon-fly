@@ -64,7 +64,7 @@ fn pens(threads: usize) {
     let seed = said("зерно=").and_then(|seed| seed.parse().ok()).unwrap_or(7);
     let seconds: usize = said("секунд=").and_then(|s| s.parse().ok()).unwrap_or(15);
     let effort = if said("весь").is_some() { f32::INFINITY } else { Settings::default().effort };
-    let settings = Settings { threads, effort, naps: said("разом").is_none(), ..Settings::default() };
+    let settings = Settings { threads, effort, naps: said("разом").is_none(), sieve: said("заново").is_none(), ..Settings::default() };
     for count in [100, 200, 400, 1000].into_iter().filter(|c| std::env::args().skip(2).filter_map(|a| a.parse::<i32>().ok()).last().is_none_or(|only| only == *c)) {
         let (mut w, ids) = pen(settings, count, &[STONE], seed);
         let (mut line, mut all, mut worst, mut slowed) = (String::new(), 0.0, 0.0f64, 0);

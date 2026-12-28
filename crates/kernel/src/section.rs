@@ -47,11 +47,12 @@ pub struct Block {
 pub struct Blocks {
     states: Vec<Block>,
     shapes: Vec<Shape>,
+    edition: u64,
 }
 
 impl Blocks {
     pub fn new() -> Blocks {
-        Blocks { states: Vec::new(), shapes: vec![Shape::empty(), Shape::cube()] }
+        Blocks { states: Vec::new(), shapes: vec![Shape::empty(), Shape::cube()], edition: 0 }
     }
 
     /// Добавляет форму. Пустая и целый блок всегда получают свои постоянные номера.
@@ -70,7 +71,16 @@ impl Blocks {
         while self.states.len() <= state as usize {
             self.states.push(Block::default());
         }
-        self.states[state as usize] = block;
+        if self.states[state as usize] != block {
+            self.states[state as usize] = block;
+            self.edition += 1;
+        }
+    }
+
+    /// Пока это число то же, у состояний прежние блоки.
+    #[inline]
+    pub fn edition(&self) -> u64 {
+        self.edition
     }
 
     /// Неизвестное состояние — воздух.

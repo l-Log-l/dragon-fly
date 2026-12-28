@@ -625,6 +625,7 @@ impl Group {
 
     /// Вынимает сломанные блоки: чьи они и какие.
     pub(crate) fn pierce(&mut self, ground: &Ground, mut holes: Vec<(u32, [i32; 3])>) {
+        self.pairs.iter_mut().for_each(|pair| pair.rouse());
         holes.sort_unstable();
         for &(whose, block) in &holes {
             let id = if whose == LAND { 0 } else { self.members[whose as usize].id };

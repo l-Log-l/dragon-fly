@@ -7,9 +7,9 @@ use crate::rot::{tests::random_rotation, Pose, Quat};
 use crate::section::tests::{blocks, FENCE, HONEY, RESIN, SLAB, STAIRS, STONE};
 use crate::volume::tests::body;
 
-type Cells = Vec<([i32; 3], u32)>;
+pub(super) type Cells = Vec<([i32; 3], u32)>;
 
-fn brick(from: [i32; 3], to: [i32; 3], state: u32) -> Cells {
+pub(super) fn brick(from: [i32; 3], to: [i32; 3], state: u32) -> Cells {
     let mut cells = Vec::new();
     for x in from[0]..to[0] {
         for y in from[1]..to[1] {
@@ -21,7 +21,7 @@ fn brick(from: [i32; 3], to: [i32; 3], state: u32) -> Cells {
     cells
 }
 
-fn ready(cells: &Cells, b: &Blocks) -> Volume {
+pub(super) fn ready(cells: &Cells, b: &Blocks) -> Volume {
     let mut v = body(cells, b);
     for i in 0..v.len() {
         v.prepare(i, b);
@@ -29,11 +29,11 @@ fn ready(cells: &Cells, b: &Blocks) -> Volume {
     v
 }
 
-fn at(x: f64, y: f64, z: f64) -> Point {
+pub(super) fn at(x: f64, y: f64, z: f64) -> Point {
     [x, y, z].map(|c| (c * BLOCK as f64).round() as i64)
 }
 
-fn pose(p: Point, rot: Quat) -> Frame {
+pub(super) fn pose(p: Point, rot: Quat) -> Frame {
     Pose { at: p, rot }.frame()
 }
 
@@ -41,7 +41,7 @@ fn yaw(angle: f64) -> Quat {
     turned([0.0, angle, 0.0])
 }
 
-fn turned(angle: [f64; 3]) -> Quat {
+pub(super) fn turned(angle: [f64; 3]) -> Quat {
     Quat::turn(angle.map(|c| (c / 2.0 * ROT_ONE as f64) as i32))
 }
 
@@ -51,7 +51,7 @@ fn touches(a: &Volume, b: &Volume, place: &Relative, blocks: &Blocks, known: &[K
     out
 }
 
-fn remembered(list: &[Touch]) -> Vec<Known> {
+pub(super) fn remembered(list: &[Touch]) -> Vec<Known> {
     let mut known: Vec<Known> = list.iter().map(|t| (t.name, t.plane)).collect();
     known.sort();
     known
@@ -350,7 +350,7 @@ fn far_from_origin_the_bits_are_the_same() {
 
 // ---- ничего не пропущено и ничего лишнего ----
 
-fn random_body(r: &mut Random, size: i64) -> Cells {
+pub(super) fn random_body(r: &mut Random, size: i64) -> Cells {
     loop {
         let side = [0; 3].map(|_| r.range(1, size + 1) as i32);
         let density = r.range(35, 101);
@@ -367,17 +367,17 @@ fn random_body(r: &mut Random, size: i64) -> Cells {
     }
 }
 
-struct Meeting {
-    a: Cells,
-    b: Cells,
-    apart: Frame,
-    rot: Quat,
-    spot: Point,
-    toward: [f64; 3],
+pub(super) struct Meeting {
+    pub a: Cells,
+    pub b: Cells,
+    pub apart: Frame,
+    pub rot: Quat,
+    pub spot: Point,
+    pub toward: [f64; 3],
 }
 
 /// Два случайных тела, подведённых друг к другу почти вплотную.
-fn meeting(r: &mut Random, blocks: &Blocks) -> Meeting {
+pub(super) fn meeting(r: &mut Random, blocks: &Blocks) -> Meeting {
     loop {
         let (a, b) = (random_body(r, 3), random_body(r, 4));
         let rot = match r.range(0, 4) {

@@ -5,6 +5,7 @@
 //! Матрица у обоих решений обычно одна.
 
 use crate::body::{Being, Body, Swift};
+use crate::case::Case;
 use crate::cord::{Strung, Tug};
 use crate::joint::Joint;
 use crate::math::{blocks, blocks3, columns, turned};
@@ -14,12 +15,13 @@ use crate::pool::{Chore, Team};
 use crate::footing::{Props, Push, STILL};
 use crate::route::Route;
 use crate::rubble::Rubble;
+use crate::sift::{agrees, sift, End, Sift, Tray, AIR, AROUND};
 use crate::slots::{Id, WALL};
 use crate::smash::{Scene, Smashed, Wear, CRUMBLE, ROUNDS};
 use crate::taut::Loom;
 use crate::watch::{clock, Phase};
 use crate::world::wider;
-use kernel::contact::{find, hold, Fence, Known, Limits, Relative, Scratch, Touch, SKIN};
+use kernel::contact::{find, hold, Fence, Known, Limits, Relative, SKIN};
 use kernel::fixed::{add, from_block, sub, Point, BLOCK, UNITS};
 use kernel::mass::Weights;
 use kernel::rot::{Frame, Quat};
@@ -106,6 +108,8 @@ pub(crate) struct Ground {
     pub limit: Limit,
     /// Проверять законы после каждого решения.
     pub laws: bool,
+    /// Как [`crate::Settings::sieve`].
+    pub sieve: bool,
     /// Ломаются ли блоки от ударов.
     pub breaks: bool,
     /// Куча из стольких тел спит только целиком, см. [`crate::rest`].
@@ -187,9 +191,10 @@ const ROLL: f32 = 0.01;
 /// Предел на тик меряется операциями, а не часами: иначе повтор на другой машине разошёлся бы. Цены сняты на падающих холмах, кучах и
 /// машинах; настоящее время тяжёлого тика от посчитанного по ним отличается меньше чем на треть.
 pub(crate) mod price {
-    /// Приложить угол к чужой грани, см. [`kernel::contact::Scratch::effort`].
-    pub const LOOK: u64 = 30;
-    pub const TOUCH: u64 = 200;
+    /// Посмотреть, чем касаются двое, и построить одно касание. Те, кому касаться нечем, не стоят ничего: сколько на них уйдёт, знает только
+    /// сито, а счёт от него зависеть не должен.
+    pub const PAIR: u64 = 1200;
+    pub const TOUCH: u64 = 400;
     /// Проверить, нужно ли касание, см. [`kernel::support`].
     pub const CHOOSE: u64 = 150;
     /// Посмотреть, прижаты ли блоки в точке пятна, и разделить удар между прижатыми.
@@ -247,16 +252,27 @@ impl Member {
     fn shoves(&self, other: &Member) -> bool {
         !self.waits && self.body.is_driven_on() && other.body.asleep()
     }
+
+    /// То же самое коротко: [`MOVES`], [`LED`], [`SLEEPS`].
+    fn stirs(&self) -> u8 {
+        self.moves() as u8 * MOVES | (!self.waits && self.body.is_driven_on()) as u8 * LED | self.body.asleep() as u8 * SLEEPS
+    }
 }
 
+const MOVES: u8 = 1;
+const LED: u8 = 2;
+const SLEEPS: u8 = 4;
+
 /// Что помнится о паре между подшагами: имена касаний и импульсы.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub(crate) struct Memory {
     pub known: Vec<Known>,
     pub pushes: Vec<V3>,
     pub time: f32,
     /// То же, что [`Pair::lull`]: здесь, пока группы нет.
     pub lull: Option<Box<Lull>>,
+    /// То же, что [`Pair::sift`]: здесь, пока группы нет.
+    pub sift: Option<Box<Sift>>,
 }
 
 impl Memory {
@@ -293,6 +309,7 @@ pub(crate) struct Lull {
 /// У бодрых.
 static AWAKE: Lull = Lull { rest: [STILL; 2], props: [Props { hold: 0.0, first: [0.0; 3], second: [0.0; 6] }; 2], flow: [STILL; 2] };
 
+#[derive(Default)]
 pub(crate) struct Pair {
     pub a: usize,
     pub b: Option<usize>,
@@ -300,11 +317,28 @@ pub(crate) struct Pair {
     /// Удары этой пары за тик: место в [`Group::hits`] и энергия самого сильного касания. Второй — о стену границы мира.
     pub hits: [Option<(u32, f32)>; 2],
     pub lull: Option<Box<Lull>>,
+    /// Чем эти двое способны коснуться. На их движение не влияет, поэтому в снимок не пишется.
+    pub sift: Option<Box<Sift>>,
+    /// Пока вместе они прошли за тик меньше, см. [`Desk::paths`], сито годно.
+    holds: f32,
+    /// И пока меньше этого — касаться им нечем: по просвету между коробками и по пустому ситу.
+    quiet: [f32; 2],
 }
 
 impl Pair {
     pub fn new(a: usize, b: Option<usize>, mut memory: Memory) -> Pair {
-        Pair { a, b, lull: memory.lull.take(), memory, hits: [None; 2] }
+        Pair { a, b, lull: memory.lull.take(), sift: memory.sift.take(), memory, ..Pair::default() }
+    }
+
+    /// Сколько прошли оба с начала тика.
+    fn gone(&self, paths: &[[f32; 2]]) -> [f32; 2] {
+        let (one, two) = (paths[self.a], self.b.map_or([0.0; 2], |b| paths[b]));
+        [one[0] + two[0], one[1] + two[1]]
+    }
+
+    /// Блоки сломались: что посчитано по ним раньше, то уже не годится.
+    pub fn rouse(&mut self) {
+        (self.holds, self.quiet) = (0.0, [0.0; 2]);
     }
 
     pub fn lull(&self) -> &Lull {
@@ -453,9 +487,14 @@ pub(crate) struct Desk {
     /// Что пары помнили до подшага и у каких пар это уже сохранено: подшаг, где что-то сломалось, считается заново.
     pub olds: Vec<Memory>,
     kept: Vec<bool>,
-    /// Коробки тел и у каких пар касания в этом подшаге уже найдены.
+    /// Коробки тел в осях мира и в своих и у каких пар касания в этом подшаге уже найдены.
     spaces: Vec<Option<[Point; 2]>>,
+    cases: Vec<Option<Case>>,
     found: Vec<bool>,
+    /// Сколько за тик прошла самая быстрая точка каждого тела, не меньше, блоков: своя и та, что не дальше [`AROUND`] от него.
+    paths: Vec<[f32; 2]>,
+    /// Кто движется, кого ведёт игра и кто спит: по биту.
+    stirs: Vec<u8>,
     /// Насколько подшаг давит на каждого спящего не так, как во сне, и какие пары с какой силой давят друг на друга.
     pub changes: Vec<Push>,
     pub presses: Vec<(usize, [Push; 2])>,
@@ -498,6 +537,8 @@ impl Group {
         desk.pressed.resize(self.members.len(), [0.0; 3]);
         desk.bruises.clear();
         desk.bruises.resize(self.members.len(), Bruise::default());
+        desk.paths.clear();
+        desk.paths.resize(self.members.len(), [0.0; 2]);
         self.lie();
         let mut done = 0;
         while done < self.substeps && !self.halted && (done == 0 || !self.over(ground, done, 0)) {
@@ -825,50 +866,68 @@ impl Group {
         let _clock = clock(Phase::Touch);
         if fresh {
             desk.spaces.clear();
-            desk.spaces.extend(self.members.iter().map(|m| m.body.space()));
+            desk.spaces.extend(self.members.iter().zip(&desk.frames).map(|(m, frame)| m.body.space_in(frame)));
+            desk.cases.clear();
+            desk.cases.extend(self.members.iter().zip(&desk.frames).map(|(m, frame)| Some(Case::new(&m.body.bounds?, frame))));
             desk.found.clear();
             desk.found.resize(self.pairs.len(), false);
         }
-        let (spaces, mut found) = (std::mem::take(&mut desk.spaces), std::mem::take(&mut desk.found));
         loop {
+            desk.stirs.clear();
+            desk.stirs.extend(self.members.iter().map(Member::stirs));
             let mut list = std::mem::take(&mut desk.list);
             list.clear();
-            for p in 0..self.pairs.len() {
-                let (a, b) = (self.pairs[p].a, self.pairs[p].b);
-                let moves = |i: usize| self.members[i].moves();
-                let shoves = |i: usize, k: usize| self.members[i].shoves(&self.members[k]);
-                if found[p] || !moves(a) && !b.is_some_and(|b| moves(b) || shoves(a, b) || shoves(b, a)) {
+            for (p, pair) in self.pairs.iter_mut().enumerate() {
+                let (one, two) = (desk.stirs[pair.a], pair.b.map_or(0, |b| desk.stirs[b]));
+                let shoves = |i: u8, k: u8| i & LED != 0 && k & SLEEPS != 0;
+                if desk.found[p] || (one | two) & MOVES == 0 && !shoves(one, two) && !shoves(two, one) {
                     continue;
                 }
-                found[p] = true;
+                desk.found[p] = true;
+                let gone = pair.gone(&desk.paths);
+                if gone[0] < pair.quiet[0] || gone[1] < pair.quiet[1] {
+                    // с тех пор, как искали, коснуться они не могли, а помнить им нечего
+                    if ground.laws {
+                        list.push(p);
+                    }
+                    continue;
+                }
+                // долго ли им ещё не касаться, если они порознь: прошлого раза хватает, чтобы угадать
+                let strangers = pair.memory.known.is_empty();
                 if !desk.kept[p] {
                     desk.kept[p] = true;
-                    std::mem::swap(&mut self.pairs[p].memory, &mut desk.olds[p]);
+                    std::mem::swap(&mut pair.memory, &mut desk.olds[p]);
                 }
-                if let Some(b) = b {
-                    let apart = match (&spaces[a], &spaces[b]) {
-                        (Some([la, ha]), Some([lb, hb])) => (0..3).any(|i| la[i] > hb[i] + BLOCK / 4 || lb[i] > ha[i] + BLOCK / 4),
-                        _ => true,
+                if let Some(b) = pair.b {
+                    let gap = match (&desk.spaces[pair.a], &desk.spaces[b]) {
+                        (Some([la, ha]), Some([lb, hb])) => [0, 1, 2].map(|i| (la[i] - hb[i]).max(lb[i] - ha[i])).into_iter().fold(i64::MIN, i64::max),
+                        _ => i64::MAX,
                     };
-                    if apart {
-                        self.pairs[p].memory.clear();
+                    let mut free = blocks(gap) - AIR;
+                    if gap <= BLOCK / 4 && ground.sieve && strangers {
+                        if let (Some(one), Some(two)) = (&desk.cases[pair.a], &desk.cases[b]) {
+                            free = one.apart(two) - AIR;
+                        }
+                    }
+                    if gap > BLOCK / 4 || free > 0.0 {
+                        pair.memory.clear();
+                        pair.quiet[0] = if ground.sieve { gone[0] + free } else { 0.0 };
                         continue;
                     }
                 }
                 list.push(p);
             }
-            let woken = self.hunt(ground, desk, &list, &spaces, time);
+            let woken = self.hunt(ground, desk, &list, time);
             desk.list = list;
             if woken.is_empty() {
                 break;
             }
             self.lift_beds(woken);
         }
-        (desk.spaces, desk.found) = (spaces, found);
     }
 
     /// Ищет касания этих пар; длинный список — вместе со свободными потоками. Отвечает, кого разбудить: их номера, как у [`Body::bed`].
-    fn hunt(&mut self, ground: &Ground, desk: &mut Desk, list: &[usize], spaces: &[Option<[Point; 2]>], time: f32) -> Vec<u32> {
+    fn hunt(&mut self, ground: &Ground, desk: &mut Desk, list: &[usize], time: f32) -> Vec<u32> {
         let team = desk.team.clone().filter(|_| list.len() >= 2 * PART);
         let size = if team.is_some() { PART } else { list.len().max(1) };
         let mut parts = std::mem::take(&mut desk.parts);
@@ -876,8 +935,8 @@ impl Group {
         for (part, list) in parts.iter_mut().zip(list.chunks(size)) {
             part.list.clear();
             part.list.extend_from_slice(list);
-            part.memories.clear();
-            part.memories.extend(list.iter().map(|&p| std::mem::take(&mut self.pairs[p].memory)));
+            part.pairs.clear();
+            part.pairs.extend(list.iter().map(|&p| std::mem::take(&mut self.pairs[p])));
             part.done = false;
         }
         let used = list.len().div_ceil(size);
@@ -885,32 +944,34 @@ impl Group {
             let spare = parts.split_off(used);
             let game = Game {
                 members: std::mem::take(&mut self.members),
-                pairs: std::mem::take(&mut self.pairs),
                 olds: std::mem::take(&mut desk.olds),
                 frames: std::mem::take(&mut desk.frames),
-                spaces: spaces.to_vec(),
+                spaces: std::mem::take(&mut desk.spaces),
+                paths: std::mem::take(&mut desk.paths),
                 terrain: self.terrain.take(),
                 time,
             };
             let (game, found) = team.share(game, parts, ground, &mut desk.tools);
-            (self.members, self.pairs, desk.olds, desk.frames, self.terrain) = (game.members, game.pairs, game.olds, game.frames, game.terrain);
+            (self.members, desk.olds, desk.frames, desk.spaces, desk.paths, self.terrain) = (game.members, game.olds, game.frames, game.spaces, game.paths, game.terrain);
             parts = found;
             parts.extend(spare);
         } else {
             let land = self.land(ground);
-            let near = Near { members: &self.members, pairs: &self.pairs, olds: &desk.olds, frames: &desk.frames, spaces, land, ground, time };
+            let near = Near { members: &self.members, olds: &desk.olds, frames: &desk.frames, spaces: &desk.spaces, paths: &desk.paths, land, ground, time };
             parts[..used].iter_mut().for_each(|part| near.search(part, &mut desk.tools));
         }
         let mut woken = Vec::new();
         for part in &mut parts[..used] {
-            for ((&p, memory), meets) in part.list.iter().zip(&mut part.memories).zip(&part.meets) {
-                self.pairs[p].memory = std::mem::take(memory);
-                let (a, Some(b)) = (self.pairs[p].a, self.pairs[p].b) else { continue };
-                let shoved = [(a, b), (b, a)].into_iter().filter(|&(i, k)| *meets && self.members[i].shoves(&self.members[k]));
+            for ((&p, pair), meets) in part.list.iter().zip(part.pairs.drain(..)).zip(&part.meets) {
+                let (a, b) = (pair.a, pair.b);
+                self.pairs[p] = pair;
+                let Some(b) = b.filter(|_| *meets) else { continue };
+                let shoved = [(a, b), (b, a)].into_iter().filter(|&(i, k)| self.members[i].shoves(&self.members[k]));
                 woken.extend(shoved.map(|(_, k)| self.members[k].body.bed));
             }
             desk.contacts.append(&mut part.contacts);
             self.effort += part.effort;
+            self.tally.broken += part.broken;
         }
         // память пар уже на месте: теперь можно и упасть вместе с тем, кто помогал
         assert!(parts[..used].iter().all(|part| part.done), "поиск касаний оборвался");
@@ -960,7 +1021,7 @@ impl Group {
         }
     }
 
-    fn travel(&mut self, desk: &Desk, time: f32) {
+    fn travel(&mut self, desk: &mut Desk, time: f32) {
         for (i, member) in self.members.iter_mut().enumerate() {
             let body = &mut member.body;
             body.before = desk.frames[i];
@@ -978,6 +1039,10 @@ impl Group {
                 velocity = scaled(&velocity, part);
                 spin = scaled(&spin, part);
             }
+            // с запасом на округления
+            let (run, swing) = (run * part + 1e-5, swing * part);
+            desk.paths[i][0] += run + swing * body.reach;
+            desk.paths[i][1] += run + swing * (body.reach + AROUND);
             let from = body.at;
             body.travel(&velocity, &spin, time);
             if body.is_free() {
@@ -1071,8 +1136,7 @@ const PART: usize = 32;
 #[derive(Default)]
 pub(crate) struct Tools {
     pub bench: Bench,
-    scratch: Scratch,
-    touches: Vec<Touch>,
+    tray: Tray,
     order: Vec<usize>,
     /// Какие нормали встретились у пары: нормаль, стена ли это, липкая ли грань, отскок.
     ways: Vec<([i32; 3], [bool; 2], f32)>,
@@ -1082,11 +1146,13 @@ pub(crate) struct Tools {
 #[derive(Default)]
 pub(crate) struct Part {
     pub list: Vec<usize>,
-    pub memories: Vec<Memory>,
+    pub pairs: Vec<Pair>,
     /// Касаются ли эти тела или коснутся за подшаг.
     meets: Vec<bool>,
     contacts: Vec<Contact>,
     effort: u64,
+    /// Сколько раз сито ответило не то, что полный поиск: так не бывает, но при [`Ground::laws`] это проверяется.
+    broken: u32,
     /// Проверены все.
     pub done: bool,
 }
@@ -1095,10 +1161,10 @@ pub(crate) struct Part {
 #[derive(Default)]
 pub(crate) struct Game {
     members: Vec<Member>,
-    pairs: Vec<Pair>,
     olds: Vec<Memory>,
     frames: Vec<Frame>,
     pub spaces: Vec<Option<[Point; 2]>>,
+    paths: Vec<[f32; 2]>,
     terrain: Option<Volume>,
     time: f32,
 }
@@ -1107,19 +1173,19 @@ impl Chore for Game {
     type Part = Part;
 
     fn act(&self, part: &mut Part, ground: &Ground, tools: &mut Tools, _: Option<&dyn Crew>) {
-        let Game { members, pairs, olds, frames, spaces, terrain, time } = self;
+        let Game { members, olds, frames, spaces, paths, terrain, time } = self;
         let land = terrain.as_ref().unwrap_or(&ground.terrain);
-        Near { members, pairs, olds, frames, spaces, land, ground, time: *time }.search(part, tools);
+        Near { members, olds, frames, spaces, paths, land, ground, time: *time }.search(part, tools);
     }
 }
 
 /// Поиск касаний: на что смотреть.
 struct Near<'a> {
     members: &'a [Member],
-    pairs: &'a [Pair],
     olds: &'a [Memory],
     frames: &'a [Frame],
     spaces: &'a [Option<[Point; 2]>],
+    paths: &'a [[f32; 2]],
     land: &'a Volume,
     ground: &'a Ground,
     time: f32,
@@ -1129,35 +1195,61 @@ impl Near<'_> {
     fn search(&self, part: &mut Part, tools: &mut Tools) {
         part.contacts.clear();
         part.meets.clear();
-        part.effort = 0;
-        for (&p, memory) in part.list.iter().zip(&mut part.memories) {
-            part.meets.push(self.pair(p, memory, &mut part.contacts, &mut part.effort, tools));
+        (part.effort, part.broken) = (0, 0);
+        for i in 0..part.list.len() {
+            let meets = self.pair(i, part, tools);
+            part.meets.push(meets);
         }
         part.done = true;
     }
 
-    /// Касания одной пары. `true` — тела касаются или коснутся за подшаг, а не просто близко.
-    fn pair(&self, p: usize, memory: &mut Memory, contacts: &mut Vec<Contact>, effort: &mut u64, tools: &mut Tools) -> bool {
+    /// Касания `i`-й пары в доле. `true` — тела касаются или коснутся за подшаг, а не просто близко.
+    fn pair(&self, i: usize, part: &mut Part, tools: &mut Tools) -> bool {
+        let Part { list, pairs, contacts, effort, broken, .. } = part;
+        let (p, pair) = (list[i], &mut pairs[i]);
         let (ground, time, old) = (self.ground, self.time, &self.olds[p]);
-        let (a, b) = (self.pairs[p].a, self.pairs[p].b);
+        let (a, b, gone) = (pair.a, pair.b, pair.gone(self.paths));
         let body_a = &self.members[a].body;
-        let frame_b = b.map_or(Frame::WORLD, |b| self.frames[b]);
+        let (frame_a, frame_b) = (&self.frames[a], b.map_or(Frame::WORLD, |b| self.frames[b]));
         let (volume_b, before_b) = match b {
             Some(b) => (&self.members[b].body.volume, &self.members[b].body.before),
             None => (self.land, &Frame::WORLD),
         };
-        let place = Relative::new(&self.frames[a], &frame_b, &body_a.before, before_b);
         let fresh = body_a.wrecks > 0 || b.is_some_and(|b| self.members[b].body.wrecks > 0);
         let limits = Limits { fresh, ..Limits::default() };
-        let Tools { scratch, touches, order, ways, .. } = tools;
-        find(&body_a.volume, volume_b, &place, &ground.blocks, &limits, &old.known, scratch, touches);
-        // стена границы — те же касания, что с рельефом: их держит одна память
-        if b.is_none() && self.spaces[a].is_some_and(|space| ground.walled(&wider(space, limits.depth))) {
-            hold(&ground.fences, &body_a.volume, &place, &limits, &old.known, touches);
+        let Tools { tray, order, ways, .. } = tools;
+        let place = || Relative::new(frame_a, &frame_b, &body_a.before, before_b);
+        let ends = [End { volume: &body_a.volume, frame: frame_a, member: Some(&self.members[a]) }, End { volume: volume_b, frame: &frame_b, member: b.map(|b| &self.members[b]) }];
+        // стена границы — те же касания, что с рельефом
+        let walled = |by: i64| b.is_none() && self.spaces[a].is_some_and(|space| ground.walled(&wider(space, limits.depth + by)));
+        if gone[0] < pair.quiet[0] || gone[1] < pair.quiet[1] {
+            // сюда такие попадают только при включённых законах: искать здесь нечего, и это надо проверить
+            *broken += (walled(0) || !agrees(&[], [0; 3], &body_a.volume, volume_b, &place(), &ground.blocks, &limits, &[])) as u32;
+            return false;
         }
-        *effort += scratch.effort() * price::LOOK + touches.len() as u64 * price::TOUCH;
-
+        let sifted = if fresh || !ground.sieve { None } else { sift(&mut pair.sift, &mut pair.holds, ends[0], ends[1], gone[1], &ground.blocks, &limits, time, tray) };
+        let anchor = sifted.unwrap_or_else(|| {
+            let place = place();
+            find(&body_a.volume, volume_b, &place, &ground.blocks, &limits, &old.known, &mut tray.scratch, &mut tray.touches);
+            place.anchor
+        });
+        if ground.laws && sifted.is_some() {
+            *broken += !agrees(&tray.touches, anchor, &body_a.volume, volume_b, &place(), &ground.blocks, &limits, &old.known) as u32;
+        }
+        let touches = &mut tray.touches;
+        if walled(0) {
+            hold(&ground.fences, &body_a.volume, &Relative::from(anchor, frame_a, &body_a.before), &limits, &old.known, touches);
+        }
+        let memory = &mut pair.memory;
         memory.clear();
+        if touches.is_empty() {
+            memory.time = old.time;
+            // пока сито годно, тела проходят меньше блока
+            let idle = sifted.is_some() && pair.sift.as_ref().is_some_and(|sift| sift.is_empty()) && !walled(BLOCK);
+            pair.quiet[1] = if idle { pair.holds } else { 0.0 };
+            return false;
+        }
+        *effort += price::PAIR + touches.len() as u64 * price::TOUCH;
         order.clear();
         order.extend(0..touches.len());
         order.sort_unstable_by_key(|&i| (touches[i].name, touches[i].plane));
@@ -1166,7 +1258,7 @@ impl Near<'_> {
         memory.time = old.time;
 
         let axes_b = columns(&frame_b.axes);
-        let anchor = place.anchor.map(from_block);
+        let anchor = anchor.map(from_block);
         let gentle = body_a.gentle || b.is_some_and(|b| self.members[b].body.gentle);
         // легла грань — углы уже ни при чём
         let flat = touches.iter().any(|t| t.area > 0);
@@ -1176,11 +1268,18 @@ impl Near<'_> {
         for touch in touches.iter() {
             let normal = turned(&axes_b, &touch.normal.map(crate::math::unit));
             let point = frame_b.point(add(anchor, touch.point));
-            let material = |volume: &Volume, at: [i32; 3]| {
-                ground.materials.get(ground.blocks.state(state_at(volume, at)).material as usize).copied().unwrap_or_default()
-            };
             let wall = touch.is_wall();
-            let (ma, mb) = (material(&body_a.volume, touch.block_a), if wall { SMOOTH } else { material(volume_b, touch.block_b) });
+            let blocks_here = [touch.block_a, touch.block_b];
+            let stuff = || {
+                let of = |volume: &Volume, at: [i32; 3]| ground.blocks.state(state_at(volume, at)).material;
+                [of(&body_a.volume, touch.block_a), if wall { 0 } else { of(volume_b, touch.block_b) }]
+            };
+            let stuff = match pair.sift.as_mut().filter(|_| sifted.is_some() && !wall) {
+                Some(sift) => sift.stuff(contacts.len() - first, blocks_here, stuff),
+                None => stuff(),
+            };
+            let [ma, mb] = stuff.map(|number| ground.materials.get(number as usize).copied().unwrap_or_default());
+            let mb = if wall { SMOOTH } else { mb };
             let known = old.known.partition_point(|k| k.0 < touch.name);
             let known = (known < old.known.len() && old.known[known].0 == touch.name).then_some(known);
             let one = if normal[1].abs() < 0.7 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
@@ -1211,7 +1310,7 @@ impl Near<'_> {
                 normal,
                 side: [side, cross(&normal, &side)],
                 point,
-                blocks: [touch.block_a, touch.block_b],
+                blocks: blocks_here,
                 gap: blocks(touch.gap),
                 friction: ma.friction.min(mb.friction),
                 bounce,

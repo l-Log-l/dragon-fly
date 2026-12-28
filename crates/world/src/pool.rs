@@ -14,16 +14,13 @@
 use crate::group::{Desk, Ground, Group, Limit, Tools};
 use solver::crew::{Crew, Work};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, TryLockError};
 use std::thread::{yield_now, Builder, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Работы меньше этой другому потоку не отдают: разбудить его дольше, чем посчитать самому. Единица — тело за подшаг.
 const WORTH: usize = 40;
-/// Столько помощник ещё поглядывает на доску, прежде чем уснуть. За одной работой большой кучи сразу идёт следующая, а разбудить поток
-/// стоит десятки микросекунд — как раз столько она и длится.
-const LINGER: Duration = Duration::from_micros(100);
 
 /// Что делает каждый новый поток движка, прежде чем взяться за работу. Важность потока — дело системы: просит её мост, сам мир о ней не знает.
 #[derive(Clone, Copy, Debug)]
@@ -168,10 +165,6 @@ struct Shared {
     bell: Condvar,
     /// Сколько потоков, кроме того, кто зовёт.
     hands: usize,
-    /// Сколько раз на доску что-то вешали. Меняется под её замком.
-    news: AtomicU32,
-    /// Сколько потоков поглядывает на доску не засыпая.
-    awake: AtomicUsize,
 }
 
 pub(crate) struct Pool {
@@ -192,12 +185,11 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
-    /// Вешает работу на доску и зовёт стольких помощников. Кто не спит, увидит её сам, звонят только остальным.
+    /// Вешает работу на доску и зовёт стольких помощников. Кто не спит, увидит её сам, как освободится.
     fn call(&self, count: usize, put: impl FnOnce(&mut Board)) {
         let mut board = lock(&self.board);
         put(&mut board);
-        self.news.fetch_add(1, Ordering::Release);
-        let rings = count.saturating_sub(self.awake.load(Ordering::Relaxed)).min(board.asleep);
+        let rings = count.min(board.asleep);
         drop(board);
         (0..rings).for_each(|_| self.bell.notify_one());
     }
@@ -207,28 +199,13 @@ impl Shared {
         self.call(count, |board| board.aids.push((aid, count)));
     }
 
-    /// Ждёт звонка.
+    /// Ждёт звонка. Помощник без дела засыпает сразу: сколько бы он ни поглядывал на доску, работа от этого быстрее не шла, а процессор он
+    /// отнимал у других.
     fn sleep<'a>(&self, mut board: MutexGuard<'a, Board>) -> MutexGuard<'a, Board> {
         board.asleep += 1;
         board = self.bell.wait(board).unwrap_or_else(PoisonError::into_inner);
         board.asleep -= 1;
         board
-    }
-
-    /// Ждёт работы: сначала поглядывает на доску, потом засыпает.
-    fn rest<'a>(&'a self, board: MutexGuard<'a, Board>) -> MutexGuard<'a, Board> {
-        let seen = self.news.load(Ordering::Relaxed);
-        drop(board);
-        self.awake.fetch_add(1, Ordering::Relaxed);
-        let start = Instant::now();
-        while self.news.load(Ordering::Acquire) == seen && start.elapsed() < LINGER {
-            // своё место уступает всякому, кому оно нужно
-            yield_now();
-        }
-        self.awake.fetch_sub(1, Ordering::Relaxed);
-        let board = lock(&self.board);
-        // работу вешают под замком: если новостей нет и теперь, звонок мимо не пройдёт
-        if self.news.load(Ordering::Relaxed) == seen && !board.closed { self.sleep(board) } else { board }
     }
 }
 
@@ -454,7 +431,7 @@ fn serve(shared: &Arc<Shared>) {
             drop(board);
             aid.help(&mut desk.tools);
         } else {
-            board = shared.rest(board);
+            board = shared.sleep(board);
             continue;
         }
         board = lock(&shared.board);
@@ -473,6 +450,8 @@ impl Drop for Pool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::group::{Game, Pair, Part};
 
@@ -591,7 +570,7 @@ mod tests {
             parts.resize_with(40, Part::default);
             // пары с таким номером нет
             parts[round % 40].list = vec![round];
-            parts[round % 40].memories = vec![Default::default()];
+            parts[round % 40].pairs = vec![Default::default()];
             let (game, parts) = team.share(game, parts, &Ground::default(), &mut Tools::default());
             assert_eq!((game.spaces.len(), parts.len()), (5, 40));
             // дальше сорвавшейся могли и не дойти: группа всё равно не досчитана

@@ -4,7 +4,14 @@ use crate::features::Features;
 use crate::fixed::{block, fraction, Point, UNITS, UNIT_SHIFT};
 use crate::section::{cell, Blocks, Rows, Section, ROWS};
 use crate::shape::EMPTY;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+/// Следующее издание. Ни у двух разных секций, ни у двух разных тел оно не совпадёт, а само число ничего не значит.
+fn edition() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 /// Секция и всё, что про неё посчитано. Блоки и углы на месте не меняются, а только заменяются: копия тела держит те же самые.
 #[derive(Clone)]
@@ -19,6 +26,8 @@ pub struct Entry {
     pub large_near: u8,
     /// Когда секция была нужна в последний раз; счёт ведёт владелец.
     pub used: u32,
+    /// Другое, как только сменилось что-нибудь из этого: блоки, углы и рёбра, формы по соседству. См. [`Volume::edition`].
+    pub edition: u64,
 }
 
 /// Секции по номеру `SectionPos`: открытая адресация, без выделений при поиске.
@@ -28,6 +37,7 @@ pub struct Volume {
     entries: Vec<Entry>,
     /// Секций с формами, выходящими за клетку.
     large: usize,
+    edition: u64,
 }
 
 /// Номер секции одним числом, как `SectionPos.asLong`.
@@ -49,7 +59,13 @@ fn around(at: [i32; 3], i: i32) -> [i32; 3] {
 
 impl Volume {
     pub fn new() -> Volume {
-        Volume { table: vec![0; 16], entries: Vec::new(), large: 0 }
+        Volume { table: vec![0; 16], entries: Vec::new(), large: 0, edition: edition() }
+    }
+
+    /// Издание: пока оно то же, в теле не сменилось ничего. По нему узнают, верно ли ещё посчитанное раньше.
+    #[inline]
+    pub fn edition(&self) -> u64 {
+        self.edition
     }
 
     pub fn len(&self) -> usize {
@@ -110,7 +126,7 @@ impl Volume {
             }
             None => {
                 let large_near = self.large_around(at);
-                self.entries.push(Entry { at, section, features: None, bounds, large_near, used: 0 });
+                self.entries.push(Entry { at, section, features: None, bounds, large_near, used: 0, edition: 0 });
                 if self.entries.len() * 2 > self.table.len() {
                     self.rebuild(self.table.len() * 2);
                 } else {
@@ -202,13 +218,18 @@ impl Volume {
     /// перемены достают.
     fn changed(&mut self, at: [i32; 3], cells: &Rows, was_large: bool, large: bool) {
         self.large = self.large + large as usize - was_large as usize;
+        self.edition = edition();
         let reach = if large || was_large { 2 } else { 1 };
         for i in 0..27 {
             if let Some(index) = self.find(around(at, i)) {
                 let entry = &mut self.entries[index];
                 entry.large_near = entry.large_near + large as u8 - was_large as u8;
-                if entry.features.is_some() && touches_side(cells, [i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1], reach) {
+                let stale = entry.features.is_some() && touches_side(cells, [i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1], reach);
+                if stale {
                     entry.features = None;
+                }
+                if stale || large != was_large || i == 13 {
+                    entry.edition = self.edition;
                 }
             }
         }
@@ -227,7 +248,9 @@ impl Volume {
     pub fn prepare(&mut self, index: usize, blocks: &Blocks) {
         if self.entries[index].features.is_none() {
             let found = Features::find(&self.hood(self.entries[index].at), blocks);
+            self.edition = edition();
             self.entries[index].features = Some(Arc::new(found));
+            self.entries[index].edition = self.edition;
         }
     }
 

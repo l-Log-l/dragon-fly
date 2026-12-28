@@ -408,7 +408,7 @@ impl World {
         }
         for mut pair in group.pairs {
             if !pair.memory.known.is_empty() || pair.lull().rest != [STILL; 2] {
-                pair.memory.lull = pair.lull;
+                (pair.memory.lull, pair.memory.sift) = (pair.lull, pair.sift);
                 self.memory.insert((ids[pair.a], pair.b.map_or(0, |b| ids[b])), pair.memory);
             }
         }

@@ -33,17 +33,6 @@ class FoleyTest {
 
 	private static final Foley.Depth DEPTH = new Foley.Depth(List.of(knock(5, 100, 0.08)), List.of(knock(6, 150, 0.1)));
 
-	/** Середина спектра, Гц. */
-	private static double bright(Tape tape) {
-		double steep = 0, all = 0;
-		for (int i = 1; i < tape.end(); i++) {
-			double step = tape.data[i] - tape.data[i - 1];
-			steep += step * step;
-			all += tape.data[i] * tape.data[i];
-		}
-		return Tape.RATE / (2 * Math.PI) * Math.sqrt(steep / all);
-	}
-
 	/** Громкость этих долей секунды. */
 	private static double level(Tape tape, double from, double to) {
 		double sum = 0;
@@ -107,7 +96,7 @@ class FoleyTest {
 		for (int i = 0; i < 3; i++) {
 			for (int seed = 0; seed < 8; seed++) {
 				Tape tape = Foley.strike(new Blow(masses[i] * 200, masses[i]), stone, stone, new Random(seed));
-				bright[i] += bright(tape) / 8;
+				bright[i] += Meter.bright(tape) / 8;
 				lasts[i] += tape.seconds() / 8;
 			}
 		}
@@ -120,8 +109,8 @@ class FoleyTest {
 		Blow blow = new Blow(1.4e7, 7e4);
 		double hard = 0, soft = 0;
 		for (int seed = 0; seed < 8; seed++) {
-			hard += bright(Foley.strike(blow, voice(0.95, true), voice(0.95, true), new Random(seed)));
-			soft += bright(Foley.strike(blow, voice(0.1, false), voice(0.95, true), new Random(seed)));
+			hard += Meter.bright(Foley.strike(blow, voice(0.95, true), voice(0.95, true), new Random(seed)));
+			soft += Meter.bright(Foley.strike(blow, voice(0.1, false), voice(0.95, true), new Random(seed)));
 		}
 		assertTrue(soft < 0.7 * hard, "%.0f против %.0f".formatted(soft / 8, hard / 8));
 	}
@@ -134,7 +123,7 @@ class FoleyTest {
 		own.add(take, 1, 0, 1);
 		slow.add(take, 0.5, 0, 1);
 		assertEquals(2, slow.seconds() / own.seconds(), 0.01);
-		assertEquals(2, bright(own) / bright(slow), 0.1);
+		assertEquals(2, Meter.bright(own) / Meter.bright(slow), 0.1);
 		for (Take.Grain grain : take.grains) {
 			assertTrue(grain.from() >= Take.EDGE && grain.to() <= take.data.length - Take.EDGE && grain.gain() > 0 && Double.isFinite(grain.gain()));
 			Tape bit = new Tape(0.5);
@@ -190,8 +179,8 @@ class FoleyTest {
 			Tape tape = new Tape(1);
 			tape.add(knock(8, 8000, 0.1), 1, 0, 1);
 			way.carry(tape, new Tape(0));
-			assertTrue(bright(tape) < 0.85 * last, way.toString());
-			last = bright(tape);
+			assertTrue(Meter.bright(tape) < 0.85 * last, way.toString());
+			last = Meter.bright(tape);
 		}
 	}
 }

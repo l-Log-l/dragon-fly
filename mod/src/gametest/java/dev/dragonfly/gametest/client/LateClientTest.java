@@ -71,6 +71,12 @@ public class LateClientTest implements FabricClientGameTest {
 			String slow = watch("сервер вчетверо медленнее", 0.45, 0.08, () -> slow(24, 4));
 			System.out.println("ОПОЗДАНИЕ: " + String.join("; ", even, one, five, again, slow));
 			Late.open();
+			// сервер замер, а игрок об этом ещё не слышал и ведёт палубу наугад. Вернулась ли она, проверит Hush
+			fly(150);
+			Late.shut();
+			server.runCommand("tick freeze");
+			context.waitTicks(5);
+			Late.open();
 		} finally {
 			Late.open();
 		}

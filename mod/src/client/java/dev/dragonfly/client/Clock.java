@@ -22,6 +22,8 @@ final class Clock {
 	private static final double REPAY = 0.1, REFILL = 0.03;
 	/** На столько за тик, самое большее, часы ускоряются: замерший корабль трогается без рывка. */
 	static final double EASE = 0.2;
+	/** Не сбывшуюся догадку берут назад, столько шагов за тик. */
+	static final double BACK = 0.25;
 	/** Отставшие ещё сильнее часы не подводят, а переставляют. */
 	private static final double LOST = 40;
 	/** Больше тиков за один кадр — запнулась сама игра, и вести тут ни при чём. */
@@ -148,8 +150,16 @@ final class Clock {
 		return was;
 	}
 
-	/** Ждут ли вестей о том, кто двигался на шаге {@code step}. О ком сервер промолчал, тот стоит. */
-	boolean awaits(int step) {
-		return flows && step == last;
+	/**
+	 * До какого шага довести показ того, о ком последняя весть была на шаге {@code step}, если уже показан {@code reached}.
+	 *
+	 * <p>Назад показ не идёт, кроме одного случая: его путь показали наугад, а сервер о нём промолчал, то есть он стоял. Скорость при нём может
+	 * и остаться — замер весь мир или впереди не загружено, — поэтому без возврата палуба так и висела бы в стороне от настоящей.
+	 */
+	double goal(int step, double reached) {
+		if (flows && step == last) {
+			return Math.max(now, reached);
+		}
+		return reached > step ? Math.max(reached - BACK, step) : Math.max(Math.min(now, step), reached);
 	}
 }

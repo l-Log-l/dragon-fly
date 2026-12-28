@@ -187,6 +187,25 @@ class ClockTest {
 		}
 	}
 
+	/** Показали наугад, а сервер, оказывается, замер: показ понемногу возвращается к последней вести и дальше не уходит. */
+	@Test
+	void a_wrong_guess_is_taken_back() {
+		Viewer viewer = settled();
+		for (int i = 0; i < 5; i++) {
+			viewer.tick(0);
+		}
+		double shown = viewer.clock.goal(viewer.sent, viewer.clock.now());
+		assertTrue(shown > viewer.sent + 1, "наугад не показали: " + (shown - viewer.sent));
+		viewer.clock.heard(viewer.sent, false);
+		for (int i = 0; i < Clock.LOAN / Clock.BACK; i++) {
+			viewer.clock.tick(true);
+			double next = viewer.clock.goal(viewer.sent, shown);
+			assertTrue(next <= shown && next >= shown - Clock.BACK, "с " + shown + " до " + next);
+			shown = next;
+		}
+		assertEquals(viewer.sent, shown);
+	}
+
 	/** Запнулась сама игра: десять тиков за один кадр. О сети это ничего не говорит. */
 	@Test
 	void a_hiccup_of_the_game_is_not_blamed_on_news() {

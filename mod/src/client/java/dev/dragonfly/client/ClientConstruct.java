@@ -186,10 +186,11 @@ public final class ClientConstruct extends Construct {
 	void advance(Clock clock) {
 		Moment last = moments.getLast();
 		reached = Math.max(reached, Math.min(clock.was(), stood));
-		double goal = Math.max(clock.awaits(last.step) ? clock.now() : Math.min(clock.now(), last.step), reached), lived = at(reached).lived;
+		double goal = clock.goal(last.step, reached), lived = at(reached).lived;
 		reached = goal;
 		Moment here = at(goal);
-		pace = here.lived - lived;
+		// пока догадку берут назад, время для неё стоит
+		pace = Math.max(here.lived - lived, 0);
 		advance(here.frame);
 		were = are;
 		are = here.fills;

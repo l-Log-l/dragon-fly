@@ -21,7 +21,7 @@ public class Probe implements ModInitializer {
 
 	private Construct ship;
 	private Vec3 from;
-	private int ticks;
+	private int tries, ticks;
 
 	@Override
 	public void onInitialize() {
@@ -45,15 +45,20 @@ public class Probe implements ModInitializer {
 		ServerLevel level = server.overworld();
 		if (ship == null) {
 			if (level.isPositionEntityTicking(PLACE)) {
-				// все вставки мода в классы игры находят своё место и под этими именами
-				MixinEnvironment.getCurrentEnvironment().audit();
-				BlockPos.betweenClosed(PLACE, PLACE.offset(2, 0, 2)).forEach(pos -> level.setBlockAndUpdate(pos, Blocks.OAK_PLANKS.defaultBlockState()));
+				if (tries == 0) {
+					// все вставки мода в классы игры находят своё место и под этими именами
+					MixinEnvironment.getCurrentEnvironment().audit();
+					BlockPos.betweenClosed(PLACE, PLACE.offset(2, 0, 2)).forEach(pos -> level.setBlockAndUpdate(pos, Blocks.OAK_PLANKS.defaultBlockState()));
+				}
 				try {
 					ship = Construct.launch(level, PLACE);
+					from = ship.bounds().getCenter();
 				} catch (AssemblyException e) {
-					throw new IllegalStateException(e);
+					// рамки и картины игра поднимает с диска позже, чем блоки чанка
+					if (++tries == 100) {
+						throw new IllegalStateException(e);
+					}
 				}
-				from = ship.bounds().getCenter();
 			}
 		} else if (++ticks == 20) {
 			double fell = from.y - ship.bounds().getCenter().y;

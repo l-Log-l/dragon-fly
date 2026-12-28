@@ -84,10 +84,14 @@ fn absurd_numbers_do_not_break_the_world() {
                     let (stiffness, damping, most) = (wild(&mut r).abs(), wild(&mut r).abs(), wild(&mut r).abs());
                     if let Some(joint) = w.joint_mut(joints[(r.next() % 3) as usize]) {
                         let axis = (r.next() % 6) as usize;
-                        joint.drives[axis] = Some(if r.next() % 2 == 0 {
-                            Drive::Speed { speed: wild(&mut r), most }
-                        } else {
-                            Drive::Spring { to: wild(&mut r), stiffness, damping, most }
+                        let (to, speed, weights) = (wild(&mut r), wild(&mut r), -most);
+                        joint.drives[axis] = Some(match r.next() % 6 {
+                            0 => Drive::Speed { speed, most },
+                            1 => Drive::Speed { speed, most: weights },
+                            2 => Drive::Spring { to, stiffness, damping, most },
+                            3 => Drive::Reach { to, speed: speed.abs(), most },
+                            4 => Drive::Reach { to, speed: speed.abs(), most: weights },
+                            _ => Drive::Swing { to, hertz: stiffness, damping, most: weights },
                         });
                     }
                 }

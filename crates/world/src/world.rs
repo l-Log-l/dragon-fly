@@ -804,9 +804,13 @@ impl World {
         self.bodies.get_mut(id).map(|body| body.twist(torque)).is_some()
     }
 
-    /// Удар: импульс (кг·блок/с) в точке мира. Спящее, которого он почти не сдвинет, не просыпается: такой удар гасит опора.
+    /// Удар: импульс (кг·блок/с) в точке мира. Спящее, которого он почти не сдвинет, не просыпается: такой удар гасит опора. А удержанному
+    /// он и вовсе нипочём: копить чужие удары, чтобы потом сорваться с места, оно не должно.
     pub fn strike(&mut self, id: Id, impulse: V3, point: Point) -> bool {
         let Some(body) = self.bodies.get(id) else { return false };
+        if body.held {
+            return true;
+        }
         let (velocity, spin) = body.kick(&impulse, point);
         if body.asleep() {
             if body.pace(&velocity, &spin) < CALM {

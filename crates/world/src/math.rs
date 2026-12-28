@@ -101,6 +101,26 @@ pub fn atan2(y: f32, x: f32) -> f32 {
     }
 }
 
+/// `1 − e⁻ˣ` при `x ≥ 0`, точно и у самого нуля.
+pub fn fading(x: f32) -> f32 {
+    let (mut x, mut halves) = (x.clamp(0.0, 64.0), 0);
+    while x > 0.25 {
+        x *= 0.5;
+        halves += 1;
+    }
+    let mut lost = x * (1.0 - x / 2.0 * (1.0 - x / 3.0 * (1.0 - x / 4.0 * (1.0 - x / 5.0 * (1.0 - x / 6.0)))));
+    for _ in 0..halves {
+        lost *= 2.0 - lost;
+    }
+    lost
+}
+
+/// Синус угла не больше четверти оборота.
+pub fn sine(x: f32) -> f32 {
+    let s = x * x;
+    x * (1.0 - s / 6.0 * (1.0 - s / 20.0 * (1.0 - s / 42.0 * (1.0 - s / 72.0 * (1.0 - s / 110.0)))))
+}
+
 /// Главные оси и моменты симметричного тензора `xx, yy, zz, yz, zx, xy`. Оси — правая тройка.
 pub fn principal(t: [f32; 6]) -> ([V3; 3], V3) {
     let mut a = [[t[0], t[5], t[4]], [t[5], t[1], t[3]], [t[4], t[3], t[2]]];
@@ -144,6 +164,19 @@ pub fn principal(t: [f32; 6]) -> ([V3; 3], V3) {
 mod tests {
     use super::*;
     use solver::small::{cross, dot3};
+
+    #[test]
+    fn decay_and_sine_match_the_system_ones() {
+        for i in 0..200_000 {
+            // от миллионных долей до пятидесяти
+            let x = 10f64.powf(i as f64 / 200_000.0 * 7.7 - 6.0) as f32;
+            let want = -(-(x as f64)).exp_m1();
+            assert!((fading(x) as f64 / want - 1.0).abs() < 1e-6, "{x}: {} и {want}", fading(x));
+            let angle = i as f32 / 200_000.0 * PI / 2.0;
+            assert!((sine(angle) as f64 - (angle as f64).sin()).abs() < 1e-6, "{angle}: {}", sine(angle));
+        }
+        assert!(fading(0.0) == 0.0 && fading(f32::INFINITY) == 1.0);
+    }
 
     #[test]
     fn angle_matches_the_system_one() {

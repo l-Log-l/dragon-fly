@@ -5,6 +5,7 @@ use common::*;
 use kernel::rot::{Pose, Quat};
 use world::body::Kind;
 use world::joint::{Axis, Drive, End, Joint};
+use world::math::PI;
 use world::World;
 
 fn world_end(x: f64, y: f64, z: f64) -> End {
@@ -216,8 +217,9 @@ fn held_body_stays_and_remembers_its_speed() {
     let hit = body(&mut w, &brick([1, 1, 1], STONE), at(place[0] + 4.0, place[1] - 0.5, -0.5), Quat::IDENTITY);
     w.body_mut(hit).unwrap().velocity = [-20.0, 2.0, 0.0];
     for _ in 0..20 {
-        // вес стоящих на палубе не копится
+        // ни вес стоящих на палубе не копится, ни удары
         w.body_mut(b).unwrap().push([0.0, -1e5, 0.0], at(place[0], place[1], place[2]));
+        w.strike(b, [1e5, 0.0, 0.0], at(place[0], place[1], place[2]));
         w.step(TICK);
     }
     assert!(center(&w, b) == place && w.body(b).unwrap().velocity == v, "сдвинулось: {:?}", center(&w, b));
@@ -244,4 +246,211 @@ fn driven_platform_carries_a_body() {
     println!("платформа {base:?}, груз {place:?}");
     assert!((base[0] - 10.0).abs() < 1e-3 && (base[1] - 405.0).abs() < 1e-3);
     assert!((place[1] - base[1] - 16.5).abs() < 2e-3 && place[0] > 17.0);
+}
+
+/// Подъёмник: тонна на вертикальных направляющих, внизу упор, а на ней столько же тонн груза.
+fn lift(loads: usize, drive: Drive) -> (World, u64, u64, Vec<u64>) {
+    let mut w = new_world();
+    let up = turned([0.0, 0.0, 1.0], 90.0);
+    let deck = body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+    let mut rail = Joint::slider(End { body: None, point: at(0.5, 400.5, 0.5), turn: up }, End { body: Some(deck), point: at(0.5, 0.5, 0.5), turn: up });
+    rail.axes[0] = Axis::Range { low: 0.0, high: 20.0 };
+    rail.drives[0] = Some(drive);
+    let j = w.add_joint(rail).unwrap();
+    let loads = (0..loads).map(|i| body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 401.0 + i as f64, 0.0), Quat::IDENTITY)).collect();
+    (w, j, deck, loads)
+}
+
+#[test]
+fn drive_goes_to_its_place_and_stays_there() {
+    let (mut w, j, deck, _) = lift(0, Drive::Reach { to: 5.0, speed: 2.0, most: -4.0 });
+    let (mut last, mut top, mut fastest, mut brake, mut came) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0);
+    for tick in 1..=90 {
+        w.step(TICK);
+        let (place, pace) = (w.joint_place(j).unwrap()[0], w.body(deck).unwrap().velocity[1]);
+        (top, fastest, brake) = (top.max(place), fastest.max(pace), brake.max((last - pace) / TICK));
+        last = pace;
+        if came == 0 && place > 4.99 {
+            came = tick;
+        }
+    }
+    let place = w.joint_place(j).unwrap()[0];
+    println!("пришёл за {came} тиков, выше всего {top:.4}, быстрее всего {fastest:.3}, тормозил {brake:.2}, стоит на {place:.5}");
+    assert!((50..=60).contains(&came) && top < 5.0005 && fastest < 2.001 && brake < 5.3);
+    assert!((place - 5.0).abs() < 5e-4 && w.body(deck).unwrap().asleep(), "под своим весом не просел и уснул");
+    // цель сменили — проснулся; ниже упора не просится и тоже засыпает
+    w.joint_mut(j).unwrap().drives[0] = Some(Drive::Reach { to: -3.0, speed: 4.0, most: -4.0 });
+    let mut low = 5.0f32;
+    for _ in 0..70 {
+        w.step(TICK);
+        low = low.min(w.joint_place(j).unwrap()[0]);
+    }
+    assert!(low > -1e-3 && w.joint_place(j).unwrap()[0] < 1e-3 && w.body(deck).unwrap().asleep(), "встал у упора: {low}");
+}
+
+#[test]
+fn drive_is_as_strong_as_told() {
+    // четыре собственных веса: себя и двоих таких же поднимет, а себя и четверых — нет
+    for (loads, lifts) in [(2, true), (4, false)] {
+        let rises = |most: f32, ticks: usize| {
+            let (mut w, j, deck, pile) = lift(loads, Drive::Reach { to: 5.0, speed: 2.0, most });
+            let mut hop = 0.0f64;
+            for _ in 0..ticks {
+                w.step(TICK);
+                hop = hop.max(height(&w, pile[0]) - height(&w, deck) - 1.0);
+            }
+            let place = w.joint_place(j).unwrap()[0];
+            println!("груза {loads} т, сила {most}: стоит на {place:.4}, груз отрывался на {hop:.4}");
+            assert!(hop < 2e-3, "груз подпрыгнул на {hop}");
+            assert!(place.abs() < 2e-3 || (place - 5.0).abs() < 1e-3, "застрял на {place}");
+            assert!(w.body(deck).unwrap().asleep(), "ни поднять, ни уснуть");
+            place > 4.0
+        };
+        assert_eq!(rises(-4.0, 100), lifts, "груза {loads} т");
+        // сила числом: вес всего, что едет, с недостачей и с запасом
+        let weight = (loads + 1) as f32 * 1e4;
+        assert!(!rises(weight * 0.98, 60) && rises(weight * 1.1, 160), "груза {loads} т");
+    }
+}
+
+/// Медленный привод не засыпает на ходу, а упёршийся — засыпает: он может стоять так годами.
+#[test]
+fn slow_drive_does_not_fall_asleep() {
+    let along = |drive: Drive, ticks: usize| {
+        let (mut w, j, deck, _) = lift(0, drive);
+        run(&mut w, ticks);
+        (w.joint_place(j).unwrap()[0], w.body(deck).unwrap().asleep())
+    };
+    let (place, asleep) = along(Drive::Speed { speed: 0.01, most: -4.0 }, 400);
+    assert!((place - 0.2).abs() < 2e-3 && !asleep, "за двадцать секунд — пятая часть блока: {place}");
+    let (place, asleep) = along(Drive::Speed { speed: -2.0, most: -4.0 }, 40);
+    assert!(place.abs() < 1e-3 && asleep, "давит в упор и спит: {place}");
+    // часовая стрелка: оборот за двенадцать часов
+    let mut w = new_world();
+    let hand = body(&mut w, &brick([1, 5, 1], WOOL), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+    let mut hinge = Joint::hinge(world_end(0.0, 400.5, 0.5), end(hand, 0.0, 0.5, 0.5));
+    let hour = 2.0 * PI / 43_200.0;
+    hinge.drives[3] = Some(Drive::Speed { speed: hour, most: -4.0 });
+    let j = w.add_joint(hinge).unwrap();
+    run(&mut w, 1200);
+    let place = w.joint_place(j).unwrap()[3];
+    assert!((place / (60.0 * hour) - 1.0).abs() < 0.01 && !w.body(hand).unwrap().asleep(), "за минуту прошла {place}, а должна {}", 60.0 * hour);
+    // вялая пружина у самого края размаха почти стоит, но дойдёт до середины
+    let mut w = new_world();
+    w.set_gravity(0.0);
+    let b = body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+    let mut rail = Joint::slider(world_end(0.5, 400.5, 0.5), end(b, 0.5, 0.5, 0.5));
+    rail.drives[0] = Some(Drive::Swing { to: 0.1, hertz: 0.02, damping: 1.0, most: 1e9 });
+    let j = w.add_joint(rail).unwrap();
+    run(&mut w, 1600);
+    let place = w.joint_place(j).unwrap()[0];
+    assert!((place - 0.1).abs() < 6e-3, "за восемьдесят секунд дошла до {place}");
+}
+
+/// Ворота упёрлись в стену, а мотор давит дальше.
+#[test]
+fn drive_pressed_against_a_wall_sleeps() {
+    let mut w = new_world();
+    floor(&mut w, [0, 0], 1, STONE);
+    build(&mut w, (0..5).flat_map(|y| (-3..9).map(move |x| ([x, y, -1], STONE))));
+    let up = turned([0.0, 0.0, 1.0], 90.0);
+    let gate = body(&mut w, &brick([5, 4, 1], PINE), at(1.0, 0.05, -5.0), Quat::IDENTITY);
+    let mut hinge = Joint::hinge(End { body: None, point: at(1.0, 0.05, -4.5), turn: up }, End { body: Some(gate), point: at(0.0, 0.0, 0.5), turn: up });
+    for (n, drive) in [Drive::Speed { speed: -1.0, most: -4.0 }, Drive::Reach { to: -3.0, speed: 2.0, most: 1e6 }, Drive::Swing { to: -3.0, hertz: 1.0, damping: 0.5, most: -4.0 }].into_iter().enumerate() {
+        hinge.drives[3] = Some(drive);
+        let j = w.add_joint(hinge).unwrap();
+        run(&mut w, 100);
+        let angle = w.joint_place(j).unwrap()[3].to_degrees();
+        println!("привод {n}: ворота упёрлись на {angle:.1}°, спят: {}", w.body(gate).unwrap().asleep());
+        assert!(angle < -30.0 && angle > -45.0 && w.body(gate).unwrap().asleep(), "привод {n}: {angle}");
+        w.joint_mut(j).unwrap().drives[3] = Some(Drive::Reach { to: 0.0, speed: 3.0, most: 1e6 });
+        run(&mut w, 60);
+        let angle = w.joint_place(j).unwrap()[3];
+        assert!(angle.abs() < 1e-3, "привод {n}: вернулись на {angle}, спят: {}", w.body(gate).unwrap().asleep());
+        w.remove_joint(j);
+    }
+}
+
+#[test]
+fn door_opens_by_the_right_hand() {
+    let mut w = new_world();
+    let up = turned([0.0, 0.0, 1.0], 90.0);
+    let door = body(&mut w, &brick([3, 4, 1], PINE), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+    let mut hinge = Joint::hinge(End { body: None, point: at(0.0, 400.0, 0.5), turn: up }, End { body: Some(door), point: at(0.0, 0.0, 0.5), turn: up });
+    hinge.drives[3] = Some(Drive::Reach { to: PI / 2.0, speed: PI, most: -4.0 });
+    let j = w.add_joint(hinge).unwrap();
+    let mut most = 0.0f32;
+    for _ in 0..45 {
+        w.step(TICK);
+        most = most.max(w.joint_place(j).unwrap()[3]);
+    }
+    let (angle, middle) = (w.joint_place(j).unwrap()[3], center(&w, door));
+    println!("дверь открыта на {:.3}°, дальше всего {:.3}°", angle.to_degrees(), most.to_degrees());
+    assert!((angle - PI / 2.0).abs() < 1e-3 && most < PI / 2.0 + 2e-3 && w.body(door).unwrap().asleep());
+    // вокруг «вверх» — против часовой, если смотреть сверху: с востока на север
+    assert!(middle[0].abs() < 2e-3 && (middle[2] + 1.0).abs() < 2e-3, "{middle:?}");
+}
+
+/// Маятник на пружине без тяготения: где он на каждом тике.
+fn swinging(edge: i32, hertz: f32, damping: f32, ticks: usize) -> Vec<f32> {
+    let mut w = new_world();
+    w.set_gravity(0.0);
+    let half = edge as f64 / 2.0;
+    let b = body(&mut w, &brick([edge; 3], if edge == 1 { WOOL } else { STONE }), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+    let mut rail = Joint::slider(world_end(half, 400.0 + half, half), end(b, half, half, half));
+    rail.drives[0] = Some(Drive::Swing { to: 1.0, hertz, damping, most: 1e12 });
+    let j = w.add_joint(rail).unwrap();
+    (0..ticks)
+        .map(|_| {
+            w.step(TICK);
+            w.joint_place(j).unwrap()[0]
+        })
+        .collect()
+}
+
+/// Пружина обещает частоту и затухание, а не «примерно так»: сверяем с решением уравнения колебаний на каждом тике.
+#[test]
+fn spring_swings_as_often_as_told() {
+    let step = TICK as f64 / 4.0;
+    for (hertz, damping) in [(1.0f32, 0.1f32), (0.25, 0.02), (3.0, 0.3), (0.5, 0.7), (1.0, 1.0), (2.0, 1.6)] {
+        let (light, heavy) = (swinging(1, hertz, damping, 200), swinging(5, hertz, damping, 200));
+        // y(t) = e^(−ζωt)·(−cos ωₐt − B·sin ωₐt); тело стояло и подшагом раньше, отсюда B
+        let (w, z) = (2.0 * std::f64::consts::PI * hertz as f64, damping as f64);
+        let (slow, fast) = (z * w, w * (z * z - 1.0).abs().sqrt());
+        let part = |t: f64| if z < 1.0 { ((fast * t).cos(), (fast * t).sin()) } else if z == 1.0 { (1.0, t) } else { ((fast * t).cosh(), (fast * t).sinh()) };
+        let (c, s) = part(step);
+        let b = (c - (-slow * step).exp()) / s;
+        let mut worst = 0.0f64;
+        for (tick, (&one, &two)) in light.iter().zip(&heavy).enumerate() {
+            let t = (tick + 1) as f64 * TICK as f64;
+            let (c, s) = part(t);
+            let want = 1.0 - (-slow * t).exp() * (c + b * s);
+            worst = worst.max((one as f64 - want).abs()).max((two as f64 - want).abs());
+        }
+        println!("{hertz} раз в секунду, затухание {damping}: от формулы отошли на {worst:.1e}");
+        assert!(worst < 1e-4, "{hertz} Гц, затухание {damping}: ошибка {worst}");
+    }
+}
+
+/// Шарнир подняли с диска или перенесли вместе с кораблём: сколько оборотов накрутил, столько и помнит.
+#[test]
+fn turns_survive_a_new_joint() {
+    let mut w = new_world();
+    w.set_gravity(0.0);
+    let b = body(&mut w, &brick([2, 2, 2], STONE), at(0.0, 400.0, 0.0), Quat::IDENTITY);
+    let mut hinge = Joint::hinge(world_end(1.0, 401.0, 1.0), end(b, 1.0, 1.0, 1.0));
+    hinge.drives[3] = Some(Drive::Reach { to: 21.0, speed: 12.0, most: 1e9 });
+    let j = w.add_joint(hinge).unwrap();
+    run(&mut w, 80);
+    let old = w.joint_place(j).unwrap()[3];
+    assert!((old - 21.0).abs() < 2e-3, "{old}");
+    w.remove_joint(j);
+    hinge.wound((old / (2.0 * PI)).round() as i32);
+    hinge.drives[3] = Some(Drive::Reach { to: 0.0, speed: 12.0, most: 1e9 });
+    let j = w.add_joint(hinge).unwrap();
+    assert!((w.joint_place(j).unwrap()[3] - old).abs() < 1e-5);
+    run(&mut w, 1);
+    assert!(w.body(b).unwrap().spin[0] < -5.0, "раскручивается обратно все три оборота, а не кратчайшим путём: {:?}", w.body(b).unwrap().spin);
+    run(&mut w, 80);
+    assert!(w.joint_place(j).unwrap()[3].abs() < 2e-3);
 }

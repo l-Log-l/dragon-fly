@@ -4,7 +4,7 @@ package dev.dragonfly.engine.protocol;
 
 /** Отпечаток протокола: у движка должен быть такой же. */
 public final class Protocol {
-	public static final long STAMP = 0xFD80DD6AB8D1D4F3L;
+	public static final long STAMP = 0xE3B232C5EC11AA80L;
 
 	private Protocol() {
 	}

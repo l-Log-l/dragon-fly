@@ -90,6 +90,8 @@ client() {
   mods "$run" "$(guests "$1")" "${3:-}"
   case $1 in *@*) look=${1#*@} && pack "$run" "$look" ;; esac
   cd "$run" && mkdir natives
+  # некоторые сцены поднимают рядом настоящий сервер, а без этого согласия он не запустится
+  echo eula=true > eula.txt
   # библиотеки каждый распаковывает к себе: в общей папке два клиента мешали бы друг другу
   timeout "$2" xvfb-run -a -s "-screen 0 1280x800x24" java -Xmx3G "-Dorg.lwjgl.system.SharedLibraryExtractPath=$run/natives" ${3:+-Dfabric.client.gametest "-Ddragonfly.tests=$3" "-Ddragonfly.pack=$look" -DMC_DEBUG_ENABLED=true -DMC_DEBUG_SYNCHRONOUS_GL_LOGS=true} \
     $([ "${3:-}" != lag ] || echo -Dfabric.client.gametest.disableNetworkSynchronizer=true) \

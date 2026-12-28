@@ -39,6 +39,10 @@ public final class Report {
 			return null;
 		}
 
+		/** Шарнир не выдержал. В движке его больше нет. */
+		default void snapped(Snapped now) {
+		}
+
 		default void pressed(Pressed now) {
 		}
 
@@ -100,14 +104,15 @@ public final class Report {
 			loose.read(from);
 			cells(from, to.loose(loose));
 		}
-		// о шарнирах и верёвках спрашивать пока некому
 		for (int i = from.getInt(); i > 0; i--) {
 			snapped.read(from);
+			to.snapped(snapped);
 		}
 		for (int i = from.getInt(); i > 0; i--) {
 			pressed.read(from);
 			to.pressed(pressed);
 		}
+		// о верёвках спрашивать пока некому
 		for (int i = from.getInt(); i > 0; i--) {
 			strung.read(from);
 			for (int j = strung.bends; j > 0; j--) {

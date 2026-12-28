@@ -95,8 +95,14 @@ fn joints_go_on_from_a_snapshot() {
         w.add_joint(Joint::ball(hold, end(Some(id), 0.0)));
         last = Some(id);
     }
-    let base = body(&mut w, &brick([4, 1, 4], STONE), at(8.0, 1.0, 8.0), Quat::IDENTITY);
-    for (n, drive) in [Drive::Speed { speed: 9.0, most: 4000.0 }, Drive::Spring { to: 2.0, stiffness: 900.0, damping: 60.0, most: 1e5 }].into_iter().enumerate() {
+    let base = body(&mut w, &brick([6, 1, 4], STONE), at(8.0, 1.0, 8.0), Quat::IDENTITY);
+    for (n, drive) in [
+        Drive::Speed { speed: 9.0, most: 4000.0 },
+        Drive::Spring { to: 2.0, stiffness: 900.0, damping: 60.0, most: 1e5 },
+        Drive::Reach { to: 7.0, speed: 3.0, most: -5.0 },
+        Drive::Swing { to: 1.5, hertz: 1.3, damping: 0.2, most: 1e6 },
+    ]
+    .into_iter().enumerate() {
         let arm = body(&mut w, &brick([1, 3, 1], PINE), at(9.0 + n as f64, 2.0, 9.0), Quat::IDENTITY);
         let mut joint = Joint::hinge(
             End { body: Some(base), point: at(1.5 + n as f64, 1.0, 1.5), turn: turned([0.0, 0.0, 1.0], 90.0) },

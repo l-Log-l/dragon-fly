@@ -645,7 +645,7 @@ fn bad_orders_are_named_and_skipped() {
     game.order(Order::Place { body: body_id(0), pose: far });
     game.order(Order::Move { body: body_id(0), pose: pose(0.0, -3.32e7, 0.0) });
     let still = Quat::IDENTITY;
-    game.order(Order::Joint { joint: body_id(0), a: body_id(0), a_point: [0; 3], a_turn: still, b: 0, b_point: at(0.0, -3.4e7, 0.0), b_turn: still, loose: 0, collide: false });
+    game.order(Order::Joint { joint: body_id(0), a: body_id(0), a_point: [0; 3], a_turn: still, b: 0, b_point: at(0.0, -3.4e7, 0.0), b_turn: still, loose: 0, collide: false, turns: 0 });
     let report = game.tick();
     assert_eq!((report.moved.len(), report.troubles.len()), (1, 4), "{:?}", report.troubles);
     assert!(report.troubles[..3].iter().all(|t| t.ends_with("поза за краем мира")), "{:?}", report.troubles);
@@ -654,6 +654,41 @@ fn bad_orders_are_named_and_skipped() {
     // приказ с враньём в длине: дальше читать нечего
     game.orders.extend([20, 255, 255, 255, 1, 2, 3]);
     assert!(game.tick().troubles[0].contains("обрывается"));
+}
+
+/// Дверь на петле: помнит прежние обороты, встаёт куда велено, качается на пружине, а сорванная попадает в отчёт.
+#[test]
+fn a_joint_is_driven_and_its_break_is_told() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    game.floor(1);
+    let (door, hinge) = (body_id(0), body_id(5));
+    game.brick(door, [3, 4, 1], WOOD, pose(0.0, 5.0, 0.0));
+    // четверть оборота вокруг z: ось x рамки смотрит вверх
+    let half = (0.5f64.sqrt() * (1u64 << 30) as f64) as i32;
+    let up = Quat { x: 0, y: 0, z: half, w: half };
+    game.order(Order::Joint { joint: hinge, a: 0, a_point: at(0.0, 5.0, 0.5), a_turn: up, b: door, b_point: at(0.0, 0.0, 0.5), b_turn: up, loose: 1 << 3, collide: false, turns: 2 });
+    let angle = |game: &mut Game| {
+        let answer = game.ask(Question::Joint { joint: hinge });
+        let mut from = Reader::new(&answer);
+        bool::read(&mut from).unwrap().then(|| JointView::read(&mut from).unwrap().swing[0])
+    };
+    let whole = 4.0 * std::f32::consts::PI;
+    game.order(Order::Reach { joint: hinge, axis: 3, to: whole + 1.5, speed: 4.0, most: -4.0 });
+    for _ in 0..40 {
+        let report = game.tick();
+        assert!(report.troubles.is_empty() && report.snapped.is_empty(), "{:?}", report.troubles);
+    }
+    assert!((angle(&mut game).unwrap() - whole - 1.5).abs() < 2e-3, "{:?}", angle(&mut game));
+    game.order(Order::Swing { joint: hinge, axis: 3, to: whole, hertz: 1.0, damping: 1.0, most: 1e9 });
+    for _ in 0..60 {
+        game.tick();
+    }
+    assert!((angle(&mut game).unwrap() - whole).abs() < 5e-3, "{:?}", angle(&mut game));
+    // дверь весит шесть тонн, а петля столько не выдержит
+    game.order(Order::Strength { joint: hinge, force: 30_000.0, torque: 1e9 });
+    let snapped: Vec<Snapped> = (0..3).flat_map(|_| game.tick().snapped).collect();
+    assert!(snapped.len() == 1 && snapped[0].joint == hinge && angle(&mut game).is_none(), "{snapped:?}");
 }
 
 /// Порядок вызовов: отчёт нельзя ни потерять, ни забрать дважды.
@@ -711,9 +746,12 @@ fn life(game: &mut Game, r: &mut Random, tick: u64) {
             b_turn: Quat::IDENTITY,
             loose: 0b111000,
             collide: true,
+            turns: 0,
         };
         game.order(joint);
         game.order(Order::Motor { joint: body_id(0), axis: 4, speed: 3.0, most: 5000.0 });
+        game.order(Order::Reach { joint: body_id(0), axis: 3, to: 2.0, speed: 1.0, most: -4.0 });
+        game.order(Order::Swing { joint: body_id(0), axis: 5, to: -0.5, hertz: 0.7, damping: 0.1, most: -4.0 });
     }
     let id = body_id(r.next() % 8);
     let push = [0; 3].map(|_| r.signed() as f32 * 20000.0);

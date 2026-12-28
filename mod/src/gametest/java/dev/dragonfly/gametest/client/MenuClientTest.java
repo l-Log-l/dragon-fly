@@ -47,12 +47,20 @@ public class MenuClientTest implements FabricClientGameTest {
 		title();
 		typed();
 		russian();
+		small();
 		try (TestSingleplayerContext game = context.worldBuilder().create(); Hush ignored = new Hush(context, game.getServer())) {
+			input.resizeWindow(1920, 1080);
 			own(game);
 		}
+		small();
 		try (TestDedicatedServerContext game = context.worldBuilder().createServer()) {
 			guest(game);
 		}
+	}
+
+	/** Мир загружают в маленьком окне: сервер здесь ждёт каждый кадр, и при кадре дольше 50 мс на чанки у него не остаётся времени вовсе. */
+	private void small() {
+		input.resizeWindow(640, 480);
 	}
 
 	/** В главном меню: своё меняется, а то, что хранит мир, — под замком. */
@@ -220,6 +228,7 @@ public class MenuClientTest implements FabricClientGameTest {
 	/** Гость на чужом сервере: общие настройки видит, сменить не может, а почему — говорит подсказка. */
 	private void guest(TestDedicatedServerContext game) {
 		try (var ignored = game.connect()) {
+			input.resizeWindow(1920, 1080);
 			context.waitTicks(20);
 			open("world");
 			context.waitTicks(3);

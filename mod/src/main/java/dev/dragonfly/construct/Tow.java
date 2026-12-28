@@ -48,7 +48,7 @@ final class Tow {
 			center = now;
 			Vec3 at = construct.frame().out(now.x, now.y, now.z);
 			orders.joint(joint, 0, Pose.fixed(at.x), Pose.fixed(at.y), Pose.fixed(at.z), 0, 0, 0, ONE,
-					construct.id, Pose.fixed(now.x), Pose.fixed(now.y), Pose.fixed(now.z), 0, 0, 0, ONE, FREE, true);
+					construct.id, Pose.fixed(now.x), Pose.fixed(now.y), Pose.fixed(now.z), 0, 0, 0, ONE, FREE, true, 0);
 		}
 		float force = (float) (construct.weight() * strength);
 		// момент, который разгонит её край так же, как сила — середину

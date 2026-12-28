@@ -591,6 +591,31 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
 - Правила Keras для самого API ([их список](https://github.com/keras-team/governance/blob/master/keras_api_design_guidelines.md)): одно главное понятие, не больше двух-трёх;
   самый простой вызов со значениями по умолчанию — он же почти самый правильный.
 
+## API сил и шарниров
+
+Смотрели, как это устроено там, где людей, пишущих с готовой физикой, миллионы.
+
+- **У всех одни и те же понятия:** цель, наибольшая сила, наибольшая скорость, отзывчивость, пределы, прочность, отдача на второе тело. Roblox —
+  [движители](https://create.roblox.com/docs/physics/mover-constraints.md), [механические связи](https://create.roblox.com/docs/physics/mechanical-constraints.md),
+  [петля](https://create.roblox.com/docs/physics/constraints/hinge.md), [AlignPosition](https://create.roblox.com/docs/physics/constraints/align-position.md);
+  Garry's Mod — [constraint](https://wiki.facepunch.com/gmod/constraint); Box2D — [шарниры](https://box2d.org/documentation/md_simulation.html).
+- **Пружина — частотой и затуханием,** а не жёсткостью: так у [Box2D](https://box2d.org/documentation/md_simulation.html) и в
+  [Avian](https://docs.rs/crate/avian3d/0.6.1/source/src/dynamics/joints/motor.rs): числа не надо подбирать под массу.
+- **Мотор ограничен силой,** и предел — это сила за шаг: [Unity Physics](https://blog.unity.com/de/engine-platform/motors-in-unity-physics). Там же
+  предостережение: скачок угла на 360° раскачивает мотор. Мы считаем обороты целиком.
+- **Встать точно и не проскочить** — «корневой» регулятор автопилота: вблизи скорость идёт за расстоянием, вдали — как корень
+  ([описание](https://discuss.ardupilot.org/t/looking-for-your-help-on-the-apm-flight-control-algorithm/6768),
+  [зачем](https://groups.google.com/g/drones-discuss/c/FKttkFcAPU8/m/_xlYtPM1EAAJ)). Лифт, тормозящий сильнее 1 g,
+  [поднимает пассажира в воздух](https://elevatorworld.com/?p=111481); у нас обычное торможение — половина.
+- **События — после шага, списком,** а ссылки на тела — номера с поколением: [Box2D 3](https://box2d.org/posts/2023/01/starting-box2d-3.0/).
+- **Чего боятся авторы аддонов.** Valkyrien Skies ([выпуски 2.4.0–2.4.11](https://github.com/ValkyrienSkies/Valkyrien-Skies-2/releases)): новый API потребовал
+  переделать все аддоны; только что созданный шарнир бил огромной силой; сохраняться шарниры научились лишь в 2.4.11. Отсюда наши правила: соединённое
+  стоит как стояло, шарнир хранит себя сам, а подписи API сверяются с прошлым выпуском.
+- **Правила совместимости** — [Evolving Java-based APIs](https://wiki.eclipse.org/Evolving_Java-based_APIs_2) и пометка
+  [`NonExtendable`](https://javadoc.io/static/org.jetbrains/annotations/20.1.0/org/jetbrains/annotations/ApiStatus.NonExtendable.html): интерфейс, который чужие не
+  реализуют, можно дополнять. Свои данные на корабле — по образцу [Data Attachments](https://docs.fabricmc.net/develop/serialization/data-attachments).
+- **Примеры в документах — из проверяемого кода,** как [у самого Fabric](https://docs.fabricmc.net/contributing).
+
 ## Sodium, Iris, Lithium
 
 Читались исходники версий для 1.21.11: [Sodium](https://github.com/CaffeineMC/sodium) 0.8.x, [Iris](https://github.com/IrisShaders/Iris) 1.10.8,

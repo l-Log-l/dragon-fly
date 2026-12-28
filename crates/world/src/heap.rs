@@ -7,8 +7,8 @@
 use crate::body::{Being, Swift};
 use crate::cord::{Strung, Tug};
 use crate::group::{price, wanted, Contact, Desk, Ground, Group, Link, Member, Memory, Tally, Tools, HARD, MEND, MEND_SPEED, NEAR};
-use crate::joint::{Axis, Drive, Stance};
-use crate::math::blocks3;
+use crate::joint::{Axis, Drive, Joint, Stance};
+use crate::math::{blocks3, fading, sine, PI};
 use crate::pool::Chore;
 use crate::world::REST;
 use kernel::fixed::{sub, Point, FRAC};
@@ -18,7 +18,7 @@ use solver::crew::Crew;
 use solver::laws::{judge, outside};
 use solver::newton::{Report, Settings, Solver, FIRMNESS, GIVE, PROMISE};
 use solver::problem::{Allowed, Problem, Row};
-use solver::small::{add3, cross, dot3, scaled, V3, V6};
+use solver::small::{add3, cross, dot3, length, scaled, V3, V6};
 use std::mem::{swap, take};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -44,6 +44,15 @@ const SHIFTS: u32 = 2;
 const HANDFUL: usize = 16;
 /// Столько их должно быть помимо самой большой кучи, чтобы звать на помощь: разбудить поток стоит десятки микросекунд.
 const WORTH: usize = 48;
+
+/// Привод, который идёт к месту, у самой цели проходит за секунду столько оставшихся путей: подъезжает мягко, но не ползёт.
+const EAGER: f32 = 20.0;
+/// Такой частью силы он тормозит. При обычной силе в четыре веса это половина g: груз на подъёмнике не подпрыгнет, а привод сладит и с ним.
+const BRAKE: f32 = 0.125;
+/// Быстрее пружина не качается, раз за подшаг: дальше шаг уже не различает качаний.
+const QUICKEST: f32 = 0.25;
+/// Обычное тяготение: в нём считается, что привод «сильнее веса вчетверо».
+const WEIGHT: f32 = 9.81;
 
 /// Строка шарнира в задаче.
 #[derive(Clone, Copy)]
@@ -581,6 +590,76 @@ impl Stage {
         bench.problem.add(Allowed::Ranges, &[bench.seat[i]], &rows, &arms);
     }
 
+    /// Чего привод хочет от оси в этом подшаге: скорость, насколько туго её держать — импульс на единицу ошибки, 0 — жёстко — и наибольшая
+    /// сила.
+    fn driven(&self, drive: Drive, joint: &Joint, ends: [Option<usize>; 2], stance: &Stance, axis: usize) -> (f32, f32, f32) {
+        let (time, place) = (self.now.time, stance.place[axis]);
+        let (mass, weight) = self.burden(joint, ends, stance, axis);
+        let able = |most: f32| if most < 0.0 { -most * weight } else { most };
+        match drive {
+            Drive::Speed { speed, most } => (speed, 0.0, able(most)),
+            Drive::Spring { to, stiffness, damping, most } => {
+                // неявная пружина: сила берётся там, где тело окажется, поэтому она устойчива при любой жёсткости
+                let firm = (time * time * stiffness + time * damping).max(f32::MIN_POSITIVE);
+                (time * stiffness * (to - place) / firm, firm, able(most))
+            }
+            Drive::Reach { to, speed, most } => {
+                // дальше предела оси не пройти: привод встанет у него, а не будет давить вечно
+                let to = if let Axis::Range { low, high } = joint.axes[axis] { to.max(low).min(high) } else { to };
+                let (way, most) = (to - place, able(most));
+                // Скорость, с которой он успеет встать: вдали — корень из пути, у цели — вместе с путём, и нигде не тормозит сильнее `slow`.
+                let (left, slow, eager) = (way.abs(), BRAKE * most / mass, EAGER.min(0.5 / time));
+                let near = slow / (eager * eager);
+                let pace = if left <= near { left * eager } else { (2.0 * slow * (left - 0.5 * near)).sqrt() };
+                (speed.min(pace).copysign(way), 0.0, most)
+            }
+            Drive::Swing { to, hertz, damping, most } => {
+                // Неявная пружина добавила бы затухания от себя. Здесь шаг подобран так, что тело проходит ровно столько, сколько по формуле:
+                // новая скорость — это прежняя без доли `lost` плюс `pull` на блок до цели.
+                let turn = 2.0 * PI * (hertz * time).min(QUICKEST);
+                let fade = damping * turn;
+                let lost = fading(2.0 * fade).clamp(1e-6, 0.9999);
+                let pull = if damping < 1.0 {
+                    let (gone, wave) = (fading(fade), sine(0.5 * turn * (1.0 - damping * damping).sqrt()));
+                    gone * gone + 4.0 * (1.0 - gone) * wave * wave
+                } else {
+                    let spread = damping + (damping * damping - 1.0).sqrt();
+                    fading(turn / spread) * fading(turn * spread)
+                };
+                (pull * (to - place) / (time * lost), mass * lost / (1.0 - lost), able(most))
+            }
+        }
+    }
+
+    /// Сколько весит то, что двигает привод этой оси: масса (у поворота — момент инерции) и собственный вес (у поворота — его момент на
+    /// наибольшем плече). Двигается то, что легче. Вес считается по обычному тяготению: в невесомости моторы не слабеют.
+    fn burden(&self, joint: &Joint, ends: [Option<usize>; 2], stance: &Stance, axis: usize) -> (f32, f32) {
+        let (up, turns) = (stance.axes[axis % 3], axis >= 3);
+        // сдвигу мешает масса, а если детали дают повернуться — то лишь та её часть, что попадёт на эту точку; повороту — плечо от оси
+        let part = |range: std::ops::Range<usize>| joint.axes[range].iter().all(|a| *a == Axis::Locked);
+        let (rigid, pinned) = (part(3..6), part(0..3));
+        let (mut back, mut least) = (0.0, f32::INFINITY);
+        for i in ends.into_iter().flatten().filter(|&i| self.members[i].moves()) {
+            let (body, inertia) = (&self.members[i].body, &self.swift[i].inertia);
+            let (mass, arm) = (body.mass(), blocks3(sub(stance.point, body.at)));
+            let own = |linear: &V3, angular: &V3| {
+                let row = inertia.row(linear, angular);
+                1.0 / Problem::felt_mass(&[row])
+            };
+            let still = [0.0; 3];
+            if turns {
+                let spin = 1.0 / own(&still, &up);
+                let lever = length(&cross(&up, &arm));
+                back += 1.0 / if pinned { spin + mass * lever * lever } else { spin };
+                least = least.min(mass * (lever + (spin / mass).sqrt()));
+            } else {
+                back += if rigid { 1.0 / mass } else { own(&up, &cross(&arm, &up)) };
+                least = least.min(mass);
+            }
+        }
+        if back == 0.0 { (f32::INFINITY, 0.0) } else { (1.0 / back, least * WEIGHT) }
+    }
+
     /// Строки «вдоль `linear` в точке плюс вокруг `angular`» для второго конца минус первый — в `bench.arms`. Тела, которые движет игра,
     /// входят своей скоростью: она возвращается отдельно, от каждой строки её надо отнять.
     fn arms(&self, bench: &mut Bench, ends: [Option<usize>; 2], signs: [f32; 2], point: Point, lines: &[(V3, V3)]) -> ([u32; 2], usize, [f32; 6]) {
@@ -665,20 +744,10 @@ impl Stage {
                 }
                 Axis::Free => {}
             }
-            if joint.axes[axis] != Axis::Locked {
-                match joint.drives[axis] {
-                    Some(Drive::Speed { speed, most }) => {
-                        lines.push(line(1.0));
-                        wishes.push((strut(3, 0.0), -most * time..most * time, Some((speed, 0.0))));
-                    }
-                    Some(Drive::Spring { to, stiffness, damping, most }) => {
-                        // неявная пружина: сила берётся там, где тело окажется, поэтому она устойчива при любой жёсткости
-                        let firm = (time * time * stiffness + time * damping).max(f32::MIN_POSITIVE);
-                        lines.push(line(1.0));
-                        wishes.push((strut(3, 0.0), -most * time..most * time, Some((time * stiffness * (to - place) / firm, firm))));
-                    }
-                    None => {}
-                }
+            if let (Some(drive), false) = (joint.drives[axis], joint.axes[axis] == Axis::Locked) {
+                let (speed, firm, most) = self.driven(drive, joint, [*a, *b], stance, axis);
+                lines.push(line(1.0));
+                wishes.push((strut(3, 0.0), -most * time..most * time, Some((speed, firm))));
             }
         }
         for (lines, wishes) in lines.chunks(6).zip(wishes.chunks(6)) {

@@ -374,16 +374,23 @@ impl Field for Axis {
 
 impl Field for Drive {
     fn pass(&mut self, tape: &mut Tape) {
-        let (mut spring, mut set) = match *self {
-            Drive::Speed { speed, most } => (false, [speed, most, 0.0, 0.0]),
-            Drive::Spring { to, stiffness, damping, most } => (true, [to, stiffness, damping, most]),
+        let (mut kind, mut set) = match *self {
+            Drive::Speed { speed, most } => (0u8, [speed, most, 0.0, 0.0]),
+            Drive::Spring { to, stiffness, damping, most } => (1, [to, stiffness, damping, most]),
+            Drive::Reach { to, speed, most } => (2, [to, speed, most, 0.0]),
+            Drive::Swing { to, hertz, damping, most } => (3, [to, hertz, damping, most]),
         };
-        tape.pass(&mut spring);
+        tape.pass(&mut kind);
         tape.pass(&mut set);
-        *self = if spring {
-            Drive::Spring { to: set[0], stiffness: set[1], damping: set[2], most: set[3] }
-        } else {
-            Drive::Speed { speed: set[0], most: set[1] }
+        *self = match kind {
+            0 => Drive::Speed { speed: set[0], most: set[1] },
+            1 => Drive::Spring { to: set[0], stiffness: set[1], damping: set[2], most: set[3] },
+            2 => Drive::Reach { to: set[0], speed: set[1], most: set[2] },
+            3 => Drive::Swing { to: set[0], hertz: set[1], damping: set[2], most: set[3] },
+            _ => {
+                tape.tear();
+                Drive::blank()
+            }
         };
     }
 }

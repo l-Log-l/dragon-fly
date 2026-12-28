@@ -365,9 +365,10 @@ public final class Orders extends Messages {
 	 * @param aPointX Точка и поворот на нём.
 	 * @param loose Свободные оси: биты сдвигов x, y, z и поворотов x, y, z первого конца. Остальные заперты.
 	 * @param collide Сталкиваются ли соединённые тела.
+	 * @param turns Сколько полных оборотов единственная вращающаяся ось уже сделала: шарнир ставят заново.
 	 */
-	public void joint(long joint, long a, long aPointX, long aPointY, long aPointZ, int aTurnX, int aTurnY, int aTurnZ, int aTurnW, long b, long bPointX, long bPointY, long bPointZ, int bTurnX, int bTurnY, int bTurnZ, int bTurnW, int loose, boolean collide) {
-		ByteBuffer bytes = begin(40, 106);
+	public void joint(long joint, long a, long aPointX, long aPointY, long aPointZ, int aTurnX, int aTurnY, int aTurnZ, int aTurnW, long b, long bPointX, long bPointY, long bPointZ, int bTurnX, int bTurnY, int bTurnZ, int bTurnW, int loose, boolean collide, int turns) {
+		ByteBuffer bytes = begin(40, 110);
 		bytes.putLong(joint);
 		bytes.putLong(a);
 		bytes.putLong(aPointX);
@@ -387,6 +388,7 @@ public final class Orders extends Messages {
 		bytes.putInt(bTurnW);
 		bytes.put((byte) loose);
 		bytes.put((byte) (collide ? 1 : 0));
+		bytes.putInt(turns);
 	}
 
 	/** Пределы оси: блоков или радиан. */
@@ -406,7 +408,7 @@ public final class Orders extends Messages {
 		bytes.put((byte) (free ? 1 : 0));
 	}
 
-	/** Мотор: держит скорость оси, не прикладывая больше {@code most} (Н или Н·м). */
+	/** Мотор: держит скорость оси, не прикладывая больше {@code most}. У всех приводов это Н или Н·м, а меньше нуля — собственные веса того, что они двигают: −4 — вчетверо сильнее веса. */
 	public void motor(long joint, int axis, float speed, float most) {
 		ByteBuffer bytes = begin(43, 17);
 		bytes.putLong(joint);
@@ -444,6 +446,27 @@ public final class Orders extends Messages {
 	public void detach(long joint) {
 		ByteBuffer bytes = begin(47, 8);
 		bytes.putLong(joint);
+	}
+
+	/** Дойти до положения {@code to} не быстрее {@code speed} и стоять там. */
+	public void reach(long joint, int axis, float to, float speed, float most) {
+		ByteBuffer bytes = begin(48, 21);
+		bytes.putLong(joint);
+		bytes.put((byte) axis);
+		bytes.putFloat(to);
+		bytes.putFloat(speed);
+		bytes.putFloat(most);
+	}
+
+	/** Пружина к положению {@code to}, которая качается {@code hertz} раз в секунду, что тяжёлая деталь, что лёгкая; {@code damping}: 1 — без качаний. */
+	public void swing(long joint, int axis, float to, float hertz, float damping, float most) {
+		ByteBuffer bytes = begin(49, 25);
+		bytes.putLong(joint);
+		bytes.put((byte) axis);
+		bytes.putFloat(to);
+		bytes.putFloat(hertz);
+		bytes.putFloat(damping);
+		bytes.putFloat(most);
 	}
 
 	/**

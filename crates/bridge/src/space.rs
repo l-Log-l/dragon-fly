@@ -359,6 +359,10 @@ impl Space {
         Ok(())
     }
 
+    fn drive(&mut self, joint: Id, axis: u8, drive: Drive) -> Result<(), &'static str> {
+        self.axis(joint, axis, |j, i| j.drives[i] = Some(drive))
+    }
+
     fn execute(&mut self, order: Order) -> Result<(), &'static str> {
         match order {
             Order::State { state, boxes, friction, bounce, stick, strength, mass, fluid, amount, falling, solid, tight, binds } => {
@@ -476,11 +480,12 @@ impl Space {
                 }
             }
 
-            Order::Joint { joint, a, a_point, a_turn, b, b_point, b_turn, loose, collide } => {
+            Order::Joint { joint, a, a_point, a_turn, b, b_point, b_turn, loose, collide, turns } => {
                 let end = |body: u64, point, turn| End { body: (body != 0).then_some(body), point, turn };
                 let axes = [0, 1, 2, 3, 4, 5].map(|i| if loose >> i & 1 == 1 { Axis::Free } else { Axis::Locked });
                 let mut made = Joint::new(end(a, a_point, a_turn), end(b, b_point, b_turn), axes);
                 made.collide = collide;
+                made.wound(turns);
                 if !self.world.add_joint_as(joint, made) {
                     return Err("номер занят, тела нет или оба конца на одном теле");
                 }
@@ -492,10 +497,13 @@ impl Space {
                 self.axis(joint, axis, |j, i| j.axes[i] = Axis::Range { low, high })?;
             }
             Order::Loose { joint, axis, free } => self.axis(joint, axis, |j, i| j.axes[i] = if free { Axis::Free } else { Axis::Locked })?,
-            Order::Motor { joint, axis, speed, most } => self.axis(joint, axis, |j, i| j.drives[i] = Some(Drive::Speed { speed, most: most.max(0.0) }))?,
+            Order::Motor { joint, axis, speed, most } => self.drive(joint, axis, Drive::Speed { speed, most })?,
             Order::Spring { joint, axis, to, stiffness, damping, most } => {
-                let drive = Drive::Spring { to, stiffness: stiffness.max(0.0), damping: damping.max(0.0), most: most.max(0.0) };
-                self.axis(joint, axis, |j, i| j.drives[i] = Some(drive))?;
+                self.drive(joint, axis, Drive::Spring { to, stiffness: stiffness.max(0.0), damping: damping.max(0.0), most })?;
+            }
+            Order::Reach { joint, axis, to, speed, most } => self.drive(joint, axis, Drive::Reach { to, speed: speed.max(0.0), most })?,
+            Order::Swing { joint, axis, to, hertz, damping, most } => {
+                self.drive(joint, axis, Drive::Swing { to, hertz: hertz.max(0.0), damping: damping.max(0.0), most })?;
             }
             Order::Idle { joint, axis } => self.axis(joint, axis, |j, i| j.drives[i] = None)?,
             Order::Strength { joint, force, torque } => {

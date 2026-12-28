@@ -26,12 +26,36 @@ pub enum Axis {
     Range { low: f32, high: f32 },
 }
 
+/// Привод оси. `most` — больше этой силы он не приложит, Н или Н·м. Меньше нуля — в собственных весах того, что он двигает: `-4` поднимет
+/// деталь, на которую навалили ещё три таких же.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Drive {
-    /// Держать скорость, не прикладывая больше силы `most` (Н или Н·м).
+    /// Держать скорость.
     Speed { speed: f32, most: f32 },
     /// Пружина к положению `to`: `stiffness` — Н/блок, `damping` — Н·с/блок (для поворота — на радиан).
     Spring { to: f32, stiffness: f32, damping: f32, most: f32 },
+    /// Дойти до положения `to` не быстрее `speed` и стоять там. Разгоняется в полную силу, а тормозит восьмой её частью: груз не подпрыгнет.
+    Reach { to: f32, speed: f32, most: f32 },
+    /// Пружина, заданная тем, как она качается: столько раз в секунду (`hertz`) и настолько вяло (`damping`: 1 — без единого качания). Тяжёлую
+    /// деталь и лёгкую она качает одинаково.
+    Swing { to: f32, hertz: f32, damping: f32, most: f32 },
+}
+
+/// Ближе к цели, блоков или радиан, привод уже пришёл.
+const THERE: f32 = 1.0 / 1024.0;
+/// Медленнее, блоков или радиан в секунду, пружина стоит: точнее и решатель скоростей не знает.
+const NOISE: f32 = 5e-4;
+
+impl Drive {
+    /// Медленнее этого он не едет, а стоит: дошёл или упёрся.
+    pub(crate) fn least(&self, place: f32) -> f32 {
+        match *self {
+            Drive::Speed { speed: 0.0, .. } => f32::INFINITY,
+            Drive::Reach { to, .. } if (to - place).abs() < THERE => f32::INFINITY,
+            Drive::Speed { speed, .. } | Drive::Reach { speed, .. } => 0.5 * speed.abs(),
+            Drive::Spring { .. } | Drive::Swing { .. } => NOISE,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -46,7 +70,7 @@ pub struct Joint {
     /// Шарнир ломается от большей силы (Н) и большего момента (Н·м).
     pub strength: [f32; 2],
     /// Полные обороты единственной вращающейся оси.
-    pub(crate) turns: i32,
+    pub turns: i32,
     /// Импульсы прошлого подшага: замки, нижние пределы, верхние пределы, приводы; и его длина.
     pub(crate) pushes: [[f32; 6]; 4],
     pub(crate) time: f32,
@@ -111,6 +135,12 @@ pub(crate) struct Stance {
 }
 
 impl Joint {
+    /// Столько полных оборотов она уже сделала раньше: шарнир не новый, его лишь ставят заново.
+    pub fn wound(&mut self, turns: i32) {
+        self.turns = turns;
+        self.place[3..].fill(turns as f32 * 2.0 * PI);
+    }
+
     /// `a` и `b` — позы тел и их повороты; у конца без тела — сам мир.
     pub(crate) fn stance(&mut self, a: (&Frame, &Quat), b: (&Frame, &Quat)) -> Stance {
         let (turn_a, turn_b) = (a.1.after(self.a.turn), b.1.after(self.b.turn));

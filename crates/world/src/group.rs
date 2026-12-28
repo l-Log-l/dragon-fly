@@ -7,7 +7,7 @@
 use crate::body::{Being, Body, Swift};
 use crate::case::Case;
 use crate::cord::{Strung, Tug};
-use crate::joint::Joint;
+use crate::joint::{Axis, Joint};
 use crate::math::{blocks, blocks3, columns, turned};
 use crate::medium::{Media, Place, Sea, Wade};
 use crate::heap::{Bench, Heaps, Lot, Strut};
@@ -582,6 +582,12 @@ impl Group {
         for strung in self.cords.iter().filter(|strung| strung.winds) {
             strung.held().for_each(|i| self.members[i].body.quiet = 0.0);
         }
+        // и того, кого ведёт привод шарнира
+        for link in &self.links {
+            if link.joint.drives.iter().any(Option::is_some) && self.creeps(link) {
+                [link.a, link.b].into_iter().flatten().for_each(|i| self.members[i].body.quiet = 0.0);
+            }
+        }
         if ground.breaks && done == self.substeps {
             self.sag(ground, desk, time);
         }
@@ -589,6 +595,24 @@ impl Group {
             self.doze(ground, desk, time, done);
             self.weigh(time * done as f32);
         }
+    }
+
+    /// Едет ли хоть одна ось так, как велит её привод.
+    fn creeps(&self, link: &Link) -> bool {
+        let mut joint = link.joint;
+        let [a, b] = [link.a, link.b].map(|i| i.map_or((Frame::WORLD, Quat::IDENTITY), |i| (self.members[i].body.frame(), self.members[i].body.rot)));
+        let stance = joint.stance((&a.0, &a.1), (&b.0, &b.1));
+        let [one, two] = [link.a, link.b].map(|i| {
+            i.map_or(([0.0; 3], [0.0; 3]), |i| {
+                let ((velocity, spin), arm) = (self.members[i].own_speed(), blocks3(sub(stance.point, self.members[i].body.at)));
+                (add3(&velocity, &cross(&spin, &arm)), spin)
+            })
+        });
+        let (slide, turn) = (sub3(&two.0, &one.0), sub3(&two.1, &one.1));
+        (0..6).any(|axis| {
+            let rate = dot3(&stance.axes[axis % 3], if axis < 3 { &slide } else { &turn });
+            joint.axes[axis] != Axis::Locked && joint.drives[axis].is_some_and(|drive| rate.abs() > drive.least(stance.place[axis]))
+        })
     }
 
     /// Трение качения: пятно касания не точка, и повороту оно немного мешает. Без него тело, уравновешенное на двух углах, качалось бы

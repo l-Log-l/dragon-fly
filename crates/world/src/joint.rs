@@ -151,12 +151,21 @@ impl Joint {
         self.place[3..].fill(angle);
     }
 
-    /// Вокруг чего второй конец вертится на первом: точка и ось в мире. Без оси — во все стороны; ничего — не вертится вовсе.
+    /// Вокруг чего второй конец вертится на первом: точка и ось в мире. Без оси — во все стороны. Ничего — не вертится вовсе или ни на что не
+    /// посажен: по самой оси он ходить волен, а поперёк неё его должны держать. Рука, что ведёт груз моторами, осью ему не служит.
     pub(crate) fn pivot(&self, turn: &Quat, b: &Frame) -> Option<(Point, Option<V3>)> {
         let mut loose = (0..3).filter(|&i| self.axes[i + 3] != Axis::Locked);
         let first = loose.next()?;
-        let way = loose.next().is_none().then(|| columns(&turn.after(self.a.turn).matrix())[first]);
-        Some((b.point(self.b.point), way))
+        let single = loose.next().is_none();
+        let held = |i: usize| match self.axes[i] {
+            Axis::Locked => true,
+            Axis::Range { low, high } => low >= -RIM && high <= RIM,
+            Axis::Free => false,
+        };
+        if !(0..3).all(|i| held(i) || single && i == first) {
+            return None;
+        }
+        Some((b.point(self.b.point), single.then(|| columns(&turn.after(self.a.turn).matrix())[first])))
     }
 
     /// `a` и `b` — позы тел и их повороты; у конца без тела — сам мир.

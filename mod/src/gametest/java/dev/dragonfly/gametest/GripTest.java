@@ -180,6 +180,32 @@ public class GripTest {
 		});
 	}
 
+	/** Столбик в один блок для ноши — стена, даже если повёрнутая наискось она упёрлась в него самой серединой грани. */
+	@GameTest(structure = WIDE, maxTicks = 140, skyAccess = true)
+	public void what_is_held_does_not_go_through_a_pillar(GameTestHelper test) {
+		fill(test, 0, 0, 0, 23, 0, 23, Blocks.STONE);
+		fill(test, 12, 5, 12, 12, 9, 12, Blocks.BLUE_WOOL);
+		fill(test, 12, 1, 12, 12, 1, 12, Blocks.IRON_BLOCK);
+		ServerConstruct block = assemble(test, 12, 1, 12, 12, 1, 12);
+		ServerPlayer player = gunner(test, 12.5, 1, 5);
+		Vec3 at = on(block, test.absoluteVec(new Vec3(12.5, 1.5, 12.5))), below = test.absoluteVec(new Vec3(12.5, 3, 12.5)), inside = below.add(0, 4, 0);
+		double[] highest = {Double.NEGATIVE_INFINITY};
+		live(test, block, t -> {
+			if (t == 5) {
+				take(test, player, block, at);
+			} else if (t == 7 || t == 50) {
+				lead(test, player, t == 7 ? below : inside, new Quaterniond().rotationY(Math.PI / 4));
+			} else if (t > 50) {
+				highest[0] = Math.max(highest[0], place(block, at).y);
+			}
+			if (t == 110) {
+				near(test, "середина — в полублоке под столбиком", below.y + 1.5, highest[0], 0.02);
+				leave(player);
+				test.succeed();
+			}
+		});
+	}
+
 	/** Пока её несут, стекло на пути цело, хоть и бьют в него со всего маху. А брошенная его разбивает. */
 	@GameTest(structure = WIDE, maxTicks = 160, skyAccess = true)
 	public void carried_it_breaks_nothing_thrown_it_does(GameTestHelper test) {

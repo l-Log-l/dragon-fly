@@ -460,6 +460,43 @@ fn a_bridge_keeps_its_place_in_the_ship_that_landed() {
     }
 }
 
+/// Рука ведёт груз моторами и ни на какую ось его не сажает: все шесть у неё свободны. Поэтому и столбик в один блок для него — стена, даже если
+/// упёрся в него самой серединой грани: снизу, боком или в ребро.
+#[test]
+fn what_the_hand_carries_meets_the_wall() {
+    let side = 0.5f32.sqrt();
+    // куда ведут, на сколько повернули, где столбик и сколько до него от середины груза, если они коснулись
+    for (way, angle, pillar, wall) in [
+        ([1.0, 0.0, 0.0], 0.0, [6, 2], 6.0 - 3.0),
+        ([0.0, 1.0, 0.0], 45.0, [3, 2], 7.0 - 5.0),
+        ([0.0, 1.0, 0.0], 20.0, [3, 2], 7.0 - 5.0),
+        ([side, 0.0, side], 45.0, [5, 5], 8f64.sqrt()),
+        ([side, 0.0, side], 30.0, [5, 5], 8f64.sqrt()),
+    ] {
+        let mut w = new_world();
+        floor(&mut w, [0, 0], 1, STONE);
+        let high = if way[1] > 0.0 { 7 } else { 0 };
+        build(&mut w, (high..12).map(|y| ([pillar[0], y, pillar[1]], WOOL)));
+        let rot = turned([0.0, 1.0, 0.0], angle);
+        let block = body(&mut w, &brick([1, 1, 1], IRON), at(0.0, 0.0, 0.0), rot);
+        let (off, from) = (center(&w, block), if pillar[0] == 5 { [3.0, 5.0, 3.0] } else { [3.0 + 0.5 * way[1] as f64, 5.0, 2.5] });
+        w.body_mut(block).unwrap().place(Pose { at: at(from[0] - off[0], from[1] - off[1], from[2] - off[2]), rot });
+        w.body_mut(block).unwrap().gentle = true;
+        let mut hand = Joint::weld(world_end(from[0], from[1], from[2]), end(block, 0.5, 0.5, 0.5));
+        hand.axes = [Axis::Free; 6];
+        hand.collide = true;
+        hand.drives = [0, 1, 2, 3, 4, 5].map(|i| Some(Drive::Speed { speed: if i < 3 { 5.0 * way[i] } else { 0.0 }, most: if i < 3 { 1.2e5 } else { 2e4 } }));
+        w.add_joint(hand).unwrap();
+        run(&mut w, 60);
+        let now = center(&w, block);
+        let gone: f64 = (0..3).map(|i| (now[i] - from[i]) * way[i] as f64).sum();
+        // повёрнутым не вровень кубом столбик упирается не в середину грани, поэтому «сколько до него» — с запасом
+        let gap = wall - 0.5 - gone;
+        println!("ведут по {way:?}, повёрнут на {angle}°: до столбика {gap:.4}");
+        assert!(gap > -0.01 && gap < 0.1, "прошёл сквозь столбик: {gap}");
+    }
+}
+
 /// Корабль, который держат, не спит, а груз под ним уснул. Держать его шарнир от этого не перестал.
 #[test]
 fn a_sleeping_load_still_hangs_by_its_joint() {

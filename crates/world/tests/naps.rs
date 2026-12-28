@@ -427,6 +427,51 @@ fn the_scales_feel_what_lies_on_the_pan() {
     }
 }
 
+/// Длинные весы с тяжёлыми чашами: опрокинет их и груз в двадцатую долю веса чаши, а она сама такого почти не замечает. Доска и две чаши.
+fn long_scales(w: &mut World) -> Vec<Id> {
+    floor(w, [0, 0], 3, STONE);
+    build(w, (0..3).map(|z| ([0, 0, z], STONE)));
+    let plank: Vec<_> = (-40..41).flat_map(|x| (0..3).map(move |z| ([x, 0, z], WOOL))).collect();
+    let plank = body(w, &plank, at(0.0, 1.0, 0.0), Quat::IDENTITY);
+    let pans = [-40.0, 38.0].map(|x| body(w, &brick([3; 3], IRON), at(x, 2.0, 0.0), Quat::IDENTITY));
+    vec![plank, pans[0], pans[1]]
+}
+
+/// Насколько за столько тиков опустится чаша, если на неё положить такой груз.
+fn sinks(crowd: bool, size: [i32; 3], ticks: usize, sleeps: bool) -> f64 {
+    let mut w = new_world();
+    let mut ids = long_scales(&mut w);
+    if crowd {
+        // стёкла по всей доске: теперь это большая куча. Совсем пылинки доска бы и не заметила, и куча осталась бы малой
+        ids.extend((0..74).map(|i| body(&mut w, &brick([1; 3], PANE), at((i / 2 * 2 - 36) as f64, 2.0, (i % 2 * 2) as f64), Quat::IDENTITY)));
+    }
+    live(&mut w, &ids, 60, sleeps);
+    assert!(!sleeps || awake(&w, &ids) == 0, "весы не успокоились");
+    let was = height(&w, ids[2]);
+    ids.push(body(&mut w, &brick(size, PINE), at(38.0, 5.0, 1.0), Quat::IDENTITY));
+    live(&mut w, &ids, ticks, sleeps);
+    was - height(&w, ids[2])
+}
+
+/// Малая куча спит только целиком: чаше такой груз — пустяк, а весы опрокидываются сразу, как и без сна.
+#[test]
+fn small_scales_answer_at_once() {
+    let (slept, woken) = (sinks(false, [3, 2, 1], 50, true), sinks(false, [3, 2, 1], 50, false));
+    println!("за две с половиной секунды чаша опустилась: со сном на {slept:.3}, без сна на {woken:.3}");
+    assert!(woken > 0.05 && slept > 0.7 * woken, "со сном {slept}, без сна {woken}");
+}
+
+/// А в большой чаша груз стерпит — но ненадолго: долг она помнит, и сверка его находит.
+#[test]
+fn a_debt_is_always_paid() {
+    let (slept, woken) = (sinks(true, [3, 2, 1], 160, true), sinks(true, [3, 2, 1], 160, false));
+    let light = sinks(true, [3, 1, 1], 160, true);
+    println!("за восемь секунд чаша опустилась: со сном на {slept:.2}, без сна на {woken:.2}, под лёгким грузом на {light:.3}");
+    assert!(woken > 0.5 && slept > 0.3 * woken, "со сном {slept}, без сна {woken}");
+    // зазоры под опорой на таком плече заметны, но это ещё не падение
+    assert!(light < 0.1, "весы опрокинул и лёгкий груз: {light}");
+}
+
 /// Сняли противовес — весы опрокинулись.
 #[test]
 fn the_scales_lose_a_counterweight() {

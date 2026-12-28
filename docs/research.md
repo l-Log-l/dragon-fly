@@ -710,6 +710,9 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
   быстрее (их замер, декабрь 2026). Нам не годится: компилятора в открытом доступе нет, все замеры на NVIDIA, одинаковых битов не обещают, а
   выигрыш — на тысячах независимых кусков. Годится урок про память: хэшу хватило крупных порций и чтения сплошным куском, чтобы вырасти с 76,8 до
   103,3 ГБ/с. Движок написан на обычных потоках, поэтому попробовать, когда компилятор откроют, будет недорого.
+- DPX — инструкции NVIDIA «сложить целые и взять меньшее или большее»: [описание](https://developer.nvidia.com/blog/boosting-dynamic-programming-performance-using-nvidia-hopper-gpu-dpx-instructions),
+  [замеры](https://arxiv.org/pdf/2501.12084). Для сравнения ДНК и кратчайших путей; нам не нужны: решатель считает дробные, касания ждут памяти и
+  ветвлений, а работает это только через CUDA.
 - Воксельные тела на видеокарте: [GPU Gems 3, гл. 29](https://developer.nvidia.com/gpugems/GPUGems3/gpugems3_ch29.html), [Unity, 2017](https://discussions.unity.com/t/ive-created-an-open-source-gpu-accelerated-voxel-physics-solver/660960.md),
   [движок Teardown](https://80.lv/articles/see-what-s-new-in-teardown-creator-s-custom-voxel-physics-engine).
 

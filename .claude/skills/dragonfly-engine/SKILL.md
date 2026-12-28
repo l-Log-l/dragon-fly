@@ -121,7 +121,7 @@ description: Как работать над новым Dragon Fly — своим
 2. Номер в `mod/gradle.properties`, строка в `docs/versions.md`, `README.md` (TODO), `docs/limits.md`, `docs/todo.md`.
 3. `bash tools/natives.sh` и `cargo build --release -q -p bridge -p loader` → `gradle.sh remapJar remapGametestJar` → jar в `.cache/release`.
 4. `JUST=1 bash tools/ready.sh show` — готовый файл сам по себе.
-5. Коммит, метка `vВЕРСИЯ`, `git push origin main vВЕРСИЯ`, `python -X utf8 tools/release.py ВЕРСИЯ ФАЙЛ.jar ЗАМЕТКИ.md`.
+5. Коммит, метка `vВЕРСИЯ`, `git push origin main vВЕРСИЯ`, `python -X utf8 tools/release.py ВЕРСИЯ ЗАМЕТКИ.md МОД.jar КНИГА.jar`.
 6. Коротко: что исправлено, что не готово, что проверить за 10 минут.
 
 ## Как вести этот навык

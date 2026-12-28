@@ -38,7 +38,14 @@ mods() {
   local guest
   for guest in ${2//,/ }; do cp "$root/mod/build/guests/$guest.jar" "$1/mods/"; done
   local from=$root/mod tests=dragonfly
-  case ${3:-} in :*) from=$root/addons/${3#:} tests=dragonfly-${3#:}; cp "$from"/build/guests/*.jar "$1/mods/" ;; esac
+  case ${3:-} in
+    :*)
+      from=$root/addons/${3#:} tests=dragonfly-${3#:}
+      find "$from/build/guests" -name '*.jar' -exec cp {} "$1/mods/" \; 2>/dev/null || true
+      # аддон, который не вложен в сам мод, приходит отдельным файлом
+      grep -q "META-INF/jars/$tests-" "$root/mod/build/libs/dragonfly-$version.jar" || cp "$from/build/libs/$tests-$version.jar" "$1/mods/"
+      ;;
+  esac
   if [ -n "${3:-}" ]; then
     cp "$from/build/devlibs/$tests-$version-gametest.jar" "$(module fabric-client-gametest-api-v1)" "$1/mods/"
     python3 "$root/tools/ready.py" gametest "$(module fabric-gametest-api-v1)" "$1/mods/gametest-api.jar"

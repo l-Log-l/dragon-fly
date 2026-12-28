@@ -1,4 +1,4 @@
-"""Релиз на GitHub: python tools/release.py ВЕРСИЯ ФАЙЛ.jar ЗАМЕТКИ.md
+"""Релиз на GitHub: python tools/release.py ВЕРСИЯ ЗАМЕТКИ.md МОД.jar [ЕЩЁ.jar…]
 
 Метка vВЕРСИЯ должна быть уже отправлена (`git tag`, `git push`). Версия с дефисом (alpha, beta) — предварительный релиз.
 Входит тем же способом, что и `git push`: ключ отдаёт сам git, здесь он не хранится и не печатается.
@@ -39,19 +39,21 @@ def call(method, url, body=None, kind="application/json"):
         sys.exit(f"{method} {url.split('?')[0]}: {error.code} {error.read().decode(errors='replace')[:400]}")
 
 
-def release(version, file, notes):
+def release(version, notes, files):
     made = call("POST", f"{API}/repos/{REPO}/releases", {
         "tag_name": "v" + version, "name": version, "body": notes, "prerelease": "-" in version, "draft": True})
-    # черновик виден всем только с файлом: до этого скачивать нечего
-    data = file.read_bytes()
-    where = made["upload_url"].split("{")[0] + "?name=" + urllib.parse.quote(file.name)
-    sent = call("POST", where, data, "application/java-archive")
-    if sent["size"] != len(data) or sent.get("digest", "") not in ("", "sha256:" + hashlib.sha256(data).hexdigest()):
-        sys.exit("файл дошёл не целиком, релиз остался черновиком: " + made["html_url"])
+    # черновик виден всем только с файлами: до этого скачивать нечего
+    for file in files:
+        data = file.read_bytes()
+        where = made["upload_url"].split("{")[0] + "?name=" + urllib.parse.quote(file.name)
+        sent = call("POST", where, data, "application/java-archive")
+        if sent["size"] != len(data) or sent.get("digest", "") not in ("", "sha256:" + hashlib.sha256(data).hexdigest()):
+            sys.exit(f"{file.name} дошёл не целиком, релиз остался черновиком: {made['html_url']}")
     return call("PATCH", made["url"], {"draft": False})["html_url"]
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    notes, *files = map(pathlib.Path, sys.argv[2:]) if len(sys.argv) > 3 else sys.exit(__doc__)
+    if notes.suffix != ".md" or any(file.suffix != ".jar" or not file.is_file() for file in files):
         sys.exit(__doc__)
-    print(release(sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")))
+    print(release(sys.argv[1], notes.read_text(encoding="utf-8"), files))

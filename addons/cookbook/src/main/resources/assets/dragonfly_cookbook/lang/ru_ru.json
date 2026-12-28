@@ -1,0 +1,22 @@
+{
+	"itemGroup.dragonfly_cookbook": "Dragon Fly: Поваренная книга",
+	"block.dragonfly_cookbook.cork": "Пробка",
+	"block.dragonfly_cookbook.thruster": "Двигатель",
+	"block.dragonfly_cookbook.bearing": "Подшипник",
+	"block.dragonfly_cookbook.lift": "Лифт",
+	"block.dragonfly_cookbook.winch": "Лебёдка",
+	"block.dragonfly_cookbook.magnet": "Магнит",
+	"cookbook.dragonfly_cookbook.foreign": "Это чужой корабль",
+	"cookbook.dragonfly_cookbook.claimed": "Эта земля под защитой",
+	"cookbook.dragonfly_cookbook.claim": "Под защитой: врезаться сюда можно, а сломать ничего нельзя",
+	"cookbook.dragonfly_cookbook.home.set": "Теперь дом здесь, даже если он уплывёт",
+	"cookbook.dragonfly_cookbook.home.none": "Возвращаться некуда",
+	"settings.dragonfly_cookbook.cookbook": "Поваренная книга",
+	"settings.dragonfly_cookbook.cookbook.description": "Рецепты для авторов аддонов — живьём",
+	"setting.dragonfly_cookbook.names": "Имена кораблей",
+	"setting.dragonfly_cookbook.names.description": "Показывает имя над кораблём, который назвали биркой.",
+	"gamerule.dragonfly_cookbook.owners": "У кораблей есть хозяева",
+	"gamerule.dragonfly_cookbook.owners.description": "Взять корабль, посадить его и ломать его блоки может только тот, кто его собрал.",
+	"gamerule.dragonfly_cookbook.meteor": "Взрыв метеорита",
+	"gamerule.dragonfly_cookbook.meteor.description": "Какой он силы. У динамита — 4; 0 — просто упадёт."
+}

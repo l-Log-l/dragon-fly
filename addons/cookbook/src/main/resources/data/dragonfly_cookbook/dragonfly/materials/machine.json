@@ -1,0 +1,7 @@
+{
+	"density": 1500,
+	"friction": 0.5,
+	"strength": 1500,
+	"debris": "metal",
+	"blocks": ["dragonfly_cookbook:thruster", "dragonfly_cookbook:bearing", "dragonfly_cookbook:lift", "dragonfly_cookbook:winch", "dragonfly_cookbook:magnet"]
+}

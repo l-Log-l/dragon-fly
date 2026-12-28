@@ -17,6 +17,9 @@ public interface dev.dragonfly.api.Construct
 	public static java.util.List<dev.dragonfly.api.Construct> all(net.minecraft.world.level.Level)
 	public static dev.dragonfly.api.Construct get(net.minecraft.world.level.Level, java.util.UUID)
 	public static boolean stored(net.minecraft.server.level.ServerLevel, java.util.UUID)
+	public static dev.dragonfly.api.Construct fetch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos)
+	public static dev.dragonfly.api.Construct fetch(net.minecraft.server.level.ServerLevel, java.util.UUID)
+	public static boolean aboard(net.minecraft.core.BlockPos)
 	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.world.phys.Vec3)
 	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.core.BlockPos)
 	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos) throws dev.dragonfly.api.AssemblyException

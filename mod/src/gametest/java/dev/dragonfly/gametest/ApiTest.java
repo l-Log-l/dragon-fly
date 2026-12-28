@@ -4,6 +4,7 @@ import static dev.dragonfly.gametest.Shipyard.check;
 import static dev.dragonfly.gametest.Shipyard.fill;
 import static dev.dragonfly.gametest.Shipyard.live;
 import static dev.dragonfly.gametest.Shipyard.near;
+import static dev.dragonfly.gametest.Shipyard.play;
 
 import com.mojang.serialization.Codec;
 import dev.dragonfly.api.AssemblyException;
@@ -261,6 +262,43 @@ public class ApiTest {
 					heard(test, back, "ASSEMBLED", "расстался с " + piece[0].uuid(), "STORED", "LOADED");
 					test.succeed();
 				}
+			}
+		});
+	}
+
+	/** Корабль, который лежит на диске, приходит сразу, как позовут: по любому его блоку или по номеру. А чего нет, того не дозовёшься. */
+	@GameTest(maxTicks = 100, skyAccess = true)
+	public void a_ship_comes_from_the_disk_when_called(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		BlockPos ground = test.absolutePos(new BlockPos(1, 0, 1));
+		fill(test, 2, 3, 2, 4, 3, 4, Blocks.OAK_PLANKS);
+		test.setBlock(3, 3, 3, MARK);
+		ServerConstruct ship = afloat(test, 2, 3, 2);
+		BlockPos mark = find(ship, MARK);
+		Vec3 there = ship.toWorld(mark);
+		Construct[] now = {ship};
+		play(test, t -> {
+			if (t == 5) {
+				check(test, Construct.fetch(level, mark) == ship && Construct.fetch(level, ship.uuid()) == ship, "того, кто здесь, не дозваться");
+				check(test, Construct.fetch(level, ground) == null && Construct.fetch(level, UUID.randomUUID()) == null, "пришёл тот, кого нет");
+				check(test, Construct.aboard(mark) && !Construct.aboard(ground), "двор и мир перепутаны");
+			}
+			if (t == 5 || t == 30) {
+				ServerConstructs.of(level).rest((ServerConstruct) now[0]);
+				check(test, Construct.at(level, mark) == null && Construct.aboard(mark), "ушёл на диск вместе с адресом");
+				same(test, "место на том, кого нет", Vec3.atCenterOf(mark), Construct.toWorld(level, mark), 0);
+			}
+			if (t == 5 || t == 50) {
+				Construct back = t == 5 ? Construct.fetch(level, mark) : Construct.fetch(level, ship.uuid());
+				check(test, back != null && back != now[0] && back.exists() && back.uuid().equals(ship.uuid()), "позвали, а пришёл %s", back);
+				check(test, size(back) == 9 && Construct.at(level, mark) == back, "вернулся не весь");
+				same(test, "место после диска", there, Construct.toWorld(level, mark), 1e-3);
+				now[0] = back;
+			}
+			if (t == 60) {
+				now[0].remove();
+				check(test, Construct.fetch(level, mark) == null && Construct.fetch(level, ship.uuid()) == null && Construct.aboard(mark), "вернулся тот, кого больше нет");
+				test.succeed();
 			}
 		});
 	}

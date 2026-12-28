@@ -2,13 +2,13 @@
 # Проверки с невидимым окном: tools/scenes.sh board dock. Сколько ни назови, разом идут три (MOST=3): каждой нужно 3 ГБ.
 #   light+sodium, light+iris   с Sodium; с Sodium и Iris без шейдер-пака. Всем сразу моды зовёт WITH=lithium
 #   light@probe                с шейдер-паком, а с его настройкой — light@probe:VIEW=1 (см. tools/gradle.sh): Sodium и Iris позовёт сам
-#   :create, :create@bsl       сцены аддона из addons/create
+#   :create, :cookbook@bsl     сцены аддонов из addons
 #   all, all+sodium, all@bsl   все сцены, какие есть
 # Кадры — в mod/build/run/clientGameTest-СЦЕНА/screenshots (у аддона — в его build), журналы — в .cache/out/client-СЦЕНА.log. Код — сколько сцен упало.
 cd "$(dirname "$0")/.."
 mkdir -p .cache/out
 all=${WITH:-}
-every="glue wave room show board hands part blow save late back dock light water rain home rails crash fling grip carry net lag quake dust crumbs places kinds rope draw menu :create"
+every="glue wave room show board hands part blow save late back dock light water rain home rails crash fling grip carry net lag quake dust crumbs places kinds rope draw menu :create :cookbook"
 scenes=()
 for name in "$@"; do
 	case $name in
@@ -36,7 +36,7 @@ one() {
 	if [ $code = 0 ] && ours "$1" > /dev/null; then code=3; fi
 	echo "$1: код $code"
 	ours "$1" | sed -E 's/^\[[^]]*\] //' | sort | uniq -c | sort -rn | cut -c1-300 | head -5
-	grep -aE "error:|AssertionError|MixinApply|InvalidInjection|НА ПАЛУБЕ|РАСКОЛ|УДАРЫ|СОХРАНЕНИЕ|ПРИЧАЛ|СВЕТ|ВОДА|ДОЖДЬ|ДОМ|КОМНАТА|РЕЛЬСЫ|КЛЕЙ|ГРАВИ-ПУШКА|ВОЛНА|ПАДЕНИЕ|ГРОХОТ|ПЫЛЬ|ОПОЗДАНИЕ|СЕТЬ|ЗАСТРЯЛО|ВИДЫ|ВЕРЁВКА|РИСОВАНИЕ|МЕХАНИЗМЫ|НА ВИД|ДРАЙВЕР|Exception" "$log" | grep -vE "Realms|Unknown variable|NoSuchFileException.*config|\[STDERR\]: \s*at " | cut -c1-400 | head -8
+	grep -aE "error:|AssertionError|MixinApply|InvalidInjection|НА ПАЛУБЕ|РАСКОЛ|УДАРЫ|СОХРАНЕНИЕ|ПРИЧАЛ|СВЕТ|ВОДА|ДОЖДЬ|ДОМ|КОМНАТА|РЕЛЬСЫ|КЛЕЙ|ГРАВИ-ПУШКА|ВОЛНА|ПАДЕНИЕ|ГРОХОТ|ПЫЛЬ|ОПОЗДАНИЕ|СЕТЬ|ЗАСТРЯЛО|ВИДЫ|ВЕРЁВКА|РИСОВАНИЕ|МЕХАНИЗМЫ|КНИГА|НА ВИД|ДРАЙВЕР|Exception" "$log" | grep -vE "Realms|Unknown variable|NoSuchFileException.*config|\[STDERR\]: \s*at " | cut -c1-400 | head -8
 	[ $code = 0 ]
 }
 failed=0 running=0

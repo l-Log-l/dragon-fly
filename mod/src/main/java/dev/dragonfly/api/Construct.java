@@ -80,7 +80,30 @@ public interface Construct {
 		return ServerConstructs.of(level).stored(uuid);
 	}
 
-	/** Где это место в мире. Место мира вернётся как есть, поэтому спросить можно о любом. */
+	/**
+	 * Чей это блок, даже если она на диске: поднимет её и дождётся. Игрока рядом может и не быть, поэтому так ищут корабль, на который хотят
+	 * кого-нибудь перенести. Ждать приходится до секунды, так что не каждый тик. Не придёт никто — через несколько секунд она снова ляжет на диск.
+	 *
+	 * @return {@code null} — обычный блок мира, или её больше нет; что из двух, скажет {@link #aboard}
+	 */
+	static @Nullable Construct fetch(ServerLevel level, BlockPos block) {
+		return ServerConstructs.of(level).fetch(block);
+	}
+
+	/** То же по постоянному номеру. {@code null} — её больше нет. */
+	static @Nullable Construct fetch(ServerLevel level, UUID uuid) {
+		return ServerConstructs.of(level).summon(uuid, true);
+	}
+
+	/** Адрес ли это двора: блок конструкции, хотя бы она сейчас и лежала на диске или её уже не было. */
+	static boolean aboard(BlockPos pos) {
+		return ServerConstructs.aboard(pos);
+	}
+
+	/**
+	 * Где это место в мире. Место мира вернётся как есть, поэтому спросить можно о любом. Место на конструкции, которой сейчас нет, — тоже как
+	 * есть, во дворе: если она могла лечь на диск, сначала {@link #fetch}.
+	 */
 	static Vec3 toWorld(Level level, Vec3 at) {
 		return Constructs.toWorld(level, at);
 	}
@@ -93,8 +116,8 @@ public interface Construct {
 	// собрать
 
 	/**
-	 * Спускает постройку: всё, что связано с этим блоком, кроме земли. Блоки уезжают со всем, что в них лежит и на них висит. Адреса у них
-	 * теперь другие: новый по прежнему скажет {@link #toYard(BlockPos)}.
+	 * Спускает постройку: всё, что связано с этим блоком гранью или ребром, кроме земли. Блоки уезжают со всем, что в них лежит и на них висит.
+	 * Адреса у них теперь другие: новый по прежнему скажет {@link #toYard(BlockPos)}.
 	 *
 	 * @throws AssemblyException спускать нечего или нельзя; что сказать игроку — в {@link AssemblyException#reason()}
 	 */
@@ -112,7 +135,7 @@ public interface Construct {
 	 * То же, но некоторые блоки останутся на месте, и связь через них не идёт: так подшипник забирает всё, что на нём держится, а сам стоит,
 	 * где стоял. Если это блок конструкции, то от неё отделится эта часть, как в {@link #split}.
 	 *
-	 * @param except какие блоки не брать
+	 * @param except какие блоки не брать. Одного подшипника мало: стена вокруг него касается того, что на нём, рёбрами — и уехала бы следом
 	 */
 	static Construct launch(ServerLevel level, BlockPos block, Predicate<BlockPos> except) throws AssemblyException {
 		return Assembly.take(level, block, except);

@@ -1,0 +1,22 @@
+{
+	"itemGroup.dragonfly_cookbook": "Dragon Fly: Cookbook",
+	"block.dragonfly_cookbook.cork": "Cork",
+	"block.dragonfly_cookbook.thruster": "Thruster",
+	"block.dragonfly_cookbook.bearing": "Bearing",
+	"block.dragonfly_cookbook.lift": "Lift",
+	"block.dragonfly_cookbook.winch": "Winch",
+	"block.dragonfly_cookbook.magnet": "Magnet",
+	"cookbook.dragonfly_cookbook.foreign": "This ship belongs to someone else",
+	"cookbook.dragonfly_cookbook.claimed": "This land is protected",
+	"cookbook.dragonfly_cookbook.claim": "Protected: ships can crash here, but cannot break anything",
+	"cookbook.dragonfly_cookbook.home.set": "This is home now, even if it sails away",
+	"cookbook.dragonfly_cookbook.home.none": "There is no home to return to",
+	"settings.dragonfly_cookbook.cookbook": "Cookbook",
+	"settings.dragonfly_cookbook.cookbook.description": "Recipes for addon authors, alive",
+	"setting.dragonfly_cookbook.names": "Ship names",
+	"setting.dragonfly_cookbook.names.description": "Shows the name above a ship named with a name tag.",
+	"gamerule.dragonfly_cookbook.owners": "Ships have owners",
+	"gamerule.dragonfly_cookbook.owners.description": "Only the player who assembled a ship can take it, land it or break its blocks.",
+	"gamerule.dragonfly_cookbook.meteor": "Meteor blast",
+	"gamerule.dragonfly_cookbook.meteor.description": "How strong it is. TNT is 4; 0 means it just falls."
+}

@@ -54,7 +54,9 @@ dependencies {
 	mappings loom.officialMojangMappings()
 	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
-	implementation project(path: ':', configuration: 'namedElements')
+	// Собирается аддон так же, как чужой: видит одно открытое, dev.dragonfly.api. Запускается — с целым модом.
+	compileOnly project(path: ':', configuration: 'openElements')
+	runtimeOnly project(path: ':', configuration: 'namedElements')
 }
 
 java {
@@ -74,7 +76,8 @@ tasks.named('processResources') {
 }
 
 tasks.named('jar') {
-	from("${engine}/LICENSE") { rename { "${it}_${id}" } }
+	// у аддона может быть своя лицензия, иначе — общая
+	from(file('LICENSE').exists() ? 'LICENSE' : "${engine}/LICENSE") { rename { "${it}_${id}" } }
 }
 
 tasks.matching { it.name.startsWith('run') }.configureEach { dependsOn ':cargo' }

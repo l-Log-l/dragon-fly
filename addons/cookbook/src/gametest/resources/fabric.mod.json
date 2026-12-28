@@ -1,0 +1,14 @@
+{
+	"schemaVersion": 1,
+	"id": "dragonfly_cookbook-test",
+	"version": "1.0.0",
+	"name": "Dragon Fly: Поваренная книга, проверки",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-gametest": ["dev.dragonfly.cookbook.gametest.RecipesTest"],
+		"fabric-client-gametest": ["dev.dragonfly.cookbook.gametest.KitchenTest"]
+	},
+	"depends": {
+		"dragonfly_cookbook": "*"
+	}
+}

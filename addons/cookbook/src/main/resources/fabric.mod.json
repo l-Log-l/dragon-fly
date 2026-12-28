@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "dragonfly_cookbook",
+	"version": "${version}",
+	"name": "Dragon Fly: Поваренная книга",
+	"description": "Рецепты для авторов аддонов — живьём: двигатель, подшипник, лифт, лебёдка, магнит, метеорит, змея. Каждый — маленький класс, который можно взять себе.",
+	"license": "CC0-1.0",
+	"contact": {
+		"sources": "https://github.com/l-Log-l/dragon-fly/tree/main/addons/cookbook",
+		"issues": "https://github.com/l-Log-l/dragon-fly/issues"
+	},
+	"environment": "*",
+	"entrypoints": {
+		"main": ["dev.dragonfly.cookbook.Cookbook"],
+		"client": ["dev.dragonfly.cookbook.client.CookbookClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.0",
+		"minecraft": "1.21.11",
+		"fabric-api": "*",
+		"dragonfly": ">=${version}"
+	}
+}

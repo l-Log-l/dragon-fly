@@ -1,0 +1,5 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap'
+}
+
+apply from: '../common.gradle'

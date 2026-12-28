@@ -1,0 +1,10 @@
+{
+	"density": 240,
+	"friction": 0.6,
+	"bounce": 0.5,
+	"strength": 200,
+	"debris": "wood",
+	"blocks": [
+		"dragonfly_cookbook:cork"
+	]
+}

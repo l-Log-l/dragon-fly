@@ -4,6 +4,7 @@
 //! шаг закончится, поэтому никто не увидит мир посреди расчёта.
 
 use crate::protocol::{stamp, Settings};
+use crate::rank;
 use crate::space::Space;
 use crate::wire::{Reader, Wire};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -157,7 +158,12 @@ impl Engine {
     fn admit(&self, space: Space) -> Result<i64, String> {
         let seat = Arc::new(Seat { state: Mutex::new(State { space, due: None, lost: None, closed: false, rest: Vec::new() }), bell: Condvar::new() });
         let own = seat.clone();
-        let runner = Builder::new().name("dragonfly-step".into()).spawn(move || own.run()).map_err(|e| format!("система не дала поток: {e}"))?;
+        let greeting = rank::like_mine();
+        let work = move || {
+            greeting.greet();
+            own.run();
+        };
+        let runner = Builder::new().name("dragonfly-step".into()).spawn(work).map_err(|e| format!("система не дала поток: {e}"))?;
         Ok(lock(&self.seats).insert((seat, runner)) as i64)
     }
 

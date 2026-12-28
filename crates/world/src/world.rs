@@ -8,7 +8,7 @@ use crate::girth::Girth;
 use crate::math::{blocks, blocks3, fine};
 use crate::flood::RoomView;
 use crate::medium::{Air, Liquid, Media};
-use crate::pool::Pool;
+use crate::pool::{Greeting, Habit, Pace, Pool};
 use crate::footing::{Push, STILL};
 use crate::route::Route;
 use crate::rubble::Rubble;
@@ -26,6 +26,7 @@ use kernel::volume::Volume;
 use crate::walk::meet;
 use solver::small::{length, V3};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
@@ -41,13 +42,17 @@ pub struct Settings {
     pub effort: f32,
     /// Сколько потоков считают, вместе с вызывающим; 0 — половина ядер, но не больше восьми: рядом работает сама игра.
     pub threads: usize,
+    /// С чего начинает каждый из них, кроме вызывающего.
+    pub greeting: Greeting,
+    /// Звать всех помощников сразу, даже когда к сроку успели бы и немногие: это для сравнения.
+    pub eager: bool,
     /// Засыпает ли в груде каждое тело само. Иначе — только вся груда разом: так медленнее, это для сравнения.
     pub naps: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { gravity: 10.0, heights: [-4, 20], laws: false, breaks: true, effort: 0.6, threads: 0, naps: true }
+        Settings { gravity: 10.0, heights: [-4, 20], laws: false, breaks: true, effort: 0.6, threads: 0, greeting: Greeting::default(), eager: false, naps: true }
     }
 }
 
@@ -125,6 +130,9 @@ pub struct World {
     pub(crate) cuts: Vec<Cut>,
     desk: Desk,
     pool: Pool,
+    habit: Habit,
+    /// Скольким потокам к концу прошлого тика было разрешено работать.
+    called: usize,
 }
 
 impl World {
@@ -168,7 +176,9 @@ impl World {
             stats: Stats::default(),
             cuts: Vec::new(),
             desk: Desk::default(),
-            pool: Pool::new(crowd(settings.threads)),
+            pool: Pool::new(crowd(settings.threads), settings.greeting),
+            habit: Habit::default(),
+            called: 0,
         }
     }
 
@@ -262,10 +272,15 @@ impl World {
         self.pool.threads()
     }
 
+    /// Скольких из них хватило в последнем тике.
+    pub fn called(&self) -> usize {
+        self.called
+    }
+
     /// Сменить их число, см. [`Settings::threads`]. Ответ от него не зависит, только скорость.
     pub fn set_threads(&mut self, threads: usize) {
         if crowd(threads) != self.threads() {
-            self.pool = Pool::new(crowd(threads));
+            self.pool = Pool::new(crowd(threads), self.settings.greeting);
         }
     }
 
@@ -869,6 +884,7 @@ impl World {
 
     /// Шаг, у которого есть предел.
     pub fn step_within(&mut self, time: f32, limit: Limit) {
+        let start = Instant::now();
         let time = time.min(LONGEST);
         self.ground.limit = limit;
         self.cuts.clear();
@@ -897,7 +913,8 @@ impl World {
             body.heft = STILL;
         }
         self.stats.groups = groups.len() as u32;
-        let (ground, groups) = self.pool.run(std::mem::take(&mut self.ground), groups, &mut self.desk);
+        let pace = if self.settings.eager { Pace::default() } else { self.habit.pace(&self.ground.limit, start) };
+        let (ground, groups) = self.pool.run(std::mem::take(&mut self.ground), groups, &mut self.desk, pace);
         self.ground = ground;
         let mut dents = Vec::new();
         for mut group in groups {
@@ -915,6 +932,8 @@ impl World {
         }
         self.foresee(time);
         self.stats.asleep = self.bodies.iter().filter(|(_, body)| body.asleep()).count() as u32;
+        self.called = pace.hands(self.threads() - 1) + 1;
+        self.habit.learn(&self.ground.limit, start, self.threads() - 1);
     }
 
     /// Просит рельеф, который понадобится телам через тик: его как раз успеют прислать, и на границе секций никто не встанет.

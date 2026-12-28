@@ -6,8 +6,12 @@
 //!
 //! Сотни тел рядом — одна группа, и остальным потокам нечего делать. Тогда они помогают ей. Поиск касаний делится по парам, решение — по
 //! кучам, а найденное раздаётся в прежнем порядке ([`Team::share`]). Большой куче помогают ещё и внутри ([`solver::crew`]).
+//!
+//! Восемь потоков считают груду не в восемь раз быстрее одного, а втрое, и процессора берут втрое больше: они ждут друг друга. А рядом
+//! рождается мир и работают другие моды. Шаг идёт в промежутке между тиками, и закончить его намного раньше срока незачем. Поэтому за
+//! работу берутся немногие, столько, сколько хватало до сих пор ([`Habit`]), а если к середине срока она не кончилась — все ([`Pace`]).
 
-use crate::group::{Desk, Ground, Group, Tools};
+use crate::group::{Desk, Ground, Group, Limit, Tools};
 use solver::crew::{Crew, Work};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -21,6 +25,89 @@ const WORTH: usize = 40;
 /// стоит десятки микросекунд — как раз столько она и длится.
 const LINGER: Duration = Duration::from_micros(100);
 
+/// Что делает каждый новый поток движка, прежде чем взяться за работу. Важность потока — дело системы: просит её мост, сам мир о ней не знает.
+#[derive(Clone, Copy, Debug)]
+pub struct Greeting {
+    pub act: fn(i32),
+    pub with: i32,
+}
+
+impl Default for Greeting {
+    fn default() -> Self {
+        Greeting { act: |_| {}, with: 0 }
+    }
+}
+
+impl Greeting {
+    pub fn greet(self) {
+        (self.act)(self.with);
+    }
+}
+
+/// Шаг занял больше этой доли своего срока — в следующий раз позовут вдвое больше помощников.
+const TIGHT: f32 = 0.45;
+/// Меньше этой в среднем, и так [`WHILE`] тиков, — вдвое меньше. Работа от этого пойдёт не дольше чем в полтора раза, и запас останется.
+const EASY: f32 = 0.28;
+const WHILE: u32 = 20;
+/// Прошла такая доля срока, а работа не кончилась, — зовут всех.
+const LATE: f32 = 0.5;
+
+/// Скольких помощников звать в этом тике.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Pace {
+    /// Столько, пока время есть.
+    few: usize,
+    /// С этого мига — всех. Срока у шага нет — всех и сразу.
+    late: Option<Instant>,
+}
+
+impl Pace {
+    fn is_late(&self) -> bool {
+        self.late.is_none_or(|late| Instant::now() >= late)
+    }
+
+    /// Скольких можно позвать сейчас, если всего их `all`.
+    pub fn hands(&self, all: usize) -> usize {
+        if self.few >= all || self.is_late() { all } else { self.few }
+    }
+}
+
+/// Помнит, скольких хватало.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Habit {
+    few: usize,
+    /// Какую долю срока шаг с ними занимает в среднем и сколько тиков их столько.
+    usual: f32,
+    ticks: u32,
+}
+
+impl Habit {
+    pub fn pace(&self, limit: &Limit, start: Instant) -> Pace {
+        let Limit::Clock(end) = limit else { return Pace::default() };
+        Pace { few: self.few, late: Some(start + end.saturating_duration_since(start).mul_f32(LATE)) }
+    }
+
+    /// Шаг со сроком закончен. `all` — сколько помощников есть.
+    pub fn learn(&mut self, limit: &Limit, start: Instant, all: usize) {
+        let Limit::Clock(end) = limit else { return };
+        let took = start.elapsed().as_secs_f32() / end.saturating_duration_since(start).as_secs_f32().max(1e-6);
+        self.ticks += 1;
+        self.usual += (took - self.usual) / self.ticks.min(WHILE) as f32;
+        let few = if took >= LATE {
+            all
+        } else if took > TIGHT {
+            self.few * 2 + 1
+        } else if self.ticks >= WHILE && self.usual < EASY {
+            self.few / 2
+        } else {
+            self.few
+        };
+        if few.min(all) != self.few {
+            *self = Habit { few: few.min(all), ..Habit::default() };
+        }
+    }
+}
+
 struct Batch {
     /// Рельеф. Пустое место — задание уже закончено.
     ground: RwLock<Option<Ground>>,
@@ -30,6 +117,9 @@ struct Batch {
     next: AtomicUsize,
     /// Сколько групп ещё не досчитано.
     left: AtomicUsize,
+    pace: Pace,
+    /// Скольких ещё позвать за группами, когда время начнёт поджимать.
+    more: AtomicUsize,
 }
 
 /// Дело одной группы, которое делится на доли. За работу само оно не меняется, всё найденное — в долях.
@@ -152,12 +242,25 @@ impl Aid {
 }
 
 impl Batch {
+    /// Скольких помощников звать сейчас. Заодно зовёт недостающих за остальными группами, если пора.
+    fn hands(&self, shared: &Shared) -> usize {
+        let hands = self.pace.hands(shared.hands);
+        if hands == shared.hands && self.more.load(Ordering::Relaxed) > 0 {
+            let more = self.more.swap(0, Ordering::Relaxed);
+            if more > 0 {
+                shared.call(more, |board| board.calls += more);
+            }
+        }
+        hands
+    }
+
     /// Берёт группы, пока они есть.
     fn work(self: &Arc<Batch>, shared: &Arc<Shared>, desk: &mut Desk) {
         // пока держим рельеф, задание не закончится
         let ground = self.ground.read().unwrap_or_else(PoisonError::into_inner);
         let Some(ground) = ground.as_ref() else { return };
         while let Some(&(i, share)) = self.order.get(self.next.fetch_add(1, Ordering::Relaxed)) {
+            self.hands(shared);
             let mut group = lock(&self.groups[i]);
             let group = &mut *group;
             group.clock = ground.limit.clock(share);
@@ -203,12 +306,17 @@ impl<C: Chore> Aided for Errand<C> {
 }
 
 impl Team {
+    /// Зовёт остальных, если пора.
+    pub fn hurry(&self) {
+        self.batch.hands(&self.shared);
+    }
+
     /// Делает дело вместе с теми, кто свободен. Возвращает всё, что ей дали: доли в прежнем порядке, а недосчитанная так и останется
     /// недосчитанной.
     pub fn share<C: Chore>(&self, chore: C, parts: Vec<C::Part>, ground: &Ground, tools: &mut Tools) -> (C, Vec<C::Part>) {
         let errand = Arc::new(Errand { team: self.clone(), chore: RwLock::new(Some(chore)), parts: parts.into_iter().map(Mutex::new).collect(), next: AtomicUsize::new(0) });
         let aided: Arc<dyn Aided> = errand.clone();
-        self.shared.invite(Aid::Chore(aided.clone()), self.shared.hands.min(errand.parts.len() - 1));
+        self.shared.invite(Aid::Chore(aided.clone()), self.hands().min(errand.parts.len() - 1));
         // даже если работа оборвётся, тела надо вернуть
         if catch_unwind(AssertUnwindSafe(|| errand.work(ground, tools))).is_err() {
             *tools = Tools::default();
@@ -234,7 +342,7 @@ impl Team {
 
 impl Crew for Team {
     fn hands(&self) -> usize {
-        self.shared.hands
+        self.batch.hands(&self.shared)
     }
 
     fn call(&self, work: Arc<dyn Work>, hands: usize) {
@@ -257,12 +365,16 @@ impl Board {
 
 impl Pool {
     /// `threads` — вместе с тем, кто зовёт [`Pool::run`].
-    pub fn new(threads: usize) -> Pool {
+    pub fn new(threads: usize, greeting: Greeting) -> Pool {
         let shared = Arc::new(Shared { hands: threads.saturating_sub(1), ..Shared::default() });
         let hands = (1..threads).filter_map(|n| {
             let shared = shared.clone();
             // не дали поток — считаем теми, что есть
-            Builder::new().name(format!("dragonfly-{n}")).spawn(move || serve(&shared)).ok()
+            let work = move || {
+                greeting.greet();
+                serve(&shared);
+            };
+            Builder::new().name(format!("dragonfly-{n}")).spawn(work).ok()
         });
         let hands = hands.collect();
         Pool { shared, hands }
@@ -273,18 +385,21 @@ impl Pool {
     }
 
     /// Считает все группы и возвращает их в том же порядке вместе с рельефом.
-    pub fn run(&self, ground: Ground, groups: Vec<Group>, desk: &mut Desk) -> (Ground, Vec<Group>) {
+    pub fn run(&self, ground: Ground, groups: Vec<Group>, desk: &mut Desk, pace: Pace) -> (Ground, Vec<Group>) {
         let costs: Vec<usize> = groups.iter().map(|g| g.substeps as usize * (g.members.len() + 1)).collect();
         let order = queue(&costs, self.threads());
         // тяжёлой группе помощник не нужен: её считает один поток, остальным хватит того, что рядом
         let rest = costs.iter().sum::<usize>() - order.first().map_or(0, |&(i, _)| costs[i]);
-        let calls = self.hands.len().min(rest.div_ceil(WORTH)).min(groups.len().saturating_sub(1));
+        let most = self.hands.len().min(rest.div_ceil(WORTH)).min(groups.len().saturating_sub(1));
+        let calls = most.min(pace.hands(self.hands.len()));
         let batch = Arc::new(Batch {
             ground: RwLock::new(Some(ground)),
             left: AtomicUsize::new(groups.len()),
             groups: groups.into_iter().map(Mutex::new).collect(),
             order,
             next: AtomicUsize::new(0),
+            pace,
+            more: AtomicUsize::new(most - calls),
         });
         if calls > 0 {
             self.shared.call(calls, |board| (board.batch, board.calls) = (Some(batch.clone()), calls));
@@ -364,7 +479,7 @@ mod tests {
     /// Ошибка в одной группе не трогает остальные, и рельеф возвращается.
     #[test]
     fn a_broken_group_does_not_stop_the_others() {
-        let pool = Pool::new(4);
+        let pool = Pool::new(4, Greeting::default());
         // ошибки здесь нарочные: в вывод теста им незачем
         std::panic::set_hook(Box::new(|_| ()));
         for round in 0..200 {
@@ -379,7 +494,9 @@ mod tests {
                 })
                 .collect();
             let ground = Ground { gravity: round as f32, effort: 1.0, ..Ground::default() };
-            let (ground, groups) = pool.run(ground, groups, &mut Desk::default());
+            // то все помощники сразу, то сначала никого, а время уже вышло
+            let pace = if round % 2 == 0 { Pace::default() } else { Pace { few: 0, late: Some(Instant::now()) } };
+            let (ground, groups) = pool.run(ground, groups, &mut Desk::default(), pace);
             assert_eq!(ground.gravity, round as f32);
             for (i, group) in groups.iter().enumerate() {
                 assert_eq!((group.substeps, group.failed), (i as u32 + 1, i % 13 == 5));
@@ -414,13 +531,60 @@ mod tests {
         assert!(queue(&[], 8).is_empty());
     }
 
+    /// Каждый новый поток сначала здоровается, и тот, что пришёл со сменой их числа, тоже.
+    #[test]
+    fn every_hand_greets_first() {
+        static SUM: AtomicUsize = AtomicUsize::new(0);
+        let greeting = Greeting { act: |with| _ = SUM.fetch_add(with as usize, Ordering::Relaxed), with: 3 };
+        drop(Pool::new(5, greeting));
+        assert_eq!(SUM.load(Ordering::Relaxed), 12);
+        let mut world = crate::World::new(crate::Settings { threads: 2, greeting, ..Default::default() });
+        world.set_threads(3);
+        world.set_threads(1);
+        assert_eq!(SUM.load(Ordering::Relaxed), 12 + 3 + 6);
+    }
+
+    /// Хватает троих — четвёртого не зовут. Стало тесно — зовут больше, срок вышел — всех, а стало легко — отпускают, но не сразу.
+    #[test]
+    fn only_the_needed_hands_are_called() {
+        let mut habit = Habit::default();
+        // шаг занял такую долю своего срока
+        let mut took = |part: f32, all: usize| {
+            let now = Instant::now();
+            let term = Duration::from_secs(1000);
+            habit.learn(&Limit::Clock(now + term.mul_f32(1.0 - part)), now - term.mul_f32(part), all);
+            habit.few
+        };
+        assert_eq!([0.3, 0.44, 0.46, 0.3, 0.46, 0.46, 0.46].map(|part| took(part, 7)), [0, 0, 1, 1, 3, 7, 7]);
+        // несколько лёгких тиков ещё ничего не значат, а один тяжёлый среди лёгких не мешает отпустить лишних
+        let calmer = [(); 70].map(|_| took(0.1, 7));
+        assert_eq!([calmer[17], calmer[18], calmer[38], calmer[58], calmer[69]], [7, 3, 1, 0, 0]);
+        assert_eq!([took(0.6, 7), took(0.6, 3), took(0.46, 3)], [7, 3, 3]);
+        assert!((0..18).all(|tick| took(if tick == 9 { 0.4 } else { 0.2 }, 3) == 3) && took(0.2, 3) == 1);
+
+        let now = Instant::now();
+        let pace = |habit: Habit, end: Duration| habit.pace(&Limit::Clock(now + end), now);
+        let few = Habit { few: 2, ..Habit::default() };
+        assert_eq!([pace(few, Duration::from_secs(1000)).hands(7), pace(few, Duration::from_secs(1000)).hands(1), pace(few, Duration::ZERO).hands(7)], [2, 1, 7]);
+        // без срока спешат все: так считают проверки и повтор записи
+        assert_eq!(few.pace(&Limit::Count, now).hands(7), 7);
+    }
+
     /// Поиск сорвался у помощника или у самой группы: всё, что она отдала, вернётся, а о брошенной доле скажет она сама.
     #[test]
     fn a_broken_hunt_gives_everything_back() {
-        let pool = Pool::new(4);
+        let pool = Pool::new(4, Greeting::default());
         std::panic::set_hook(Box::new(|_| ()));
         for round in 0..200 {
-            let batch = Batch { ground: RwLock::new(Some(Ground::default())), groups: Vec::new(), order: Vec::new(), next: AtomicUsize::new(0), left: AtomicUsize::new(1) };
+            let batch = Batch {
+                ground: RwLock::new(Some(Ground::default())),
+                groups: Vec::new(),
+                order: Vec::new(),
+                next: AtomicUsize::new(0),
+                left: AtomicUsize::new(1),
+                pace: Pace::default(),
+                more: AtomicUsize::new(0),
+            };
             let team = Team { shared: pool.shared.clone(), batch: Arc::new(batch) };
             let (mut game, mut parts) = (Game::default(), Vec::new());
             game.spaces = vec![None; 5];

@@ -108,11 +108,16 @@ final class Watching {
 		return new MotionPayload.Motion(construct.id, construct.frame().pose(), construct.velocity(), construct.spin(), construct.center(), construct.rooms().fills());
 	}
 
+	/**
+	 * Здесь ли он ещё. Погибшего игра забывает через секунду, но на экране смерти можно простоять сколько угодно, и всё это время корабли у
+	 * него перед глазами: о каждом, которого не стало, ему надо сказать.
+	 */
 	private boolean gone(ServerPlayer player) {
-		return player.level() != level || player.isRemoved() || player.hasDisconnected();
+		boolean dead = player.getRemovalReason() == Entity.RemovalReason.KILLED && player.connection.player == player;
+		return player.level() != level || player.hasDisconnected() || player.isRemoved() && !dead;
 	}
 
-	/** Игрок уходит в другое измерение. */
+	/** Игрок уходит: в другое измерение или, погибнув, в новую жизнь. Пока он был мёртв, о блоках ему не говорили, и здесь он всё увидит заново. */
 	void left(ServerPlayer player) {
 		for (ServerConstruct construct : constructs.all()) {
 			LongOpenHashSet given = construct.watchers.remove(player);
@@ -121,19 +126,6 @@ final class Watching {
 			}
 		}
 		told.remove(player);
-	}
-
-	/** Погибший ожил здесь же. Для сервера это другой игрок, а на экране у него всё, что было: и конструкции, и их чанки. */
-	void revived(ServerPlayer dead, ServerPlayer player) {
-		for (ServerConstruct construct : constructs.all()) {
-			LongOpenHashSet given = construct.watchers.remove(dead);
-			if (given != null) {
-				construct.watchers.put(player, given);
-			}
-		}
-		if (told.remove(dead)) {
-			told.add(player);
-		}
 	}
 
 	/** Движок шага не делал: мир замер, и никто не движется. */

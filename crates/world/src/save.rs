@@ -210,7 +210,7 @@ fields! {
     Material { friction, bounce, stick, strength }
     Liquid { density, drag, flow, calm }
     Air { density, drag, sea, thinning, wind }
-    // число потоков — дело машины, а не мира
+    // потоки — дело машины, а не мира
     Settings { gravity, heights, laws, breaks, effort, naps }
     Wear { taken, strength, when, state }
     Heap { fresh, old, since }
@@ -498,10 +498,15 @@ impl World {
         out
     }
 
-    /// Поднимает мир из снимка. `threads` — как в [`Settings`]: число потоков у каждой машины своё.
+    /// Поднимает мир из снимка. `threads` — как в [`Settings`].
     pub fn load(data: &[u8], threads: usize) -> Result<World, Torn> {
+        World::load_with(data, Settings { threads, ..Settings::default() })
+    }
+
+    /// То же, но из настроек берётся всё, что зависит от машины: сколько потоков и с чего они начинают. Остальное скажет снимок.
+    pub fn load_with(data: &[u8], settings: Settings) -> Result<World, Torn> {
         let data = data.strip_prefix(&HEAD.to_le_bytes()).ok_or(Torn::Foreign)?;
-        let mut world = World::new(Settings { threads, ..Settings::default() });
+        let mut world = World::new(settings);
         let mut tape = Tape::reader(data);
         world.pass(&mut tape);
         tape.finish()?;

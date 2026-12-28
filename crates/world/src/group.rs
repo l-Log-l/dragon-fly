@@ -502,6 +502,10 @@ impl Group {
         let mut done = 0;
         while done < self.substeps && !self.halted && (done == 0 || !self.over(ground, done, 0)) {
             desk.first = done == 0;
+            // пока долгая группа занимает всех, за общим сроком следит она
+            if let Some(team) = &desk.team {
+                team.hurry();
+            }
             if !self.substep(ground, desk, time, done) {
                 break;
             }

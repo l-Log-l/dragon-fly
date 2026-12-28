@@ -52,6 +52,11 @@ public final class Physics implements AutoCloseable {
 	private static final long TAIL = 2_000_000;
 	/** Даже когда сама игра не успевает, у шага есть такая доля тика. */
 	private static final double LEAST = 0.2;
+	/**
+	 * Запнулся сервер — и отстал от расписания, а нагоняет он на сэкономленном в каждом тике. Возвращать долг за счёт шага можно понемногу:
+	 * такую его часть за тик, но не больше такой доли тика. Иначе одна запинка замедлила бы крушение в несколько раз.
+	 */
+	private static final double REPAY = 0.05, STRAIN = 0.2;
 
 	/** Сколько потоков считают в каждом измерении; 0 — решает движок. */
 	private static volatile int threads;
@@ -209,17 +214,22 @@ public final class Physics implements AutoCloseable {
 			walls = now;
 			world.orders().border(0, now.lowX, Integer.MIN_VALUE, now.lowZ, now.highX, Integer.MAX_VALUE, now.highZ);
 		}
-		world.start(TICK, span());
+		world.start(TICK, span(System.nanoTime() - constructs.began()));
 	}
 
-	/** Сколько настоящих секунд есть у шага; 0 — часы не в счёт. */
-	private float span() {
+	/**
+	 * Сколько настоящих секунд есть у шага; 0 — часы не в счёт.
+	 *
+	 * @param spent сколько наносекунд этого тика уже ушло
+	 */
+	private float span(long spent) {
 		MinecraftServer server = level.getServer();
 		if (!CLOCK || server.tickRateManager().isSprinting() || server instanceof GameTestServer) {
 			return 0;
 		}
 		long tick = server.tickRateManager().nanosecondsPerTick();
-		long left = server.getNextTickTime() - Util.getNanos() - TAIL;
+		long late = Math.max(0, Util.getNanos() - spent - (server.getNextTickTime() - tick));
+		long left = tick - spent - TAIL - (long) Math.min(late * REPAY, tick * STRAIN);
 		return (float) (Math.clamp(left, (long) (tick * LEAST), tick) / 1e9);
 	}
 

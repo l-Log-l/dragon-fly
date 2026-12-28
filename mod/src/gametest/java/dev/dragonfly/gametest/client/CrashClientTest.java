@@ -26,6 +26,8 @@ public class CrashClientTest implements FabricClientGameTest {
 	private static final double STUCK = 3000;
 	/** А после такого стоит узнать, на что он ушёл. */
 	private static final double SLOW = 250;
+	/** За столько тиков холм взлетит, упадёт и остановится. Крушение идёт замедленно, а рядом могут идти ещё две сцены. */
+	private static final int MOST = 1200;
 
 	@Override
 	public void runTest(ClientGameTestContext context) {
@@ -72,7 +74,10 @@ public class CrashClientTest implements FabricClientGameTest {
 		boolean falls = false;
 		double worst = 0;
 		int left = 40;
-		for (int tick = 1; tick < 800 && left > 0; tick++) {
+		for (int tick = 1; left > 0; tick++) {
+			if (tick > MOST) {
+				throw new AssertionError("за %d тиков холм так и не остановился".formatted(MOST));
+			}
 			long start = System.nanoTime();
 			context.waitTick();
 			double time = (System.nanoTime() - start) / 1e6;

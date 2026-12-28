@@ -6,6 +6,7 @@
 pub mod engine;
 pub mod java;
 pub mod protocol;
+pub mod rank;
 pub mod record;
 pub mod space;
 pub mod table;

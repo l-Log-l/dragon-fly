@@ -26,7 +26,7 @@ one() {
 	local code=0 log=.cache/out/client-${1//[^a-zA-Z0-9_@+-]/_}.log
 	(
 		case $1 in *@*) export PACK=${1#*@} ;; esac
-		timeout 170 bash tools/gradle.sh runClientGameTest "-Pshow=${1%%[@+]*}" "-Pscene=$1"
+		timeout 240 bash tools/gradle.sh runClientGameTest "-Pshow=${1%%[@+]*}" "-Pscene=$1"
 	) > "$log" 2>&1 || code=$?
 	# предупреждение нашего мода — тоже неудача: например, движок пропустил приказ. Нарочно его путает только сцена back
 	ours() { grep -aE "(WARN|ERROR)\] \(dragonfly/" "$log" | grep -v "$([ "${1%%[@+]*}" = back ] && echo "о кораблях заново: Remove" || echo ^$)"; }

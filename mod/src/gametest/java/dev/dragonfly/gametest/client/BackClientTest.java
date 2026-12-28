@@ -71,6 +71,19 @@ public class BackClientTest implements FabricClientGameTest {
 			check(whole() == id, "ожил не у того корабля");
 			stands("после смерти", id);
 
+			// смотрел на экран смерти, пока корабль не лёг на диск: поднимется он уже под другим номером
+			server.runCommand("forceload remove all");
+			dies();
+			for (int t = 0; !server.computeOnServer(minecraft -> ServerConstructs.of(minecraft.overworld()).isEmpty()); t++) {
+				check(t < 400, "рядом никого, а корабль на диск не лёг");
+				context.waitTick();
+			}
+			revives();
+			long id2 = whole();
+			check(id2 != id, "корабль поднялся с диска под прежним номером");
+			stands("после долгой смерти", id2);
+			server.runCommand("forceload add 0 0 8 8");
+
 			for (boolean once : new boolean[] {false, true}) {
 				server.runCommand("execute in minecraft:the_nether run tp @a 0 200 0");
 				if (!once) {
@@ -78,20 +91,20 @@ public class BackClientTest implements FabricClientGameTest {
 				}
 				server.runCommand("execute in minecraft:overworld run tp @a 4.5 -57 2.5 0 0");
 				context.waitFor(client -> client.level.dimension() == Level.OVERWORLD && client.player.connection.hasClientLoaded(), 400);
-				check(whole() == id, "вернулся из Незера не к тому кораблю");
-				stands(once ? "после Незера, туда и обратно за тик" : "после Незера", id);
+				check(whole() == id2, "вернулся из Незера не к тому кораблю");
+				stands(once ? "после Незера, туда и обратно за тик" : "после Незера", id2);
 			}
 
 			// движок игрока потерял корабль, а следующий приказ не понял: дальше чинит себя сам
 			EngineWorld torn = context.computeOnClient(client -> {
 				EngineWorld engine = ClientConstructs.of(client.level).engine();
-				engine.orders().remove(id);
-				engine.orders().remove(id);
+				engine.orders().remove(id2);
+				engine.orders().remove(id2);
 				return engine;
 			});
 			context.waitTicks(2);
 			check(context.computeOnClient(client -> ClientConstructs.of(client.level).engine() != torn), "движок игрока пропустил приказ, а этого никто не заметил");
-			stands("после починки", id);
+			stands("после починки", id2);
 			context.takeScreenshot("back-0");
 
 			// ожил далеко отсюда: видеть корабль он больше не может
@@ -101,13 +114,23 @@ public class BackClientTest implements FabricClientGameTest {
 			revives();
 			forgotten("ожил далеко", chunks);
 
-			// корабля не стало, пока игрок был мёртв
-			server.runCommand("tp @a 4.5 -57 2.5 0 0");
-			whole();
-			dies();
-			server.runOnServer(minecraft -> Shipyard.scrap(Deck.of(minecraft.overworld())));
-			forgotten("корабль пропал при мёртвом", chunks);
-			revives();
+			// корабля не стало, пока игрок был мёртв: сразу или когда игра о погибшем уже забыла
+			for (int later : new int[] {0, 40}) {
+				server.runCommand("tp @a 4.5 -57 2.5 0 0");
+				context.waitTicks(20);
+				if (later > 0) {
+					server.runCommand("fill 0 -60 0 8 -60 8 oak_planks");
+					server.runCommand("construct assemble 0 -60 0 8 -60 8");
+				}
+				whole();
+				dies();
+				context.waitTicks(later);
+				chunks = server.computeOnServer(minecraft -> Deck.of(minecraft.overworld()).columns().longStream().mapToObj(ChunkPos::new).toList());
+				server.runOnServer(minecraft -> Shipyard.scrap(Deck.of(minecraft.overworld())));
+				forgotten("корабль пропал через %d тиков после смерти".formatted(later), chunks);
+				revives();
+				forgotten("ожил, когда корабля уже нет", chunks);
+			}
 		}
 	}
 

@@ -2,6 +2,7 @@
 //!
 //! Неверный приказ мира не портит: он пропускается, а в отчёт попадает, что с ним не так.
 
+use crate::rank;
 use crate::record::Recorder;
 use crate::protocol::{Bend, BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Pressed, Question, RoomView, Smashed, Snapped, Spine, Struck, Strung, Tie, Torn as Parted, Tread, Walker};
 use crate::wire::{write_text, Boxes, Broken, Cells, Reader, Wire};
@@ -217,11 +218,16 @@ fn placed(pose: Pose) -> Result<Pose, &'static str> {
     if pose.at.iter().all(|c| (-EDGE..=EDGE).contains(c)) { Ok(pose) } else { Err("поза за краем мира") }
 }
 
+/// То в настройках, что зависит от машины, а не от мира.
+fn machine(threads: usize) -> Settings {
+    Settings { threads, greeting: rank::like_mine(), ..Settings::default() }
+}
+
 impl Space {
     pub fn new(settings: &crate::protocol::Settings) -> Space {
         // у самой игры высоты — до ±128 секций
         let heights = [settings.bottom, settings.top].map(|y| y.clamp(-1024, 1024));
-        let world = World::new(Settings { gravity: settings.gravity, heights, laws: settings.laws, breaks: settings.breaks, threads: settings.threads as usize, ..Settings::default() });
+        let world = World::new(Settings { gravity: settings.gravity, heights, laws: settings.laws, breaks: settings.breaks, ..machine(settings.threads as usize) });
         Space::of(world)
     }
 
@@ -268,7 +274,7 @@ impl Space {
 
     pub fn load(data: &[u8], threads: usize) -> Result<Space, Torn> {
         let (tick, data) = data.split_at_checked(8).ok_or(Torn::Foreign)?;
-        let mut space = Space::of(World::load(data, threads)?);
+        let mut space = Space::of(World::load_with(data, machine(threads))?);
         space.tick = u64::from_le_bytes(tick.try_into().map_err(|_| Torn::Foreign)?);
         Ok(space)
     }

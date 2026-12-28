@@ -308,7 +308,7 @@ public class NetClientTest implements FabricClientGameTest {
 			server.runOnServer(minecraft -> ServerConstructs.of(minecraft.overworld()).all().forEach(ship -> Deck.sail(ship, VELOCITY, SPIN)));
 			context.waitTick();
 		}
-		try (TestServerConnection link = game.connect(); Hush ignored = new Hush(context, server)) {
+		try (TestServerConnection ignoredLink = game.connect(); Hush ignored = new Hush(context, server)) {
 			if (late) {
 				wire.lag(3, 2);
 			}
@@ -317,7 +317,11 @@ public class NetClientTest implements FabricClientGameTest {
 			double slid = sole().distanceTo(place);
 			check(slid < 0.05, "вернулся на %.2f блока в стороне", slid);
 			stands("после входа", VELOCITY, 100);
-			link.getClientWorld().waitForChunksRender();
+			// пока мир рисуется, корабль плывёт дальше: брошенный, он упал бы и разбил бы игрока
+			until("мир нарисован", () -> {
+				sail(1);
+				return context.computeOnClient(Drawn::now);
+			});
 			context.takeScreenshot("net-5-back");
 
 			// перезагрузка датапаков: материалы приходят снова, а корабль этого не замечает

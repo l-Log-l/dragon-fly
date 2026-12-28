@@ -41,5 +41,6 @@ mod taut;
 mod world;
 
 pub use group::{Cut, Limit};
+pub use pool::Greeting;
 pub use taut::{Bend, Rib};
 pub use world::{Settings, Stats, World, LONGEST};

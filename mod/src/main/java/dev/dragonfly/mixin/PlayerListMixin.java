@@ -43,11 +43,7 @@ abstract class PlayerListMixin {
 	/** Возродился на корабле — и сразу едет с ним: пока у игрока грузится мир, корабль из-под него не уплывёт. */
 	@Inject(method = "respawn", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/network/ServerGamePacketListenerImpl;teleport(DDDFF)V"))
 	private void dragonfly$wokeAboard(ServerPlayer dead, boolean keep, Entity.RemovalReason reason, CallbackInfoReturnable<ServerPlayer> result, @Local(ordinal = 1) ServerPlayer player) {
-		if (dead.level() == player.level()) {
-			ServerConstructs.of(player.level()).revived(dead, player);
-		} else {
-			ServerConstructs.of(dead.level()).left(dead);
-		}
+		ServerConstructs.of(dead.level()).left(dead);
 		ServerConstructs.of(player.level()).placed(player);
 	}
 

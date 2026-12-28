@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Кусаются ли проверки: возвращает старые ошибки по одной и смотрит, кто упадёт. Около двух минут.
+# Кусаются ли проверки: возвращает старые ошибки по одной и смотрит, кто упадёт. Около трёх минут.
 # Портит не рабочую папку, а отдельную копию последнего коммита: .cache/was.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,4 +31,8 @@ try "углы не открываются" crates/world/src/group.rs 'let fresh 
 try "крошка не тормозит" crates/world/src/group.rs '        self.plow(ground, desk, time);' '        if time < 0.0 { self.plow(ground, desk, time); }' "$smashing"
 try "вес по корню" crates/world/src/smash.rs '.map(|i| self.members[i].body.mass()))' '.map(|i| 1.0 / self.members[i].body.mass().sqrt()))' "$smashing"
 try "щель трясёт" crates/kernel/src/contact.rs '    squeeze(out);' '    if out.is_empty() { squeeze(out); }' "-p kernel --lib contact"
+sleep="-p world --test naps"
+try "толчок не будит" crates/world/src/rest.rs '            if struck.is_empty() {' '            if time > 0.0 || struck.is_empty() {' "$sleep"
+try "долги забыты" crates/world/src/rest.rs '            body.owes += time;' '            body.owes += 0.0 * time;' "$sleep"
+try "весы спят по частям" crates/world/src/rest.rs 'const SMALL: usize = 64;' 'const SMALL: usize = 1;' "$sleep"
 exit $missed

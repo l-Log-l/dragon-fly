@@ -105,7 +105,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private @Nullable Ledger ledger;
 	/** Забраны ли итоги последнего шага. */
 	private boolean settled;
-	/** Когда начался этот тик, нс. */
+	/** Когда начался этот тик, нс по часам {@link System#nanoTime}. */
 	private long began;
 	/** Осмотреться в ближайший же тик. */
 	private boolean hurry;
@@ -516,13 +516,23 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/**
 	 * Самое начало тика, раньше пакетов игроков: итоги шага, который считался, пока игра была занята. Конструкции встают на новые
 	 * места, а с ними и все, кто на них. Потом до конца тика ничего уже не сдвинется.
+	 *
+	 * @param now когда тик начался, нс по часам {@link System#nanoTime}
 	 */
-	public void settle() {
+	public void settle(long now) {
+		began = now;
+		settle();
+	}
+
+	long began() {
+		return began;
+	}
+
+	private void settle() {
 		if (settled) {
 			return;
 		}
 		settled = true;
-		began = System.nanoTime();
 		all().forEach(ServerConstruct::pause);
 		if (physics != null && physics.settle()) {
 			walking.carry();
@@ -670,14 +680,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return physics == null ? null : physics.orders();
 	}
 
-	/** Игрок уходит из этого измерения в другое. */
+	/** Игрок уходит из этого измерения — в другое или, погибнув, в новую жизнь, хотя бы и здесь же. */
 	public void left(ServerPlayer player) {
 		watching.left(player);
-	}
-
-	/** Погибший ожил — в том же измерении, где погиб. */
-	public void revived(ServerPlayer dead, ServerPlayer player) {
-		watching.revived(dead, player);
 	}
 
 	/** Игрок переставлен сервером. Место ему скажет следующий пакет, а от чего оно отсчитано — этот. */

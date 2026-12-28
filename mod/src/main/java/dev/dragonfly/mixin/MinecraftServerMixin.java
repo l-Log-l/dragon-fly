@@ -17,8 +17,9 @@ abstract class MinecraftServerMixin {
 	/** Раньше пакетов: игрок в них уже стоит на конструкции там, где она теперь. */
 	@Inject(method = "processPacketsAndTick", at = @At("HEAD"))
 	private void dragonfly$settle(boolean sprinting, CallbackInfo info) {
+		long now = System.nanoTime();
 		for (ServerLevel level : getAllLevels()) {
-			ServerConstructs.of(level).settle();
+			ServerConstructs.of(level).settle(now);
 		}
 	}
 }

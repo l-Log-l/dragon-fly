@@ -16,7 +16,7 @@ import org.jetbrains.annotations.ApiStatus;
  */
 @ApiStatus.NonExtendable
 public interface Body {
-	/** Масса вместе с водой, что натекла внутрь, кг. Блок камня — 1600. */
+	/** Масса вместе с водой, что натекла внутрь, кг. Блок камня — 2600. */
 	double mass();
 
 	/** Где в мире её центр масс. */

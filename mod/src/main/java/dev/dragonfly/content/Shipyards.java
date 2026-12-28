@@ -15,7 +15,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /** Что игрок делает с постройками — киянкой, килем или стапелем: что ему при этом говорят и как по ним идёт {@link Wave волна}. */
@@ -67,7 +66,7 @@ public final class Shipyards {
 	 * @return та же клетка на новом
 	 */
 	private static BlockPos launched(ServerConstruct construct, @Nullable ServerConstruct whole, BlockPos heart, boolean glued, @Nullable ServerPlayer who) {
-		BlockPos now = whole == null ? BlockPos.containing(construct.toYard(Vec3.atCenterOf(heart))) : construct.zero.offset(heart.subtract(whole.zero));
+		BlockPos now = whole == null ? construct.toYard(heart) : construct.zero.offset(heart.subtract(whole.zero));
 		// то, что отделилось на ходу, ждать волну не может
 		ServerConstructs.of(construct.level()).wave(construct, Wave.over(construct, now, false, glued), whole == null);
 		say(who, Component.translatable("construct.dragonfly.launched", construct.cells().size()));
@@ -80,7 +79,7 @@ public final class Shipyards {
 	 * @param heart блок, которым её сажают: в нём и сойдётся волна
 	 */
 	static void land(ServerConstruct construct, BlockPos heart, boolean glued, @Nullable ServerPlayer who) throws AssemblyException {
-		Assembly.allow(who);
+		Assembly.allow(who, construct);
 		ServerConstructs constructs = ServerConstructs.of(construct.level());
 		if (constructs.landing(construct)) {
 			constructs.letGo(construct);

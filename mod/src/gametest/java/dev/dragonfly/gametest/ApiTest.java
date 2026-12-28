@@ -17,8 +17,10 @@ import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -30,6 +32,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.animal.bee.Bee;
@@ -39,6 +42,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
@@ -61,6 +65,8 @@ public class ApiTest {
 	private static final Block TOUGH = Blocks.CYAN_STAINED_GLASS;
 	/** Приметный блок полегче: вокруг тяжёлого конца палка вертелась бы, задевая стены. */
 	private static final Block MARK = Blocks.RED_WOOL;
+	/** На постройку с этим блоком сразу записывают, откуда она взялась. */
+	private static final Block SIGNED = Blocks.CHISELED_TUFF;
 	/** Этот — под защитой, пока она включена. */
 	private static final Block GUARDED = Blocks.LIME_STAINED_GLASS;
 	private static boolean guard = true;
@@ -69,11 +75,16 @@ public class ApiTest {
 	private static final Map<UUID, List<String>> HEARD = new HashMap<>();
 	private static final Map<UUID, List<ConstructEvents.Hit>> KNOCKS = new HashMap<>();
 	private static final Map<UUID, Integer> TICKS = new HashMap<>();
+	/** Что было записано на каждой, когда о ней сказали в первый раз. */
+	private static final Map<UUID, String> BORN = new HashMap<>();
+	/** Эти сажать хозяин не разрешил. */
+	private static final Set<UUID> LOCKED = new HashSet<>();
 	/** Блоки, адреса которых кто-то в мире помнит. */
 	private static final Map<Object, BlockPos> KNOWN = new HashMap<>();
 
 	static {
 		ConstructEvents.APPEARED.register((construct, origin) -> hear(construct, origin.name() + (construct.exists() && size(construct) > 0 ? "" : " пустой")));
+		ConstructEvents.APPEARED.register((construct, origin) -> BORN.putIfAbsent(construct.uuid(), String.valueOf(construct.get(NAME))));
 		ConstructEvents.GONE.register((construct, reason) -> hear(construct, reason.name() + (construct.exists() ? " живым" : "")));
 		ConstructEvents.PARTED.register((whole, piece) -> hear(whole, "расстался с " + piece.uuid()));
 		ConstructEvents.TICK.register(construct -> TICKS.merge(construct.uuid(), 1, Integer::sum));
@@ -92,8 +103,11 @@ public class ApiTest {
 		ConstructEvents.ASSEMBLE.register(request -> request.forEachBlock(pos -> {
 			if (request.level().getBlockState(pos).is(BANNED)) {
 				request.refuse(Component.literal(request.from() == null ? "собирать нельзя" : "делить нельзя"));
+			} else if (request.level().getBlockState(pos).is(SIGNED)) {
+				request.set(NAME, request.from() == null ? "собрана" : "отделена от " + request.from().get(NAME));
 			}
 		}));
+		ConstructEvents.GRAB.register((player, construct) -> !LOCKED.contains(construct.uuid()));
 		ConstructEvents.RELOCATED.register((level, moved) -> KNOWN.replaceAll((who, pos) -> moved.apply(pos)));
 	}
 
@@ -152,7 +166,7 @@ public class ApiTest {
 
 	/** Где во дворе этот блок мира, пока она не сдвинулась. */
 	private static BlockPos aboard(GameTestHelper test, Construct construct, int x, int y, int z) {
-		return BlockPos.containing(construct.toYard(Vec3.atCenterOf(test.absolutePos(new BlockPos(x, y, z)))));
+		return construct.toYard(test.absolutePos(new BlockPos(x, y, z)));
 	}
 
 	private static void same(GameTestHelper test, String what, Vec3 expected, Vec3 actual, double error) {
@@ -189,6 +203,7 @@ public class ApiTest {
 				check(test, size(ship) == 13 && gold != null, "блоков %d", size(ship));
 				check(test, Construct.at(level, gold) == ship && Construct.at(level, BlockPos.containing(there)) == null, "золото не на корабле");
 				check(test, Construct.get(level, ship.uuid()) == ship && Construct.all(level).contains(ship) && !Construct.stored(level, ship.uuid()), "корабля не найти");
+				check(test, ship.toYard(BlockPos.containing(there)).closerThan(gold, 1.5), "на месте золота — %s", ship.toYard(BlockPos.containing(there)));
 				check(test, Construct.near(level, AABB.ofSize(there, 1, 1, 1)).equals(List.of(ship)), "рядом с золотом %s", Construct.near(level, AABB.ofSize(there, 1, 1, 1)));
 				check(test, Construct.under(pig) == ship, "свинья едет с %s", Construct.under(pig));
 				same(test, "туда и обратно", Vec3.atCenterOf(gold), ship.toYard(there), 1e-6);
@@ -474,7 +489,89 @@ public class ApiTest {
 		bees.forEach(Bee::discard);
 	}
 
+	/** Мотор забирает всё, что на нём держится, а сам остаётся, где стоял, — и в мире, и на корабле. */
+	@GameTest(maxTicks = 40, skyAccess = true)
+	public void a_motor_takes_what_it_turns(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		fill(test, 1, 2, 3, 5, 2, 3, Blocks.STONE_BRICKS);
+		test.setBlock(3, 3, 3, Blocks.LODESTONE);
+		fill(test, 1, 4, 3, 5, 4, 3, Blocks.OAK_PLANKS);
+		test.setBlock(5, 5, 3, Blocks.OAK_FENCE);
+		BlockPos motor = test.absolutePos(new BlockPos(3, 3, 3));
+		ServerConstruct rotor = built(test, () -> Construct.launch(level, motor.above(), motor::equals));
+		rotor.body().setGravity(0);
+		check(test, size(rotor) == 6 && find(rotor, Blocks.LODESTONE) == null, "в мире забрал блоков %d", size(rotor));
+		check(test, level.getBlockState(motor).is(Blocks.LODESTONE) && test.getBlockState(new BlockPos(1, 2, 3)).is(Blocks.STONE_BRICKS), "мотор ушёл вместе с ротором");
+		fill(test, 1, 4, 5, 5, 4, 5, Blocks.OAK_PLANKS);
+		test.setBlock(3, 5, 5, Blocks.LODESTONE);
+		fill(test, 2, 6, 5, 4, 6, 5, Blocks.SPRUCE_PLANKS);
+		ServerConstruct ship = afloat(test, 3, 4, 5);
+		live(test, ship, t -> {
+			if (t == 2) {
+				BlockPos own = find(ship, Blocks.LODESTONE);
+				ServerConstruct part = built(test, () -> Construct.launch(level, own.above(), own::equals));
+				check(test, size(part) == 3 && find(part, Blocks.SPRUCE_PLANKS) != null, "на корабле забрал блоков %d", size(part));
+				check(test, size(ship) == 6 && find(ship, Blocks.LODESTONE) != null, "от корабля осталось блоков %d", size(ship));
+				same(test, "место отделённого", Vec3.atCenterOf(test.absolutePos(new BlockPos(3, 6, 5))), part.toWorld(aboard(test, part, 3, 6, 5)), 0.02);
+				check(test, refused("whole", () -> Construct.launch(level, own.below(), pos -> false)), "отделил весь корабль от него самого");
+				check(test, refused("already", () -> Construct.launch(level, own.below())), "спустил корабль ещё раз");
+				test.succeed();
+			}
+		});
+	}
+
+	/** Отказали ли, и именно поэтому. */
+	private static boolean refused(String why, Built how) {
+		return Component.translatable("construct.dragonfly.refusal." + why).getString().equals(refusal(how));
+	}
+
 	// события
+
+	/** Что записали, ещё когда просили собрать, то на ней есть с рождения: и на целой, и на отделённой. */
+	@GameTest(maxTicks = 40, skyAccess = true)
+	public void a_ship_is_born_signed(GameTestHelper test) {
+		fill(test, 1, 3, 3, 6, 3, 3, Blocks.OAK_PLANKS);
+		test.setBlock(6, 4, 3, SIGNED);
+		ServerConstruct ship = afloat(test, 1, 3, 3);
+		live(test, ship, t -> {
+			if (t == 2) {
+				check(test, "собрана".equals(ship.get(NAME)) && "собрана".equals(BORN.get(ship.uuid())), "на корабле записано %s, а при рождении %s", ship.get(NAME), BORN.get(ship.uuid()));
+				Construct piece = built(test, () -> ship.split(List.of(aboard(test, ship, 5, 3, 3), aboard(test, ship, 6, 3, 3), aboard(test, ship, 6, 4, 3))));
+				check(test, "отделена от собрана".equals(piece.get(NAME)) && "отделена от собрана".equals(BORN.get(piece.uuid())), "на куске записано %s, а при рождении %s", piece.get(NAME), BORN.get(piece.uuid()));
+				check(test, "собрана".equals(ship.get(NAME)), "на целом теперь %s", ship.get(NAME));
+				test.succeed();
+			}
+		});
+	}
+
+	/** По просьбе игрока корабль сядет, только если хозяин не против; а сам мод сажает, не спрашивая. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_stranger_may_not_land_it(GameTestHelper test) {
+		Shipyard.floor(test);
+		fill(test, 2, 2, 2, 4, 2, 4, Blocks.OAK_PLANKS);
+		ServerConstruct ship = afloat(test, 3, 2, 3);
+		ServerPlayer player = Shipyard.guest(test, GameType.CREATIVE);
+		live(test, ship, t -> {
+			if (t == 3) {
+				LOCKED.add(ship.uuid());
+				check(test, refused("forbidden", () -> {
+					ship.land(player);
+					return ship;
+				}), "чужой посадил");
+			} else if (t == 6) {
+				check(test, ship.exists() && !ServerConstructs.of(test.getLevel()).landing(ship), "садится без спроса");
+				LOCKED.remove(ship.uuid());
+				check(test, refusal(() -> {
+					ship.land(player);
+					return ship;
+				}) == null, "хозяин не против, а посадить нельзя");
+			} else if (t > 6 && !ship.exists()) {
+				heard(test, ship, "ASSEMBLED", "LANDED");
+				Shipyard.leave(player);
+				test.succeed();
+			}
+		});
+	}
 
 	/** Мод может запретить сборку и раздел и сказать почему; блоки при этом остаются как были. */
 	@GameTest(maxTicks = 40, skyAccess = true)

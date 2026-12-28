@@ -67,13 +67,14 @@ final class Satchel {
 	}
 
 	<T> void set(Datum<T> datum, @Nullable T value) {
+		datum.check(value);
 		if (Objects.equals(get(datum), value) && !illegible.contains(datum)) {
 			return;
 		}
 		if (Objects.equals(value, datum.usual())) {
 			values.remove(datum);
 		} else {
-			values.put(datum, Objects.requireNonNull(value, () -> datum + ": записать null можно, только если это обычное значение"));
+			values.put(datum, value);
 		}
 		raw.remove(datum.id().toString());
 		illegible.remove(datum);

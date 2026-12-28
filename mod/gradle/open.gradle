@@ -1,0 +1,95 @@
+// Файлы для авторов аддонов. Применяет их сам мод: apply from: 'gradle/open.gradle'
+//   dragonfly-ВЕРСИЯ-api.jar   только dev.dragonfly.api: с ним аддон собирают, и до нутра ему не дотянуться
+//   dragonfly-ВЕРСИЯ.jar       сам мод: с ним аддон запускают
+// Автору это одна строка — modImplementation "dev.dragonfly:dragonfly:ВЕРСИЯ": какой файл когда нужен, Gradle поймёт по их описанию.
+// publish складывает всё в папку -Pmaven=…, а оттуда их раздаёт GitHub Pages: tools/maven.py.
+import javax.inject.Inject
+import org.gradle.api.component.SoftwareComponentFactory
+
+apply plugin: 'maven-publish'
+
+def engine = rootDir.parentFile
+def remap = project.buildscript.classLoader.loadClass('net.fabricmc.loom.task.RemapJarTask')
+
+def open = tasks.register('apiJar', Jar) {
+	description = 'Открытое: одно dev.dragonfly.api.'
+	from([sourceSets.main.output.classesDirs, sourceSets.client.output.classesDirs]) { include 'dev/dragonfly/api/**' }
+	from("${engine}/LICENSE") { rename { "${it}_dragonfly" } }
+	archiveClassifier = 'api-dev'
+	destinationDirectory = layout.buildDirectory.dir('devlibs')
+	// это не мод, а имена Minecraft в нём всё равно надо переводить
+	manifest.attributes 'Fabric-Loom-Remap': 'true'
+}
+def openRemapped = tasks.register('remapApiJar', remap) {
+	inputFile = open.flatMap { it.archiveFile }
+	classpath.from sourceSets.client.compileClasspath
+	addNestedDependencies = false
+	archiveClassifier = 'api'
+	// что здесь только для игрока, то аддон из общей части не увидит
+	clientOnlySourceSetName = 'client'
+}
+
+configurations {
+	// для аддонов этого же проекта: имена Minecraft в нём те, что при разработке
+	openElements {
+		canBeConsumed = true
+		canBeResolved = false
+	}
+}
+artifacts {
+	openElements open
+}
+
+interface Components {
+	@Inject
+	SoftwareComponentFactory getFactory()
+}
+def parts = objects.newInstance(Components).factory.adhoc('dragonfly')
+def part = { String name, String usage, String kind, Object file ->
+	def one = configurations.create(name) {
+		canBeConsumed = true
+		canBeResolved = false
+		attributes {
+			attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, usage))
+			attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
+			if (kind == Category.LIBRARY) {
+				attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+				attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+			} else {
+				attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.DOCUMENTATION))
+				attribute(DocsType.DOCS_TYPE_ATTRIBUTE, objects.named(DocsType, DocsType.SOURCES))
+			}
+		}
+	}
+	artifacts.add(name, file)
+	parts.addVariantsFromConfiguration(one) {}
+}
+part('openApi', Usage.JAVA_API, Category.LIBRARY, openRemapped)
+part('openRuntime', Usage.JAVA_RUNTIME, Category.LIBRARY, tasks.named('remapJar'))
+part('openSources', Usage.JAVA_RUNTIME, Category.DOCUMENTATION, tasks.named('remapSourcesJar'))
+
+publishing {
+	publications {
+		dragonfly(MavenPublication) {
+			artifactId = 'dragonfly'
+			from parts
+			pom {
+				name = 'Dragon Fly'
+				description = 'Постройки Minecraft, которые движутся целиком: API и сам мод'
+				url = 'https://github.com/l-Log-l/dragon-fly'
+				licenses {
+					license {
+						name = 'LGPL-3.0-only'
+						url = 'https://www.gnu.org/licenses/lgpl-3.0.html'
+					}
+				}
+			}
+		}
+	}
+	repositories {
+		maven {
+			name = 'pages'
+			url = findProperty('maven') ?: layout.buildDirectory.dir('maven')
+		}
+	}
+}

@@ -10,6 +10,7 @@ import dev.dragonfly.entity.Ride;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -92,8 +93,8 @@ public interface Construct {
 	// собрать
 
 	/**
-	 * Спускает постройку: всё, что связано с этим блоком, кроме земли. Блоки уезжают со всем, что в них лежит и на них висит. Места у них
-	 * теперь другие: чтобы узнать, где прежний блок, переведите его середину {@link #toYard}.
+	 * Спускает постройку: всё, что связано с этим блоком, кроме земли. Блоки уезжают со всем, что в них лежит и на них висит. Адреса у них
+	 * теперь другие: новый по прежнему скажет {@link #toYard(BlockPos)}.
 	 *
 	 * @throws AssemblyException спускать нечего или нельзя; что сказать игроку — в {@link AssemblyException#reason()}
 	 */
@@ -105,6 +106,16 @@ public interface Construct {
 	static Construct launch(ServerLevel level, BlockPos block, ServerPlayer who) throws AssemblyException {
 		Assembly.allow(who);
 		return Assembly.launch(level, block, who);
+	}
+
+	/**
+	 * То же, но некоторые блоки останутся на месте, и связь через них не идёт: так подшипник забирает всё, что на нём держится, а сам стоит,
+	 * где стоял. Если это блок конструкции, то от неё отделится эта часть, как в {@link #split}.
+	 *
+	 * @param except какие блоки не брать
+	 */
+	static Construct launch(ServerLevel level, BlockPos block, Predicate<BlockPos> except) throws AssemblyException {
+		return Assembly.take(level, block, except);
 	}
 
 	/**
@@ -169,6 +180,11 @@ public interface Construct {
 
 	/** Место мира — во двор. */
 	Vec3 toYard(Vec3 world);
+
+	/** Адрес её блока, который сейчас на этом месте мира. Сразу после сборки это новый адрес блока, который там стоял. */
+	default BlockPos toYard(BlockPos world) {
+		return BlockPos.containing(toYard(Vec3.atCenterOf(world)));
+	}
 
 	/** Направление двора — в мир: куда на самом деле смотрит то, что на борту смотрит на север. */
 	Vec3 turnToWorld(Vec3 way);
@@ -245,6 +261,9 @@ public interface Construct {
 	 * @throws AssemblyException она несётся, или рядом нет места
 	 */
 	void land() throws AssemblyException;
+
+	/** То же по просьбе игрока: проверит и его права, встанет только там, где ему можно строить, и скажет ему, если что-то помешает. */
+	void land(ServerPlayer who) throws AssemblyException;
 
 	/** Рассыпает на вещи, как взрыв. Исчезнет она в конце тика. */
 	void crumble();

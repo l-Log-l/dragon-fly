@@ -649,6 +649,14 @@ public final class ServerConstruct extends Construct {
 	}
 
 	@Override
+	public void land(ServerPlayer who) throws AssemblyException {
+		if (ready()) {
+			Assembly.allow(who, this);
+			ServerConstructs.of(level).land(this, who, null, false);
+		}
+	}
+
+	@Override
 	public void crumble() {
 		if (ready()) {
 			ServerConstructs.of(level).crumble(this);

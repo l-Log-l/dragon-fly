@@ -45,6 +45,13 @@ public final class Datum<T> implements ConstructData<T> {
 		return KNOWN.values().stream().filter(datum -> datum.inherited)::iterator;
 	}
 
+	/** Можно ли такое записать: ничего — только там, где ничего и бывает обычно. */
+	void check(@Nullable T value) {
+		if (value == null && usual != null) {
+			throw new NullPointerException(this + ": записать null можно, только если это обычное значение");
+		}
+	}
+
 	@Override
 	public ConstructData<T> shown(StreamCodec<? super RegistryFriendlyByteBuf, T> codec) {
 		stream = Objects.requireNonNull(codec);

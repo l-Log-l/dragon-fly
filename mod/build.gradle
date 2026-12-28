@@ -143,6 +143,9 @@ tasks.register('remapGametestJar', net.fabricmc.loom.task.RemapJarTask) {
 	destinationDirectory = layout.buildDirectory.dir('devlibs')
 }
 
+// Чем делимся с авторами аддонов.
+apply from: 'gradle/open.gradle'
+
 // Сами эти моды, как их ставит игрок: с ними проверяют готовый файл.
 tasks.register('guests', Copy) {
 	from configurations.guests

@@ -36,6 +36,8 @@ public final class Selection {
 	private final LevelReader level;
 	/** Больше не искать. */
 	private final int most;
+	/** Этих не брать, и связь через них не идёт. */
+	private final Predicate<BlockPos> except;
 	private final LongOpenHashSet blocks = new LongOpenHashSet();
 	/** Хрупкое рядом с ними. Поедет ли оно, видно, только когда найдено всё прочное. */
 	private final LongOpenHashSet frail = new LongOpenHashSet();
@@ -43,8 +45,14 @@ public final class Selection {
 	private boolean settled;
 
 	public Selection(LevelReader level, BlockPos start, int most) {
+		this(level, start, most, pos -> false);
+	}
+
+	/** @param except каких не брать; связь через них не идёт */
+	Selection(LevelReader level, BlockPos start, int most, Predicate<BlockPos> except) {
 		this.level = level;
 		this.most = most;
+		this.except = except;
 		take(start.asLong(), new BlockPos.MutableBlockPos());
 		if (!frail.isEmpty()) {
 			// ударили по двери — речь обо всём доме, даже если сама она останется
@@ -72,7 +80,7 @@ public final class Selection {
 	}
 
 	private void take(long at, BlockPos.MutableBlockPos pos) {
-		if (blocks.contains(at) || frail.contains(at) || !holds(level, pos.set(at))) {
+		if (blocks.contains(at) || frail.contains(at) || !holds(level, pos.set(at)) || except.test(pos)) {
 			return;
 		}
 		if (frail(level, pos)) {

@@ -96,13 +96,14 @@ final class Parting {
 		if (cells.size() == rest.size()) {
 			throw Assembly.refusal("whole");
 		}
-		Assembly.ask(level, who, whole, cells);
+		Assembly.Petition petition = Assembly.ask(level, who, whole, cells);
 		int plot = constructs.freePlot();
 		if (plot < 0) {
 			throw Assembly.refusal("no_room");
 		}
 		// выбранное не обязано быть связным: что само по себе, то и отделится само
 		Piece piece = cut(new Fragment(whole, cells), true, plot);
+		petition.sign(piece.construct);
 		fly(List.of(piece));
 		return piece.construct;
 	}

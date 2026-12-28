@@ -74,7 +74,7 @@ public final class ConstructEvents {
 	});
 
 	/**
-	 * Игрок хочет взять конструкцию грави-пушкой, толкнуть её или закрепить. Кто ответил {@code false}, тот запретил: чужое, приват.
+	 * Игрок хочет взять конструкцию грави-пушкой, толкнуть, закрепить или посадить. Кто ответил {@code false}, тот запретил: чужое, приват.
 	 * Спрашивают в миг щелчка; что игрок уже несёт, то он несёт.
 	 */
 	public static final Event<Grab> GRAB = EventFactory.createArrayBacked(Grab.class, listeners -> (player, construct) ->
@@ -158,7 +158,7 @@ public final class ConstructEvents {
 		/** С какой скоростью сошлись, блоков в секунду. */
 		double speed();
 
-		/** Сколько при этом ушло движения, Дж. Блок камня, упавший с пяти блоков, — около 80 000. */
+		/** Сколько при этом ушло движения, Дж. Блок камня, упавший с пяти блоков, — около 130 000. */
 		double energy();
 
 		/** Импульс, Н·с. */
@@ -217,6 +217,13 @@ public final class ConstructEvents {
 
 		/** Перебирает блоки: места в мире или во дворе. */
 		void forEachBlock(Consumer<BlockPos> each);
+
+		/**
+		 * Записывает это на то, что соберут: с этим оно и появится. Так заводят хозяина — того, кто собрал.
+		 *
+		 * @see Construct#set
+		 */
+		<T> void set(ConstructData<T> data, T value);
 
 		/** Нельзя, и вот почему: это увидит игрок. */
 		void refuse(Component why);

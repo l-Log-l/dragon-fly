@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.Blueprint;
+import dev.dragonfly.api.ConstructData;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.api.ShipPart;
 import dev.dragonfly.settings.Clerk;
@@ -11,7 +12,10 @@ import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterable;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -37,11 +41,13 @@ public final class Assembly {
 	private static final Logger LOG = LogUtils.getLogger();
 
 	/** Просьба, какой её видят моды. */
-	private static final class Petition implements ConstructEvents.Request {
+	static final class Petition implements ConstructEvents.Request {
 		private final ServerLevel level;
 		private final @Nullable ServerPlayer player;
 		private final @Nullable ServerConstruct from;
 		private final LongOpenHashSet blocks;
+		/** Что моды просят записать на то, что выйдет. */
+		private final List<Consumer<Satchel>> marks = new ArrayList<>();
 		private @Nullable Component refusal;
 
 		private Petition(ServerLevel level, @Nullable ServerPlayer player, @Nullable ServerConstruct from, LongOpenHashSet blocks) {
@@ -72,6 +78,19 @@ public final class Assembly {
 		}
 
 		@Override
+		public <T> void set(ConstructData<T> data, T value) {
+			Datum<T> datum = (Datum<T>) data;
+			// об ошибке мод узнает сейчас, а не посреди сборки
+			datum.check(value);
+			marks.add(satchel -> satchel.set(datum, value));
+		}
+
+		/** Записывает на готовое всё, что просили. */
+		void sign(ServerConstruct built) {
+			marks.forEach(mark -> mark.accept(built.satchel));
+		}
+
+		@Override
 		public void refuse(Component why) {
 			if (refusal == null) {
 				refusal = why;
@@ -94,7 +113,7 @@ public final class Assembly {
 	 *
 	 * @param from от чего отделяют; {@code null} — собирают из блоков мира
 	 */
-	static void ask(ServerLevel level, @Nullable ServerPlayer who, @Nullable ServerConstruct from, LongOpenHashSet blocks) throws AssemblyException {
+	static Petition ask(ServerLevel level, @Nullable ServerPlayer who, @Nullable ServerConstruct from, LongOpenHashSet blocks) throws AssemblyException {
 		Petition petition = new Petition(level, who, from, blocks);
 		ConstructEvents.ASSEMBLE.invoker().assemble(petition);
 		if (petition.refusal != null) {
@@ -103,6 +122,7 @@ public final class Assembly {
 		if (from != null && !from.ready()) {
 			throw refusal("nothing");
 		}
+		return petition;
 	}
 
 	/**
@@ -113,6 +133,14 @@ public final class Assembly {
 	public static void allow(@Nullable ServerPlayer who) throws AssemblyException {
 		if (Tuning.BUILDERS.get() == Tuning.Who.OPERATORS && (who == null || !Clerk.may(who, Permissions.COMMANDS_GAMEMASTER))) {
 			throw refusal("operators");
+		}
+	}
+
+	/** Можно ли ему ещё и трогать именно эту: хозяин мог не разрешить, {@link ConstructEvents#GRAB}. */
+	public static void allow(@Nullable ServerPlayer who, ServerConstruct construct) throws AssemblyException {
+		allow(who);
+		if (who != null && !ConstructEvents.GRAB.invoker().grab(who, construct)) {
+			throw refusal("forbidden");
 		}
 	}
 
@@ -146,13 +174,29 @@ public final class Assembly {
 	 * @throws AssemblyException как у {@link #assemble}, а ещё — если связанного слишком много
 	 */
 	public static ServerConstruct launch(ServerLevel level, BlockPos start, @Nullable ServerPlayer who) throws AssemblyException {
+		return assemble(level, bound(level, start, pos -> false), who);
+	}
+
+	/**
+	 * То же, но не дальше некоторых блоков, а на конструкции — отделяет.
+	 *
+	 * @param except какие не брать; связь через них не идёт
+	 */
+	public static ServerConstruct take(ServerLevel level, BlockPos start, Predicate<BlockPos> except) throws AssemblyException {
+		LongOpenHashSet blocks = bound(level, start, except);
+		ServerConstruct whole = ServerConstructs.at(level, start);
+		return whole == null ? assemble(level, blocks) : ServerConstructs.of(level).split(whole, blocks, null);
+	}
+
+	/** Всё, что связано с этим блоком. */
+	private static LongOpenHashSet bound(ServerLevel level, BlockPos start, Predicate<BlockPos> except) throws AssemblyException {
 		int most = Tuning.MOST_BLOCKS.get();
-		Selection selection = new Selection(level, start, most);
+		Selection selection = new Selection(level, start, most, except);
 		selection.grow(Integer.MAX_VALUE);
 		if (selection.tooMany()) {
 			throw refusal("too_many", most);
 		}
-		return assemble(level, selection.blocks(), who);
+		return selection.blocks();
 	}
 
 	/**
@@ -181,7 +225,7 @@ public final class Assembly {
 		if (!level.getWorldBorder().isWithinBounds(size.lowX, size.lowZ) || !level.getWorldBorder().isWithinBounds(size.highX, size.highZ)) {
 			throw refusal("beyond");
 		}
-		ask(level, who, null, blocks);
+		Petition petition = ask(level, who, null, blocks);
 		ServerConstructs constructs = ServerConstructs.of(level);
 		int plot = constructs.freePlot();
 		if (plot < 0) {
@@ -193,6 +237,7 @@ public final class Assembly {
 		}
 		BlockPos anchor = size.anchor();
 		ServerConstruct construct = constructs.create(plot, Frame.at(anchor.getX(), anchor.getY(), anchor.getZ()), cargo.columns(anchor));
+		petition.sign(construct);
 		cargo.settle(constructs, construct, anchor);
 		constructs.tell(construct);
 		constructs.lifted(construct, Patch.around(cargo.cells()));

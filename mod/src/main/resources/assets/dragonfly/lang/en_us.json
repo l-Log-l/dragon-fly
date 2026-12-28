@@ -39,7 +39,7 @@
 	"construct.dragonfly.landing": "Landing…",
 	"construct.dragonfly.let_go": "Landing cancelled",
 	"construct.dragonfly.refusal.too_many": "More than %s blocks are connected to this one. Mark a box with the mallet while sneaking",
-	"construct.dragonfly.refusal.whole": "The box holds the whole construct: there is nothing to split it from",
+	"construct.dragonfly.refusal.whole": "That is the whole construct: there is nothing to separate it from",
 	"construct.dragonfly.refusal.too_fast": "Too fast: stop first",
 	"construct.dragonfly.refusal.no_space": "There is no free place for this construct nearby",
 	"construct.dragonfly.refusal.obstructed": "Something keeps it from reaching its place",

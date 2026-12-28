@@ -19,6 +19,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
@@ -532,6 +533,11 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 
 	@Override
 	public void land() throws AssemblyException {
+		throw away();
+	}
+
+	@Override
+	public void land(ServerPlayer who) throws AssemblyException {
 		throw away();
 	}
 

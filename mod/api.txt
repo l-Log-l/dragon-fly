@@ -21,6 +21,7 @@ public interface dev.dragonfly.api.Construct
 	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.core.BlockPos)
 	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos) throws dev.dragonfly.api.AssemblyException
 	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos, net.minecraft.server.level.ServerPlayer) throws dev.dragonfly.api.AssemblyException
+	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos, java.util.function.Predicate<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
 	public static dev.dragonfly.api.Construct assemble(net.minecraft.server.level.ServerLevel, java.lang.Iterable<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
 	public static dev.dragonfly.api.Construct assemble(net.minecraft.server.level.ServerLevel, java.lang.Iterable<net.minecraft.core.BlockPos>, net.minecraft.server.level.ServerPlayer) throws dev.dragonfly.api.AssemblyException
 	public static dev.dragonfly.api.Construct build(net.minecraft.server.level.ServerLevel, dev.dragonfly.api.Blueprint, net.minecraft.world.phys.Vec3) throws dev.dragonfly.api.AssemblyException
@@ -34,6 +35,7 @@ public interface dev.dragonfly.api.Construct
 	public abstract net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.phys.Vec3)
 	public default net.minecraft.world.phys.Vec3 toWorld(net.minecraft.core.BlockPos)
 	public abstract net.minecraft.world.phys.Vec3 toYard(net.minecraft.world.phys.Vec3)
+	public default net.minecraft.core.BlockPos toYard(net.minecraft.core.BlockPos)
 	public abstract net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.world.phys.Vec3)
 	public default net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.core.Direction)
 	public abstract net.minecraft.world.phys.Vec3 turnToYard(net.minecraft.world.phys.Vec3)
@@ -50,6 +52,7 @@ public interface dev.dragonfly.api.Construct
 	public abstract java.util.List<dev.dragonfly.api.Construct> connected()
 	public abstract dev.dragonfly.api.Construct split(java.lang.Iterable<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
 	public abstract void land() throws dev.dragonfly.api.AssemblyException
+	public abstract void land(net.minecraft.server.level.ServerPlayer) throws dev.dragonfly.api.AssemblyException
 	public abstract void crumble()
 	public abstract void remove()
 public interface dev.dragonfly.api.ConstructData<T>
@@ -113,6 +116,7 @@ public interface dev.dragonfly.api.ConstructEvents$Request
 	public abstract net.minecraft.server.level.ServerPlayer player()
 	public abstract dev.dragonfly.api.Construct from()
 	public abstract void forEachBlock(java.util.function.Consumer<net.minecraft.core.BlockPos>)
+	public abstract <T> void set(dev.dragonfly.api.ConstructData<T>, T)
 	public abstract void refuse(net.minecraft.network.chat.Component)
 public interface dev.dragonfly.api.ConstructEvents$Smash
 	public abstract net.minecraft.server.level.ServerLevel level()

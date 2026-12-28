@@ -3,10 +3,10 @@
 mod common;
 use common::*;
 use kernel::rot::Quat;
-use solver::small::{add3, cross, length, scaled, sub3, V3};
+use solver::small::{length, scaled, sub3, V3};
 use std::f64::consts::PI;
-use world::device::{Curve, Device, Medium, Thrust, Wing};
-use world::medium::{Air, Liquid};
+use world::device::{Curve, Device, Medium, Thrust, Wing, NORMAL};
+use world::medium::Air;
 use world::slots::Id;
 use world::{Settings, World};
 
@@ -190,7 +190,7 @@ fn a_balloon_finds_its_height() {
     let thinning = 0.01f64;
     let mut w = void();
     w.set_gravity(10.0);
-    w.set_air(Air { density: 1.2, thinning: thinning as f32, ..Air::default() });
+    w.set_air(Air { density: NORMAL, thinning: thinning as f32, ..Air::default() });
     // подъёмная сила у моря — на пятую больше веса
     let height = 63.0 + 1.2f64.ln() / thinning;
     let mut release = |low: f64| {
@@ -328,7 +328,7 @@ fn a_screw_needs_water() {
 #[test]
 fn a_propeller_feels_the_wind() {
     let mut w = void();
-    w.set_air(Air { density: 1.2, wind: [0.0, 0.0, -15.0], ..Air::default() });
+    w.set_air(Air { density: NORMAL, wind: [0.0, 0.0, -15.0], ..Air::default() });
     let fading = |medium| Thrust { medium, curve: Curve::new(&[[0.0, 1e4], [20.0, 0.0]]).unwrap(), ..engine([0.5; 3], [0.0, 0.0, 1.0], 0.0) };
     let ids = [(0.0, Medium::Air), (50.0, Medium::Any)].map(|(x, medium)| {
         let id = body(&mut w, &brick([1, 1, 1], IRON), at(x, 0.0, 0.0), Quat::IDENTITY);
@@ -404,7 +404,7 @@ fn nonsense_is_refused_and_monsters_are_tamed() {
         let b = w.body(id).unwrap();
         assert!(length(&b.velocity) < 801.0 && b.velocity.iter().chain(&b.spin).all(|c| c.is_finite()), "{:?} {:?}", b.velocity, b.spin);
     }
-    assert!(w.sound());
+    assert!(World::load(&w.save(), 1).is_ok(), "и снимок с таким телом читается");
 }
 
 /// Двигатель жмёт корабль к стене: стена держит ровно столько, сколько он тянет, и никто не дрожит.
@@ -427,7 +427,7 @@ fn a_ship_rests_against_a_wall() {
 /// Сто двигателей на корабле и десять кораблей: ответ один и тот же, сколько бы потоков ни считало и в каком порядке ни ставили.
 #[test]
 fn threads_and_order_change_nothing() {
-    let fly = |threads: u32, backwards: bool| {
+    let fly = |threads: usize, backwards: bool| {
         let mut w = scene_world(Settings { heights: [0, 0], laws: true, threads, ..Settings::default() });
         w.set_air(Air { density: 1.2, thinning: 1e-4, wind: [3.0, 0.0, 1.0], ..Air::default() });
         for ship in 0..10 {
@@ -442,7 +442,7 @@ fn threads_and_order_change_nothing() {
                 let device: Device = match i % 3 {
                     0 => Thrust { medium: Medium::Air, curve: Curve::new(&[[-5.0, 1.8e4], [10.0, 1.5e4], [40.0, 0.0]]).unwrap(), ..engine(point, [0.0, 1.0, 0.0], 0.0) }.into(),
                     1 => lift(point, 1e3 * i as f32 / 10.0).into(),
-                    _ => Wing { at: at(point[0], point[1], point[2]), normal: [0.1, 0.99, 0.0], area: 3.0, aspect: 4.0, ..Wing::default() }.into(),
+                    _ => Wing { at: at(point[0], point[1], point[2]), normal: [0.6, 0.8, 0.0], area: 3.0, aspect: 4.0, ..Wing::default() }.into(),
                 };
                 assert!(w.fit(id, [x, 0, z], (i % 4) as u8, Some(device)));
             }
@@ -455,9 +455,8 @@ fn threads_and_order_change_nothing() {
     assert!(one == fly(1, true), "другой порядок");
 }
 
-/// У куска, отлетевшего от корабля, своих устройств нет: их поставит игра, спросив его блоки. А у корабля остаются его.
 #[test]
-fn a_helper_reads_what_is_fitted() {
+fn devices_are_told_in_the_order_of_cells() {
     let mut w = void();
     let id = body(&mut w, &brick([2, 1, 1], STONE), at(0.0, 0.0, 0.0), Quat::IDENTITY);
     let device: Device = engine([0.5; 3], [1.0, 0.0, 0.0], 5.0).into();
@@ -466,7 +465,6 @@ fn a_helper_reads_what_is_fitted() {
     assert_eq!(list, [([0, 0, 0], 7), ([1, 0, 0], 2)], "по порядку клеток");
     assert!(w.fit(id, [1, 0, 0], 2, None) && !w.fit(id, [1, 0, 0], 2, None), "снимать нечего");
     assert_eq!(w.devices(id).count(), 1);
-    let _ = (add3(&[0.0; 3], &[0.0; 3]), cross(&[0.0; 3], &[0.0; 3]), Liquid::default());
 }
 
 /// Состояния клеток нулевой секции.

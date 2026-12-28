@@ -7,6 +7,7 @@ use kernel::rot::{Pose, Quat};
 use kernel::section::{cell, CELLS};
 use world::body::Kind;
 use world::cord::{Cord, Hook, Reel};
+use world::device::{Curve, Medium, Thrust, Wing};
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::Air;
 use world::save::Torn;
@@ -122,6 +123,38 @@ fn joints_go_on_from_a_snapshot() {
     stays_the_same(w, 80, "шарниры");
 }
 
+/// Устройства всех родов: винт в воде, пропеллер и крыло на ветру, шар, маховик и двигатель на стекле, которое вот-вот разобьётся.
+#[test]
+fn devices_go_on_from_a_snapshot() {
+    let mut w = new_world();
+    lake(&mut w, [0, 0], 3, 2);
+    w.set_air(Air { density: 1.2, thinning: 1e-3, wind: [6.0, 1.0, 2.0], ..Air::default() });
+    let fading = |most: f32| Curve::new(&[[-10.0, most], [5.0, 0.8 * most], [25.0, -0.1 * most]]).unwrap();
+    let boat = body(&mut w, &brick([5, 2, 9], PINE), at(-20.0, -1.0, 0.0), turned([0.0, 1.0, 0.3], 20.0));
+    let screw = Thrust { at: at(2.5, 0.5, 0.0), way: [0.0, 0.0, 1.0], twist: [0.0, 0.0, 0.3], medium: Medium::Water, curve: fading(9e4), ..Thrust::default() };
+    assert!(w.fit(boat, [2, 0, 0], 1, Some(screw.into())));
+    let plane = body(&mut w, &brick([6, 1, 6], PINE), at(10.0, 14.0, 0.0), turned([1.0, 0.0, 0.2], 8.0));
+    w.body_mut(plane).unwrap().velocity = [25.0, 0.0, 3.0];
+    let wing = Wing { at: at(3.0, 0.5, 3.0), normal: [0.0, 1.0, 0.0], area: 90.0, aspect: 5.0 };
+    let propeller = Thrust { at: at(6.0, 0.5, 3.0), way: [1.0, 0.0, 0.0], medium: Medium::Air, curve: fading(6e4), power: 0.7, ..Thrust::default() };
+    assert!(w.fit(plane, [3, 0, 3], 0, Some(wing.into())) && w.fit(plane, [5, 0, 3], 0, Some(propeller.into())));
+    let ship = body(&mut w, &brick([4, 1, 4], STONE), at(0.0, 9.0, 20.0), turned([1.0, 0.0, 0.0], 15.0));
+    let lift = Thrust { at: at(2.0, 6.0, 2.0), way: [0.0, 1.0, 0.0], world: true, medium: Medium::Air, curve: Curve::flat(1.65e5), ..Thrust::default() };
+    let wheel = Thrust { twist: [0.0, 1.0, 0.0], curve: fading(3e3), ..Thrust::default() };
+    assert!(w.fit(ship, [1, 0, 1], 0, Some(lift.into())) && w.fit(ship, [1, 0, 1], 9, Some(wheel.into())));
+    let mut cells = brick([3, 1, 1], STONE);
+    cells.push(([3, 0, 0], GLASS));
+    let rocket = body(&mut w, &cells, at(-10.0, 7.0, 20.0), turned([0.0, 0.0, 1.0], -80.0));
+    let engine = Thrust { at: at(1.5, 0.5, 0.5), way: [1.0, 0.0, 0.0], curve: Curve::flat(1.2e5), ..Thrust::default() };
+    assert!(w.fit(rocket, [3, 0, 0], 4, Some(engine.into())));
+    body(&mut w, &brick([3, 1, 3], IRON), at(-10.0, 1.5, 19.0), Quat::IDENTITY);
+    for _ in 0..7 {
+        w.step(TICK);
+    }
+    assert!([boat, plane, ship, rocket].iter().all(|&id| w.devices(id).all(|f| f.force != 0.0)), "каждому есть за что взяться");
+    stays_the_same(w, 80, "устройства");
+}
+
 /// Лодки с пробоиной и водой в трюме, река, ветер: увлечённая вода и корпус переживают снимок.
 #[test]
 fn water_goes_on_from_a_snapshot() {
@@ -225,6 +258,8 @@ fn a_damaged_snapshot_is_refused() {
     let b = body(&mut w, &brick([1, 1, 1], WOOL), at(0.0, 1.0, 0.0), Quat::IDENTITY);
     let end = |body| End { body: Some(body), point: at(0.5, 0.5, 0.5), turn: Quat::IDENTITY };
     w.add_joint(Joint::weld(end(a), end(b))).unwrap();
+    let thrust = Thrust { way: [1.0, 0.0, 0.0], curve: Curve::new(&[[0.0, 90.0], [4.0, 0.0]]).unwrap(), ..Thrust::default() };
+    assert!(w.fit(a, [0, 0, 0], 0, Some(thrust.into())) && w.fit(a, [1, 0, 0], 0, Some(Wing::default().into())));
     for _ in 0..5 {
         w.step(TICK);
     }

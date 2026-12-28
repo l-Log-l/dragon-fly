@@ -887,8 +887,9 @@ impl Group {
             }
         }
         for (i, member) in self.members.iter().enumerate().filter(|(_, m)| m.moves() && !m.body.devices.is_empty()) {
+            // плечо — на середину подшага, как и у всех устройств: так корабль качается под шаром в своём ритме, а не медленнее
             for (arm, force) in member.body.hoists() {
-                lean(&mut desk.bends[i], &arm, &scaled(&force, time * time));
+                lean(&mut desk.bends[i], &arm, &scaled(&force, 0.5 * time * time));
                 any = true;
             }
         }

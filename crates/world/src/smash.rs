@@ -645,6 +645,7 @@ impl Group {
                 let body = &mut self.members[part[0].0 as usize].body;
                 body.volume.pierce(&cells, &ground.blocks, &mut lost);
                 body.outline();
+                body.strip();
                 body.holes.add(cells);
             }
             self.torn.extend(lost.drain(..).map(|at| (part[0].0, at)));

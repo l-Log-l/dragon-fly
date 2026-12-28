@@ -1,7 +1,8 @@
 //! Куда тело может попасть за тик.
 
-use crate::body::Body;
+use crate::body::{Body, FASTEST};
 use crate::girth::Girth;
+use crate::group::Ground;
 use crate::math::fine;
 use kernel::fixed::Point;
 use solver::small::length;
@@ -16,14 +17,19 @@ pub(crate) struct Route {
 }
 
 impl Route {
-    pub fn new(body: &Body, gravity: f32, time: f32) -> Route {
+    pub fn new(body: &Body, ground: &Ground, time: f32) -> Route {
         if body.asleep() {
             return Route::default();
         }
-        let (gravity, ahead) = if body.is_free() { (gravity, time) } else { (0.0, 0.0) };
+        let (gravity, ahead) = if body.is_free() { (ground.gravity, time) } else { (0.0, 0.0) };
         let (velocity, spin) = body.pushed(gravity, ahead);
-        let center = length(&velocity).max(length(&body.velocity)) * time;
-        Route { center, edge: center + length(&spin).max(length(&body.spin)) * body.reach * time }
+        let (mut run, mut swing) = (length(&velocity), length(&spin));
+        let haste = body.haste(&ground.media);
+        if haste != [0.0; 2] {
+            (run, swing) = ((run + haste[0] * ahead).min(FASTEST), (swing + haste[1] * ahead).min(FASTEST / body.reach.max(1.0)));
+        }
+        let center = run.max(length(&body.velocity)) * time;
+        Route { center, edge: center + swing.max(length(&body.spin)) * body.reach * time }
     }
 
     /// Дальше этого ни одна точка тела за тик не уйдёт.

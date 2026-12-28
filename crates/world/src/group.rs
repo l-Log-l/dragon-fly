@@ -886,6 +886,12 @@ impl Group {
                 any = true;
             }
         }
+        for (i, member) in self.members.iter().enumerate().filter(|(_, m)| m.moves() && !m.body.devices.is_empty()) {
+            for (arm, force) in member.body.hoists() {
+                lean(&mut desk.bends[i], &arm, &scaled(&force, time * time));
+                any = true;
+            }
+        }
         if any {
             for (i, bend) in desk.bends.iter().enumerate() {
                 if *bend != [0.0; 6] {

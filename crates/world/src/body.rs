@@ -1,5 +1,6 @@
 //! Тело: секции блоков, масса и движение.
 
+use crate::device::Fitted;
 use crate::flood::Hold;
 use crate::math::{blocks, blocks3, columns, fine, principal, tamed, turn_by, turned};
 use crate::medium::{into, Around, Wake};
@@ -88,10 +89,10 @@ pub struct Body {
     /// Масса, кг. Ноль — тело без веса, двигать его может только игра.
     mass: f32,
     /// Главные оси в осях тела и моменты вокруг них.
-    principal: [V3; 3],
-    moments: V3,
+    pub(crate) principal: [V3; 3],
+    pub(crate) moments: V3,
     /// Центр масс в координатах тела.
-    center: Point,
+    pub(crate) center: Point,
     /// Коробка всех форм, в единицах формы от нуля тела.
     pub(crate) bounds: Option<[i32; 6]>,
     /// Дальше этого от центра масс у тела ничего нет, блоков.
@@ -121,6 +122,8 @@ pub struct Body {
     /// Удары не ломают ни его, ни то, во что оно упёрлось: его несут в руках.
     pub gentle: bool,
     pub being: Being,
+    /// Чем движут его блоки: по порядку клеток и номеров.
+    pub(crate) devices: Vec<Fitted>,
 
     /// Сколько ещё подшагов помнить, что при нём ломались блоки, см. [`crate::plow`].
     pub(crate) wrecks: u8,
@@ -191,6 +194,7 @@ impl Body {
             held: false,
             gentle: kind == Kind::Being,
             being: Being { from: pose, ..Being::default() },
+            devices: Vec::new(),
             wrecks: 0,
             around: Around::default(),
             load: STILL,
@@ -445,6 +449,7 @@ impl Body {
         self.at = at;
         self.center = center;
         self.outline();
+        self.strip();
     }
 
     /// Масса, главные оси и моменты по суммам секций. Возвращает центр масс.
@@ -500,6 +505,7 @@ impl Body {
             Kind::Driven
         });
         tape.pass(&mut self.being);
+        tape.pass(&mut self.devices);
         pass_volume(&mut self.volume, tape, table);
         tape.list(&mut self.weights, || ([0; 3], Sums::default()), |part, tape| tape.pass(part));
         for point in [&mut self.center, &mut self.at, &mut self.tick_center] {
@@ -578,6 +584,8 @@ impl Body {
         let cabins = self.around.skin.as_ref().map_or(0, |s| s.cabins.len());
         numbers.into_iter().chain([&self.load, &self.stir, &self.skew, &self.heft].into_iter().flatten()).all(|v| v.iter().all(|c| c.is_finite()))
             && self.footing.sound()
+            && self.devices.iter().all(Fitted::sound)
+            && self.devices.windows(2).all(|pair| (pair[0].cell, pair[0].slot) < (pair[1].cell, pair[1].slot))
             && self.owes >= 0.0
             && (0..3).all(|k| might[0][k].is_finite() && might[1][k].is_finite() && might[0][k] <= 0.0 && might[1][k] >= 0.0)
             && inside_world(from.at)

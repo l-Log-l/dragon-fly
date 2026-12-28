@@ -8,6 +8,7 @@
 
 use crate::body::{Being, Body};
 use crate::cord::{Cord, Hook, Reel};
+use crate::device::{Fitted, Thrust, Wing};
 use crate::group::{Ground, Lull, Material, Memory};
 use crate::joint::{Axis, Drive, End, Joint};
 use crate::medium::{Air, Liquid};
@@ -29,7 +30,7 @@ use kernel::volume::Volume;
 use std::collections::BTreeMap;
 
 /// С чего начинается снимок.
-const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD6");
+const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD7");
 
 /// Снимок не прочитан.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -228,6 +229,9 @@ fields! {
     Bend { body, rib, along }
     Path { bends, was, seen }
     Cord { hooks, rest, firmness, strength, reel, length, tension, strain, pull, calm, stray, path, touched }
+    Thrust { at, way, twist, world, medium, curve, power }
+    Wing { at, normal, area, aspect }
+    Fitted { cell, slot, device, force }
 }
 
 impl Field for bool {

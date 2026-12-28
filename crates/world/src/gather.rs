@@ -91,7 +91,7 @@ impl World {
 
         // места, где тела побывают за тик
         let bodies: Vec<&Body> = self.bodies.iter().map(|(_, body)| body).collect();
-        let routes: Vec<Route> = bodies.iter().map(|body| Route::new(body, self.ground.gravity, time)).collect();
+        let routes: Vec<Route> = bodies.iter().map(|body| Route::new(body, &self.ground, time)).collect();
         let reach = |i: usize| if bodies[i].asleep() { routes[i] } else { routes[i].spared(SPARE) };
         let spaces: Vec<Option<[Point; 2]>> = (0..ids.len()).map(|i| reach(i).space(bodies[i]).map(|space| wider(space, fine(SKIRT)))).collect();
         let girths: Vec<OnceCell<Option<Girth>>> = vec![OnceCell::new(); ids.len()];

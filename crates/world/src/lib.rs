@@ -14,6 +14,7 @@
 
 pub mod body;
 pub mod cord;
+pub mod device;
 pub mod flood;
 pub mod group;
 pub mod joint;

@@ -2,7 +2,8 @@
 
 use crate::body::{Being, Body, Kind, FLESH};
 use crate::cord::{Cord, Hook as Tie, Reel, MOST_LENGTH};
-use crate::group::{Cut, Desk, Ground, Hit, Limit, Material, Memory, Tally};
+use crate::device::{Device, Fitted};
+use crate::group::{state_at, Cut, Desk, Ground, Hit, Limit, Material, Memory, Tally};
 use crate::joint::{Joint, Stance};
 use crate::girth::Girth;
 use crate::math::{blocks, blocks3, fine};
@@ -527,6 +528,32 @@ impl World {
         true
     }
 
+    /// Ставит блоку `cell` тела устройство; `slot` — которое оно у этого блока. То, что там стояло, снимает, а `None` только снимает. Ложь — нет
+    /// тела, блока или самого устройства, или таких не бывает. Сказанное ещё раз тело не будит.
+    pub fn fit(&mut self, id: Id, cell: [i32; 3], slot: u8, device: Option<Device>) -> bool {
+        let Some(body) = self.bodies.get(id).filter(|body| !body.is_being()) else { return false };
+        let place = body.devices.binary_search_by_key(&(cell, slot), |fitted| (fitted.cell, fitted.slot));
+        match (&place, &device) {
+            (Ok(i), Some(device)) if body.devices[*i].device == *device => return true,
+            (_, Some(device)) if !device.sound(cell) || state_at(&body.volume, cell) == 0 => return false,
+            (Err(_), None) => return false,
+            _ => {}
+        }
+        let Some(body) = self.body_mut(id) else { return false };
+        match (place, device) {
+            (Ok(i), Some(device)) => body.devices[i].device = device,
+            (Ok(i), None) => drop(body.devices.remove(i)),
+            (Err(i), Some(device)) => body.devices.insert(i, Fitted { cell, slot, device, force: 0.0 }),
+            (Err(_), None) => {}
+        }
+        true
+    }
+
+    /// Устройства тела по порядку клеток и номеров.
+    pub fn devices(&self, id: Id) -> impl Iterator<Item = &Fitted> {
+        self.bodies.get(id).into_iter().flat_map(|body| &body.devices)
+    }
+
     pub fn body(&self, id: Id) -> Option<&Body> {
         self.bodies.get(id)
     }
@@ -957,7 +984,7 @@ impl World {
         // кто роет, тому нужна и следующая секция: от неё зависит, как крепко держит порода, см. `Group::hold`
         let digs: BTreeSet<Id> = self.smashed.iter().filter(|s| s.body.is_none()).filter_map(|s| s.by).collect();
         for (id, body) in self.bodies.iter().filter(|(_, b)| b.is_free() && !b.is_being() && !b.held && !b.asleep()) {
-            let route = Route::new(body, self.ground.gravity, time).spared(SPARE + AHEAD);
+            let route = Route::new(body, &self.ground, time).spared(SPARE + AHEAD);
             let (Some(space), Some(girth)) = (route.space(body), route.girth(body)) else { continue };
             let (space, girth) = (wider(space, fine(SKIRT)), girth.wider(SKIRT));
             let [low, high] = around(&space);

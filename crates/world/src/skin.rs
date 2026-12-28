@@ -460,13 +460,14 @@ impl Skin {
 
     /// Высота поверхности над точкой у центра масс `at`: `None` — там сухо.
     pub fn surface(bath: &mut Bath, ground: &Ground, at: Point, point: Point) -> Option<(u8, f32)> {
-        let mut best: Option<(u8, f32, f32)> = None;
-        for column in columns_around(bath, &ground.terrain, &ground.blocks, point).into_iter().flatten() {
-            if best.map_or(true, |b| column.share > b.2) {
-                best = Some((column.kind, blocks(column.top - at[1]), column.share));
-            }
-        }
-        best.map(|b| (b.0, b.1))
+        nearest(bath, ground, point).map(|column| (column.kind, blocks(column.top - at[1])))
+    }
+
+    /// То же вместе с течением, блоков/с.
+    pub fn stream(bath: &mut Bath, ground: &Ground, at: Point, point: Point) -> Option<(u8, f32, V3)> {
+        let column = nearest(bath, ground, point)?;
+        let flow = ground.media.liquid(column.kind).current(bath.flow(&ground.terrain, &ground.blocks, column.cell));
+        Some((column.kind, blocks(column.top - at[1]), flow))
     }
 }
 
@@ -572,6 +573,17 @@ struct Column {
     kind: u8,
     top: i64,
     cell: [i32; 3],
+}
+
+/// Ближайший к точке столбец воды.
+fn nearest(bath: &mut Bath, ground: &Ground, point: Point) -> Option<Column> {
+    let mut best: Option<Column> = None;
+    for column in columns_around(bath, &ground.terrain, &ground.blocks, point).into_iter().flatten() {
+        if best.map_or(true, |b| column.share > b.share) {
+            best = Some(column);
+        }
+    }
+    best
 }
 
 /// Четыре столбца мира вокруг точки. Доли плавно меняются с её сдвигом: иначе на каждой границе клеток сила прыгала бы.

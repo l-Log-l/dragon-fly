@@ -12,6 +12,8 @@
 //! - `K` — на сколько сила Архимеда меняется, если тело сдвинуть, `β` — затухание качки от разбегающихся волн;
 //! - `F` — сила Архимеда.
 //!
+//! Туда же встают силы устройств, которые зависят от скорости: см. [`crate::device`].
+//!
 //! Касания и шарниры видят тело уже с этой инерцией. Импульс `P` живёт в осях мира, как и положено импульсу. Отсюда сами
 //! выходят удар о воду (воды увлечено больше, импульс тот же — скорость падает) и момент, который ставит длинное тело поперёк
 //! потока.
@@ -19,6 +21,7 @@
 //! Все матрицы здесь — в осях тела.
 
 use crate::body::{Body, Swift};
+use crate::device::Pull;
 use crate::flood::Cargo;
 use crate::group::Ground;
 use crate::math::{blocks, blocks3, columns, turned};
@@ -109,7 +112,7 @@ impl Liquid {
 
 impl Air {
     /// Плотность на высоте `y`.
-    fn at(&self, y: f32) -> f32 {
+    pub(crate) fn at(&self, y: f32) -> f32 {
         if self.density <= 0.0 || self.thinning == 0.0 {
             return self.density.max(0.0);
         }
@@ -152,6 +155,8 @@ pub(crate) struct Sea {
     pub ready: bool,
     pub place: Place,
     pub bath: Bath,
+    /// Устройства тела, чья сила в этом подшаге зависит от скорости.
+    pub pulls: Vec<Pull>,
 }
 
 /// Поза, для которой посчитано, что под водой.
@@ -204,6 +209,15 @@ impl Wake {
     pub fn still() -> Wake {
         Wake { known: true, ..Wake::default() }
     }
+}
+
+/// Чем среда меняет уравнение подшага: `whole` прибавляется к инерции, `push` — к импульсу. Остальное — увлечённая вода.
+struct Medley {
+    turn: [V3; 3],
+    whole: M6,
+    push: V6,
+    mass: M6,
+    drift: V6,
 }
 
 /// Среда на один подшаг.
@@ -267,8 +281,32 @@ impl Body {
         cells
     }
 
-    /// Вводит среду в инерцию тела. `None` — среды вокруг нет.
+    /// Вводит в инерцию тела среду и его устройства. `None` — нет ни того, ни другого.
     pub(crate) fn wade(&mut self, ground: &Ground, sea: &mut Sea, swift: &mut Swift, time: f32) -> Option<Wade> {
+        let medley = self.surround(ground, sea, time);
+        if medley.is_none() && self.devices.is_empty() {
+            return None;
+        }
+        let nothing = || Medley { turn: columns(&self.rot.matrix()), whole: [0.0; 36], push: [0.0; 6], mass: [0.0; 36], drift: [0.0; 6] };
+        let Medley { turn, mut whole, mut push, mass, drift } = medley.unwrap_or_else(nothing);
+        if self.devices.is_empty() {
+            return Some(Wade { turn, mass, drift, push: absorb(&whole, &push, &turn, &mut swift.inertia) });
+        }
+        self.engage(ground, sea, &turn, time, &mut whole, &mut push);
+        let (velocity, spin) = self.pushed(ground.gravity, time);
+        let mut found = [0.0; 6];
+        self.pull(sea, time, &whole, &push, |whole, push| {
+            found = absorb(whole, push, &turn, &mut swift.inertia);
+            let mut y = swift.inertia.bare(&velocity, &spin);
+            add6(&mut y, &found);
+            let (velocity, spin) = swift.inertia.moved_by(y);
+            both(&into(&turn, &velocity), &into(&turn, &spin))
+        });
+        Some(Wade { turn, mass, drift, push: found })
+    }
+
+    /// Вода и воздух вокруг тела. `None` — их нет.
+    fn surround(&mut self, ground: &Ground, sea: &mut Sea, time: f32) -> Option<Medley> {
         let air = ground.media.air.at(blocks(self.at[1]));
         let own_mass = self.mass();
         let around = &mut self.around;
@@ -364,14 +402,7 @@ impl Body {
             add6(&mut push, &times(&cargo, &own));
         }
 
-        let inertia = &mut swift.inertia;
-        let (mut medium, push) = into_unknowns(&whole, &push, &turn, inertia);
-        for i in 0..6 {
-            medium[i * 7] += 1.0;
-        }
-        factor(&mut medium);
-        inertia.medium = Some(medium);
-        Some(Wade { turn, mass: grip.mass, drift: grip.mass_flow, push })
+        Some(Medley { turn, whole, push, mass: grip.mass, drift: grip.mass_flow })
     }
 
     /// Скорости, какими они станут за `time` без касаний и шарниров, и насколько они изменятся сами к середине подшага, пока
@@ -458,11 +489,8 @@ impl Grip {
                 let sine = (dot6(&times(sum, &relative), &relative) / (mass * square)).clamp(0.0, 1.0).sqrt();
                 let wing = &soak.wings[patch.wet as usize][k];
                 let aspect = wing.aspect([here[(k + 1) % 3], here[(k + 2) % 3]]);
-                // под малым углом давление растёт с ним тем быстрее, чем крыло длиннее (Хелмбольд); поперёк потока оно у всех одно
-                let slope = (2.0 * std::f32::consts::PI * aspect / (2.0 + (aspect * aspect + 4.0).sqrt())).max(BLUNT);
-                let pressure = 1.0 / (1.0 / slope + (1.0 / BLUNT - 1.0 / slope) * sine);
                 // половина давления потока; ещё пополам — потому что у пластины две стороны
-                let by = 0.25 * speed * pressure * thick;
+                let by = 0.25 * speed * pressure(aspect, sine) * thick;
                 mix(&mut grip.drag, sum, by);
                 push6(&mut grip.drag_flow, &flow, by);
             }
@@ -480,6 +508,15 @@ impl Grip {
     }
 }
 
+/// С какой силой поток давит на пластину поперёк неё, в долях своего давления и синуса угла между ними.
+///
+/// Под малым углом она растёт с ним тем быстрее, чем пластина длиннее (Хелмбольд); поперёк потока у всех одна.
+#[inline]
+pub(crate) fn pressure(aspect: f32, sine: f32) -> f32 {
+    let slope = (2.0 * std::f32::consts::PI * aspect / (2.0 + (aspect * aspect + 4.0).sqrt())).max(BLUNT);
+    1.0 / (1.0 / slope + (1.0 / BLUNT - 1.0 / slope) * sine)
+}
+
 /// Строка номер `i` матрицы, заданной столбцами: ось мира в осях тела.
 #[inline]
 pub(crate) fn row(turn: &[V3; 3], i: usize) -> V3 {
@@ -493,7 +530,7 @@ pub(crate) fn into(turn: &[V3; 3], v: &V3) -> V3 {
 }
 
 #[inline]
-fn both(a: &V3, b: &V3) -> V6 {
+pub(crate) fn both(a: &V3, b: &V3) -> V6 {
     [a[0], a[1], a[2], b[0], b[1], b[2]]
 }
 
@@ -564,6 +601,17 @@ fn stiffness(to: &mut M6, soak: &Soak, up: &V3, by: f32) {
             to[(3 + i) * 6 + 3 + k] += by * dot3(&half, &n[k]);
         }
     }
+}
+
+/// Делает среду частью инерции тела и говорит её импульс в неизвестных решателя.
+fn absorb(whole: &M6, push: &V6, turn: &[V3; 3], inertia: &mut Inertia) -> V6 {
+    let (mut medium, push) = into_unknowns(whole, push, turn, inertia);
+    for i in 0..6 {
+        medium[i * 7] += 1.0;
+    }
+    factor(&mut medium);
+    inertia.medium = Some(medium);
+    push
 }
 
 /// Матрица и вектор среды из осей тела — в неизвестные решателя, `T·a·Tᵀ` и `T·v`.

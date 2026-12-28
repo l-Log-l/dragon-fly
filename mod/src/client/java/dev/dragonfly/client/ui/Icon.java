@@ -1,4 +1,4 @@
-package dev.dragonfly.client.ore;
+package dev.dragonfly.client.ui;
 
 import net.minecraft.network.chat.Component;
 
@@ -6,5 +6,5 @@ import net.minecraft.network.chat.Component;
 public enum Icon {
 	BACK, LOCK, RESET, CHECK, ON, OFF, DOWN, UP, FIND, GO, COME, FREEZE, LAND, STOP, SHOW, NAME, STOW, WARN;
 
-	public final Component text = Ore.block(String.valueOf((char) (0xE000 + ordinal())));
+	public final Component text = Paint.block(String.valueOf((char) (0xE000 + ordinal())));
 }

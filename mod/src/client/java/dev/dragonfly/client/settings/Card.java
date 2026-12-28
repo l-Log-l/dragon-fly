@@ -1,14 +1,14 @@
 package dev.dragonfly.client.settings;
 
-import dev.dragonfly.client.ore.Icon;
-import dev.dragonfly.client.ore.Ore;
-import dev.dragonfly.client.ore.OreChoice;
-import dev.dragonfly.client.ore.OreField;
-import dev.dragonfly.client.ore.OreGlyph;
-import dev.dragonfly.client.ore.OreScroll;
-import dev.dragonfly.client.ore.OreSlider;
-import dev.dragonfly.client.ore.OreSwitch;
-import dev.dragonfly.client.ore.OreValue;
+import dev.dragonfly.client.ui.Choice;
+import dev.dragonfly.client.ui.Column;
+import dev.dragonfly.client.ui.Field;
+import dev.dragonfly.client.ui.Glyph;
+import dev.dragonfly.client.ui.Icon;
+import dev.dragonfly.client.ui.Paint;
+import dev.dragonfly.client.ui.Rope;
+import dev.dragonfly.client.ui.Switch;
+import dev.dragonfly.client.ui.Value;
 import dev.dragonfly.settings.Entry;
 import dev.dragonfly.settings.Kind;
 import java.util.ArrayList;
@@ -25,16 +25,16 @@ import net.minecraft.util.FormattedCharSequence;
 import org.jspecify.annotations.Nullable;
 
 /** Карточка настройки: имя, пояснение, чем её менять и как вернуть обычное. */
-abstract class Card<T> implements OreScroll.Row {
-	/** Сколько места слева от имени у замка, пустоты сверху и снизу. */
-	private static final int LOCK = 12, EDGE = 8;
+abstract class Card<T> implements Column.Row {
+	/** Сколько пустоты по краям и между карточками, сколько места слева от имени у замка. */
+	private static final int PAD = 8, GAP = 4, LOCK = 12;
 
 	protected final SettingsScreen screen;
 	protected final Entry<T> entry;
 	protected final Component name;
 	private final @Nullable Component about;
 	private final List<AbstractWidget> widgets = new ArrayList<>();
-	private final OreGlyph reset;
+	private final Glyph reset;
 	private List<FormattedCharSequence> title = List.of(), lines = List.of();
 	protected int x, y, width;
 	private int height;
@@ -46,7 +46,7 @@ abstract class Card<T> implements OreScroll.Row {
 		this.entry = entry;
 		name = entry.title();
 		about = entry.about();
-		reset = new OreGlyph(Icon.RESET, Component.translatable("screen.dragonfly.usual", entry.said(entry.usual())), () -> choose(entry.usual()));
+		reset = new Glyph(Icon.RESET, Component.translatable("screen.dragonfly.usual", entry.said(entry.usual())), () -> choose(entry.usual()));
 		widgets.add(reset);
 	}
 
@@ -70,6 +70,11 @@ abstract class Card<T> implements OreScroll.Row {
 
 	protected final T shown() {
 		return draft != null ? draft : Desk.shown(entry);
+	}
+
+	/** Не то, что обычно. */
+	protected final boolean own() {
+		return !shown().equals(entry.usual());
 	}
 
 	protected final void choose(T value) {
@@ -116,47 +121,48 @@ abstract class Card<T> implements OreScroll.Row {
 	public final int fit(int wide) {
 		Font font = Minecraft.getInstance().font;
 		width = wide;
-		int room = wide - 2 * Ore.PAD, free = room - beside() - OreGlyph.SIDE - 8;
-		title = font.split(name, Math.min(free - LOCK, Ore.TEXT));
-		lines = about == null ? List.of() : font.split(about, Math.min(aside() ? free : room, Ore.TEXT));
-		height = EDGE + high() + under(room) + EDGE - 1;
-		return height;
+		int room = wide - 2 * PAD, free = room - beside() - Glyph.SIDE - 4;
+		title = font.split(name, Math.min(free - LOCK, Paint.TEXT));
+		lines = about == null ? List.of() : font.split(about, Math.min(aside() ? free : room, Paint.TEXT));
+		height = PAD - 1 + high() + under(room) + PAD - 2;
+		return height + GAP;
 	}
 
 	/** Сколько занимают имя и пояснение. */
 	private int high() {
-		return title.size() * Ore.LINE + (lines.isEmpty() ? 0 : 2 + lines.size() * Ore.LINE);
+		return title.size() * Paint.STEP + (lines.isEmpty() ? 0 : 1 + lines.size() * Paint.STEP);
 	}
 
 	@Override
 	public final void move(int left, int top) {
 		x = left;
 		y = top;
-		int right = x + width - Ore.PAD;
-		place(right, y + EDGE + high());
-		reset.setPosition(right - taken() - OreGlyph.SIDE, y + EDGE - 4);
+		int right = x + width - PAD;
+		place(right, y + PAD - 1 + high());
+		reset.setPosition(right - taken() - Glyph.SIDE, y + 4);
 	}
 
 	@Override
 	public void draw(GuiGraphics graphics, int mouseX, int mouseY, float part) {
 		Font font = Minecraft.getInstance().font;
 		boolean locked = Desk.lock(entry) != Desk.Lock.OPEN;
-		reset.visible = !locked && !shown().equals(entry.usual());
-		Ore.slab(graphics, x, y, width, height);
-		int left = x + Ore.PAD, at = y + EDGE;
+		boolean over = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height;
+		if (over) {
+			screen.stage().look(entry);
+		}
+		reset.visible = !locked && own();
+		Paint.card(graphics, x, y, width, height, over);
+		int left = x + PAD, at = y + PAD - 1;
 		if (locked) {
-			graphics.drawString(font, Icon.LOCK.text, left, at, Ore.DIM, false);
+			graphics.drawString(font, Icon.LOCK.text, left, at, Paint.SAGE, false);
 		}
 		for (FormattedCharSequence line : title) {
-			graphics.drawString(font, line, locked ? left + LOCK : left, at, locked ? Ore.DIM : Ore.WHITE, false);
-			at += Ore.LINE;
+			graphics.drawString(font, line, locked ? left + LOCK : left, at, locked ? Paint.SAGE : Paint.CREAM, false);
+			at += Paint.STEP;
 		}
 		for (FormattedCharSequence line : lines) {
-			graphics.drawString(font, line, left, at + 2, locked ? 0xFFA1A3A5 : Ore.DIM, false);
-			at += Ore.LINE;
-		}
-		if (mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + height) {
-			screen.stage().look(entry);
+			graphics.drawString(font, line, left, at + 1, locked ? 0xFF93A99A : Paint.SAGE, false);
+			at += Paint.STEP;
 		}
 		for (AbstractWidget widget : widgets) {
 			widget.render(graphics, mouseX, mouseY, part);
@@ -165,17 +171,17 @@ abstract class Card<T> implements OreScroll.Row {
 
 	/** Да или нет. */
 	private static final class Flip extends Card<Boolean> {
-		private final OreSwitch flip;
+		private final Switch flip;
 
 		Flip(SettingsScreen screen, Entry<Boolean> entry) {
 			super(screen, entry);
-			flip = add(new OreSwitch(name, this::shown, () -> choose(!shown())));
+			flip = add(new Switch(name, this::shown, this::own, () -> choose(!shown())));
 			flip.lock(() -> Desk.why(entry));
 		}
 
 		@Override
 		int beside() {
-			return OreSwitch.WIDTH + 6;
+			return Switch.WIDTH + 4;
 		}
 
 		@Override
@@ -190,19 +196,19 @@ abstract class Card<T> implements OreScroll.Row {
 
 		@Override
 		void place(int right, int low) {
-			flip.setPosition(right - OreSwitch.WIDTH, y + 5);
+			flip.setPosition(right - Switch.WIDTH, y + 5);
 		}
 	}
 
-	/** Число или доля: ползунок, а точное — от руки. */
+	/** Число или доля: груз на верёвке, а точное — от руки. */
 	private static final class Slide<T> extends Card<T> {
 		private static final int VALUE = 64;
 
 		private final Function<T, String> write;
 		private final Function<String, @Nullable T> read;
-		private final OreSlider slider;
-		private final OreValue value;
-		private final OreField field;
+		private final Rope rope;
+		private final Value value;
+		private final Field field;
 
 		/** @param range что можно вписать, словами */
 		Slide(SettingsScreen screen, Entry<T> entry, String range, int last, ToDoubleFunction<T> at, IntFunction<T> stop, Function<T, String> write,
@@ -210,11 +216,12 @@ abstract class Card<T> implements OreScroll.Row {
 			super(screen, entry);
 			this.write = write;
 			this.read = read;
-			value = add(new OreValue(name, () -> entry.said(shown()), this::edit));
-			field = add(new OreField(name, 12).done(this::written));
+			value = add(new Value(name, () -> entry.said(shown()), this::own, this::edit));
+			field = add(new Field(name, 12).done(this::written));
 			field.visible = false;
-			slider = add(new OreSlider(name, last, () -> at.applyAsDouble(shown()), step -> feel(stop.apply(step)), () -> choose(shown()), () -> entry.said(shown())));
-			slider.lock(() -> Desk.why(entry));
+			rope = add(new Rope(name, last, at.applyAsDouble(entry.usual()), () -> at.applyAsDouble(shown()), step -> feel(stop.apply(step)), () -> choose(shown()),
+					() -> entry.said(shown())));
+			rope.lock(() -> Desk.why(entry));
 			value.lock(() -> Desk.why(entry));
 			value.hint(Component.translatable("screen.dragonfly.write", range));
 		}
@@ -255,26 +262,26 @@ abstract class Card<T> implements OreScroll.Row {
 
 		@Override
 		int under(int wide) {
-			slider.setWidth(wide);
-			return 6 + OreSlider.HEIGHT;
+			rope.setWidth(wide);
+			return 2 + Rope.HEIGHT - 3;
 		}
 
 		@Override
 		void place(int right, int low) {
-			value.place(right + 4, y + EDGE - 2);
-			field.place(right - VALUE, y + EDGE - 5, VALUE);
-			slider.setPosition(x + Ore.PAD, low + 6);
+			value.place(right + 3, y + PAD - 3);
+			field.place(right - VALUE + 3, y + 3, VALUE);
+			rope.setPosition(x + PAD, low + 2);
 		}
 	}
 
 	/** Одно из нескольких. */
 	private static final class Pick<E extends Enum<E>> extends Card<E> {
-		private final OreChoice choice;
+		private final Choice choice;
 
 		Pick(SettingsScreen screen, Entry<E> entry, Kind.Choice<E> kind) {
 			super(screen, entry);
 			List<E> all = List.of(kind.all().getEnumConstants());
-			choice = add(new OreChoice(name, all.stream().map(entry::said).toList(), () -> all.indexOf(shown()), at -> choose(all.get(at))));
+			choice = add(new Choice(name, all.stream().map(entry::said).toList(), () -> all.indexOf(shown()), this::own, at -> choose(all.get(at))));
 			choice.lock(() -> Desk.why(entry));
 		}
 
@@ -290,12 +297,12 @@ abstract class Card<T> implements OreScroll.Row {
 
 		@Override
 		int under(int wide) {
-			return 6 + choice.fit(wide);
+			return 5 + choice.fit(wide);
 		}
 
 		@Override
 		void place(int right, int low) {
-			choice.setPosition(x + Ore.PAD, low + 6);
+			choice.setPosition(x + PAD, low + 5);
 		}
 	}
 }

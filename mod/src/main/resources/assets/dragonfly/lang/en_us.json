@@ -158,5 +158,6 @@
 	"commands.dragonfly.setting.wrong": "%s does not fit, expected %s",
 	"commands.dragonfly.setting.blind": "Your game has no Dragon Fly, there is nothing to open",
 	"screen.dragonfly.renew": "Reset This Page",
-	"screen.dragonfly.renew.sure": "Press Again to Reset"
+	"screen.dragonfly.renew.sure": "Press Again to Reset",
+	"screen.dragonfly.settings.short": "settings"
 }

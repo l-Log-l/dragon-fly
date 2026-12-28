@@ -4,13 +4,13 @@ import static dev.dragonfly.gametest.client.Deck.check;
 
 import dev.dragonfly.DragonFly;
 import dev.dragonfly.Tuning;
-import dev.dragonfly.client.ore.OreButton;
-import dev.dragonfly.client.ore.OreChoice;
-import dev.dragonfly.client.ore.OreHint;
-import dev.dragonfly.client.ore.OreSlider;
-import dev.dragonfly.client.ore.OreSwitch;
-import dev.dragonfly.client.ore.OreValue;
 import dev.dragonfly.client.settings.SettingsScreen;
+import dev.dragonfly.client.ui.Button;
+import dev.dragonfly.client.ui.Choice;
+import dev.dragonfly.client.ui.Hint;
+import dev.dragonfly.client.ui.Rope;
+import dev.dragonfly.client.ui.Switch;
+import dev.dragonfly.client.ui.Value;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
@@ -80,10 +80,10 @@ public class MenuClientTest implements FabricClientGameTest {
 		// переключатель и ползунок: действует сразу, ложится в файл, возвращается к обычному
 		open("effects");
 		check(Tuning.ECHO.get(), "эхо должно быть включено");
-		click("setting.dragonfly.echo", OreSwitch.class);
+		click("setting.dragonfly.echo", Switch.class);
 		check(!Tuning.ECHO.get(), "переключатель не сработал");
 		check(file().contains("echo=false"), "эхо не записалось:\n%s", file());
-		AbstractWidget volume = find("setting.dragonfly.volume", OreSlider.class);
+		AbstractWidget volume = find("setting.dragonfly.volume", Rope.class);
 		point(volume, 0.3, 0.5);
 		input.holdMouse(LEFT);
 		context.waitTicks(1);
@@ -102,21 +102,21 @@ public class MenuClientTest implements FabricClientGameTest {
 
 	/** Точное число вписывают руками: Enter и щелчок мимо принимают его, Esc — отменяет. Потом всё разом возвращают к обычному. */
 	private void typed() {
-		click("setting.dragonfly.dust", OreValue.class);
+		click("setting.dragonfly.dust", Value.class);
 		context.takeScreenshot("menu-5-typed");
 		input.typeChars("35");
 		input.pressKey(ENTER);
 		context.waitTicks(2);
 		check(Tuning.DUST.get() == 0.35, "вписали 35, а пыли %.2f", Tuning.DUST.get());
-		click("setting.dragonfly.dust", OreValue.class);
+		click("setting.dragonfly.dust", Value.class);
 		input.typeChars("70");
 		input.pressKey(ESCAPE);
 		context.waitTicks(2);
 		check(context.computeOnClient(client -> client.screen instanceof SettingsScreen), "Esc закрыл весь экран, а не ввод");
 		check(Tuning.DUST.get() == 0.35, "отменили, а пыли %.2f", Tuning.DUST.get());
-		click("setting.dragonfly.dust", OreValue.class);
+		click("setting.dragonfly.dust", Value.class);
 		input.typeChars("80 %");
-		point(find("setting.dragonfly.shake", OreSlider.class), 0.5, 0.5);
+		point(find("setting.dragonfly.shake", Rope.class), 0.5, 0.5);
 		input.pressMouse(LEFT);
 		context.waitTicks(2);
 		check(Tuning.DUST.get() == 0.8, "щёлкнули мимо, а пыли %.2f", Tuning.DUST.get());
@@ -131,7 +131,7 @@ public class MenuClientTest implements FabricClientGameTest {
 		context.waitTicks(4);
 		context.takeScreenshot("menu-5-keys");
 
-		AbstractWidget renew = reach("screen.dragonfly.renew", OreButton.class);
+		AbstractWidget renew = reach("screen.dragonfly.renew", Button.class);
 		press(renew);
 		context.waitTicks(4);
 		context.takeScreenshot("menu-5-renew");
@@ -175,14 +175,14 @@ public class MenuClientTest implements FabricClientGameTest {
 		context.takeScreenshot("menu-6-own");
 		open("world");
 		context.waitTicks(3);
-		click("gamerule.dragonfly.constructs_move", OreSwitch.class);
+		click("gamerule.dragonfly.constructs_move", Switch.class);
 		context.waitTicks(5);
 		context.takeScreenshot("menu-7-own-world");
 		check(!Tuning.MOVE.get(), "правило игры не сменилось, пока мир на паузе");
-		click("gamerule.dragonfly.constructs_move", OreSwitch.class);
+		click("gamerule.dragonfly.constructs_move", Switch.class);
 		context.waitTicks(5);
 		check(Tuning.MOVE.get(), "правило игры не вернулось");
-		AbstractWidget builders = reach("gamerule.dragonfly.construct_builders", OreChoice.class);
+		AbstractWidget builders = reach("gamerule.dragonfly.construct_builders", Choice.class);
 		point(builders, 0.75, 0.5);
 		input.pressMouse(LEFT);
 		context.waitTicks(5);
@@ -204,14 +204,14 @@ public class MenuClientTest implements FabricClientGameTest {
 			context.waitTicks(20);
 			open("world");
 			context.waitTicks(3);
-			AbstractWidget move = reach("gamerule.dragonfly.constructs_move", OreSwitch.class);
+			AbstractWidget move = reach("gamerule.dragonfly.constructs_move", Switch.class);
 			point(move, 0.5, 0.5);
 			context.waitTicks(2);
-			check(!context.computeOnClient(client -> OreHint.shown()), "подсказка всплыла сразу");
+			check(!context.computeOnClient(client -> Hint.shown()), "подсказка всплыла сразу");
 			context.waitTicks(12);
-			check(context.computeOnClient(client -> OreHint.shown()), "подсказки у запертой настройки нет");
+			check(context.computeOnClient(client -> Hint.shown()), "подсказки у запертой настройки нет");
 			context.takeScreenshot("menu-9-guest");
-			click("gamerule.dragonfly.constructs_move", OreSwitch.class);
+			click("gamerule.dragonfly.constructs_move", Switch.class);
 			context.waitTicks(3);
 			check(Tuning.MOVE.get(), "гость сменил правило игры");
 			close();

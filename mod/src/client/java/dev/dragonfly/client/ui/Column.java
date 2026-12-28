@@ -1,8 +1,9 @@
-package dev.dragonfly.client.ore;
+package dev.dragonfly.client.ui;
 
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractContainerWidget;
@@ -17,10 +18,10 @@ import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
 
 /** Столбец строк, который прокручивается, — плавно и с точностью до точки экрана. Рисуются только строки, которые видны. */
-public class OreScroll extends AbstractContainerWidget {
+public class Column extends AbstractContainerWidget {
 	/** Строка: сама считает свою высоту и сама ставит свои кнопки. */
 	public interface Row {
-		/** Подгоняет себя под ширину и говорит, сколько займёт в высоту. */
+		/** Подгоняет себя под ширину и говорит, сколько займёт в высоту — вместе с пустотой до следующей. */
 		int fit(int width);
 
 		/** Встаёт сюда — всякий раз, когда столбец сдвинулся. */
@@ -33,9 +34,9 @@ public class OreScroll extends AbstractContainerWidget {
 		}
 	}
 
-	/** Полоса прокрутки у правого края: столько оставлено ей от ширины. */
-	public static final int BAR = 8;
-	private static final int THUMB = 4;
+	/** Сколько у правого края оставлено прокрутке. */
+	public static final int BAR = 12;
+	private static final int THUMB = 3, SHADE = 12;
 	/** Как быстро догоняет колесо, в долях за секунду. */
 	private static final float CHASE = 24;
 
@@ -43,15 +44,23 @@ public class OreScroll extends AbstractContainerWidget {
 	private final List<AbstractWidget> widgets = new ArrayList<>();
 	/** Где начинается строка, если считать от верха первой; последнее число — где кончаются все. */
 	private final int[] tops;
+	private Consumer<GuiGraphics> under = graphics -> {
+	};
 	private double shown;
 	private long last = Util.getMillis();
 
-	public OreScroll(Component name, List<? extends Row> rows, int x, int y, int width, int height) {
+	public Column(Component name, List<? extends Row> rows, int x, int y, int width, int height) {
 		super(x, y, width, height, name);
 		this.rows = rows;
 		tops = new int[rows.size() + 1];
 		rows.forEach(row -> widgets.addAll(row.widgets()));
 		refit();
+	}
+
+	/** Что нарисовать под строками: оно ездит вместе с ними. */
+	public Column under(Consumer<GuiGraphics> work) {
+		under = work;
+		return this;
 	}
 
 	/** Строка стала другой высоты: пересчитать все. */
@@ -100,6 +109,7 @@ public class OreScroll extends AbstractContainerWidget {
 		// кнопки стоят на целых точках меню, а едет столбец по точкам экрана
 		int fine = Minecraft.getInstance().getWindow().getGuiScale();
 		graphics.pose().translate(0, -(float) Math.floor(Mth.frac(shown) * fine) / fine);
+		under.accept(graphics);
 		boolean inside = isHovered() && !over(mouseX, mouseY);
 		for (int i = 0; i < rows.size(); i++) {
 			int top = getY() - Mth.floor(shown) + tops[i];
@@ -108,8 +118,17 @@ public class OreScroll extends AbstractContainerWidget {
 			}
 		}
 		graphics.pose().popMatrix();
+		// у края, за которым есть ещё, строки уходят в тень листа
+		int above = shade(shown), below = shade(maxScrollAmount() - shown), right = getRight() - BAR;
+		new Shape(graphics).fade(getX(), getY(), right, getY() + SHADE, above, Paint.SHEET & 0xFFFFFF)
+				.fade(getX(), getBottom() - SHADE, right, getBottom(), Paint.SHEET & 0xFFFFFF, below).show();
 		graphics.disableScissor();
 		renderScrollbar(graphics, mouseX, mouseY);
+	}
+
+	/** @param left сколько ещё прокручивать в эту сторону */
+	private static int shade(double left) {
+		return (int) (Math.clamp(left / SHADE, 0, 1) * 0xD0) << 24 | Paint.SHEET & 0xFFFFFF;
 	}
 
 	private boolean over(double x, double y) {
@@ -118,7 +137,7 @@ public class OreScroll extends AbstractContainerWidget {
 
 	@Override
 	protected boolean isOverScrollbar(double x, double y) {
-		return x >= getRight() - BAR && x < getRight() && y >= getY() && y < getBottom();
+		return x >= getRight() - BAR + 2 && x < getRight() && y >= getY() && y < getBottom();
 	}
 
 	@Override
@@ -127,10 +146,9 @@ public class OreScroll extends AbstractContainerWidget {
 			return;
 		}
 		boolean over = isHovered() && over(mouseX, mouseY);
-		int x = getRight() - (BAR + THUMB) / 2, high = scrollerHeight();
-		int y = getY() + 2 + (int) Math.round(shown / maxScrollAmount() * (height - 4 - high));
-		graphics.fill(x, y, x + THUMB, y + high, Ore.INK);
-		graphics.fill(x + 1, y + 1, x + THUMB - 1, y + high - 1, over ? Ore.WHITE : Ore.DIM);
+		int x = getRight() - 4 - THUMB, high = scrollerHeight();
+		float y = getY() + Paint.snap(shown / maxScrollAmount() * (height - high));
+		new Shape(graphics).rect(x, getY(), x + THUMB, getBottom(), 0xC007100E).rect(x, y, x + THUMB, y + high, over ? 0xFF7FD3B5 : 0xFF5FB79A).show();
 		if (over) {
 			graphics.requestCursor(CursorTypes.POINTING_HAND);
 		}
@@ -147,7 +165,7 @@ public class OreScroll extends AbstractContainerWidget {
 		super.setFocused(focused);
 		if (focused != null && Minecraft.getInstance().getLastInputType().isKeyboard()) {
 			ScreenRectangle there = focused.getRectangle();
-			int above = there.top() - getY() - 30, below = there.bottom() - getBottom() + 20;
+			int above = there.top() - getY() - 34, below = there.bottom() - getBottom() + 24;
 			if (above < 0) {
 				setScrollAmount(shown + above);
 			} else if (below > 0) {

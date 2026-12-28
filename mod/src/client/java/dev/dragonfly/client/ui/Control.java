@@ -1,4 +1,4 @@
-package dev.dragonfly.client.ore;
+package dev.dragonfly.client.ui;
 
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import java.util.function.Supplier;
@@ -18,27 +18,27 @@ import org.jspecify.annotations.Nullable;
  * Общее у кнопок, переключателей и ползунков: заперто или нет, подсказка, рамка вокруг выбранного с клавиатуры. Обход клавишами и рассказ
  * вслух — от самой игры.
  */
-public abstract class OreControl extends AbstractWidget {
+public abstract class Control extends AbstractWidget {
 	private Supplier<@Nullable Component> lock = () -> null;
 	private Supplier<@Nullable Component> hint = () -> null;
 
-	protected OreControl(int width, int height, Component name) {
+	protected Control(int width, int height, Component name) {
 		super(0, 0, width, height, name);
 	}
 
 	/** Почему сейчас нельзя; {@code null} — можно. Запертое остаётся живым: на него наводят, чтобы узнать причину. */
-	public OreControl lock(Supplier<@Nullable Component> why) {
+	public Control lock(Supplier<@Nullable Component> why) {
 		lock = why;
 		return this;
 	}
 
 	/** Что сказать тому, кто навёл и ждёт. */
-	public OreControl hint(Supplier<@Nullable Component> text) {
+	public Control hint(Supplier<@Nullable Component> text) {
 		hint = text;
 		return this;
 	}
 
-	public OreControl hint(Component text) {
+	public Control hint(Component text) {
 		return hint(() -> text);
 	}
 
@@ -66,11 +66,11 @@ public abstract class OreControl extends AbstractWidget {
 		boolean off = why != null || !active;
 		paint(graphics, mouseX, mouseY, off);
 		if (chosen()) {
-			Ore.ring(graphics, getX(), getY(), getWidth(), getHeight());
+			Paint.ring(graphics, getX(), getY(), getWidth(), getHeight());
 		}
 		Component text = why != null ? why : hint.get();
 		if (text != null && (isHovered() || chosen())) {
-			OreHint.offer(this, text);
+			Hint.offer(this, text);
 		}
 		if (isHovered()) {
 			graphics.requestCursor(off ? CursorTypes.NOT_ALLOWED : CursorTypes.POINTING_HAND);
@@ -96,7 +96,7 @@ public abstract class OreControl extends AbstractWidget {
 	@Override
 	public final void onClick(MouseButtonEvent event, boolean twice) {
 		if (locked()) {
-			OreHint.now(this);
+			Hint.now(this);
 		} else {
 			press(event.x(), event.y());
 		}
@@ -111,7 +111,7 @@ public abstract class OreControl extends AbstractWidget {
 			return key(event);
 		}
 		if (event.isSelection()) {
-			OreHint.now(this);
+			Hint.now(this);
 			return true;
 		}
 		return false;

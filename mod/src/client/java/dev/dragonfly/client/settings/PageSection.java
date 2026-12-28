@@ -1,11 +1,11 @@
 package dev.dragonfly.client.settings;
 
-import dev.dragonfly.client.ore.Icon;
-import dev.dragonfly.client.ore.Ore;
-import dev.dragonfly.client.ore.OreButton;
-import dev.dragonfly.client.ore.OreNote;
-import dev.dragonfly.client.ore.OreScroll;
-import dev.dragonfly.client.ore.OreTitle;
+import dev.dragonfly.client.ui.Button;
+import dev.dragonfly.client.ui.Column;
+import dev.dragonfly.client.ui.Icon;
+import dev.dragonfly.client.ui.Metal;
+import dev.dragonfly.client.ui.Note;
+import dev.dragonfly.client.ui.Title;
 import dev.dragonfly.settings.Entry;
 import dev.dragonfly.settings.Page;
 import java.util.ArrayList;
@@ -63,13 +63,13 @@ final class PageSection implements Section {
 	}
 
 	@Override
-	public List<OreScroll.Row> rows(SettingsScreen screen) {
-		List<OreScroll.Row> rows = new ArrayList<>();
-		rows.add(new OreTitle(page.title(), page.about(), 14));
-		rows.add(new OreNote(Icon.LOCK, Ore.BLUE, this::note));
+	public List<Column.Row> rows(SettingsScreen screen) {
+		List<Column.Row> rows = new ArrayList<>();
+		rows.add(Title.page(page.title(), page.about()));
+		rows.add(new Note(Icon.LOCK, this::note));
 		for (Page.Row row : page.rows()) {
 			rows.add(switch (row) {
-				case Page.Heading heading -> new OreTitle(heading.title(), null, 14);
+				case Page.Heading heading -> Title.group(heading.title());
 				case Entry<?> entry -> Card.of(screen, entry);
 			});
 		}
@@ -87,10 +87,11 @@ final class PageSection implements Section {
 	}
 
 	/** «Вернуть обычные» под последней карточкой. Срабатывает со второго нажатия: первым её задевают и случайно. */
-	private final class Renew implements OreScroll.Row {
+	private final class Renew implements Column.Row {
 		private static final long SURE = 4000;
+		private static final int ABOVE = 8;
 
-		private final OreButton button = new OreButton(Component.translatable("screen.dragonfly.renew"), this::press);
+		private final Button button = new Button(Component.translatable("screen.dragonfly.renew"), this::press);
 		private long asked = -SURE;
 
 		private void press() {
@@ -112,19 +113,19 @@ final class PageSection implements Section {
 
 		@Override
 		public int fit(int width) {
-			button.setWidth(Math.min(width - 2 * Ore.PAD, 220));
-			return OreButton.HEIGHT + 2 * Ore.PAD;
+			button.setWidth(Math.min(width, 200));
+			return ABOVE + Button.HEIGHT + 12;
 		}
 
 		@Override
 		public void move(int x, int y) {
-			button.setPosition(x + Ore.PAD, y + Ore.PAD);
+			button.setPosition(x, y + ABOVE);
 		}
 
 		@Override
 		public void draw(GuiGraphics graphics, int mouseX, int mouseY, float part) {
 			button.visible = changed();
-			button.skin(sure() ? Ore.Skin.RED : Ore.Skin.LIGHT).setMessage(Component.translatable(sure() ? "screen.dragonfly.renew.sure" : "screen.dragonfly.renew"));
+			button.metal(sure() ? Metal.BRICK : Metal.SLATE).setMessage(Component.translatable(sure() ? "screen.dragonfly.renew.sure" : "screen.dragonfly.renew"));
 			button.render(graphics, mouseX, mouseY, part);
 		}
 

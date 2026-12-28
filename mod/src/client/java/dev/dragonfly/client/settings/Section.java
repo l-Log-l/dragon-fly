@@ -1,6 +1,6 @@
 package dev.dragonfly.client.settings;
 
-import dev.dragonfly.client.ore.OreScroll;
+import dev.dragonfly.client.ui.Column;
 import java.util.List;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -18,7 +18,7 @@ interface Section {
 	Component group();
 
 	/** Строки, сверху вниз. Зовётся, когда раздел открыли или окно стало другим. */
-	List<OreScroll.Row> rows(SettingsScreen screen);
+	List<Column.Row> rows(SettingsScreen screen);
 
 	/** Замирает ли свой мир, пока раздел открыт. */
 	default boolean still() {

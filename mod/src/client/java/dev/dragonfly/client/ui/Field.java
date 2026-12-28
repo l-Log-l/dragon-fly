@@ -1,4 +1,4 @@
-package dev.dragonfly.client.ore;
+package dev.dragonfly.client.ui;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -6,8 +6,8 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 
-/** Поле ввода: тёмное углубление. Рамка снаружи самой строки, поэтому ставить его — через {@link #place}. */
-public class OreField extends EditBox {
+/** Поле ввода: углубление, а пока в нём пишут — с янтарной чертой. Рамка снаружи самой строки, поэтому ставить его — через {@link #place}. */
+public class Field extends EditBox {
 	public static final int HEIGHT = 18;
 	private static final int PAD = 5;
 
@@ -15,16 +15,16 @@ public class OreField extends EditBox {
 	};
 	private String before = "";
 
-	public OreField(Component name, int most) {
+	public Field(Component name, int most) {
 		super(Minecraft.getInstance().font, 100, HEIGHT - 2 * PAD, name);
 		setBordered(false);
 		setTextShadow(false);
-		setTextColor(Ore.WHITE);
+		setTextColor(Paint.CREAM);
 		setMaxLength(most);
 	}
 
 	/** Что сделать, когда дописали: нажали Enter или ушли в другое место. */
-	public OreField done(Runnable work) {
+	public Field done(Runnable work) {
 		done = work;
 		return this;
 	}
@@ -69,10 +69,7 @@ public class OreField extends EditBox {
 	@Override
 	public void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float part) {
 		int x = getX() - PAD, y = getY() - PAD - 1, width = getWidth() + 2 * PAD;
-		Ore.well(graphics, x, y, width, HEIGHT, false);
-		if (isFocused()) {
-			graphics.fill(x + 1, y + HEIGHT - 2, x + width - 1, y + HEIGHT - 1, Ore.LIME);
-		}
+		Paint.well(new Shape(graphics), x, y, width, HEIGHT).rect(x + 1, y + HEIGHT - 2, x + width - 1, y + HEIGHT - 1, isFocused() ? Paint.AMBER : Paint.LINE).show();
 		super.renderWidget(graphics, mouseX, mouseY, part);
 	}
 }

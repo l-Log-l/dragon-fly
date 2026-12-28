@@ -1,21 +1,25 @@
-package dev.dragonfly.client.ore;
+package dev.dragonfly.client.ui;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-/** Число над ползунком. Нажали — на его месте вписывают точное. */
-public class OreValue extends OreControl {
+/** Число над верёвкой. Нажали — на его месте вписывают точное. */
+public class Value extends Control {
 	public static final int HEIGHT = 12;
 
 	private final Supplier<Component> said;
+	private final BooleanSupplier own;
 	private final Runnable edit;
 
-	public OreValue(Component name, Supplier<Component> said, Runnable edit) {
+	/** @param own сменил ли это игрок: тогда число янтарное */
+	public Value(Component name, Supplier<Component> said, BooleanSupplier own, Runnable edit) {
 		super(10, HEIGHT, name);
 		this.said = said;
+		this.own = own;
 		this.edit = edit;
 	}
 
@@ -28,9 +32,9 @@ public class OreValue extends OreControl {
 	@Override
 	protected void paint(GuiGraphics graphics, int mouseX, int mouseY, boolean off) {
 		if (!off && isHovered()) {
-			graphics.fill(getX(), getY(), getRight(), getBottom(), Ore.SEAM);
+			new Shape(graphics).plate(getX(), getY(), getWidth(), HEIGHT, 1, Paint.LINE).show();
 		}
-		graphics.drawString(font(), said.get(), getX() + 4, getY() + 2, off ? Ore.DIM : Ore.WHITE, false);
+		graphics.drawString(font(), said.get(), getX() + 4, getY() + 2, off ? Paint.MOSS : own.getAsBoolean() ? Paint.AMBER : Paint.CREAM, false);
 	}
 
 	@Override

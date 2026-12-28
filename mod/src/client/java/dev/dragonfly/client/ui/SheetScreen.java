@@ -1,4 +1,4 @@
-package dev.dragonfly.client.ore;
+package dev.dragonfly.client.ui;
 
 import com.mojang.blaze3d.platform.Window;
 import net.minecraft.client.gui.GuiGraphics;
@@ -9,23 +9,26 @@ import net.minecraft.network.chat.MutableComponent;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Экран в виде новых меню Bedrock: светлая шапка с кнопкой «назад», под ней — своё.
+ * Экран Dragon Fly: сверху «назад», имя мода и чей это экран, ниже — лист со своим.
  *
  * <p>У игры меню на весь экран бывает таким крупным, что две колонки не встают. Пока открыт этот экран, увеличение ровно такое, чтобы встали, но
  * не больше выбранного игроком; закрылся — возвращается прежнее. В настройках игры ничего не меняется.
  */
-public abstract class OreScreen extends Screen {
-	/** На меньшем две колонки тесны. */
+public abstract class SheetScreen extends Screen {
+	/** На меньшем рядом с листом ничего не помещается. */
 	private static final int WIDE = 560, HIGH = 315;
 	/** Мельче, чем в две точки экрана, буквы не читаются. */
 	private static final int LEAST = 2;
-	/** Высота шапки вместе с кромкой. */
-	protected static final int HEAD = 24;
+	private static final int SHADE = 0xFF12302F;
+	private static final Component NAME = Paint.block("DRAGON FLY");
 
 	private final @Nullable Screen from;
+	private final Component sub;
 
-	protected OreScreen(Component title, @Nullable Screen from) {
+	/** @param sub чей это экран, одним словом: оно мелко стоит рядом с именем мода */
+	protected SheetScreen(Component title, Component sub, @Nullable Screen from) {
 		super(title);
+		this.sub = sub;
 		this.from = from;
 	}
 
@@ -39,6 +42,21 @@ public abstract class OreScreen extends Screen {
 		window.setGuiScale(Math.min(usual(), Math.max(fits, LEAST)));
 	}
 
+	/** Хватает ли места, чтобы рядом с листом было что-то ещё. */
+	protected final boolean roomy() {
+		return width >= WIDE;
+	}
+
+	/** Где кончается шапка. */
+	protected final int head() {
+		return roomy() ? 40 : 30;
+	}
+
+	/** Поле у левого края. */
+	protected int edge() {
+		return roomy() ? 12 : 6;
+	}
+
 	@Override
 	public void added() {
 		zoom();
@@ -46,7 +64,7 @@ public abstract class OreScreen extends Screen {
 
 	@Override
 	public void removed() {
-		OreHint.forget();
+		Hint.forget();
 		minecraft.getWindow().setGuiScale(usual());
 	}
 
@@ -63,43 +81,51 @@ public abstract class OreScreen extends Screen {
 
 	@Override
 	protected void init() {
-		addRenderableWidget(new Back());
+		Back back = new Back();
+		back.setPosition(edge(), head() / 2 - 12 + (roomy() ? 0 : 3));
+		addRenderableWidget(back);
 	}
 
 	@Override
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float part) {
 		panel(graphics, mouseX, mouseY);
-		graphics.fill(0, 0, width, HEAD - 3, Ore.HEAD);
-		graphics.fill(0, HEAD - 3, width, HEAD - 1, Ore.DIM);
-		graphics.fill(0, HEAD - 1, width, HEAD, Ore.INK);
-		Component name = OreButton.clip(Ore.block(getTitle()), width - 2 * HEAD - 8);
-		graphics.drawString(font, name, (width - font.width(name)) / 2, (HEAD - 3 - 8) / 2 + 1, Ore.INK, false);
+		int x = edge() + 28, y = head() / 2 - 9 + (roomy() ? 0 : 1);
+		graphics.pose().pushMatrix();
+		graphics.pose().translate(x, y);
+		graphics.pose().scale(2);
+		graphics.drawString(font, NAME, 1, 1, SHADE, false);
+		graphics.drawString(font, NAME, 0, 0, Paint.CREAM, false);
+		graphics.pose().popMatrix();
+		x += 2 * font.width(NAME) + 6;
+		graphics.drawString(font, sub, x + 1, y + 9, SHADE, false);
+		graphics.drawString(font, sub, x, y + 8, 0xFFD9ECDF, false);
 		super.render(graphics, mouseX, mouseY, part);
 		over(graphics, mouseX, mouseY, part);
-		OreHint.draw(graphics, font, width, height);
+		Hint.draw(graphics, font, width, height);
 	}
 
-	/** Панели под кнопками. */
+	/** То, что под кнопками. */
 	protected abstract void panel(GuiGraphics graphics, int mouseX, int mouseY);
 
-	/** То, что поверх кнопок. */
+	/** То, что поверх них. */
 	protected void over(GuiGraphics graphics, int mouseX, int mouseY, float part) {
 	}
 
-	/** «Назад» — в левом углу шапки. */
-	private final class Back extends OreControl {
+	/** «Назад» — в левом углу. */
+	private final class Back extends Control {
+		private final Spring slide = new Spring(40, 0.45);
+
 		Back() {
-			super(HEAD, HEAD - 3, CommonComponents.GUI_BACK);
+			super(18, 18, CommonComponents.GUI_BACK);
 		}
 
 		@Override
 		protected void paint(GuiGraphics graphics, int mouseX, int mouseY, boolean off) {
-			if (isHovered()) {
-				graphics.fill(getX(), getY(), getRight(), getBottom(), held() ? Ore.PALE : 0xFFF4F6F9);
-			}
-			graphics.fill(getRight() - 1, getY(), getRight(), getBottom(), Ore.DIM);
-			graphics.fill(getRight(), getY(), getRight() + 1, getBottom(), Ore.WHITE);
-			graphics.drawString(font, Icon.BACK.text, getX() + 8, getY() + 7, Ore.INK, false);
+			new Shape(graphics).plate(getX(), getY(), 18, 18, 2, isHovered() ? held() ? Paint.DEEP : Paint.LIT : Paint.SHEET).show();
+			graphics.pose().pushMatrix();
+			graphics.pose().translate(Paint.snap(slide.follow(isHovered() ? -1 : 0)), 0);
+			graphics.drawString(font, Icon.BACK.text, getX() + 6, getY() + 6, Paint.CREAM, false);
+			graphics.pose().popMatrix();
 		}
 
 		@Override

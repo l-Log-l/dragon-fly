@@ -27,11 +27,11 @@ repositories {
 }
 
 dependencies {
-    modImplementation 'dev.dragonfly:dragonfly:2.0.0-alpha.8.1'
+    modImplementation 'dev.dragonfly:dragonfly:2.0.0-alpha.8.2'
 }
 ```
 
-А в `fabric.mod.json`, в `depends`, — `"dragonfly": ">=2.0.0-alpha.8.1"`. Собирается аддон с одним API, поэтому случайно залезть в нутро нельзя, а
+А в `fabric.mod.json`, в `depends`, — `"dragonfly": ">=2.0.0-alpha.8.2"`. Собирается аддон с одним API, поэтому случайно залезть в нутро нельзя, а
 `runClient` запускает игру с самим модом: обо всём этом позаботится та же строка.
 
 **3. Код.** Перо подбрасывает то, на чём стоишь. Зовём этот метод из `onInitialize`:

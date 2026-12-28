@@ -5,6 +5,9 @@ mod/logs/
 /mod/natives/
 /addons/*/build/
 /addons/*/.gradle/
+/tools/probe/build/
+/tools/probe/.gradle/
+/tools/probe/run/
 __pycache__/
 
 # чужие модели и пробы: только на этой машине

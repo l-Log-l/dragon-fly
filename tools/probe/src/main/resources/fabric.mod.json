@@ -1,0 +1,12 @@
+{
+	"schemaVersion": 1,
+	"id": "probe",
+	"version": "1.0.0",
+	"entrypoints": {
+		"main": ["probe.Probe"],
+		"client": ["probe.ProbeClient"]
+	},
+	"depends": {
+		"dragonfly": "*"
+	}
+}

@@ -13,6 +13,7 @@ import dev.dragonfly.entity.Course;
 import dev.dragonfly.yard.Yard;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.navigation.FlyingPathNavigation;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
@@ -88,5 +89,14 @@ abstract class PathNavigationMixin {
 	@ModifyReturnValue(method = "getGroundY", at = @At("RETURN"))
 	private double dragonfly$ground(double plain, Vec3 to) {
 		return Shore.floor(level, to, plain);
+	}
+
+	/** Тот, к кому идут, стоит на палубе: путь ведёт в её клетку, и пока он не сошёл с места, прокладывать его заново незачем, хоть корабль и летит. */
+	@WrapOperation(
+		method = "createPath(Lnet/minecraft/world/entity/Entity;I)Lnet/minecraft/world/level/pathfinder/Path;",
+		at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;blockPosition()Lnet/minecraft/core/BlockPos;")
+	)
+	private BlockPos dragonfly$target(Entity target, Operation<BlockPos> original) {
+		return Course.place(target);
 	}
 }

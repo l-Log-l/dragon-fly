@@ -1,0 +1,24 @@
+// Чужой аддон: об этом проекте не знает ничего, а Dragon Fly берёт одной строкой, как сказано в docs/api.md. Собирает и запускает его tools/probe.sh.
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version '1.16.1'
+}
+loom {
+	splitEnvironmentSourceSets()
+	runs {
+		configureEach {
+			vmArg '-Dprobe=true'
+			vmArg '-Xmx2G'
+			runDir "build/run/${name}"
+		}
+	}
+}
+repositories {
+	maven { url = findProperty('maven') }
+}
+dependencies {
+	minecraft 'com.mojang:minecraft:1.21.11'
+	mappings loom.officialMojangMappings()
+	modImplementation 'net.fabricmc:fabric-loader:0.20.1'
+	modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.6+1.21.11'
+	modImplementation "dev.dragonfly:dragonfly:${findProperty('dragonfly')}"
+}

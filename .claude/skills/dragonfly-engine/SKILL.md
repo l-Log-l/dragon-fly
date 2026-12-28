@@ -70,6 +70,7 @@ description: Как работать над новым Dragon Fly — своим
 | Замер против Sable | `python -X utf8 bench/run.py numbers` (сервер), `frames` (FPS), `chart.py`, `reel.py` | `bench/README.md` |
 | Не сломан ли API | `BUILD=.cache/shot2/mod/build python -X utf8 tools/api.py`; переменил нарочно — `--write`, с прошлой сборки — `--since МЕТКА` | секунды |
 | Код в документах для авторов | правят в `addons/cookbook`, вписывает `python -X utf8 tools/recipes.py`; `--check` — не разошлось ли | секунды |
+| Заводится ли мод у чужого автора | `bash tools/probe.sh`; с тем, что уже отдано по сети, — `tools/probe.sh ВЕРСИЯ` | 2 мин |
 | Отдать файлы авторам аддонов | после релиза `python -X utf8 tools/maven.py`: ветка `pages`, раздаёт GitHub Pages | 1–5 мин |
 | Правила игры 1.21.11 | `/e/mcsrc/mc.cmd -v 1.21.11_unobfuscated method\|callers\|grep …` | секунды |
 
@@ -122,7 +123,7 @@ description: Как работать над новым Dragon Fly — своим
 1. `tools/tests.sh`, `tools/all.sh`; менялось ядро — `tools/rattle/prove.sh`; новое показать себе на кадре.
 2. Номер в `mod/gradle.properties`, строка в `docs/versions.md`, `README.md` (TODO), `docs/limits.md`, `docs/todo.md`.
 3. `bash tools/natives.sh` и `cargo build --release -q -p bridge -p loader` → `gradle.sh remapJar remapGametestJar` → jar в `.cache/release`.
-4. `JUST=1 bash tools/ready.sh show` — готовый файл сам по себе.
+4. `JUST=1 bash tools/ready.sh show` — готовый файл сам по себе; `bash tools/probe.sh` — чужой аддон с ним, в среде его автора.
 5. Коммит, метка `vВЕРСИЯ`, `git push origin main vВЕРСИЯ`, `python -X utf8 tools/release.py ВЕРСИЯ ЗАМЕТКИ.md МОД.jar КНИГА.jar`.
 6. Коротко: что исправлено, что не готово, что проверить за 10 минут.
 

@@ -584,6 +584,7 @@ impl Group {
                 [link.joint.force, link.joint.torque] = link.load.map(|sum| scaled(&sum, 1.0 / lived));
             }
             self.unstring(lived);
+            self.settle_cords(ground, desk);
             for (i, member) in self.members.iter_mut().enumerate().filter(|(_, m)| m.body.is_being() && m.moves()) {
                 let (at, mass, speed) = (member.body.frame().at, member.body.mass(), member.body.velocity);
                 let Being { from, way, load, strayed, bruise, by, .. } = &mut member.body.being;

@@ -4,6 +4,8 @@ mod common;
 use common::*;
 use kernel::fixed::{Point, BLOCK};
 use kernel::rot::{Pose, Quat};
+use kernel::section::Block;
+use kernel::shape::Shape;
 use world::body::Kind;
 use world::cord::{Cord, Hook, Reel};
 use world::slots::Id;
@@ -563,4 +565,112 @@ fn a_cord_is_laid_before_the_world_arrives() {
     floor(&mut w, [0, 0], 2, AIR);
     let id = w.add_cord(Cord::new(ends(8.0), 100.0)).unwrap();
     assert!(w.lay(id, bends) && w.cord(id).unwrap().bends().is_empty(), "лежать не на чем");
+}
+
+/// На сколько надо сдвинуть верёвку вбок, чтобы она вышла из этих коробок: `[нижний угол, верхний]` в осях тела или мира.
+fn stuck(w: &World, cord: Id, owner: Option<Id>, boxes: &[[[f64; 3]; 2]]) -> f64 {
+    let c = w.cord(cord).unwrap();
+    let ends = c.hooks.map(|hook| (hook.body, hook.point));
+    let path = std::iter::once(ends[0]).chain(c.bends().iter().map(|bend| (bend.body, bend.point()))).chain([ends[1]]);
+    let path: Vec<[f64; 3]> = path.map(|(body, p)| {
+        let there = body.map_or(p, |b| w.body(b).unwrap().frame().point(p));
+        owner.map_or(there, |b| w.body(b).unwrap().frame().local(there)).map(|c| c as f64 / BLOCK as f64)
+    }).collect();
+    let mut most = 0.0f64;
+    for (pair, [low, high]) in path.windows(2).flat_map(|pair| boxes.iter().map(move |b| (pair, b))) {
+        // какая часть отрезка внутри
+        let (mut from, mut to) = (0.0f64, 1.0f64);
+        for k in 0..3 {
+            let way = pair[1][k] - pair[0][k];
+            let [a, b] = [low[k], high[k]].map(|side| (side - pair[0][k]) / if way.abs() > 1e-12 { way } else { 1e-12 });
+            (from, to) = (from.max(a.min(b)), to.min(a.max(b)));
+        }
+        if from < to {
+            let inner = [from, to].map(|t| [0, 1, 2].map(|k| pair[0][k] + (pair[1][k] - pair[0][k]) * t));
+            let out = |k: usize| f64::min(f64::max(inner[0][k], inner[1][k]) - low[k], high[k] - f64::min(inner[0][k], inner[1][k]));
+            most = most.max((0..3).map(out).fold(f64::INFINITY, f64::min));
+        }
+    }
+    most
+}
+
+/// Ящик падает на балку, плиту, стенку из дверей или ряд столбов, кувыркается через них и повисает, а верёвка вьётся под ним и вокруг него.
+/// Сквозь блоки она не проходит никогда, даже когда ящик прижал её своим углом, — и в мире, и на корабле, который сам качается.
+#[test]
+fn a_tumbling_load_never_pulls_its_cord_through() {
+    // состояния в этих проверках — по пять бит
+    const POST: u32 = 30;
+    let (mut worst, mut bends, mut over) = ((0.0f64, 0, 0), 0, 0);
+    for seed in 0..140u32 {
+        let mut dice = seed.wrapping_mul(2654435761) ^ 0x9e37;
+        let mut roll = |low: f64, high: f64| {
+            dice = dice.wrapping_mul(1664525).wrapping_add(1013904223);
+            low + (high - low) * ((dice >> 8) as f64 / (1u32 << 24) as f64)
+        };
+        let mut w = new_world();
+        let post = w.blocks_mut().add_shape(Shape::from_boxes(&[[96, 0, 96, 160, 384, 160]]).unwrap());
+        w.blocks_mut().set_state(POST, Block { shape: post, solid: true, ..Block::default() });
+        w.weights_mut().set(POST, 100 * 1000, &Shape::from_boxes(&[[0, 0, 0, 256, 256, 256]]).unwrap());
+        floor(&mut w, [0, 0], 4, STONE);
+        // из чего преграда, её клетки, и сплошные куски из них
+        let (state, ranges): (u32, Vec<[[i32; 3]; 2]>) = match seed % 7 {
+            0 => (PINE, vec![[[9, 8, 2], [20, 9, 3]]]),
+            1 => (PINE, vec![[[9, 8, 2], [14, 9, 3]], [[15, 8, 2], [20, 9, 3]], [[9, 5, 0], [20, 6, 1]]]),
+            2 => (SLAB, vec![[[9, 8, 2], [20, 9, 3]]]),
+            3 => (EAVE, vec![[[12, 8, 0], [17, 9, 5]]]),
+            4 => (LEAF, vec![[[14, 3, -1], [15, 9, 6]]]),
+            5 => (POST, (10..19).map(|x| [[x, 8, 2], [x + 1, 9, 3]]).collect()),
+            _ => (PINE, vec![[[12, 7, 1], [17, 9, 4]]]),
+        };
+        let shape = match state {
+            SLAB => [[0.0; 3], [1.0, 0.5, 1.0]],
+            EAVE => [[0.0, 0.5, 0.0], [1.0; 3]],
+            LEAF => [[0.0; 3], [0.1875, 1.0, 1.0]],
+            POST => [[0.375, 0.0, 0.375], [0.625, 1.5, 0.625]],
+            _ => [[0.0; 3], [1.0; 3]],
+        };
+        let aboard = seed % 2 == 1;
+        // корабль стоит в (16, 8, 2), и клетки у него свои
+        let middle = if aboard { [16, 8, 2] } else { [0; 3] };
+        let boxes: Vec<_> = ranges.iter().map(|[low, high]| {
+            [[0, 1, 2].map(|k| (low[k] - middle[k]) as f64 + shape[0][k]), [0, 1, 2].map(|k| (high[k] - 1 - middle[k]) as f64 + shape[1][k])]
+        }).collect();
+        let cells: Vec<_> = ranges.iter().flat_map(|[low, high]| {
+            brick([0, 1, 2].map(|k| high[k] - low[k]), state).into_iter().map(move |(at, state)| ([0, 1, 2].map(|k| at[k] + low[k] - middle[k]), state))
+        }).collect();
+        let sway = [1, 1, 1].map(|_| roll(-0.35, 0.35) as f32);
+        let ship = if aboard {
+            let ship = body(&mut w, &cells, at(16.0, 8.0, 2.0), Quat::IDENTITY);
+            w.body_mut(ship).unwrap().kind = Kind::Driven;
+            Some(ship)
+        } else {
+            build(&mut w, cells);
+            None
+        };
+        let size = [1, 1, 1].map(|_| roll(1.0, 4.0) as i32);
+        let turn = turned([roll(-1.0, 1.0) as f32, roll(-1.0, 1.0) as f32, roll(-1.0, 1.0) as f32], roll(0.0, 180.0) as f32);
+        let load = body(&mut w, &brick(size, if seed % 3 == 0 { IRON } else { PINE }), at(13.0 + roll(0.0, 2.0), roll(14.0, 17.0), roll(-1.5, 2.0)), turn);
+        let hook = Hook { body: Some(load), point: at(size[0] as f64 / 2.0, size[1] as f64 + 0.08, size[2] as f64 / 2.0), cell: Some([size[0] / 2, size[1] - 1, size[2] / 2]) };
+        let id = w.add_cord(Cord::new([sky(14.5, 1.5, 10.5), hook], roll(14.0, 20.0) as f32)).unwrap();
+        for tick in 0..260 {
+            if let Some(ship) = ship {
+                w.body_mut(ship).unwrap().spin = sway.map(|c| c * (tick as f32 * 0.04).cos());
+            }
+            run(&mut w, 1);
+            let deep = stuck(&w, id, ship, &boxes);
+            if tick == 0 && deep > 0.0 {
+                // прямая с самого начала шла сквозь них
+                break;
+            }
+            bends = bends.max(w.cord(id).unwrap().bends().len());
+            if deep > worst.0 {
+                worst = (deep, seed, tick);
+            }
+        }
+        over += w.cord(id).unwrap().bends().iter().any(|bend| bend.body == ship && bend.rib.block[1] >= 5 - middle[1]) as u32;
+    }
+    println!("глубже всего верёвка зашла в блоки на {:.4} (ящик {}, тик {}); изгибов до {bends}, повисли {over}", worst.0, worst.1, worst.2);
+    // узел торчит из ящика на 0,08 блока, и ящик, лёжа на нём, вдавливает его в блоки
+    assert!(worst.0 < 0.16, "верёвка прошла сквозь блоки на {:.3}: ящик {}, тик {}", worst.0, worst.1, worst.2);
+    assert!(over > 20, "повисло всего {over}");
 }

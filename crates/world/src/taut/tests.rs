@@ -124,7 +124,7 @@ impl Scene {
                         for z in low[2]..=high[2] {
                             if volume.shape([x, y, z], &self.blocks) != EMPTY {
                                 let sides = [[x as f32, y as f32, z as f32], [x as f32 + 1.0, y as f32 + 1.0, z as f32 + 1.0]];
-                                let beside = room_beside(&a, &b, &sides);
+                                let beside = room_beside(&a, &b, &sides).0;
                                 assert!(beside > ROUND - LEAST, "{what}: нить вошла в блок {:?} до {beside}: {knots:?}", [x, y, z]);
                             }
                         }
@@ -237,7 +237,7 @@ fn a_thread_never_slips_through() {
             for (k, c) in [(u, at[0]), (v, at[1])] {
                 (sides[0][k], sides[1][k]) = (c as f32, c as f32 + 1.0);
             }
-            room_beside(from, to, &sides) > 0.4
+            room_beside(from, to, &sides).0 > 0.4
         });
         // места, куда они идут: шаг бывает и мелкий, и в десятки блоков
         let size = [0.3f32, 1.5, 6.0, 25.0][round % 4];

@@ -21,6 +21,9 @@ const THICK: i64 = UNITS as i64 / 16;
 pub(crate) const ROUND: f32 = THICK as f32 / UNITS as f32;
 /// На столько вглубь раздутого блока нить заходит незамеченной.
 const GRAZE: f32 = 1.0 / 256.0;
+/// На столько в сам блок нить заходит, когда её прижали к нему другим телом: между ними меньше места, чем её толщина. Такой блок держит её
+/// по-прежнему, а тот, в который она вошла глубже, для неё с дырой: она в нём, пока не вытянут.
+const SQUEEZE: f32 = 3.0 / 16.0;
 /// Треугольник ниже этого — уже не плоскость: нить просто сдвинулась, и если во что-то вошла, то мелко.
 const THIN: f32 = 1.0 / 512.0;
 /// Изгиб мельче этого — прямая.
@@ -32,6 +35,8 @@ const MOST_CELLS: u32 = 20_000;
 pub(crate) const MOST_BENDS: usize = 64;
 /// За столько кругов нить находит кратчайший путь, обычно за два-три. Не успела — доделает в следующий раз.
 const ROUNDS: usize = 12;
+/// Одно тело прижимает нить к другому, то отвечает, и так по кругу: зажатой между ними хватает стольких кругов.
+const PRESSES: usize = 4;
 /// Сдвиг вдоль ребра меньше этого — изгиб на месте.
 const NEAR: i64 = BLOCK >> 14;
 /// На столько нить сдвигается, прежде чем вокруг неё снова ищут препятствия: это половина её толщины.
@@ -178,14 +183,30 @@ struct Block6 {
     shape: Box6,
     /// Углы коробки, блоков от `base`.
     sides: [V3; 2],
-    /// Насколько раздутой она уже не мешает нити там, где та есть.
+    /// Насколько раздутой она уже не мешает нити там, где та есть. Меньше нуля — насколько сжатой.
     room: f32,
+    /// Углы коробки, на которой нить держится.
+    wide: [V3; 2],
+}
+
+/// Коробка, раздутая на `room`.
+fn grown(sides: &[V3; 2], room: f32) -> [V3; 2] {
+    [sides[0].map(|c| c - room), sides[1].map(|c| c + room)]
+}
+
+/// Чего нить не касается: блоки, за которые привязана, и те, сквозь которые идёт, как сквозь дыру.
+struct Gaps<'a> {
+    hooks: &'a [Hook],
+    /// Чей это блок в счёте `sheets` и который.
+    holes: &'a [(usize, [i32; 3])],
 }
 
 /// Рабочее место.
 #[derive(Default)]
 pub(crate) struct Loom {
     boxes: Vec<Block6>,
+    /// Блоки, сквозь которые нить идёт, как сквозь дыру: чей и который.
+    holes: Vec<(usize, [i32; 3])>,
     corners: Vec<Corner>,
     chain: Vec<Bend>,
     line: Vec<Link>,
@@ -265,7 +286,8 @@ impl<'a> Sheet<'a> {
                         let corner = [0, 1, 2].map(|i| corner[i] + own[i] as f32);
                         each_part(blocks, number, |shape| {
                             let side = |from: usize| [0, 1, 2].map(|i| corner[i] + shape[from + i] as f32 / UNITS as f32);
-                            out.push(Block6 { sheet, block: at, shape, sides: [side(0), side(3)], room: ROUND });
+                            let sides = [side(0), side(3)];
+                            out.push(Block6 { sheet, block: at, shape, sides, room: ROUND, wide: grown(&sides, ROUND) });
                         });
                     }
                 }
@@ -294,16 +316,105 @@ impl<'a> Sheet<'a> {
     }
 }
 
-/// Кусок плоскости: выпуклый многоугольник.
+/// Сторона блока в половинах единицы формы: нечётное место лежит внутри коробки, а не на её грани.
+const SIDE: i64 = 2 * UNITS as i64;
+
+impl Sheet<'_> {
+    /// Какой блок стоит в этом месте, в половинах единицы формы.
+    fn stone(&self, at: [i64; 3], blocks: &Blocks, hooks: &[Hook]) -> Option<[i32; 3]> {
+        // забор выше своей клетки
+        (0..=self.volume.has_large() as i32).find_map(|down| {
+            let mut block = at.map(|c| c.div_euclid(SIDE) as i32);
+            block[1] -= down;
+            let own = [0, 1, 2].map(|i| (at[i] - SIDE * block[i] as i64) as i32);
+            let mut inside = false;
+            each_part(blocks, self.volume.shape(block, blocks), |shape| {
+                inside |= (0..3).all(|i| (2 * shape[i] as i32..=2 * shape[i + 3] as i32).contains(&own[i]));
+            });
+            (inside && !hooks.contains(&(self.body, block))).then_some(block)
+        })
+    }
+
+    /// Торчит ли ребро наружу: только на таких и держится кратчайшая нить. На ровном месте и во внутреннем углу она лежать не станет, туда её
+    /// можно лишь вдавить. А за край дыры, сквозь которую идёт, цепляется.
+    fn juts(&self, sheet: usize, rib: &Rib, along: i64, blocks: &Blocks, gaps: &Gaps) -> bool {
+        let k = rib.axis as usize;
+        let (u, v) = others(k);
+        // что стоит у самого ребра с той его стороны
+        let beside = |ways: [i8; 2]| {
+            let mut at = rib.block.map(|c| SIDE * c as i64);
+            at[k] = ((along >> (UNIT_SHIFT - 1)) | 1).clamp(at[k] + 2 * rib.shape[k] as i64 + 1, at[k] + 2 * rib.shape[k + 3] as i64 - 1);
+            for (axis, out, way) in [(u, rib.out[0], ways[0]), (v, rib.out[1], ways[1])] {
+                at[axis] += 2 * rib.shape[if out > 0 { axis + 3 } else { axis }] as i64 + way as i64;
+            }
+            self.stone(at, blocks, gaps.hooks)
+        };
+        let [a, b] = rib.out;
+        match [beside([a, b]), beside([a, -b]), beside([-a, b])] {
+            [None, None, None] => true,
+            [None, Some(next), None] | [None, None, Some(next)] => gaps.holes.contains(&(sheet, next)),
+            _ => false,
+        }
+    }
+
+    /// Нить вдавили в коробку, и между ней и соседними блоками щелей нет: выйти можно только сквозь грани, за которыми пусто. Возвращает,
+    /// насколько она внутри и какие грани закрыты; `None` — она там не с краю, а идёт насквозь.
+    fn pressed(&self, b: &Block6, lines: &[[&V3; 2]], blocks: &Blocks, gaps: &Gaps) -> Option<(f32, [bool; 6])> {
+        let mut shut = [false; 6];
+        // за закрытой гранью блок как будто продолжается
+        let mut sides = b.sides;
+        let close = |face: usize, sides: &mut [V3; 2], shut: &mut [bool; 6]| {
+            if !std::mem::replace(&mut shut[face], true) {
+                sides[face / 3][face % 3] += if face < 3 { -1.0 } else { 1.0 };
+            }
+        };
+        let mut room = ROUND;
+        for [from, to] in lines {
+            loop {
+                let (beside, faces, part) = room_beside(from, to, &sides);
+                let place = [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * part);
+                let covered = |face: usize| {
+                    let at = [0, 1, 2].map(|i| {
+                        let zero = SIDE * b.block[i] as i64;
+                        let [low, high] = [zero + 2 * b.shape[i] as i64, zero + 2 * b.shape[i + 3] as i64];
+                        if i != face % 3 {
+                            (SIDE * self.base[i] as i64 + (place[i] * SIDE as f32) as i64 | 1).clamp(low + 1, high - 1)
+                        } else if face < 3 {
+                            low - 1
+                        } else {
+                            high + 1
+                        }
+                    });
+                    self.stone(at, blocks, gaps.hooks).is_some_and(|next| !gaps.holes.contains(&(b.sheet, next)))
+                };
+                if let Some(face) = faces.into_iter().find(|&face| beside <= 0.0 && !shut[face] && covered(face)) {
+                    close(face, &mut sides, &mut shut);
+                    continue;
+                }
+                if beside <= 0.0 {
+                    if !shallow(from, to, &sides) {
+                        return None;
+                    }
+                    (0..6).filter(|&face| covered(face)).for_each(|face| close(face, &mut sides, &mut shut));
+                }
+                room = room.min(beside);
+                break;
+            }
+        }
+        Some((room, shut))
+    }
+}
+
+/// Кусок плоскости: выпуклый многоугольник. Треугольник режут не больше десяти раз, и каждый раз углов прибавляется не больше одного.
 #[derive(Clone, Copy)]
 struct Flat {
     count: usize,
-    at: [V3; 10],
+    at: [V3; 13],
 }
 
 impl Flat {
     fn new(corners: &[V3; 3]) -> Flat {
-        let mut at = [[0.0; 3]; 10];
+        let mut at = [[0.0; 3]; 13];
         at[..3].copy_from_slice(corners);
         Flat { count: 3, at }
     }
@@ -311,7 +422,7 @@ impl Flat {
     /// Оставляет ту часть, где координата не больше `edge` (`below`) или не меньше.
     fn cut(&self, axis: usize, edge: f32, below: bool) -> Flat {
         let over = |p: &V3| if below { p[axis] - edge } else { edge - p[axis] };
-        let mut out = Flat { count: 0, at: [[0.0; 3]; 10] };
+        let mut out = Flat { count: 0, at: [[0.0; 3]; 13] };
         for i in 0..self.count {
             let (p, q) = (&self.at[i], &self.at[(i + 1) % self.count]);
             let (a, b) = (over(p), over(q));
@@ -350,8 +461,9 @@ impl Flat {
     }
 }
 
-/// Насколько нужно раздуть коробку, чтобы она дотянулась до отрезка. Меньше нуля — отрезок проходит сквозь неё саму.
-fn room_beside(from: &V3, to: &V3, sides: &[V3; 2]) -> f32 {
+/// Насколько нужно раздуть коробку, чтобы она дотянулась до отрезка. Меньше нуля — отрезок проходит сквозь неё саму. И где это случится: между
+/// какими гранями, сначала три нижние, и на какой доле отрезка.
+fn room_beside(from: &V3, to: &V3, sides: &[V3; 2]) -> (f32, [usize; 2], f32) {
     // расстояние до каждой из шести граней меняется вдоль отрезка линейно, а нужно наименьшее из наибольших
     let mut lines = [(0.0f32, 0.0f32); 6];
     for k in 0..3 {
@@ -359,24 +471,26 @@ fn room_beside(from: &V3, to: &V3, sides: &[V3; 2]) -> f32 {
         lines[k] = (sides[0][k] - from[k], -way);
         lines[k + 3] = (from[k] - sides[1][k], way);
     }
-    let above = |a: &(f32, f32), b: &(f32, f32)| a.0 > b.0 || a.0 == b.0 && a.1 > b.1;
-    let mut top = lines[0];
-    for line in &lines[1..] {
-        if above(line, &top) {
-            top = *line;
+    let (mut top, mut last) = (0, 0);
+    for i in 1..6 {
+        let (line, best) = (lines[i], lines[top]);
+        if line.0 > best.0 || line.0 == best.0 && line.1 > best.1 {
+            top = i;
         }
     }
     let mut part = 0.0f32;
     // идём по верхней огибающей, пока она спускается
     for _ in 0..6 {
-        if top.1 >= 0.0 {
+        let here = lines[top];
+        if here.1 >= 0.0 {
             break;
         }
+        last = top;
         let mut next = (1.0f32, top);
-        for line in lines.iter().filter(|l| l.1 > top.1) {
-            let meet = ((top.0 - line.0) / (line.1 - top.1)).max(part);
-            if meet < next.0 || meet == next.0 && line.1 > next.1 .1 {
-                next = (meet, *line);
+        for (i, line) in lines.iter().enumerate().filter(|(_, l)| l.1 > here.1) {
+            let meet = ((here.0 - line.0) / (line.1 - here.1)).max(part);
+            if meet < next.0 || meet == next.0 && line.1 > lines[next.1].1 {
+                next = (meet, i);
             }
         }
         part = next.0;
@@ -385,7 +499,33 @@ fn room_beside(from: &V3, to: &V3, sides: &[V3; 2]) -> f32 {
         }
         top = next.1;
     }
-    top.0 + top.1 * part
+    (lines[top].0 + lines[top].1 * part, [last, top], part)
+}
+
+/// Мелко ли отрезок вошёл в коробку: немного вбок — и он снаружи. Иначе он идёт её насквозь, пусть это и тонкая доска.
+fn shallow(from: &V3, to: &V3, sides: &[V3; 2]) -> bool {
+    let way = sub3(to, from);
+    let aside = |k: usize| {
+        let mut axis = [0.0; 3];
+        axis[k] = 1.0;
+        let side = cross(&way, &axis);
+        let size = length(&side);
+        size > 1e-3 * length(&way) && [SQUEEZE, -SQUEEZE].iter().any(|shift| {
+            let by = scaled(&side, shift / size);
+            room_beside(&add3(from, &by), &add3(to, &by), sides).0 > 0.0
+        })
+    };
+    if (0..3).any(aside) {
+        return true;
+    }
+    // или один его конец внутри, у самой грани
+    let inside = |p: &V3| (0..3).all(|k| p[k] > sides[0][k] && p[k] < sides[1][k]);
+    let by_face = |p: &V3, k: usize| [p[k] - sides[0][k], sides[1][k] - p[k]].map(|deep| deep < SQUEEZE);
+    let one = |end: &V3, other: &V3| inside(end) && (0..3).any(|k| {
+        let (near, far) = (by_face(end, k), if inside(other) { by_face(other, k) } else { [other[k] < end[k], other[k] > end[k]] });
+        near[0] && far[0] || near[1] && far[1]
+    });
+    one(from, to) || one(to, from)
 }
 
 /// Плоскость нити: `x` — от начала к концу, `y` — туда, где нить была.
@@ -421,20 +561,43 @@ impl Loom {
                 return false;
             }
         }
-        self.boxes.retain_mut(|b| {
+        let Loom { boxes, holes, .. } = self;
+        holes.clear();
+        boxes.retain_mut(|b| {
+            let [from, over, to] = &sheets[b.sheet].at;
+            for (from, to) in [(from, over), (over, to)] {
+                let (beside, ..) = room_beside(from, to, &b.sides);
+                if beside <= 0.0 && !shallow(from, to, &b.sides) {
+                    // сквозь что нить уже шла, то её не держит: так её протянули
+                    holes.push((b.sheet, b.block));
+                    return false;
+                }
+                b.room = b.room.min(beside);
+            }
+            true
+        });
+        boxes.retain_mut(|b| {
             let sheet = &sheets[b.sheet];
             let [from, over, to] = &sheet.at;
-            // сквозь что нить уже шла, то её не держит: блок поставили прямо на неё. А из-под которого она ушла, тот уже позади
-            b.room = ROUND.min(room_beside(from, over, &b.sides)).min(room_beside(over, to, &b.sides));
-            b.room > 0.0 && Flat::new(&sheet.at).meets(&b.sides, b.room - GRAZE)
+            b.wide = grown(&b.sides, b.room);
+            if b.room <= 0.0 {
+                let Some((room, shut)) = sheet.pressed(b, &[[from, over], [over, to]], blocks, &Gaps { hooks, holes }) else {
+                    holes.push((b.sheet, b.block));
+                    return false;
+                };
+                // закрытая грань — как у всех, иначе между блоками была бы щель
+                let (own, full) = (grown(&b.sides, room), grown(&b.sides, ROUND));
+                b.wide = [0, 1].map(|up| [0, 1, 2].map(|k| if shut[3 * up + k] { full[up][k] } else { own[up][k] }));
+            }
+            Flat::new(&sheet.at).meets(&b.wide, -GRAZE)
         });
         let plane = Plane { x: first.turned_out(&x), y: first.turned_out(&scaled(&up, 1.0 / high)), size };
         self.cut(sheets, &plane);
-        self.wrap(sheets, &plane);
+        self.wrap(sheets, &plane, blocks, hooks);
         true
     }
 
-    /// Прямая нить могла чуть войти в блоки рядом: из каждого она выходит ближайшим путём и ложится на его ребро.
+    /// Прямая нить могла чуть войти в блоки: из каждого она выходит ближайшим путём и ложится на его ребро.
     fn settle(&mut self, sheets: &[Sheet], blocks: &Blocks, hooks: &[Hook], deep: u32) -> bool {
         self.chain.clear();
         self.boxes.clear();
@@ -446,12 +609,22 @@ impl Loom {
         }
         // самый глубокий из задетых: насколько нить вошла в него и куда ей ближе выйти, в общих осях
         let mut worst: Option<(f32, V3)> = None;
-        self.boxes.retain(|b| {
+        let Loom { boxes, holes, .. } = self;
+        holes.clear();
+        boxes.retain(|b| {
             let sheet = &sheets[b.sheet];
             let [from, _, to] = &sheet.at;
-            let beside = room_beside(from, to, &b.sides);
-            if beside <= 0.0 || beside >= ROUND - GRAZE {
+            let (beside, ..) = room_beside(from, to, &b.sides);
+            if beside >= ROUND - GRAZE {
                 return false;
+            }
+            let mut sides = b.sides;
+            if beside <= 0.0 {
+                let Some((_, shut)) = sheet.pressed(b, &[[from, to]], blocks, &Gaps { hooks, holes }) else {
+                    holes.push((b.sheet, b.block));
+                    return false;
+                };
+                (0..3).for_each(|k| (sides[0][k], sides[1][k]) = (sides[0][k] - shut[k] as i32 as f32, sides[1][k] + shut[k + 3] as i32 as f32));
             }
             let way = sub3(to, from);
             let mut best: Option<(f32, V3)> = None;
@@ -465,13 +638,15 @@ impl Loom {
                 }
                 for sign in [1.0, -1.0] {
                     let n = scaled(&side, sign / size);
-                    let depth = depth(from, &n, &b.sides, ROUND);
+                    let depth = depth(from, &n, &sides, ROUND);
                     if best.is_none_or(|(least, _)| depth < least) {
                         best = Some((depth, n));
                     }
                 }
             }
-            if let Some((depth, n)) = best.filter(|(depth, _)| worst.is_none_or(|(most, _)| *depth > most)) {
+            // узел в блоке, а нить из него — прямо наружу: вбок ей идти незачем
+            let Some((depth, n)) = best.filter(|(depth, _)| *depth < ROUND + SQUEEZE) else { return false };
+            if worst.is_none_or(|(most, _)| depth > most) {
                 worst = Some((depth, sheet.turned_out(&n)));
             }
             true
@@ -489,7 +664,7 @@ impl Loom {
         self.cut(sheets, &plane);
         // конец нити сам может быть у стены вплотную
         self.corners.retain(|c| c.x > FLAT && c.x < size - FLAT);
-        self.wrap(sheets, &plane);
+        self.wrap(sheets, &plane, blocks, hooks);
         if deep >= 3 || self.chain.is_empty() {
             return true;
         }
@@ -523,7 +698,7 @@ impl Loom {
     }
 
     /// Нить над прямой ложится на вершины разрезанных коробок: от начала к концу, каждый раз на ту, над которой нет остальных.
-    fn wrap(&mut self, sheets: &[Sheet], plane: &Plane) {
+    fn wrap(&mut self, sheets: &[Sheet], plane: &Plane, blocks: &Blocks, hooks: &[Hook]) {
         let mut at = (0.0f32, 0.0f32);
         loop {
             let mut best: Option<usize> = None;
@@ -540,9 +715,12 @@ impl Loom {
             }
             let Some(i) = best else { break };
             let c = self.corners.swap_remove(i);
-            let k = c.rib.axis as usize;
-            let along = ((sheets[c.sheet].base[k] as i64) << FRAC) + fine(c.along);
-            self.chain.push(Bend { body: sheets[c.sheet].body, rib: c.rib, along });
+            let sheet = &sheets[c.sheet];
+            let along = ((sheet.base[c.rib.axis as usize] as i64) << FRAC) + fine(c.along);
+            if !sheet.juts(c.sheet, &c.rib, along, blocks, &Gaps { hooks, holes: &self.holes }) {
+                continue;
+            }
+            self.chain.push(Bend { body: sheet.body, rib: c.rib, along });
             at = (c.x, c.y);
             if self.chain.len() > MOST_BENDS {
                 break;
@@ -572,7 +750,7 @@ fn corners(b: &Block6, sheet: &Sheet, plane: &Plane, out: &mut Vec<Corner>) {
     let (x, y) = (sheet.turned_in(&plane.x), sheet.turned_in(&plane.y));
     let normal = cross(&x, &y);
     let from = &sheet.at[0];
-    let sides = [b.sides[0].map(|c| c - b.room), b.sides[1].map(|c| c + b.room)];
+    let sides = &b.wide;
     for axis in 0..3usize {
         let (u, v) = others(axis);
         for corner in 0..4usize {
@@ -609,6 +787,8 @@ struct Knot {
     was: Point,
     /// В какую сторону вдоль ребра его не пустил другой блок.
     stuck: i8,
+    /// Этот изгиб только что оттеснил нить с прямой: которым по счёту взглядом его нашли и где на той прямой он был.
+    came: Option<(usize, Point)>,
 }
 
 /// Путь нити.
@@ -629,20 +809,32 @@ impl Path {
         loom.cells = 0;
         let space = |body: Option<Id>| spaces.iter().find(|s| s.body == body);
         let mut knots = Vec::with_capacity(self.bends.len() + 2);
-        knots.push(Knot { bend: None, now: ends[0], was: self.was.first().copied().unwrap_or(ends[0]), stuck: 0 });
+        knots.push(Knot { bend: None, now: ends[0], was: self.was.first().copied().unwrap_or(ends[0]), stuck: 0, came: None });
         for (i, bend) in self.bends.iter().enumerate() {
             // тела больше нет рядом — нет и изгиба на нём
             if let Some(space) = space(bend.body) {
                 let local = bend.point();
                 let was = self.was.get(i + 1).copied().unwrap_or_else(|| space.was.point(local));
-                knots.push(Knot { bend: Some(*bend), now: space.now.point(local), was, stuck: 0 });
+                knots.push(Knot { bend: Some(*bend), now: space.now.point(local), was, stuck: 0, came: None });
             }
         }
-        knots.push(Knot { bend: None, now: ends[1], was: self.was.last().copied().unwrap_or(ends[1]), stuck: 0 });
+        knots.push(Knot { bend: None, now: ends[1], was: self.was.last().copied().unwrap_or(ends[1]), stuck: 0, came: None });
 
         let mut fine = knots.len() <= MOST_BENDS + 2;
-        for space in spaces {
-            fine = fine && sweep(loom, &mut knots, space, blocks, hooks);
+        for (look, space) in spaces.iter().enumerate() {
+            fine = fine && sweep(loom, &mut knots, space, look, blocks, hooks);
+        }
+        // новый изгиб на одном теле мог прижать нить к другому, которое смотрели раньше него: для того она только что была прямой
+        for look in spaces.len()..PRESSES * spaces.len() {
+            let late = |knot: &Knot| knot.came.filter(|(found, _)| look - found < spaces.len()).map(|(_, place)| place);
+            if knots.iter().all(|knot| late(knot).is_none()) {
+                continue;
+            }
+            for knot in &mut knots {
+                knot.was = late(knot).unwrap_or(knot.now);
+            }
+            let space = &spaces[look % spaces.len()];
+            fine = fine && sweep(loom, &mut knots, &Space { was: space.now, ..*space }, look, blocks, hooks);
         }
         if settles {
             fine = fine && press_out(loom, &mut knots, spaces, blocks, hooks);
@@ -681,7 +873,7 @@ impl Path {
             return false;
         }
         let mut knots = Vec::with_capacity(self.bends.len() + 2);
-        let knot = |bend: Option<Bend>, now: Point, was: Point| Knot { bend, now, was, stuck: 0 };
+        let knot = |bend: Option<Bend>, now: Point, was: Point| Knot { bend, now, was, stuck: 0, came: None };
         knots.push(knot(None, ends[0], self.was[0]));
         for (bend, was) in self.bends.iter().zip(&self.was[1..]) {
             let Some(space) = spaces.iter().find(|s| s.body == bend.body) else { return false };
@@ -716,11 +908,12 @@ impl Path {
 
 fn knot_at(spaces: &[Space], bend: &Bend, was: Point) -> Knot {
     let now = spaces.iter().find(|s| s.body == bend.body).map_or(was, |s| s.now.point(bend.point()));
-    Knot { bend: Some(*bend), now, was, stuck: 0 }
+    Knot { bend: Some(*bend), now, was, stuck: 0, came: None }
 }
 
-/// Нить двигалась относительно этого тела: каждый отрезок заметает два треугольника, и на его блоках появляются изгибы.
-fn sweep(loom: &mut Loom, knots: &mut Vec<Knot>, space: &Space, blocks: &Blocks, hooks: &[Hook]) -> bool {
+/// Нить двигалась относительно этого тела: каждый отрезок заметает два треугольника, и на его блоках появляются изгибы. `look` — который это по
+/// счёту взгляд.
+fn sweep(loom: &mut Loom, knots: &mut Vec<Knot>, space: &Space, look: usize, blocks: &Blocks, hooks: &[Hook]) -> bool {
     if space.volume.is_empty() {
         return true;
     }
@@ -754,8 +947,8 @@ fn sweep(loom: &mut Loom, knots: &mut Vec<Knot>, space: &Space, blocks: &Blocks,
         let whole = length(&blocks3(sub(to.now, from.now))).max(FLAT);
         let new = found.iter().zip(&places).map(|(bend, at)| {
             let part = (length(&blocks3(sub(*at, from.now))) / whole).min(1.0);
-            let way = blocks3(sub(to.was, from.was));
-            Knot { was: add(from.was, scaled(&way, part).map(fine)), ..knot_at(one, bend, *at) }
+            let on = |from: Point, to: Point| add(from, scaled(&blocks3(sub(to, from)), part).map(fine));
+            Knot { was: on(from.was, to.was), came: Some((look, on(from.now, to.now))), ..knot_at(one, bend, *at) }
         });
         let new: Vec<Knot> = new.collect();
         i += new.len();
@@ -1052,7 +1245,7 @@ fn slide(loom: &mut Loom, knots: &mut Vec<Knot>, i: usize, goal: Goal, spaces: &
     if !loom.release(&sheets(spaces, [at, from, knots[i + 1].now]), blocks, hooks) {
         return None;
     }
-    new.push(Knot { bend: Some(here), now: at, was: at, stuck });
+    new.push(Knot { bend: Some(here), now: at, was: at, stuck, came: None });
     new.extend(loom.chain.iter().map(|bend| knot_at(spaces, bend, at)));
     new.iter_mut().for_each(|knot| knot.was = knot.now);
     let mut count = new.len();

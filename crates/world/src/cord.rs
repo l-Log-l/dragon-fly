@@ -244,15 +244,13 @@ impl Strung {
         self.cord.length - self.cord.rest
     }
 
-    /// Где верёвка теперь идёт, какой она длины и кого тянет. Возвращает, сколько это стоило.
-    fn lead(&mut self, ground: &Ground, terrain: Option<&Volume>, members: &[Member], desk: &mut Desk, [time, tick]: [f32; 2], again: bool) -> u64 {
-        let Strung { cord, ends, near, waits, knots, pulls, taut, .. } = self;
+    /// Ведёт её путь туда, где тела и её концы сейчас, и говорит, сколько работы это стоило.
+    fn trail(&mut self, ground: &Ground, terrain: Option<&Volume>, members: &[Member], desk: &mut Desk, tick: f32, again: bool) -> u64 {
+        let Strung { cord, ends, near, waits, .. } = self;
         let mut effort = price::TOUCH;
-        let frame = |i: Option<usize>| i.map_or(Frame::WORLD, |i| desk.frames[i]);
-        let hooks = [0, 1].map(|i| frame(ends[i]).point(cord.hooks[i].point));
+        let hooks = [0, 1].map(|i| ends[i].map_or(Frame::WORLD, |i| desk.frames[i]).point(cord.hooks[i].point));
         let land = terrain.unwrap_or(&ground.terrain);
         let mut spaces = Vec::with_capacity(near.len() + 1);
-        spaces.push(Space { body: None, volume: land, was: Frame::WORLD, now: Frame::WORLD });
         // рядом бывает целый флот, а до верёвки дотянутся единицы
         let own = |id: Id| cord.path.bends.iter().any(|bend| bend.body == Some(id));
         let line: Vec<Point> = cord.path.knots(hooks, |id| near.iter().find(|&&i| members[i].id == id).map(|&i| desk.frames[i])).map(|(_, at)| at).collect();
@@ -282,12 +280,12 @@ impl Strung {
             let was = cord.path.seen.iter().find(|(seen, _)| *seen == id).map_or(desk.frames[i], |(_, was)| *was);
             spaces.push(Space { body: Some(id), volume: &members[i].body.volume, was, now: desk.frames[i] });
         }
+        // последнее слово за миром: корабль может прижать к нему верёвку, а мир с места не сойдёт
+        spaces.push(Space { body: None, volume: land, was: Frame::WORLD, now: Frame::WORLD });
         if !*waits {
             let skip: Vec<Skip> = cord.hooks.iter().filter_map(|hook| Some((hook.body, hook.cell?))).collect();
-            // провисшей хватает одного взгляда за тик, а натянутая скользит каждый подшаг
-            let slack = !desk.first && !*taut && !cord.touched;
             let still = again && cord.path.bends.iter().all(|bend| spaces.iter().any(|s| s.body == bend.body && bend.rib.stands(s.volume, &ground.blocks)));
-            if !slack && !still && (cord.touched || again || !cord.path.glide(&mut desk.loom, hooks, &spaces, &ground.blocks)) {
+            if !still && (cord.touched || again || !cord.path.glide(&mut desk.loom, hooks, &spaces, &ground.blocks)) {
                 let leaps = [(hooks[0], cord.path.was.first()), (hooks[1], cord.path.was.last())];
                 if leaps.iter().any(|(now, was)| was.is_some_and(|was| (0..3).any(|k| (now[k] - was[k]).abs() > MOST_LEAP))) {
                     // тело переставили: вести верёвку следом через полмира незачем
@@ -298,7 +296,15 @@ impl Strung {
                 effort += desk.loom.cells as u64 * price::CELL;
             }
         }
+        effort
+    }
 
+    /// Где верёвка теперь идёт, какой она длины и кого тянет. Возвращает, сколько это стоило.
+    fn lead(&mut self, ground: &Ground, terrain: Option<&Volume>, members: &[Member], desk: &mut Desk, [time, tick]: [f32; 2], again: bool) -> u64 {
+        // провисшей хватает взгляда в начале тика и в конце, а натянутая скользит каждый подшаг
+        let effort = if desk.first || self.taut || self.cord.touched { self.trail(ground, terrain, members, desk, tick, again) } else { price::TOUCH };
+        let Strung { cord, ends, near, knots, pulls, taut, .. } = self;
+        let hooks = [0, 1].map(|i| ends[i].map_or(Frame::WORLD, |i| desk.frames[i]).point(cord.hooks[i].point));
         // узлы и длина; сила у каждого — разность направлений к соседям
         let member = |id: Id| near.iter().copied().find(|&i| members[i].id == id);
         knots.clear();
@@ -451,6 +457,19 @@ impl Group {
             }
         }
         self.lift_beds(woken);
+    }
+
+    /// Тик кончился не там, где на верёвки смотрели в последний раз: дальше их видно и помнят уже такими.
+    pub(crate) fn settle_cords(&mut self, ground: &Ground, desk: &mut Desk) {
+        if self.cords.is_empty() {
+            return;
+        }
+        desk.frames.clear();
+        desk.frames.extend(self.members.iter().map(|m| m.body.frame()));
+        let Group { cords, members, terrain, effort, time, .. } = self;
+        for strung in cords.iter_mut().filter(|s| !s.snapped) {
+            *effort += strung.trail(ground, terrain.as_ref(), members, desk, *time, false);
+        }
     }
 
     /// Запоминает натяжение и рвёт перетянутые верёвки.

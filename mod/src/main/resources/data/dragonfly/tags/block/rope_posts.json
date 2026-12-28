@@ -1,0 +1,11 @@
+{
+	"values": [
+		"#minecraft:fences",
+		"#minecraft:walls",
+		"#minecraft:chains",
+		"#minecraft:bars",
+		"#minecraft:lightning_rods",
+		"minecraft:end_rod",
+		"minecraft:bamboo"
+	]
+}

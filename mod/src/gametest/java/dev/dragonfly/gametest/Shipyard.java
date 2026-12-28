@@ -7,10 +7,13 @@ import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.entity.Attached;
 import dev.dragonfly.gametest.mixin.GameTestHelperAccessor;
 import dev.dragonfly.gametest.mixin.ServerGamePacketListenerImplAccessor;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -233,6 +236,33 @@ public final class Shipyard {
 	/** Блок мира (от угла теста) → тот же блок во дворе, пока конструкция не сдвинулась. */
 	static BlockPos inYard(GameTestHelper test, ServerConstruct construct, int x, int y, int z) {
 		return BlockPos.containing(construct.toYard(Vec3.atCenterOf(test.absolutePos(new BlockPos(x, y, z)))));
+	}
+
+	/** Единственный блок на ней. */
+	static BlockPos only(dev.dragonfly.api.Construct construct) {
+		BlockPos[] found = {null};
+		construct.forEachBlock((pos, state) -> found[0] = pos.immutable());
+		return found[0];
+	}
+
+	/** Так бывает, когда снимок старого движка новому не подошёл: мир в нём пуст, и всё ему рассказывают заново. */
+	static void anew(ServerLevel level) {
+		EngineWorld world = ServerConstructs.of(level).engine();
+		try {
+			Object engine = field("engine").get(world);
+			Method open = EngineWorld.class.getDeclaredMethod("open", engine.getClass());
+			open.setAccessible(true);
+			field("id").set(world, open.invoke(world, engine));
+			((Runnable) field("rebuild").get(world)).run();
+		} catch (ReflectiveOperationException broken) {
+			throw new IllegalStateException(broken);
+		}
+	}
+
+	private static Field field(String name) throws NoSuchFieldException {
+		Field field = EngineWorld.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field;
 	}
 
 	/** Настоящий игрок на сервере, только без клиента. Пакеты за него шлёт проверка. */

@@ -4,6 +4,7 @@ import dev.dragonfly.Tuning;
 import dev.dragonfly.block.BlockBook;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.Report;
+import dev.dragonfly.engine.protocol.Bend;
 import dev.dragonfly.engine.protocol.Cracked;
 import dev.dragonfly.engine.protocol.Filled;
 import dev.dragonfly.engine.protocol.Head;
@@ -15,8 +16,11 @@ import dev.dragonfly.engine.protocol.Settings;
 import dev.dragonfly.engine.protocol.Smashed;
 import dev.dragonfly.engine.protocol.Snapped;
 import dev.dragonfly.engine.protocol.Struck;
+import dev.dragonfly.engine.protocol.Strung;
+import dev.dragonfly.engine.protocol.Torn;
 import dev.dragonfly.terrain.Terrain;
 import java.nio.ByteBuffer;
+import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.server.MinecraftServer;
@@ -190,6 +194,16 @@ public final class Physics implements AutoCloseable, Report.Listener {
 	@Override
 	public void pressed(Pressed now) {
 		constructs.flesh().pressed(now);
+	}
+
+	@Override
+	public void strung(Strung now, List<Bend> bends) {
+		constructs.links().strung(now, bends);
+	}
+
+	@Override
+	public void torn(Torn now) {
+		constructs.links().torn(now.cord);
 	}
 
 	@Override

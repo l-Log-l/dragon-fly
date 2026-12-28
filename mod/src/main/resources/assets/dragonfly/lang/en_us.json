@@ -160,5 +160,15 @@
 	"screen.dragonfly.renew.sure": "Press Again to Reset",
 	"screen.dragonfly.settings.short": "settings",
 	"construct.dragonfly.refusal.too_tall": "Too tall: a construct can be at most %s blocks high",
-	"construct.dragonfly.refusal.not_allowed": "You are not allowed to assemble constructs here"
+	"construct.dragonfly.refusal.not_allowed": "You are not allowed to assemble constructs here",
+	"item.dragonfly.rope": "Rope",
+	"item.dragonfly.rope.use": "Click one block, then another to tie them together. A coil holds %s blocks of rope",
+	"item.dragonfly.rope.hands": "With an empty hand: click a knot to untie it, hold the rope to haul it in, sneak to pay it out",
+	"item.dragonfly.rope.cut": "Shears, a sword or an axe cut it, fire burns it through",
+	"item.dragonfly.rope.nothing": "There is nothing to tie it to here",
+	"item.dragonfly.rope.forbidden": "You cannot tie anything here",
+	"item.dragonfly.rope.short": "The rope is too short: a coil holds %s blocks",
+	"item.dragonfly.rope.left": "Rope left: %s",
+	"item.dragonfly.rope.loose": "The rope came untied",
+	"item.dragonfly.rope.busy": "Tie the end in your hand first"
 }

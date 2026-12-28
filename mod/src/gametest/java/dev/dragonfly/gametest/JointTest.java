@@ -7,6 +7,7 @@ import static dev.dragonfly.gametest.Shipyard.inYard;
 import static dev.dragonfly.gametest.Shipyard.launch;
 import static dev.dragonfly.gametest.Shipyard.live;
 import static dev.dragonfly.gametest.Shipyard.near;
+import static dev.dragonfly.gametest.Shipyard.only;
 
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.Blueprint;
@@ -18,9 +19,6 @@ import dev.dragonfly.api.physics.Motor;
 import dev.dragonfly.api.physics.Way;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
-import dev.dragonfly.engine.EngineWorld;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -231,8 +229,8 @@ public class JointTest {
 		live(test, beam, t -> {
 			if (t == 1) {
 				weight[0] = good.body().mass() * FALL;
-				welds[0] = Joint.weld(Hook.block(inYard(test, beam, 1, 5, 3), Direction.DOWN), Hook.block(block(good))).strength(weight[0] * 5).add(test.getLevel());
-				welds[1] = Joint.weld(Hook.block(inYard(test, beam, 6, 5, 3), Direction.DOWN), Hook.block(block(bad))).strength(weight[0] * 0.5).add(test.getLevel());
+				welds[0] = Joint.weld(Hook.block(inYard(test, beam, 1, 5, 3), Direction.DOWN), Hook.block(only(good))).strength(weight[0] * 5).add(test.getLevel());
+				welds[1] = Joint.weld(Hook.block(inYard(test, beam, 6, 5, 3), Direction.DOWN), Hook.block(only(bad))).strength(weight[0] * 0.5).add(test.getLevel());
 				check(test, welds[0].works() && welds[1].works(), "сварка не взялась");
 				check(test, set(beam, good, bad).equals(new HashSet<>(good.connected())), "соединены %s", good.connected());
 			} else if (t == 20) {
@@ -250,13 +248,6 @@ public class JointTest {
 		});
 	}
 
-	/** Единственный блок на ней. */
-	private static BlockPos block(Construct construct) {
-		BlockPos[] found = {null};
-		construct.forEachBlock((pos, state) -> found[0] = pos.immutable());
-		return found[0];
-	}
-
 	/** Блок сменился другим — соединение держится. Блока не стало — и соединения тоже, а висевшее на нём падает. */
 	@GameTest(maxTicks = 60, skyAccess = true)
 	public void no_block_no_joint(GameTestHelper test) {
@@ -265,8 +256,8 @@ public class JointTest {
 		test.setBlock(3, 5, 3, Blocks.OAK_PLANKS);
 		BlockPos hook = at(test, 3, 6, 3);
 		ServerConstruct lamp = assemble(test, 3, 5, 3, 3, 5, 3);
-		Joint ball = Joint.ball(Hook.block(hook, Direction.DOWN), Hook.block(block(lamp))).add(level);
-		Joint second = Joint.weld(Hook.block(block(lamp)), Hook.block(hook)).add(level);
+		Joint ball = Joint.ball(Hook.block(hook, Direction.DOWN), Hook.block(only(lamp))).add(level);
+		Joint second = Joint.weld(Hook.block(only(lamp)), Hook.block(hook)).add(level);
 		live(test, lamp, t -> {
 			if (t == 5) {
 				level.removeBlock(hook, false);
@@ -348,8 +339,8 @@ public class JointTest {
 		ServerConstruct beam = assemble(test, 1, 6, 3, 5, 6, 3), load = assemble(test, 5, 3, 3, 5, 3, 3);
 		// балка держится за мир, а груз — за балку
 		Joint root = Joint.weld(Hook.air(Vec3.atCenterOf(at(test, 1, 6, 3))), Hook.block(inYard(test, beam, 1, 6, 3))).add(level);
-		Joint rod = Joint.weld(Hook.block(inYard(test, beam, 5, 6, 3)), Hook.block(block(load))).add(level);
-		BlockPos there = block(load);
+		Joint rod = Joint.weld(Hook.block(inYard(test, beam, 5, 6, 3)), Hook.block(only(load))).add(level);
+		BlockPos there = only(load);
 		int[] back = {0};
 		live(test, beam, t -> {
 			if (t == 20) {
@@ -508,11 +499,11 @@ public class JointTest {
 		test.setBlock(6, 4, 3, Blocks.OAK_PLANKS);
 		ServerConstruct wheel = assemble(test, 2, 3, 3, 4, 5, 3), lamp = assemble(test, 6, 4, 3, 6, 4, 3);
 		Joint axle = Joint.hinge(Hook.air(Vec3.atCenterOf(at(test, 3, 4, 3))), Hook.block(inYard(test, wheel, 3, 4, 3)), Direction.SOUTH).motor(Motor.reach(500, 720)).add(level);
-		Joint weld = Joint.weld(block(test, 6, 5, 3), Hook.block(block(lamp))).add(level);
+		Joint weld = Joint.weld(block(test, 6, 5, 3), Hook.block(only(lamp))).add(level);
 		live(test, wheel, t -> {
 			if (t == 70) {
 				near(test, "до", 500, axle.position(), 0.2);
-				anew(level);
+				Shipyard.anew(level);
 			} else if (t > 70) {
 				check(test, axle.works() && weld.works(), "новый движок о них не знает");
 				near(test, "после", 500, axle.position(), 0.5);
@@ -523,25 +514,5 @@ public class JointTest {
 				}
 			}
 		});
-	}
-
-	/** Так бывает, когда снимок старого движка новому не подошёл: мир в нём пуст, и всё ему рассказывают заново. */
-	private static void anew(ServerLevel level) {
-		EngineWorld world = ServerConstructs.of(level).engine();
-		try {
-			Object engine = field("engine").get(world);
-			Method open = EngineWorld.class.getDeclaredMethod("open", engine.getClass());
-			open.setAccessible(true);
-			field("id").set(world, open.invoke(world, engine));
-			((Runnable) field("rebuild").get(world)).run();
-		} catch (ReflectiveOperationException broken) {
-			throw new IllegalStateException(broken);
-		}
-	}
-
-	private static Field field(String name) throws NoSuchFieldException {
-		Field field = EngineWorld.class.getDeclaredField(name);
-		field.setAccessible(true);
-		return field;
 	}
 }

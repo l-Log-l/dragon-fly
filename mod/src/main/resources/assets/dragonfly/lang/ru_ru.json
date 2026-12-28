@@ -160,5 +160,15 @@
 	"screen.dragonfly.renew.sure": "Нажмите ещё раз, чтобы вернуть",
 	"screen.dragonfly.settings.short": "настройки",
 	"construct.dragonfly.refusal.too_tall": "Слишком высоко: конструкция бывает не выше %s блоков",
-	"construct.dragonfly.refusal.not_allowed": "Собирать конструкции здесь нельзя"
+	"construct.dragonfly.refusal.not_allowed": "Собирать конструкции здесь нельзя",
+	"item.dragonfly.rope": "Верёвка",
+	"item.dragonfly.rope.use": "Щёлкни по одному блоку, потом по другому — они связаны. В мотке %s блоков",
+	"item.dragonfly.rope.hands": "Пустой рукой: щелчок по узлу отвяжет его, а верёвку можно тянуть, крадучись — отпускать",
+	"item.dragonfly.rope.cut": "Ножницы, меч и топор её режут, огонь пережигает",
+	"item.dragonfly.rope.nothing": "Здесь не за что завязать",
+	"item.dragonfly.rope.forbidden": "Здесь вязать нельзя",
+	"item.dragonfly.rope.short": "Верёвки не хватает: в мотке %s блоков",
+	"item.dragonfly.rope.left": "Верёвки осталось: %s",
+	"item.dragonfly.rope.loose": "Верёвка отвязалась",
+	"item.dragonfly.rope.busy": "Сначала завяжи тот конец, что в руке"
 }

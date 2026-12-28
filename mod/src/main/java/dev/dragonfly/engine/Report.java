@@ -13,6 +13,8 @@ import dev.dragonfly.engine.protocol.Struck;
 import dev.dragonfly.engine.protocol.Strung;
 import dev.dragonfly.engine.protocol.Torn;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /** Отчёт о шаге: читает его от начала до конца. Что в нём за чем идёт, сказано у {@link Head}, и знать об этом больше никому не нужно. */
@@ -46,6 +48,14 @@ public final class Report {
 		default void pressed(Pressed now) {
 		}
 
+		/** У верёвки что-то сменилось: длина, натяжение или то, как она идёт. Изгибы — от первого её конца. */
+		default void strung(Strung now, List<Bend> bends) {
+		}
+
+		/** Верёвка порвалась. В движке её больше нет. */
+		default void torn(Torn now) {
+		}
+
 		/** Движку нужна эта секция рельефа: рядом с ней скоро окажется тело. */
 		default void wanted(int x, int y, int z) {
 		}
@@ -73,7 +83,8 @@ public final class Report {
 	private final Snapped snapped = new Snapped();
 	private final Pressed pressed = new Pressed();
 	private final Strung strung = new Strung();
-	private final Bend bend = new Bend();
+	/** Запас записей: сколько изгибов бывает разом, заранее не сказать. */
+	private final List<Bend> bends = new ArrayList<>();
 	private final Torn torn = new Torn();
 	/** Итоги последнего шага. */
 	public final Head head = new Head();
@@ -112,15 +123,19 @@ public final class Report {
 			pressed.read(from);
 			to.pressed(pressed);
 		}
-		// о верёвках спрашивать пока некому
 		for (int i = from.getInt(); i > 0; i--) {
 			strung.read(from);
-			for (int j = strung.bends; j > 0; j--) {
-				bend.read(from);
+			for (int j = 0; j < strung.bends; j++) {
+				if (j == bends.size()) {
+					bends.add(new Bend());
+				}
+				bends.get(j).read(from);
 			}
+			to.strung(strung, bends.subList(0, strung.bends));
 		}
 		for (int i = from.getInt(); i > 0; i--) {
 			torn.read(from);
+			to.torn(torn);
 		}
 		for (int i = from.getInt(); i > 0; i--) {
 			to.wanted(from.getInt(), from.getInt(), from.getInt());

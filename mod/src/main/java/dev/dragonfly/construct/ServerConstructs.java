@@ -109,6 +109,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	private final Grips grips;
 	private final Flesh flesh;
 	private final Links links;
+	private final Rigging rigging;
 	/** Поднимаются с диска: их чанки ещё загружаются. */
 	private final Set<ServerConstruct> arriving = new LinkedHashSet<>();
 	/** Сколько конструкций держит каждый чанк мира. */
@@ -151,6 +152,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		grips = new Grips(level, this);
 		flesh = new Flesh(level, this, handles);
 		links = new Links(level, this, handles);
+		rigging = new Rigging(level, this, links);
 		storm = new Storm(level);
 	}
 
@@ -211,6 +213,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		return links;
 	}
 
+	/** Верёвки в руках и всё, что с ними делают. */
+	public Rigging rigging() {
+		return rigging;
+	}
+
 	/** Моторы, чтобы её вести. */
 	Tow tow(ServerConstruct construct) {
 		return new Tow(this, construct, handles.next());
@@ -239,7 +246,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		}
 	}
 
-	private Physics physicsNow() {
+	Physics physicsNow() {
 		if (physics == null) {
 			physics = new Physics(level, this);
 		}
@@ -253,7 +260,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			IntSet plots = new IntOpenHashSet();
 			ledger.resting.values().forEach(entry -> plots.add(entry.plot()));
 			links.load(ledger.joints.get(), plots::contains);
+			links.load(ledger.ropes.get(), plots::contains);
 			ledger.joints = links::joints;
+			ledger.ropes = links::ropes;
 		}
 		return ledger;
 	}
@@ -771,6 +780,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			}
 			ledger().setDirty();
 		}
+		rigging.tick();
 		links().end();
 		if (physics != null && runs()) {
 			walking.weigh(physics.orders(), flesh);
@@ -788,6 +798,8 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		// отсеки новорождённой игрок узнаёт вместе с ней: приди они тиком позже, в трюме мелькнуло бы море
 		newborn.stream().filter(construct -> construct.tide.near()).forEach(construct -> construct.fit(Rooms.ask(physics.world(), construct)));
 		watching.tick();
+		// раньше кораблей о верёвках не говорят: игроку было бы не к чему их привязать
+		rigging.tell();
 		newborn.clear();
 		for (Entity entity : walking.changed()) {
 			PlayerLookup.tracking(entity).forEach(player -> tellRide(entity, player, false));
@@ -832,6 +844,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Игрок уходит из этого измерения — в другое или, погибнув, в новую жизнь, хотя бы и здесь же. */
 	public void left(ServerPlayer player) {
 		watching.left(player);
+		rigging.left(player);
 	}
 
 	/** Игрок переставлен сервером. Место ему скажет следующий пакет, а от чего оно отсчитано — этот. */
@@ -880,6 +893,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Кого пора поднять с диска, кого — положить, а кто живёт или замирает вместе с миром вокруг. Соединённые — всегда все вместе. */
 	private void look() {
+		links().look();
 		for (Ledger.Entry entry : List.copyOf(ledger().resting.values())) {
 			Shadow shadow = entry.shadow();
 			if (lives(shadow) || seen(shadow, EARLY)) {
@@ -976,7 +990,14 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		construct.hullBox = box;
 		LongOpenHashSet now = new LongOpenHashSet();
 		new Shadow(frame, box.inflate(MARGIN + STEP + construct.rush())).chunks(now::add);
+		links().along(construct.plot, now::add);
 		cover(construct, now);
+	}
+
+	/** Её верёвки протянулись над другими чанками. */
+	void cover(ServerConstruct construct) {
+		construct.hullFrame = null;
+		track(construct);
 	}
 
 	/** Берёт билеты на эти чанки мира и отпускает прежние. */
@@ -1219,6 +1240,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	public void unloaded(ChunkPos chunk) {
 		if (physics != null && !Yard.containsChunk(chunk.x)) {
+			links().unloaded(chunk);
 			physics.unloaded(chunk);
 		}
 	}

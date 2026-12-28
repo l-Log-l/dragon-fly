@@ -26,6 +26,7 @@ public final class Contents {
 	public static final MalletItem MALLET = item("mallet", MalletItem::new, new Item.Properties().stacksTo(1));
 	public static final GlueItem GLUE = item("glue", GlueItem::new, new Item.Properties().stacksTo(1));
 	public static final GravityGunItem GRAVITY_GUN = item("gravity_gun", GravityGunItem::new, new Item.Properties().stacksTo(1));
+	public static final RopeItem ROPE = item("rope", RopeItem::new, new Item.Properties().stacksTo(16));
 	public static final KeelBlock KEEL = block("keel", KeelBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_BROWN).strength(2.5f, 6)
 			.sound(SoundType.WOOD).noOcclusion().lightLevel(state -> state.getValue(LaunchBlock.AFLOAT) ? 9 : 0));
 	public static final CradleBlock CRADLE = block("cradle", CradleBlock::new, BlockBehaviour.Properties.of().mapColor(MapColor.COLOR_ORANGE).strength(2.5f, 6)
@@ -50,6 +51,6 @@ public final class Contents {
 	public static void register() {
 		// своя вкладка в творческом режиме, и в ней всё, что есть в моде
 		Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, DragonFly.id("tab"), FabricItemGroup.builder().title(Component.translatable("itemGroup.dragonfly"))
-				.icon(() -> new ItemStack(CRADLE)).displayItems((parameters, entries) -> List.of(CRADLE, KEEL, GLUE, MALLET, GRAVITY_GUN).forEach(entries::accept)).build());
+				.icon(() -> new ItemStack(CRADLE)).displayItems((parameters, entries) -> List.of(CRADLE, KEEL, GLUE, MALLET, ROPE, GRAVITY_GUN).forEach(entries::accept)).build());
 	}
 }

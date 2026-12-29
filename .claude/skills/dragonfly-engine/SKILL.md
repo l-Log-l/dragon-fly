@@ -11,7 +11,7 @@ description: Как работать над новым Dragon Fly — своим
 
 1. `CLAUDE.md` — правила проекта. `docs/todo.md` — порядок сборок и что просил Log. `git status`, `git log -5`.
 2. [lessons.md](lessons.md) — опыт: на чём уже ошибались и как делать теперь. Прочитать раздел по своей теме.
-3. Личное, чего нет в открытом репозитории (связь, просьбы, чужие модели), — `local/link.md`.
+3. Где остановились и что дальше — `local/START.md`, подробности по темам — `local/memory/`. Связь и личное — `local/link.md`. В git их нет.
 4. По теме — свой документ: `docs/solver.md` (решатель), `contacts.md` (касания), `world.md` (законы и мир), `bridge.md` (мост),
    `contracts.md` (доказательства на Rattle), `minecraft.md` (весь мод), `limits.md` (упрощения), `research.md` (источники).
 

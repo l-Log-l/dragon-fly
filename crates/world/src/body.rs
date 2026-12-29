@@ -308,6 +308,7 @@ impl Body {
             // иначе силы копились бы, пока оно стоит
             self.force = [0.0; 3];
             self.torque = [0.0; 3];
+            self.devices.iter_mut().for_each(Fitted::hush);
         }
     }
 

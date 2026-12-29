@@ -1,0 +1,12 @@
+[
+	{ "blocks": "minecraft:respawn_anchor", "lift": { "kilograms": 3000, "power": "charges" } },
+	{
+		"_": "против стороны, куда смотрит топка: струя бьёт из неё",
+		"blocks": ["minecraft:blast_furnace"],
+		"when": { "lit": true },
+		"thrust": { "against": "facing", "curve": [[0, 60000], [20, 30000], [35, 0]], "steered": [-0.5, 1], "at": [0.5, 0.25, 0.5], "twist": 0.1 },
+		"gyro": { "newton_meters": 5000, "level": true }
+	},
+	{ "blocks": "minecraft:purpur_pillar", "when": { "axis": ["x", "z"] }, "wing": { "across": "axis", "area": 12, "aspect": 4, "rudder": 20 } },
+	{ "blocks": "minecraft:smoker" }
+]

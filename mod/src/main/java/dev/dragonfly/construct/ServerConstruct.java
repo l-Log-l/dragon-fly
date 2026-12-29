@@ -29,6 +29,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BrushableBlock;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -120,11 +121,16 @@ public final class ServerConstruct extends Construct {
 	boolean awaits;
 	/** Кого из её блоков достала вода. */
 	final Tide tide;
+	/** Какие её блоки что с ней делают. */
+	final Rig rig;
+	/** Родилась уже после конца тика, и о её двигателях движку ещё не сказали: без них она за этот шаг упала бы. */
+	boolean unrigged;
 
 	ServerConstruct(ServerLevel level, UUID uuid, long id, int plot, Frame frame) {
 		super(level, uuid, id, plot, frame);
 		this.level = level;
 		tide = new Tide(this);
+		rig = new Rig(this);
 	}
 
 	@Override
@@ -417,9 +423,26 @@ public final class ServerConstruct extends Construct {
 	}
 
 	@Override
+	public void changed(BlockPos pos, BlockState now) {
+		super.changed(pos, now);
+		rig.changed(pos.asLong(), now);
+	}
+
+	@Override
 	public void changed(long section) {
 		super.changed(section);
 		tide.changed(section);
+	}
+
+	/** Устройство этого блока могло смениться, хотя сам блок прежний. */
+	public void doubt(BlockPos pos) {
+		rig.doubt(pos.asLong());
+	}
+
+	/** Блок двора; воздух, если чанка здесь ещё нет. */
+	BlockState state(BlockPos pos) {
+		LevelChunk chunk = chunk(pos.getX() >> 4, pos.getZ() >> 4);
+		return chunk == null ? Blocks.AIR.defaultBlockState() : chunk.getBlockState(pos);
 	}
 
 	@Override
@@ -427,6 +450,7 @@ public final class ServerConstruct extends Construct {
 		super.changedColumn(chunkX, chunkZ);
 		for (int y = level.getMinSectionY(); y <= level.getMaxSectionY(); y++) {
 			tide.changed(SectionPos.asLong(chunkX, y, chunkZ));
+			rig.reread(SectionPos.asLong(chunkX, y, chunkZ));
 		}
 	}
 
@@ -499,11 +523,11 @@ public final class ServerConstruct extends Construct {
 	}
 
 	/**
-	 * Держать ли её тело на месте: мир вокруг замер, не все соединённые с ней загрузились, по ней ещё идёт волна, она закреплена или остановлены
-	 * все. Посадить можно и тогда.
+	 * Держать ли её тело на месте: мир вокруг замер, не все соединённые с ней загрузились, движок не знает о её двигателях, по ней ещё идёт волна,
+	 * она закреплена или остановлены все. Посадить можно и тогда.
 	 */
 	boolean held() {
-		return !live || awaits || stays || pinned || landing == null && !Tuning.MOVE.get();
+		return !live || awaits || unrigged || stays || pinned || landing == null && !Tuning.MOVE.get();
 	}
 
 	/**
@@ -565,6 +589,7 @@ public final class ServerConstruct extends Construct {
 		if (grip != null) {
 			grip.lost();
 		}
+		rig.forget();
 		forgetBlocks();
 		changedAll();
 	}

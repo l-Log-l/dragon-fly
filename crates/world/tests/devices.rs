@@ -73,6 +73,25 @@ fn a_fading_thrust_tends_to_its_speed() {
     }
 }
 
+/// Закреплённый корабль стоит, и двигатели на нём молчат, а отпустили — тянут снова.
+#[test]
+fn a_held_ship_has_silent_engines() {
+    let mut w = void();
+    let id = body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+    fit(&mut w, id, 0, engine([0.5; 3], [1.0, 0.0, 0.0], 1e4));
+    let mean = |w: &World| w.devices(id).next().unwrap().mean;
+    run(&mut w, 10);
+    assert!((mean(&w) - 1e4).abs() < 1.0);
+    w.body_mut(id).unwrap().held = true;
+    let from = center(&w, id);
+    run(&mut w, 10);
+    assert!(mean(&w) == 0.0 && center(&w, id) == from, "держат, а тянет {}", mean(&w));
+    w.body_mut(id).unwrap().held = false;
+    run(&mut w, 10);
+    assert!((mean(&w) - 1e4).abs() < 1.0);
+    near(velocity(&w, id), [10.0, 0.0, 0.0], 0.01, "полсекунды до и полсекунды после");
+}
+
 /// У крутой кривой излом: полная тяга до 20 блоков/с, а сразу за ними ничего. Скорость на нём замирает, а не прыгает.
 #[test]
 fn a_steep_curve_does_not_shake() {

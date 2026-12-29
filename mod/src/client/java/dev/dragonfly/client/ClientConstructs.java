@@ -9,6 +9,7 @@ import dev.dragonfly.client.render.Swaps;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.construct.Placement;
+import dev.dragonfly.construct.Works;
 import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.Settings;
 import dev.dragonfly.entity.Ride;
@@ -26,6 +27,7 @@ import dev.dragonfly.net.RidePayload;
 import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.net.WavePayload;
+import dev.dragonfly.net.WorkPayload;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -198,6 +200,14 @@ public final class ClientConstructs extends Constructs<ClientConstruct> implemen
 		ClientConstruct construct = get(payload.body());
 		if (construct != null) {
 			construct.heard(payload);
+		}
+	}
+
+	/** Её устройства стали работать иначе. */
+	void work(WorkPayload payload) {
+		ClientConstruct construct = get(payload.body());
+		if (construct != null) {
+			payload.works().forEach(work -> construct.works().set(new Works.Place(work.cell(), work.slot()), work.force()));
 		}
 	}
 

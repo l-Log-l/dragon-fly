@@ -21,7 +21,7 @@ abstract class LevelChunkMixin {
 	@Inject(method = "setBlockState", at = @At("RETURN"))
 	private void dragonfly$changed(BlockPos pos, BlockState state, int flags, CallbackInfoReturnable<BlockState> result) {
 		if (result.getReturnValue() != null) {
-			Constructs.of(level).changed(pos);
+			Constructs.of(level).changed(pos, state);
 		}
 	}
 }

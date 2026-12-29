@@ -2,6 +2,7 @@ package dev.dragonfly.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import dev.dragonfly.api.device.Devices;
 import dev.dragonfly.construct.Depths;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Sky;
@@ -75,6 +76,14 @@ abstract class LevelMixin {
 	private void dragonfly$noBlockEntity(BlockPos pos, CallbackInfoReturnable<BlockEntity> result) {
 		if (Yard.contains(pos) && dragonfly$vacant(pos)) {
 			result.setReturnValue(null);
+		}
+	}
+
+	/** Сменилось то, что блок хранит: топливо, обороты. От этого может зависеть, что он делает с конструкцией. */
+	@Inject(method = "blockEntityChanged", at = @At("HEAD"))
+	private void dragonfly$stirred(BlockPos pos, CallbackInfo info) {
+		if (Yard.contains(pos)) {
+			Devices.changed((Level) (Object) this, pos);
 		}
 	}
 

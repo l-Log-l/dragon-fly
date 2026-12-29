@@ -20,8 +20,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Stream;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.core.Holder;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.FileToIdConverter;
 import net.minecraft.resources.Identifier;
@@ -35,8 +33,6 @@ import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.NoteBlockInstrument;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Из чего сделаны блоки: {@code data/<мод>/dragonfly/materials/*.json}, один файл — один материал. Блоки игры названы там все до
@@ -44,7 +40,6 @@ import org.slf4j.LoggerFactory;
  * которым его добывают.
  */
 public final class Materials extends SimpleJsonResourceReloadListener<Materials.Sheet> {
-	private static final Logger LOG = LoggerFactory.getLogger("dragonfly/materials");
 	/** Во сколько раз легче своего контура неизвестный блок, сквозь который можно пройти. */
 	private static final float THIN = 0.1f;
 	/** Вещество такой прочности и больше не ломается никогда, какую бы долю блока ни занимало. */
@@ -143,13 +138,7 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 
 	@Override
 	protected void apply(Map<Identifier, Sheet> files, ResourceManager manager, ProfilerFiller profiler) {
-		// сначала материалы самого мода, потом остальные по имени: сказанное позже важнее
-		sheets = files.entrySet().stream()
-				.sorted(Map.Entry.comparingByKey((a, b) -> {
-					boolean ours = a.getNamespace().equals("dragonfly"), theirs = b.getNamespace().equals("dragonfly");
-					return ours == theirs ? a.compareTo(b) : ours ? -1 : 1;
-				}))
-				.map(Map.Entry::getValue).toList();
+		sheets = Named.inOrder(files).stream().map(Map.Entry::getValue).toList();
 	}
 
 	/** То, что прочитано из датапаков: это и уходит игрокам. */
@@ -189,7 +178,6 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 	/** Раскладывает материалы по блокам. Звать, когда теги уже на месте. */
 	public static void resolve() {
 		Known fresh = new Known(new Reference2ObjectOpenHashMap<>(), new Signs(), new Signs());
-		// имя важнее тега, в каком бы файле оно ни стояло
 		for (boolean tags : new boolean[] {true, false}) {
 			for (Sheet sheet : sheets) {
 				name(fresh.blocks, sheet.blocks, new Made(sheet.material, sheet.fill, true), tags);
@@ -210,20 +198,8 @@ public final class Materials extends SimpleJsonResourceReloadListener<Materials.
 
 	private static void name(Map<Block, Made> blocks, List<String> names, Made made, boolean tags) {
 		for (String name : names) {
-			boolean tag = name.startsWith("#");
-			if (tag != tags) {
-				continue;
-			}
-			Identifier id = Identifier.tryParse(tag ? name.substring(1) : name);
-			if (id == null) {
-				LOG.warn("Непонятное имя блока «{}»", name);
-			} else if (tag) {
-				for (Holder<Block> block : BuiltInRegistries.BLOCK.getTagOrEmpty(TagKey.create(Registries.BLOCK, id))) {
-					blocks.put(block.value(), made);
-				}
-			} else {
-				// блока может не быть: материал написан для мода, который не установлен
-				BuiltInRegistries.BLOCK.getOptional(id).ifPresent(block -> blocks.put(block, made));
+			if (Named.tag(name) == tags) {
+				Named.each(name, block -> blocks.put(block, made));
 			}
 		}
 	}

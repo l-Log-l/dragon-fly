@@ -10,6 +10,7 @@ import dev.dragonfly.construct.Tickets;
 import dev.dragonfly.content.Contents;
 import dev.dragonfly.content.GlueItem;
 import dev.dragonfly.content.Gluers;
+import dev.dragonfly.device.DeviceFiles;
 import dev.dragonfly.engine.Engines;
 import dev.dragonfly.entity.Recall;
 import dev.dragonfly.net.AppearPayload;
@@ -39,6 +40,7 @@ import dev.dragonfly.net.StandPayload;
 import dev.dragonfly.net.UngluePayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.net.WavePayload;
+import dev.dragonfly.net.WorkPayload;
 import dev.dragonfly.settings.Clerk;
 import dev.dragonfly.yard.Border;
 import dev.dragonfly.yard.Yard;
@@ -93,6 +95,7 @@ public final class DragonFly implements ModInitializer {
 		PayloadTypeRegistry.playS2C().register(RopeGonePayload.TYPE, RopeGonePayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(SettingsPayload.TYPE, SettingsPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(WavePayload.TYPE, WavePayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(WorkPayload.TYPE, WorkPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(StandPayload.TYPE, StandPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(BlowPayload.TYPE, BlowPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(UngluePayload.TYPE, UngluePayload.CODEC);
@@ -108,9 +111,13 @@ public final class DragonFly implements ModInitializer {
 		UseBlockCallback.EVENT.register(GlueItem::press);
 
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("materials"), new Materials());
+		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("devices"), new DeviceFiles());
 		CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> {
 			Materials.resolve();
 			BlockTraits.forget();
+			if (!client) {
+				DeviceFiles.resolve();
+			}
 		});
 		ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> ServerPlayNetworking.send(player, new MaterialsPayload(Materials.sheets())));
 		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> server.getAllLevels().forEach(level -> ServerConstructs.of(level).refresh()));

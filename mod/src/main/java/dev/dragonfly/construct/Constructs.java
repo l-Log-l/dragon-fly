@@ -33,6 +33,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -203,10 +204,10 @@ public abstract class Constructs<C extends Construct> {
 	}
 
 	/** В этом мире сменился блок: обычный или во дворе. */
-	public void changed(BlockPos pos) {
+	public void changed(BlockPos pos, BlockState now) {
 		C construct = Yard.contains(pos) ? at(pos.getX(), pos.getZ()) : null;
 		if (construct != null) {
-			construct.changed(SectionPos.asLong(pos));
+			construct.changed(pos, now);
 			stale.add(construct);
 		}
 	}

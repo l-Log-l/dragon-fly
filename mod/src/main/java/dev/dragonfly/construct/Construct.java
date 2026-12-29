@@ -67,6 +67,7 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 	private Rooms rooms = Rooms.NONE;
 	/** Что записали на ней моды. */
 	protected final Satchel satchel;
+	private final Works works = new Works();
 
 	protected Construct(Level level, UUID uuid, long id, int plot, Frame frame) {
 		this.level = level;
@@ -255,6 +256,11 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 
 	protected abstract @Nullable LevelChunk chunk(int x, int z);
 
+	/** В клетке двора теперь такой блок. */
+	public void changed(BlockPos pos, BlockState now) {
+		changed(SectionPos.asLong(pos));
+	}
+
 	/** В секции двора сменился блок. */
 	public void changed(long section) {
 		changed.add(section);
@@ -284,6 +290,11 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 	protected void each(Predicate<BlockState> which, BiConsumer<BlockPos, BlockState> then) {
 		LongOpenHashSet places = new LongOpenHashSet(sections.keySet());
 		places.addAll(changed);
+		each(places, which, then);
+	}
+
+	/** То же, но только в этих секциях двора. */
+	protected void each(LongSet places, Predicate<BlockState> which, BiConsumer<BlockPos, BlockState> then) {
 		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 		for (long key : places) {
 			SectionPos at = SectionPos.of(key);
@@ -509,6 +520,11 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 	/** Сервер рассказал, что на ней записано. */
 	public void heard(DataPayload news) {
 		satchel.heard(news);
+	}
+
+	/** С какой силой работают её устройства. */
+	public Works works() {
+		return works;
 	}
 
 	@Override

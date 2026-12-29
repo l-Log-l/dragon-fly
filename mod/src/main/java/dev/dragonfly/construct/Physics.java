@@ -18,6 +18,7 @@ import dev.dragonfly.engine.protocol.Snapped;
 import dev.dragonfly.engine.protocol.Struck;
 import dev.dragonfly.engine.protocol.Strung;
 import dev.dragonfly.engine.protocol.Torn;
+import dev.dragonfly.engine.protocol.Worked;
 import dev.dragonfly.terrain.Terrain;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -207,6 +208,11 @@ public final class Physics implements AutoCloseable, Report.Listener {
 	}
 
 	@Override
+	public void worked(Worked now) {
+		constructs.worked(now);
+	}
+
+	@Override
 	public void wanted(int x, int y, int z) {
 		terrain.want(x, y, z);
 	}
@@ -221,9 +227,13 @@ public final class Physics implements AutoCloseable, Report.Listener {
 		LOG.warn("{}: {}", level.dimension().identifier(), text);
 	}
 
+	/** Законы — какими их сейчас велят настройки. */
+	void tune() {
+		world.tune(gravity(), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
+	}
+
 	/** Отдаёт накопленное за тик и начинает шаг; считается он в фоне. */
 	void start() {
-		world.tune(gravity(), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
 		terrain.tell();
 		Walls now = Walls.of(level.getWorldBorder());
 		if (!now.equals(walls)) {

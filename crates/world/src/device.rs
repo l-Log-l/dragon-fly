@@ -251,6 +251,11 @@ impl Fitted {
         Fitted { cell, slot, device, force: 0.0, asked: 0.0, mean: 0.0 }
     }
 
+    /// Сейчас от него ничего не зависит: тело удерживают.
+    pub(crate) fn hush(&mut self) {
+        (self.force, self.asked, self.mean) = (0.0, 0.0, 0.0);
+    }
+
     /// Сильнее этого, Н или Н·м, оно не бывает. У крыла предела нет, и это — его сила сейчас, но не меньше той, при которой парус уже надут.
     pub fn most(&self) -> f32 {
         match &self.device {

@@ -12,6 +12,7 @@ import dev.dragonfly.engine.protocol.Mask;
 import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
+import dev.dragonfly.engine.protocol.Worked;
 import dev.dragonfly.entity.Attached;
 import dev.dragonfly.entity.Crew;
 import dev.dragonfly.entity.Figure;
@@ -690,6 +691,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (physics != null && physics.world().outdated()) {
 			links().remember();
 			physics.world().follow();
+			all().forEach(construct -> construct.rig.hush());
 			// новому движку могли рассказать не всё, а на палубах уже стоят
 			all().stream().filter(construct -> !construct.embodied() && !arriving.contains(construct)).toList().forEach(this::tell);
 		}
@@ -753,6 +755,13 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		}
 	}
 
+	void worked(Worked now) {
+		ServerConstruct construct = get(now.body);
+		if (construct != null) {
+			construct.rig.worked(now);
+		}
+	}
+
 	/** Отчёт прочитан, и движок можно спросить, какими стали отсеки. */
 	void refit(EngineWorld engine) {
 		refitting.forEach(construct -> construct.fit(Rooms.ask(engine, construct)));
@@ -781,6 +790,16 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				}
 			}
 			ledger().setDirty();
+		}
+		if (physics != null) {
+			// шар держит столько-то килограммов: о новом тяготении он и сам мир обязаны узнать разом
+			physics.tune();
+			for (ServerConstruct construct : List.copyOf(all())) {
+				if (construct.ready()) {
+					construct.rig.tell(physics.orders(), Physics.gravity());
+					rigged(construct, true);
+				}
+			}
 		}
 		rigging.tick();
 		links().end();
@@ -812,7 +831,15 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void start() {
 		settled = false;
 		if (physics != null && runs()) {
+			newborn.forEach(construct -> rigged(construct, !construct.rig.waits()));
 			physics.start();
+		}
+	}
+
+	private void rigged(ServerConstruct construct, boolean now) {
+		if (construct.unrigged == now) {
+			construct.unrigged = !now;
+			hold(construct);
 		}
 	}
 
@@ -1225,12 +1252,12 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	// что случилось в мире
 
 	@Override
-	public void changed(BlockPos pos) {
+	public void changed(BlockPos pos, BlockState now) {
 		impacts.changed(pos);
 		if (ledger != null && !moving) {
 			links.changed(pos);
 		}
-		super.changed(pos);
+		super.changed(pos, now);
 		if (physics != null && !Yard.contains(pos)) {
 			physics.terrain().changed(SectionPos.asLong(pos));
 		}

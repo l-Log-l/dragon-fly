@@ -36,7 +36,7 @@ import net.minecraft.world.phys.Vec3;
 /** Настройки мира действуют сразу, на всех и так, как написано. У каждой — своя пачка: остальным проверкам чужое тяготение ни к чему. */
 public class SettingsTest {
 	/** Меняет настройку, а после проверки, чем бы та ни кончилась, возвращает обычную. */
-	private static <T> void set(GameTestHelper test, Setting<T> setting, T value) {
+	static <T> void set(GameTestHelper test, Setting<T> setting, T value) {
 		MinecraftServer server = test.getLevel().getServer();
 		Clerk.set(server, setting, value);
 		((GameTestHelperAccessor) test).dragonfly$info().addListener(new GameTestListener() {

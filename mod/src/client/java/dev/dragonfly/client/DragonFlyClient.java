@@ -31,6 +31,7 @@ import dev.dragonfly.net.RopePayload;
 import dev.dragonfly.net.RubblePayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.net.WavePayload;
+import dev.dragonfly.net.WorkPayload;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -73,6 +74,7 @@ public final class DragonFlyClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(RoomsPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).rooms(payload));
 		ClientPlayNetworking.registerGlobalReceiver(BeaconPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).beacon(payload));
 		ClientPlayNetworking.registerGlobalReceiver(WavePayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).wave(payload));
+		ClientPlayNetworking.registerGlobalReceiver(WorkPayload.TYPE, (payload, context) -> ClientConstructs.of(context.client().level).work(payload));
 		ClientPlayNetworking.registerGlobalReceiver(MaterialsPayload.TYPE, (payload, context) -> {
 			// у того, кто играет один, книга с сервером общая
 			if (!context.client().hasSingleplayerServer()) {

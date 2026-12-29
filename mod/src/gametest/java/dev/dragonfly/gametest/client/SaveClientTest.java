@@ -4,6 +4,7 @@ import static dev.dragonfly.gametest.client.Deck.check;
 
 import com.mojang.serialization.Codec;
 import dev.dragonfly.api.ConstructData;
+import dev.dragonfly.api.device.Devices;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Frame;
@@ -90,6 +91,18 @@ public class SaveClientTest implements FabricClientGameTest {
 		});
 	}
 
+	/** Шар на борту описан датапаком: сервер знает от движка, с какой силой он тянет, а игрок — от сервера. */
+	private static void balloon(ClientGameTestContext context, TestServerContext server, String name) {
+		BlockPos[] anchor = {null};
+		context.waitTicks(3);
+		double told = server.computeOnServer(minecraft -> {
+			dev.dragonfly.api.Construct.all(minecraft.overworld()).getFirst().forEachBlock((pos, state) -> anchor[0] = state.is(Blocks.RESPAWN_ANCHOR) ? pos : anchor[0]);
+			return Devices.force(minecraft.overworld(), anchor[0]);
+		});
+		check(Math.abs(told / (750 * 9.81) - 1) < 0.07, "%s: шар на 750 кг тянет с силой %.0f Н", name, told);
+		context.waitFor(client -> Devices.force(client.level, anchor[0]) == told);
+	}
+
 	private static Vec3 bearing(Construct ship, Entity entity) {
 		return ship.frame().turnIn(entity.getLookAngle()).multiply(1, 0, 1).normalize();
 	}
@@ -123,7 +136,7 @@ public class SaveClientTest implements FabricClientGameTest {
 			TestServerContext server = game.getServer();
 			for (String command : List.of("gamerule minecraft:advance_time false", "time set 6000", "weather clear", "gamemode survival @a", "tp @a 4.5 121 6.5 200 15",
 					"fill 0 118 0 8 118 8 oak_planks", "fill 0 119 0 8 119 0 oak_fence", "setblock 1 119 1 chest{Items:[{Slot:4b,id:diamond,count:7}]}", "setblock 7 119 1 lantern",
-					"setblock 1 119 7 spruce_log")) {
+					"setblock 1 119 7 spruce_log", "setblock 4 119 7 respawn_anchor[charges=1]")) {
 				server.runCommand(command);
 			}
 			context.waitTicks(5);
@@ -145,6 +158,7 @@ public class SaveClientTest implements FabricClientGameTest {
 			});
 			context.waitTicks(3);
 			check(told(context).equals("лазурь, без тайны"), "%s: записанное дошло до игрока как %s", name, told(context));
+			balloon(context, server, name);
 			Deck deck = new Deck(context, server);
 			for (int t = 0; t < 50; t++) {
 				deck.sail(VELOCITY, SPIN);
@@ -174,6 +188,7 @@ public class SaveClientTest implements FabricClientGameTest {
 			String kept = game.getServer().computeOnServer(minecraft -> dev.dragonfly.api.Construct.all(minecraft.overworld()).getFirst().get(SECRET));
 			check(kept.equals("клад"), "%s: на сервере от записанного осталось %s", name, kept);
 			check(alone != boating, "%s: у себя игрок ожил раньше, чем под ним оказалась лодка", name);
+			balloon(context, game.getServer(), name + ", после входа");
 			Deck deck = new Deck(context, game.getServer());
 			for (int t = 0; t < 40; t++) {
 				deck.sail(VELOCITY, SPIN);

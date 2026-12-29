@@ -11,6 +11,7 @@ import dev.dragonfly.net.MotionPayload;
 import dev.dragonfly.net.RoomsPayload;
 import dev.dragonfly.net.VanishPayload;
 import dev.dragonfly.net.WavePayload;
+import dev.dragonfly.net.WorkPayload;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -90,6 +91,17 @@ final class Watching {
 			}
 		}
 		constructs.all().forEach(construct -> construct.moved = false);
+		work();
+	}
+
+	/** Рассказывает, какие устройства стали работать иначе. */
+	private void work() {
+		for (ServerConstruct construct : constructs.all()) {
+			WorkPayload news = construct.rig.news();
+			if (news != null) {
+				construct.watchers.keySet().forEach(player -> ServerPlayNetworking.send(player, news));
+			}
+		}
 	}
 
 	/** Рассказывает о корпусах, которые сменились. */
@@ -159,6 +171,7 @@ final class Watching {
 		refit();
 		// раньше знакомств: новым зрителям расскажут сразу всё
 		news();
+		work();
 		for (ServerConstruct construct : constructs.all()) {
 			construct.watchers.keySet().removeIf(this::gone);
 			if (construct.embodied()) {
@@ -228,6 +241,9 @@ final class Watching {
 		construct.watchers.put(player, given);
 		ServerPlayNetworking.send(player, new AppearPayload(construct.uuid, construct.plot, step, construct.columns().size(), motion(construct), construct.from));
 		construct.satchel.all(construct.id).forEach(data -> ServerPlayNetworking.send(player, data));
+		if (!construct.works().all().isEmpty()) {
+			ServerPlayNetworking.send(player, WorkPayload.of(construct.id, construct.works().all()));
+		}
 		if (!construct.rooms().cells().isEmpty()) {
 			RoomsPayload.of(construct, construct.rooms().cells().keySet(), true).forEach(part -> ServerPlayNetworking.send(player, part));
 		}

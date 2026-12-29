@@ -228,6 +228,10 @@ public class MachinesTest implements FabricClientGameTest {
 			context.waitTicks(20);
 			return context.computeOnClient(client -> {
 				VisualizationManagerImpl flywheel = VisualizationManagerImpl.get(client.level);
+				if (flywheel == null) {
+					// под шейдер-паком он выключен: механизмы рисует сама игра
+					return 0.0;
+				}
 				BlockEntityStorage storage = ((VisualManagerImpl<BlockEntity, BlockEntityStorage>) flywheel.blockEntities()).getStorage();
 				double[] asked = new double[1];
 				((AbstractBlockEntityVisual<?>) storage.visualAtPos(now(client.level, machine).asLong())).doDistanceLimitThisFrame(new DynamicVisualContextImpl(client.gameRenderer.getMainCamera(),

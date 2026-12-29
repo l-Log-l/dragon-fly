@@ -14,6 +14,9 @@ import com.zurrtum.create.content.contraptions.piston.PistonExtensionPoleBlock;
 import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
 import com.zurrtum.create.content.kinetics.base.DirectionalAxisKineticBlock;
 import com.zurrtum.create.content.kinetics.belt.item.BeltConnectorItem;
+import com.zurrtum.create.content.kinetics.deployer.DeployerBlock;
+import com.zurrtum.create.content.kinetics.deployer.DeployerBlockEntity;
+import com.zurrtum.create.content.kinetics.drill.DrillBlock;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlock;
 import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
 import com.zurrtum.create.content.kinetics.simpleRelays.ShaftBlock;
@@ -32,6 +35,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -315,5 +319,97 @@ public class AboardTest {
 			slip.check(Math.abs(more - 500) < 1, "полбака прибавили %.1f кг", more);
 			slip.done();
 		});
+	}
+
+	/** Бур у края корабля грызёт землю за бортом, а не пустую клетку рядом с собой, и дальше соседнего блока не лезет. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_drill_bites_the_ground_outside(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		slip.motor(6, 2, 4, Direction.EAST, 128);
+		slip.put(7, 2, 4, AllBlocks.MECHANICAL_DRILL.defaultBlockState().setValue(DrillBlock.FACING, Direction.EAST));
+		slip.launch(false);
+		slip.ship.body().setPinned(true);
+		slip.put(8, 2, 4, Blocks.DIRT.defaultBlockState());
+		slip.put(9, 2, 4, Blocks.DIRT.defaultBlockState());
+		test.succeedWhen(() -> {
+			slip.check(slip.level.getBlockState(slip.at(8, 2, 4)).isAir(), "земля за бортом цела");
+			slip.check(slip.level.getBlockState(slip.at(9, 2, 4)).is(Blocks.DIRT), "бур достал через блок");
+			slip.ship.remove();
+		});
+	}
+
+	/** Размещатель на повёрнутом корабле ставит тыкву лицом туда же, куда поставил бы на земле, если смотреть от корабля. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_deployer_places_by_the_ship(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		for (int z : new int[] {2, 6}) {
+			slip.put(3, 2, z, AllBlocks.DEPLOYER.defaultBlockState().setValue(DeployerBlock.FACING, Direction.EAST).setValue(DirectionalAxisKineticBlock.AXIS_ALONG_FIRST_COORDINATE, true));
+			slip.motor(3, 1, z, Direction.UP, 0);
+		}
+		// одно и то же дважды: сперва в мире, потом на корабле
+		test.runAtTickTime(5, () -> arm(slip, slip.at(3, 2, 2), slip.at(3, 1, 2)));
+		BlockState[] ashore = new BlockState[1];
+		test.runAtTickTime(60, () -> {
+			ashore[0] = slip.level.getBlockState(slip.at(5, 2, 2));
+			slip.check(ashore[0].is(Blocks.CARVED_PUMPKIN), "и в мире не поставил: %s", ashore[0]);
+			slip.launch(false);
+		});
+		test.runAtTickTime(64, () -> {
+			// над стенами: между ними ему не повернуться
+			slip.ship.body().setVelocity(new Vec3(0, 20, 0));
+		});
+		test.runAtTickTime(78, () -> {
+			slip.ship.body().setVelocity(Vec3.ZERO);
+			slip.ship.body().setSpin(new Vec3(0, 100, 0));
+		});
+		test.runAtTickTime(98, () -> slip.ship.body().setPinned(true));
+		BlockPos[] home = new BlockPos[1];
+		test.runAtTickTime(61, () -> home[0] = slip.ship.toYard(slip.at(5, 2, 6)));
+		test.runAtTickTime(100, () -> {
+			// корабль уже повёрнут, и клетки надо брать от двора
+			BlockPos deployer = home[0].west(2);
+			arm(slip, deployer, deployer.below());
+		});
+		test.runAtTickTime(165, () -> {
+			BlockState aboard = slip.level.getBlockState(home[0]);
+			slip.check(slip.ship.turnToWorld(new Vec3(1, 0, 0)).x < 0.5, "корабль не повернулся: бок смотрит на %s, вращается на %s", slip.ship.turnToWorld(new Vec3(1, 0, 0)), slip.ship.body().spin());
+			slip.check(aboard.equals(ashore[0]), "в мире %s, на корабле %s", ashore[0], aboard);
+			slip.done();
+		});
+	}
+
+	private static void arm(Slip slip, BlockPos deployer, BlockPos motor) {
+		if (slip.level.getBlockEntity(deployer) instanceof DeployerBlockEntity one && one.getPlayer() != null) {
+			one.getPlayer().cast().setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CARVED_PUMPKIN));
+			slip.speed(motor, 128);
+		}
+	}
+
+	/** Клей переезжает со своими блоками на корабль и обратно, и он всё тот же один. */
+	@GameTest(maxTicks = 300, skyAccess = true)
+	public void glue_goes_with_its_blocks(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		slip.put(4, 2, 4, Blocks.IRON_BLOCK.defaultBlockState());
+		slip.put(4, 3, 4, Blocks.IRON_BLOCK.defaultBlockState());
+		slip.glue(4, 2, 4, 4, 3, 4);
+		slip.launch(false);
+		test.runAtTickTime(5, () -> {
+			AABB there = new AABB(slip.yard(4, 2, 4)).expandTowards(0, 1, 0);
+			slip.check(glued(slip, there) == 1 && glued(slip, new AABB(slip.at(4, 2, 4))) == 0, "клея на корабле %d, на старом месте %d", glued(slip, there), glued(slip, new AABB(slip.at(4, 2, 4))));
+			try {
+				slip.ship.land();
+			} catch (AssemblyException refused) {
+				throw test.assertionException(refused.reason());
+			}
+		});
+		test.succeedWhen(() -> {
+			slip.check(slip.ship != null && !slip.ship.exists(), "ещё не сел");
+			slip.check(slip.level.getBlockState(slip.at(4, 3, 4)).is(Blocks.IRON_BLOCK), "сел не туда");
+			slip.check(glued(slip, new AABB(slip.at(4, 2, 4)).expandTowards(0, 1, 0)) == 1, "клея на земле %d", glued(slip, new AABB(slip.at(4, 2, 4)).expandTowards(0, 1, 0)));
+		});
+	}
+
+	private static int glued(Slip slip, AABB box) {
+		return slip.level.getEntitiesOfClass(SuperGlueEntity.class, box.deflate(0.1), one -> one.getBoundingBox().equals(box) || one.getBoundingBox().intersects(box.deflate(0.1))).size();
 	}
 }

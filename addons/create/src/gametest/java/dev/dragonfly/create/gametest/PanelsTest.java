@@ -17,6 +17,7 @@ import com.zurrtum.create.foundation.blockEntity.behaviour.BehaviourType;
 import com.zurrtum.create.foundation.blockEntity.behaviour.filtering.ServerFilteringBehaviour;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.Construct;
+import dev.dragonfly.api.device.Devices;
 import dev.dragonfly.create.mixin.world.MechanicalBearingAccessor;
 import java.util.List;
 import java.util.Locale;
@@ -26,6 +27,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
@@ -36,6 +38,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -48,7 +51,8 @@ import net.minecraft.world.phys.Vec3;
  */
 public class PanelsTest implements FabricClientGameTest {
 	private static final BlockPos YARD = new BlockPos(0, -54, 0);
-	private static final BlockPos LINK = YARD.offset(1, 1, 3), CRATE = YARD.offset(3, 1, 3), MOTOR = YARD.offset(5, 1, 3), BEARING = YARD.offset(3, 2, 0);
+	private static final BlockPos LINK = YARD.offset(1, 1, 3), CRATE = YARD.offset(3, 1, 3), MOTOR = YARD.offset(5, 1, 3), BEARING = YARD.offset(3, 2, 0),
+			SEAT = YARD.offset(3, 1, 5), LEVER = YARD.offset(4, 1, 4), CAB = YARD.offset(3, 1, 4);
 	/** Что выставить мотору. */
 	private static final int SPEED = 64;
 
@@ -114,11 +118,52 @@ public class PanelsTest implements FabricClientGameTest {
 				HOME = ship.toYard(YARD).subtract(YARD);
 				((CreativeMotorBlockEntity) minecraft.overworld().getBlockEntity(ship.toYard(MOTOR))).generatedSpeed.setValue(16);
 				ship.body().setVelocity(new Vec3(1.5, 0.4, -1));
-				ship.body().setSpin(new Vec3(3, 6, 2));
+				ship.body().setSpin(new Vec3(1.5, 6, 1));
 			});
 			where = "ship";
 			context.waitTicks(40);
 			panels("emerald", "gold_ingot");
+			seated();
+		}
+
+		/** Сидя достают до рычага и до пульта, корабль слушается клавиш, со стороны всё это видно, а присел — встал. */
+		private void seated() {
+			hold("air");
+			aim(SEAT, state -> new Vec3(0.5, 0.45, 0.5));
+			use(1);
+			check(context.computeOnClient(client -> client.player.isPassenger()), "не сел");
+			context.waitTicks(20);
+			check(context.computeOnClient(client -> client.player.isPassenger()), "сиденье сбросило");
+			aim(LEVER, state -> new Vec3(0.5, 0.2, 0.5));
+			use(1);
+			check(server.computeOnServer(minecraft -> minecraft.overworld().getBlockState(now(minecraft.overworld(), LEVER)).getValue(BlockStateProperties.POWERED)), "до рычага с сиденья не дотянулся");
+			for (CameraType side : new CameraType[] {CameraType.THIRD_PERSON_BACK, CameraType.THIRD_PERSON_FRONT}) {
+				context.runOnClient(client -> client.options.setCameraType(side));
+				context.waitTicks(5);
+				shot("seated-" + side.name().toLowerCase(Locale.ROOT));
+			}
+			context.runOnClient(client -> client.options.setCameraType(CameraType.FIRST_PERSON));
+
+			aim(CAB, state -> new Vec3(0.5, 0.6, 0.5));
+			shot("cab");
+			use(1);
+			double[] pull = new double[2];
+			for (int i = 0; i < 2; i++) {
+				boolean up = i == 0;
+				context.getInput().holdKey(options -> up ? options.keyJump : options.keySprint);
+				context.waitTicks(20);
+				pull[i] = server.computeOnServer(minecraft -> Devices.force(minecraft.overworld(), now(minecraft.overworld(), BEARING), 0));
+				context.getInput().releaseKey(options -> up ? options.keyJump : options.keySprint);
+				context.waitTicks(4);
+			}
+			check(pull[0] * pull[1] < 0, "пульт не правит лопастями: вверх %.0f Н, вниз %.0f Н", pull[0], pull[1]);
+			check(context.computeOnClient(client -> client.player.isPassenger()), "за пультом слетел с сиденья");
+			context.getInput().holdKeyFor(options -> options.keyShift, 3);
+			context.waitTicks(10);
+			check(!context.computeOnClient(client -> client.player.isPassenger()), "не встать");
+			double off = context.computeOnClient(client -> client.player.position().distanceTo(Construct.toWorld(client.level, Vec3.atCenterOf(now(client.level, SEAT)))));
+			check(off < 3, "встал в %.1f от сиденья", off);
+			shot("stood");
 		}
 
 		private void build() {
@@ -127,11 +172,17 @@ public class PanelsTest implements FabricClientGameTest {
 			put(CRATE, "create:creative_crate");
 			put(MOTOR, "create:creative_motor[facing=up]");
 			put(BEARING.below(), "create:creative_motor[facing=up]");
+			// винт на корабле один и сбоку: чтобы штурвал правил им, а не выравнивал им палубу, её держит маховик
+			put(YARD.offset(6, 1, 0), "create:creative_motor[facing=up]");
+			put(YARD.offset(6, 2, 0), "create:flywheel[axis=y]");
 			put(BEARING, "create:mechanical_bearing[facing=up]");
 			put(BEARING.above(), "oak_log");
 			for (Direction side : Direction.Plane.HORIZONTAL) {
 				put(BEARING.above().relative(side), "create:white_sail[facing=up]");
 			}
+			put(SEAT, "create:red_seat");
+			put(LEVER, "lever[face=floor,facing=north]");
+			put(CAB, "create:controls[facing=south]");
 			context.waitTicks(10);
 		}
 

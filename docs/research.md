@@ -626,6 +626,32 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
   реализуют, можно дополнять. Свои данные на корабле — по образцу [Data Attachments](https://docs.fabricmc.net/develop/serialization/data-attachments).
 - **Примеры в документах — из проверяемого кода,** как [у самого Fabric](https://docs.fabricmc.net/contributing).
 
+## Тяга, крылья и штурвал
+
+Искал 28 и 29 декабря 2026.
+
+| Вопрос | Источник | Что взяли |
+|---|---|---|
+| Как тяга зависит от скорости | [NASA: тяга винта](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/propeller-thrust), [модели тяги, Virginia Tech](https://archive.aoe.vt.edu/lutze/AOE3104/thrustmodels.pdf), [MIT](https://web.mit.edu/16.unified/www/SPRING/propulsion/UnifiedPropulsion7/UnifiedPropulsion7.htm) | Кривая «сила от скорости» — ломаная: ею описываются и винт, и ракета, и тормоз |
+| Винт в косом потоке | [Qeios](https://www.qeios.com/read/WG08LV.2/pdf) | Не считаем: берётся скорость вдоль оси |
+| Кому из двигателей сколько тянуть | [Smeur и др., TU Delft, 2017](https://repository.tudelft.nl/record/uuid:54c4659a-3a6d-4d44-873d-aec6ae5e2376), [Petersen и Bodson](https://pubweb.eng.utah.edu/~bodson/pdf/Constrained%20Quadratic%20Programming%20Techniques%20for%20Control%20Allocation.pdf), [обзор, Милан](https://www.politesi.polimi.it/retrieve/59a0459d-020b-404c-aaba-66ad3327a784/2023_04_Tagnin_01.pdf) | Наименьшие квадраты с весами: важному — больший вес |
+| Что важнее, когда сил не хватает | [PX4: смешение](https://docs.px4.io/v1.12/en/concept/mixing), [почему рыскание слабее](https://discuss.px4.io/t/why-px4-uses-both-yaw-weighting-and-different-axis-p-gains-in-attitude-control/49217), [Милан](https://re.public.polimi.it/retrieve/abc699ac-6720-416e-b352-dda4b1567629/MARZF01-23.pdf) | Сначала палуба. Курс, в отличие от дронов, у нас важнее хода: корабль, который не поворачивает, пугает сильнее медленного |
+| Как решать такую задачу без кругов | [qpOASES: идти от решённой задачи к нужной](https://github.com/coin-or/qpOASES), [блочная смена набора, Schofield](https://skoge.folk.ntnu.no/prost/proceedings/acc08/data/papers/0854.pdf) | Путь. Из 4000 случайных задач он решил все, смена набора — все, кроме двух, Ньютон с поиском вдоль шага — кроме 31 |
+| Возврат к горизонту | [ПД на повороте устойчив](https://arxiv.org/pdf/1710.02780), [неявные пружина и затухание, DART](https://dart.readthedocs.io/en/latest/topics/control-theory.html) | Критическое затухание, а сила — для скорости конца подшага |
+
+## Находки ИИ в математике и счёт на железе
+
+Log спросил 29 декабря 2026, не решил ли кто-нибудь из ИИ загадку, полезную нам. Коротко: теоремы нам ускорения не дают, а приёмы счёта — дают.
+
+| Что | Источник | Нам |
+|---|---|---|
+| Матрицы 4×4 за 48 умножений | [arXiv 2609.12027](https://arxiv.org/abs/2609.12027) | Нет: ещё 204 действия вместо 112 всего |
+| A·Aᵀ за 34 умножения | [arXiv 2511.10786](https://arxiv.org/html/2511.10786) | Нет: 141 сложение против 30. На процессоре сложение стоит столько же, сколько умножение |
+| Выпуклые задачи, где набор меняется в одну сторону | [arXiv 2610.07465](https://arxiv.org/abs/2610.07465) | Мысль — да: так устроена раздача тяги |
+| Насколько ИИ верить | [arXiv 2612.05075](https://arxiv.org/abs/2612.05075) | Доказательство — проверять, совет — мерить |
+| Маленькие разложения Холецкого по несколько штук вперемешку | [Lemaitre, Lacassagne](https://largo.lip6.fr/~lacas/Publications/DASIP16.pdf) | Да: авторы ускорились в 6–9 раз. В очереди сразу после API, биты ответа не меняются |
+| Время решает перевозка данных, а не счёт | [CUTh-Solver](https://arxiv.org/pdf/2606.17850), [блоки 3×3 на процессоре](https://www.earthdoc.org/content/papers/10.3997/2214-4609.202637168) | Да: тело занимает 1264 байта, пара касаний 152 — ужать |
+
 ## Рисование в API и Create Fly
 
 - **Игра 1.21.11 рисует узлами:** сначала все складывают, что нарисовать, а команды видеокарте даёт она сама. Так же устроены события у соседей:

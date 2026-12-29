@@ -6,8 +6,10 @@
 mod common;
 use common::*;
 use kernel::rot::Quat;
-use kernel::section::CELLS;
+use kernel::section::{Packed, Section, CELLS};
 use std::time::{Duration, Instant};
+use world::device::{Curve, Medium, Thrust, Wing};
+use world::helm::{Gyro, Helm};
 use world::joint::{Drive, End, Joint};
 use world::slots::Id;
 use world::{Limit, Settings, World};
@@ -201,6 +203,37 @@ fn river(threads: usize) -> World {
     w
 }
 
+/// Корабли висят в воздухе на двигателях: сами по себе — у каждого своя кривая и по четыре крыла на корабль — или по команде штурвала.
+fn fliers(threads: usize, ships: usize, engines: usize, steered: bool) -> World {
+    let mut w = world(threads);
+    w.set_air(world::medium::Air { density: 1.2, wind: [3.0, 0.0, 0.0], ..Default::default() });
+    for at in (-6..7).flat_map(|x| (0..8).flat_map(move |y| (-6..7).map(move |z| [x, y, z]))) {
+        w.put_terrain(at, Section::new(Packed::single(AIR), Vec::new(), w.blocks()));
+    }
+    for i in 0..ships {
+        let id = body(&mut w, &brick([12, 4, 8], PINE), at((i % 5) as f64 * 30.0 - 65.0, 60.0, (i / 5) as f64 * 30.0 - 50.0), Quat::IDENTITY);
+        let weight = 500.0 * 12.0 * 4.0 * 8.0 * 10.0;
+        for k in 0..engines {
+            // парами, напротив друг друга
+            let half = [(k / 2 % 12) as f64 + 0.5, (k / 24) as f64 + 0.5];
+            let place = if k % 2 == 0 { [half[0], 4.0, half[1]] } else { [12.0 - half[0], 4.0, 8.0 - half[1]] };
+            // сам по себе корабль висит, а штурвалу дан запас вдвое
+            let own = weight / engines as f32 * if steered { 2.0 } else { 1.0 };
+            let curve = Curve::new(&[[-10.0, 1.5 * own], [0.0, own], [40.0, 0.0]]).unwrap();
+            fit(&mut w, id, k as u8, Thrust { medium: Medium::Air, curve, obeys: steered.then_some([0.0, 1.0]), ..engine(place, [0.0, 1.0, 0.0], 0.0) });
+        }
+        if steered {
+            fit(&mut w, id, 200, Gyro { most: 1e6, level: true, still: false });
+            fit(&mut w, id, 201, Helm { way: [None, Some(0.5), None], turn: [None, Some(0.1), None], up: Some([0.0, 1.0, 0.0]), pace: 5.0 });
+        } else {
+            for k in 0..4 {
+                fit(&mut w, id, 200 + k, Wing { at: at(k as f64 * 3.0 + 1.5, 2.0, 4.0), normal: [0.0, 1.0, 0.0], area: 6.0, aspect: 6.0, ..Wing::default() });
+            }
+        }
+    }
+    w
+}
+
 /// Сколько стоит шаг существа по наклонной палубе большого корабля.
 fn strolls() {
     let mut w = world(1);
@@ -303,7 +336,11 @@ fn plunge(w: &mut World, id: Id, name: &str) {
 
 fn main() {
     let most = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let scenes: [(&str, fn(usize) -> World); 8] = [("64 корабля", ships), ("те же в воздухе", windy), ("куча из 200", heap), ("куча из разных", jumble), ("20 машин", cars), ("64 лодки", boats), ("лайнер", liner), ("река", river)];
+    let scenes: [(&str, fn(usize) -> World); 11] = [("64 корабля", ships), ("те же в воздухе", windy), ("куча из 200", heap), ("куча из разных", jumble), ("20 машин", cars), ("64 лодки", boats), ("лайнер", liner), ("река", river),
+        ("полёт: 20 кораблей по 16 двигателей", |t| fliers(t, 20, 16, false)),
+        ("полёт: они же со штурвалом", |t| fliers(t, 20, 16, true)),
+        ("полёт: один на сотне винтов со штурвалом", |t| fliers(t, 1, 96, true)),
+    ];
     let only: Vec<String> = std::env::args().skip(1).collect();
     if only.is_empty() || only.iter().any(|o| o == "существо") {
         strolls();
@@ -339,6 +376,7 @@ fn main() {
             }
             times.sort_by(f64::total_cmp);
             let s = w.stats();
+            assert_eq!(s.waiting, 0, "сцена ушла за край загруженного мира");
             println!(
                 "{name}, потоков {threads}: тик {:.3} мс (худший {:.3}); групп {}, касаний {}, решений {}, разложений {}, догадок {}, не сошлось {}",
                 times[times.len() / 2], times[times.len() - 1], s.groups, s.tally.contacts, s.tally.solves, s.tally.factorings, s.tally.guesses, s.tally.unsolved

@@ -294,21 +294,26 @@ impl Body {
             return None;
         }
         let nothing = || Medley { turn: columns(&self.rot.matrix()), whole: [0.0; 36], push: [0.0; 6], mass: [0.0; 36], drift: [0.0; 6] };
-        let Medley { turn, mut whole, mut push, mass, drift } = medley.unwrap_or_else(nothing);
-        if self.devices.is_empty() {
-            return Some(Wade { turn, mass, drift, push: absorb(&whole, &push, &turn, &mut swift.inertia) });
-        }
-        self.engage(ground, sea, &turn, time, &mut whole, &mut push);
+        let Medley { turn, whole, push, mass, drift } = medley.unwrap_or_else(nothing);
+        let push = if self.devices.is_empty() { absorb(&whole, &push, &turn, &mut swift.inertia) } else { self.powered(ground, sea, swift, time, &turn, whole, push) };
+        Some(Wade { turn, mass, drift, push })
+    }
+
+    /// Импульс среды и устройств тела. Отдельная функция — нарочно: встроенная в [`Body::wade`], она так его раздувала, что лодки в реке считались
+    /// на четверть дольше.
+    #[inline(never)]
+    fn powered(&self, ground: &Ground, sea: &mut Sea, swift: &mut Swift, time: f32, turn: &[V3; 3], mut whole: M6, mut push: V6) -> V6 {
+        self.engage(ground, sea, turn, time, &mut whole, &mut push);
         let (velocity, spin) = self.pushed(ground.gravity, time);
         let mut found = [0.0; 6];
         self.pull(sea, time, &whole, &push, |whole, push| {
-            found = absorb(whole, push, &turn, &mut swift.inertia);
+            found = absorb(whole, push, turn, &mut swift.inertia);
             let mut y = swift.inertia.bare(&velocity, &spin);
             add6(&mut y, &found);
             let (velocity, spin) = swift.inertia.moved_by(y);
-            both(&into(&turn, &velocity), &into(&turn, &spin))
+            both(&into(turn, &velocity), &into(turn, &spin))
         });
-        Some(Wade { turn, mass, drift, push: found })
+        found
     }
 
     /// Вода и воздух вокруг тела. `None` — их нет.

@@ -33,6 +33,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BrushableBlock;
 import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.AABB;
@@ -116,6 +117,8 @@ public final class ServerConstruct extends Construct {
 	@Nullable Landing landing;
 	/** Кто её держит грави-пушкой. */
 	@Nullable Grip grip;
+	/** Куда её ведёт чужой мод. */
+	@Nullable Lead lead;
 	/** Закреплена ли она там, где висит, и сменилось ли что-нибудь из этого с тех пор, как рассказали игрокам. */
 	boolean pinned, regripped;
 	/** Волна, которая сейчас по ней идёт, с какого она тика и стоит ли на это время сама конструкция. */
@@ -337,6 +340,16 @@ public final class ServerConstruct extends Construct {
 				level.getChunkSource().addTicketWithRadius(Tickets.LIVE, new ChunkPos(x, z), Tickets.RADIUS);
 			}
 		}
+	}
+
+	/** Занимает и те столбцы, которые понадобятся чужим клеткам, когда они переедут сюда. */
+	void widen(LongSet cells, Placement there) {
+		LongOpenHashSet more = new LongOpenHashSet();
+		cells.forEach(cell -> {
+			long to = there.of(cell);
+			reach(more, BlockPos.getX(to), BlockPos.getZ(to));
+		});
+		more.forEach(this::take);
 	}
 
 	/** Чанки, которые нужны блоку: его собственный и соседний, если блок стоит у самого края. */
@@ -615,6 +628,9 @@ public final class ServerConstruct extends Construct {
 		if (grip != null) {
 			grip.lost();
 		}
+		if (lead != null) {
+			lead.lost();
+		}
 		rig.forget();
 		winds.forget();
 		shielded.clear();
@@ -706,6 +722,13 @@ public final class ServerConstruct extends Construct {
 		if (ready()) {
 			Assembly.allow(who, this);
 			ServerConstructs.of(level).land(this, who, null, false);
+		}
+	}
+
+	@Override
+	public void place(BlockPos block, BlockPos at, Rotation turn) throws AssemblyException {
+		if (ready()) {
+			ServerConstructs.of(level).place(this, new Placement(block, turn, at));
 		}
 	}
 

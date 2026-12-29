@@ -2,6 +2,8 @@ package dev.dragonfly.entity;
 
 import dev.dragonfly.mixin.LevelAccessor;
 import java.io.Serializable;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -34,6 +36,8 @@ public final class Hard {
 	/** Могут ли о таких стукнуться другие и выбирают ли они сами, обо что стукаться. */
 	private static final ClassValue<Boolean> STOPS = answers(Entity::canBeCollidedWith), PICKS = answers(Entity::canCollideWith);
 
+	private static final MethodType ANSWER = MethodType.methodType(boolean.class, Entity.class);
+
 	private Hard() {
 	}
 
@@ -58,7 +62,10 @@ public final class Hard {
 		return found;
 	}
 
-	/** Отвечает ли существо по-своему. Имя метода в собранной игре другое, и знает его только сама ссылка на метод. */
+	/**
+	 * Отвечает ли существо по-своему. Имя метода в собранной игре другое, и знает его только сама ссылка на метод. Ищется один этот метод: {@code
+	 * Class.getMethod} перебирает все, а у чужого существа среди них бывают и клиентские — сервер на таких классах падает.
+	 */
 	private static ClassValue<Boolean> answers(Question question) {
 		String name;
 		try {
@@ -72,9 +79,11 @@ public final class Hard {
 			@Override
 			protected Boolean computeValue(Class<?> type) {
 				try {
-					return type.getMethod(name, Entity.class).getDeclaringClass() != Entity.class;
-				} catch (NoSuchMethodException impossible) {
-					throw new AssertionError(impossible);
+					MethodHandles.Lookup there = MethodHandles.privateLookupIn(type, MethodHandles.lookup());
+					return there.revealDirect(there.findVirtual(type, name, ANSWER)).getDeclaringClass() != Entity.class;
+				} catch (ReflectiveOperationException hidden) {
+					// лишний раз спросить не страшно, не спросить — пройти насквозь
+					return true;
 				}
 			}
 		};

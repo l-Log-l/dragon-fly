@@ -1,6 +1,9 @@
 package dev.dragonfly.client.rope;
 
+import dev.dragonfly.Faults;
+import dev.dragonfly.api.client.RopeLook;
 import dev.dragonfly.api.client.Scene;
+import dev.dragonfly.api.client.SeenRope;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.net.RopeGonePayload;
 import dev.dragonfly.net.RopePayload;
@@ -8,10 +11,13 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectLinkedOpenHashMap;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -21,6 +27,7 @@ public final class ClientRopes {
 	private static final RenderType TYPE = RenderTypes.entitySolid(RopeView.SKIN);
 	/** Столько новых верёвок укладывают за тик: остальные подождут, а не задержат кадр. */
 	private static final int LAYS = 6;
+	private static final Map<Identifier, RopeLook> LOOKS = new ConcurrentHashMap<>();
 	/** Настолько узлы и толщина выступают за её линию. */
 	private static final double EDGE = 0.2;
 
@@ -35,6 +42,21 @@ public final class ClientRopes {
 	private Bumps bumps;
 
 	private ClientRopes() {
+	}
+
+	/** {@link RopeLook#register}. */
+	public static void look(Identifier id, RopeLook look) {
+		LOOKS.put(id, look);
+	}
+
+	/** Кто рисует эту верёвку; {@code null} — мы. */
+	private static @Nullable RopeLook look(ClientRope rope) {
+		return rope.told().look().map(LOOKS::get).orElse(null);
+	}
+
+	/** Чужой вид. Ошибка в нём не должна оборвать кадр. */
+	private static void draw(RopeLook look, Scene scene, List<Vec3> path, boolean bright) {
+		Faults.call(look, () -> look.draw(scene, path, bright));
 	}
 
 	public static ClientRopes get() {
@@ -70,6 +92,11 @@ public final class ClientRopes {
 
 	Collection<ClientRope> all() {
 		return ropes.values();
+	}
+
+	/** Те, что уже легли на место. */
+	public List<SeenRope> seen() {
+		return ropes.values().stream().filter(rope -> rope.curve.size > 1).<SeenRope>map(rope -> rope).toList();
 	}
 
 	List<Whip> whips() {
@@ -117,22 +144,36 @@ public final class ClientRopes {
 		}
 		float part = scene.partialTick();
 		List<ClientRope> seen = new ArrayList<>();
+		ClientRope aimed = RopeHands.get().aimed();
 		for (ClientRope rope : ropes.values()) {
 			rope.show(part);
 			if (rope.curve.size > 1 && scene.sees(rope.curve.box().inflate(EDGE))) {
-				seen.add(rope);
+				RopeLook look = look(rope);
+				if (look == null) {
+					seen.add(rope);
+				} else {
+					draw(look, scene, rope.path(), rope == aimed || rope.bright());
+				}
 			}
 		}
-		whips.forEach(whip -> whip.show(part));
-		if (seen.isEmpty() && whips.isEmpty()) {
+		List<Whip> torn = new ArrayList<>();
+		for (Whip whip : whips) {
+			whip.show(part);
+			RopeLook look = look(whip.rope);
+			if (look == null) {
+				torn.add(whip);
+			} else {
+				draw(look, scene, whip.curve.path(), false);
+			}
+		}
+		if (seen.isEmpty() && torn.isEmpty()) {
 			return;
 		}
 		Vec3 eye = scene.camera().pos;
 		scene.nodes().submitCustomGeometry(scene.poses(), TYPE, (pose, to) -> {
 			RopeView view = new RopeView(to, pose, eye, pixel());
-			ClientRope aimed = RopeHands.get().aimed();
-			seen.forEach(rope -> view.draw(level, rope, rope == aimed));
-			whips.forEach(view::draw);
+			seen.forEach(rope -> view.draw(level, rope, rope == aimed || rope.bright()));
+			torn.forEach(view::draw);
 		});
 	}
 

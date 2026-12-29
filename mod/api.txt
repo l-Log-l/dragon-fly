@@ -12,6 +12,8 @@ public final class dev.dragonfly.api.Blueprint
 	public int size()
 public interface dev.dragonfly.api.Construct
 	public static dev.dragonfly.api.Construct at(net.minecraft.world.level.Level, net.minecraft.core.BlockPos)
+	public static dev.dragonfly.api.Construct at(net.minecraft.world.level.Level, net.minecraft.world.phys.Vec3)
+	public static dev.dragonfly.api.Construct at(net.minecraft.world.level.block.entity.BlockEntity)
 	public static dev.dragonfly.api.Construct under(net.minecraft.world.entity.Entity)
 	public static java.util.List<dev.dragonfly.api.Construct> near(net.minecraft.world.level.Level, net.minecraft.world.phys.AABB)
 	public static java.util.List<dev.dragonfly.api.Construct> all(net.minecraft.world.level.Level)
@@ -21,6 +23,7 @@ public interface dev.dragonfly.api.Construct
 	public static dev.dragonfly.api.Construct fetch(net.minecraft.server.level.ServerLevel, java.util.UUID)
 	public static boolean aboard(net.minecraft.core.BlockPos)
 	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.world.phys.Vec3)
+	public static org.joml.Vector3d toWorld(net.minecraft.world.level.Level, org.joml.Vector3d)
 	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.core.BlockPos)
 	public static net.minecraft.world.phys.BlockHitResult toYard(net.minecraft.world.level.Level, net.minecraft.world.phys.BlockHitResult)
 	public static void among(net.minecraft.world.level.Level, net.minecraft.world.phys.AABB, java.lang.Runnable)
@@ -46,6 +49,10 @@ public interface dev.dragonfly.api.Construct
 	public abstract net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.world.phys.Vec3)
 	public default net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.core.Direction)
 	public abstract net.minecraft.world.phys.Vec3 turnToYard(net.minecraft.world.phys.Vec3)
+	public default org.joml.Vector3d toWorld(org.joml.Vector3d)
+	public default org.joml.Vector3d toYard(org.joml.Vector3d)
+	public default org.joml.Vector3d turnToWorld(org.joml.Vector3d)
+	public default org.joml.Vector3d turnToYard(org.joml.Vector3d)
 	public abstract org.joml.Quaterniondc turn()
 	public abstract org.joml.Matrix4f matrix(net.minecraft.core.BlockPos, net.minecraft.world.phys.Vec3)
 	public abstract net.minecraft.world.phys.AABB bounds()
@@ -63,6 +70,7 @@ public interface dev.dragonfly.api.Construct
 	public abstract dev.dragonfly.api.Construct split(java.lang.Iterable<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
 	public abstract void land() throws dev.dragonfly.api.AssemblyException
 	public abstract void land(net.minecraft.server.level.ServerPlayer) throws dev.dragonfly.api.AssemblyException
+	public abstract void place(net.minecraft.core.BlockPos, net.minecraft.core.BlockPos, net.minecraft.world.level.block.Rotation) throws dev.dragonfly.api.AssemblyException
 	public abstract boolean landing()
 	public abstract void cover(net.minecraft.world.phys.AABB)
 	public abstract void crumble()
@@ -123,6 +131,7 @@ public interface dev.dragonfly.api.ConstructEvents$Protect
 	public abstract void protect(net.minecraft.server.level.ServerLevel, net.minecraft.core.SectionPos, dev.dragonfly.api.Protection)
 public final class dev.dragonfly.api.ConstructEvents$Reason extends java.lang.Enum<dev.dragonfly.api.ConstructEvents$Reason>
 	public static final dev.dragonfly.api.ConstructEvents$Reason LANDED
+	public static final dev.dragonfly.api.ConstructEvents$Reason JOINED
 	public static final dev.dragonfly.api.ConstructEvents$Reason BROKEN
 	public static final dev.dragonfly.api.ConstructEvents$Reason LOST
 	public static final dev.dragonfly.api.ConstructEvents$Reason STORED
@@ -163,6 +172,16 @@ public final class dev.dragonfly.api.Embodied$Limb extends java.lang.Record
 	public float mass()
 	public net.minecraft.world.phys.Vec3 low()
 	public net.minecraft.world.phys.Vec3 high()
+public final class dev.dragonfly.api.Material extends java.lang.Record
+	public dev.dragonfly.api.Material(double, double, double, double)
+	public static dev.dragonfly.api.Material of(net.minecraft.world.level.block.state.BlockState)
+	public final java.lang.String toString()
+	public final int hashCode()
+	public final boolean equals(java.lang.Object)
+	public double mass()
+	public double friction()
+	public double bounce()
+	public double strength()
 public interface dev.dragonfly.api.Protection
 	public static void changed(net.minecraft.server.level.ServerLevel)
 	public abstract void all()
@@ -239,6 +258,7 @@ public interface dev.dragonfly.api.physics.Body
 	public abstract net.minecraft.world.phys.Vec3 center()
 	public abstract net.minecraft.world.phys.Vec3 velocity()
 	public abstract net.minecraft.world.phys.Vec3 spin()
+	public abstract double yields(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)
 	public abstract void applyForce(net.minecraft.world.phys.Vec3)
 	public abstract void applyForce(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)
 	public default void applyForce(net.minecraft.world.phys.Vec3, net.minecraft.core.BlockPos)
@@ -246,6 +266,7 @@ public interface dev.dragonfly.api.physics.Body
 	public abstract void applyImpulse(net.minecraft.world.phys.Vec3)
 	public abstract void applyImpulse(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3)
 	public default void applyImpulse(net.minecraft.world.phys.Vec3, net.minecraft.core.BlockPos)
+	public abstract void lead(net.minecraft.world.phys.Vec3, net.minecraft.world.phys.Vec3, org.joml.Quaterniondc, double)
 	public abstract void setVelocity(net.minecraft.world.phys.Vec3)
 	public abstract void setSpin(net.minecraft.world.phys.Vec3)
 	public abstract double gravity()
@@ -254,6 +275,8 @@ public interface dev.dragonfly.api.physics.Body
 public final class dev.dragonfly.api.physics.Fields
 	public static void wind(dev.dragonfly.api.physics.Fields$Field)
 	public static void pull(dev.dragonfly.api.physics.Fields$Field)
+	public static double air(net.minecraft.world.level.Level, net.minecraft.world.phys.Vec3)
+	public static double gravity(net.minecraft.world.level.Level)
 	public static net.minecraft.world.phys.Vec3 windAt(net.minecraft.server.level.ServerLevel, net.minecraft.world.phys.Vec3)
 public interface dev.dragonfly.api.physics.Fields$Field
 	public abstract net.minecraft.world.phys.Vec3 at(net.minecraft.server.level.ServerLevel, net.minecraft.world.phys.Vec3)
@@ -299,6 +322,8 @@ public interface dev.dragonfly.api.physics.Joint$Plan
 	public abstract dev.dragonfly.api.physics.Joint$Plan strength(double)
 	public abstract dev.dragonfly.api.physics.Joint$Plan strength(double, double)
 	public abstract dev.dragonfly.api.physics.Joint$Plan collide(boolean)
+	public abstract dev.dragonfly.api.physics.Joint$Plan axes(org.joml.Quaterniondc, org.joml.Quaterniondc)
+	public abstract dev.dragonfly.api.physics.Joint$Plan passing()
 	public abstract dev.dragonfly.api.physics.Joint add(net.minecraft.server.level.ServerLevel)
 public final class dev.dragonfly.api.physics.Loss extends java.lang.Enum<dev.dragonfly.api.physics.Loss>
 	public static final dev.dragonfly.api.physics.Loss BROKEN
@@ -318,9 +343,11 @@ public interface dev.dragonfly.api.physics.Rope
 	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.physics.Rope$Gone> GONE
 	public static dev.dragonfly.api.physics.Rope$Plan tie(dev.dragonfly.api.physics.Hook, dev.dragonfly.api.physics.Hook)
 	public static dev.dragonfly.api.physics.Rope get(net.minecraft.server.level.ServerLevel, java.util.UUID)
+	public static dev.dragonfly.api.physics.Rope get(net.minecraft.server.level.ServerLevel, int)
 	public static java.util.List<dev.dragonfly.api.physics.Rope> at(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos)
 	public static java.util.List<dev.dragonfly.api.physics.Rope> of(dev.dragonfly.api.Construct)
 	public abstract java.util.UUID uuid()
+	public abstract int thread()
 	public abstract net.minecraft.server.level.ServerLevel level()
 	public abstract boolean exists()
 	public abstract boolean works()
@@ -343,6 +370,7 @@ public interface dev.dragonfly.api.physics.Rope$Plan
 	public abstract dev.dragonfly.api.physics.Rope$Plan strength(double)
 	public abstract dev.dragonfly.api.physics.Rope$Plan drops(net.minecraft.world.item.ItemStack)
 	public abstract dev.dragonfly.api.physics.Rope$Plan fixed()
+	public abstract dev.dragonfly.api.physics.Rope$Plan look(net.minecraft.resources.Identifier)
 	public abstract dev.dragonfly.api.physics.Rope add(net.minecraft.server.level.ServerLevel)
 public final class dev.dragonfly.api.physics.Way extends java.lang.Enum<dev.dragonfly.api.physics.Way>
 	public static final dev.dragonfly.api.physics.Way X
@@ -380,6 +408,9 @@ public interface dev.dragonfly.api.client.ClientConstructEvents$Draw
 	public abstract void draw(dev.dragonfly.api.client.Scene)
 public interface dev.dragonfly.api.client.ClientConstructEvents$Gone
 	public abstract void gone(dev.dragonfly.api.Construct)
+public interface dev.dragonfly.api.client.RopeLook
+	public static void register(net.minecraft.resources.Identifier, dev.dragonfly.api.client.RopeLook)
+	public abstract void draw(dev.dragonfly.api.client.Scene, java.util.List<net.minecraft.world.phys.Vec3>, boolean)
 public interface dev.dragonfly.api.client.Scene
 	public abstract net.minecraft.client.multiplayer.ClientLevel level()
 	public abstract float partialTick()
@@ -390,3 +421,9 @@ public interface dev.dragonfly.api.client.Scene
 	public abstract boolean sees(net.minecraft.world.phys.AABB)
 	public default void at(net.minecraft.core.BlockPos, java.util.function.Consumer<dev.dragonfly.api.client.Scene>)
 	public abstract void at(net.minecraft.world.phys.Vec3, java.util.function.Consumer<dev.dragonfly.api.client.Scene>)
+public interface dev.dragonfly.api.client.SeenRope
+	public static java.util.List<dev.dragonfly.api.client.SeenRope> all()
+	public static dev.dragonfly.api.client.SeenRope get(int)
+	public abstract int thread()
+	public abstract java.util.List<net.minecraft.world.phys.Vec3> path()
+	public abstract void highlight()

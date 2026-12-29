@@ -1155,6 +1155,13 @@ public class Walking {
 		}
 	}
 
+	/** Конструкция стала частью другой, и все, кто на ней, теперь на той. */
+	public void move(Construct construct, Frame goal, Construct host) {
+		List<Entity> aboard = List.copyOf(riders).stream().filter(entity -> Ride.of(entity) instanceof Ride ride && ride.host == construct.id).toList();
+		land(construct, goal);
+		aboard.forEach(entity -> join(entity, host));
+	}
+
 	/** Дальше существо движется вместе с этой конструкцией. Снаряду достаётся её скорость: он летит сам. */
 	public void join(Entity entity, Construct construct) {
 		Vec3 drift = construct.speed(Figure.pivot(entity));

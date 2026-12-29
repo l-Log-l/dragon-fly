@@ -108,7 +108,7 @@ public final class Rigging {
 		float rest = (float) loose(rope.span(links.world(knot.at())));
 		Knot from = rope.hand == 0 ? knot : rope.tied(), to = rope.hand == 0 ? rope.tied() : knot;
 		ServerRope tied = new ServerRope(UUID.randomUUID(), rope.thread, from.anchor(), to.anchor(), from.kind(), to.kind(), rest, rope.strength, rope.kinks,
-				coil.copyWithCount(1), false);
+				coil.copyWithCount(1), false, null);
 		links.swap(rope, tied);
 		tied.hook(rope.hand, knot);
 		tied.pay(rest);

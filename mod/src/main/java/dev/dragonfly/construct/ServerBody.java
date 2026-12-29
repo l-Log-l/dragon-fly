@@ -1,11 +1,14 @@
 package dev.dragonfly.construct;
 
 import dev.dragonfly.api.physics.Body;
+import dev.dragonfly.engine.EngineWorld;
 import dev.dragonfly.engine.protocol.BodyView;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
 import java.util.function.Consumer;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniondc;
+import org.jspecify.annotations.Nullable;
 
 /** Конструкция глазами физики, какой её видят моды: переводит их меры и места в приказы движку. */
 final class ServerBody implements Body {
@@ -40,6 +43,17 @@ final class ServerBody implements Body {
 	@Override
 	public Vec3 spin() {
 		return construct.spin().scale(180 / Math.PI);
+	}
+
+	@Override
+	public double yields(Vec3 at, Vec3 way) {
+		Vec3 point = place(at), along = Numbers.finite(way, "направление").normalize();
+		if (!construct.ready() || construct.pinned || along.equals(Vec3.ZERO)) {
+			return 0;
+		}
+		EngineWorld engine = constructs().engine();
+		engine.questions().yields(construct.id, Pose.fixed(point.x), Pose.fixed(point.y), Pose.fixed(point.z), (float) along.x, (float) along.y, (float) along.z);
+		return engine.ask().getFloat();
 	}
 
 	// силы
@@ -85,6 +99,13 @@ final class ServerBody implements Body {
 	public void applyImpulse(Vec3 impulse, Vec3 at) {
 		Vec3 kick = Numbers.finite(impulse, "импульс"), point = place(at);
 		move(orders -> orders.strike(construct.id, (float) kick.x, (float) kick.y, (float) kick.z, Pose.fixed(point.x), Pose.fixed(point.y), Pose.fixed(point.z)));
+	}
+
+	@Override
+	public void lead(Vec3 at, Vec3 goal, @Nullable Quaterniondc turn, double push) {
+		if (construct.exists()) {
+			constructs().lead(construct, place(at), place(goal), turn, Math.max(Numbers.finite(push, "ускорение"), 0.1));
+		}
 	}
 
 	// скорости: каждая — сама по себе, а то, что ей в этом же тике уже дали толчки, остаётся при ней

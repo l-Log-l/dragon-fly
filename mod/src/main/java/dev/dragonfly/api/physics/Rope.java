@@ -9,6 +9,7 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.EventFactory;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
@@ -44,6 +45,11 @@ public interface Rope {
 		return ServerRope.get(level, uuid);
 	}
 
+	/** По номеру, которым её называет игрок: {@link #thread}. {@code null} — такой нет. */
+	static @Nullable Rope get(ServerLevel level, int thread) {
+		return ServerRope.get(level, thread);
+	}
+
 	/** Какие привязаны к этому блоку мира или конструкции. */
 	static List<Rope> at(ServerLevel level, BlockPos pos) {
 		return ServerRope.at(level, pos);
@@ -56,6 +62,9 @@ public interface Rope {
 
 	/** Постоянный номер: тот же и после перезапуска. */
 	UUID uuid();
+
+	/** Номер, под которым её сейчас знают игроки: по нему её найдёт {@code SeenRope}. После перезапуска он другой. */
+	int thread();
 
 	ServerLevel level();
 
@@ -126,6 +135,11 @@ public interface Rope {
 
 		/** Закреплена намертво: игроки её не отвяжут, не подтянут и не перережут, и огонь её не берёт. Порваться она всё равно может. */
 		Plan fixed();
+
+		/**
+		 * Как она выглядит: рисует её тот, кто у игрока назвался этим именем, — {@code RopeLook.register}. Сначала — обычная пеньковая.
+		 */
+		Plan look(Identifier look);
 
 		/**
 		 * Привязывает.

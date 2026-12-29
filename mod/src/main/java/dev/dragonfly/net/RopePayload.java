@@ -3,6 +3,7 @@ package dev.dragonfly.net;
 import dev.dragonfly.construct.Knot;
 import io.netty.buffer.ByteBuf;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.IntFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -27,8 +28,9 @@ import org.joml.Vector3fc;
  * @param rest   сколько её выдано, блоков
  * @param strain как сильно она натянута: 1 — вот-вот лопнет
  * @param fixed  руками её не взять: так велел мод
+ * @param look   кто её рисует, если не основа
  */
-public record RopePayload(int thread, int step, int holder, int hand, Knot.Kind from, Knot.Kind to, List<Node> nodes, float rest, float strain, boolean fixed) implements CustomPacketPayload {
+public record RopePayload(int thread, int step, int holder, int hand, Knot.Kind from, Knot.Kind to, List<Node> nodes, float rest, float strain, boolean fixed, Optional<Identifier> look) implements CustomPacketPayload {
 	/**
 	 * @param cell клетка мира или двора
 	 * @param off  место от её угла, блоков
@@ -57,7 +59,7 @@ public record RopePayload(int thread, int step, int holder, int hand, Knot.Kind 
 	public static final StreamCodec<ByteBuf, RopePayload> CODEC = StreamCodec.composite(ByteBufCodecs.VAR_INT, RopePayload::thread, ByteBufCodecs.VAR_INT, RopePayload::step,
 			ByteBufCodecs.INT, RopePayload::holder, ByteBufCodecs.VAR_INT, RopePayload::hand, KNOT, RopePayload::from, KNOT, RopePayload::to,
 			Node.CODEC.apply(ByteBufCodecs.list()), RopePayload::nodes, ByteBufCodecs.FLOAT, RopePayload::rest, ByteBufCodecs.FLOAT, RopePayload::strain,
-			ByteBufCodecs.BOOL, RopePayload::fixed, RopePayload::new);
+			ByteBufCodecs.BOOL, RopePayload::fixed, ByteBufCodecs.optional(Identifier.STREAM_CODEC), RopePayload::look, RopePayload::new);
 
 	/** Не отличить ли её на вид от этой. Где рука, игрок знает и сам. */
 	public boolean like(RopePayload other) {

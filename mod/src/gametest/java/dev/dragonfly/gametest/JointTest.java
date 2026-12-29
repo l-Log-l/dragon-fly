@@ -1,5 +1,6 @@
 package dev.dragonfly.gametest;
 
+import static dev.dragonfly.gametest.Shipyard.WIDE;
 import static dev.dragonfly.gametest.Shipyard.assemble;
 import static dev.dragonfly.gametest.Shipyard.check;
 import static dev.dragonfly.gametest.Shipyard.fill;
@@ -14,9 +15,11 @@ import dev.dragonfly.api.Blueprint;
 import dev.dragonfly.api.Construct;
 import dev.dragonfly.api.physics.Hook;
 import dev.dragonfly.api.physics.Joint;
+import dev.dragonfly.api.physics.Joint.Plan;
 import dev.dragonfly.api.physics.Loss;
 import dev.dragonfly.api.physics.Motor;
 import dev.dragonfly.api.physics.Way;
+import dev.dragonfly.construct.Placement;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import java.util.ArrayList;
@@ -31,8 +34,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 
@@ -109,6 +118,78 @@ public class JointTest {
 				stands(test, "край", door, edge, 5, 2, 4, 0.01);
 				check(test, door.asleep(), "закрытая дверь не спит");
 				lost(test, hinge);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Рука ведёт корабль за край к идущей цели, поворачивает и держит ровно; перестали звать — он падает. */
+	@GameTest(maxTicks = 200, structure = WIDE, skyAccess = true)
+	public void a_hand_leads_a_ship(GameTestHelper test) {
+		fill(test, 3, 1, 3, 7, 1, 4, Blocks.OAK_PLANKS);
+		ServerConstruct ship = assemble(test, 3, 1, 3, 7, 1, 4);
+		BlockPos edge = inYard(test, ship, 3, 1, 3);
+		Vec3 goal = Vec3.atCenterOf(at(test, 8, 5, 8));
+		Quaterniond turn = new Quaterniond().rotateY(1).rotateX(0.3);
+		live(test, ship, t -> {
+			if (t <= 100) {
+				Vec3 now = goal.add(t * 0.05, 0, 0);
+				ship.body().lead(Vec3.atCenterOf(edge), now, turn, 40);
+				if (t > 60) {
+					double off = ship.toWorld(edge).distanceTo(now), left = Math.toDegrees(ship.turn().difference(turn, new Quaterniond()).angle());
+					check(test, off < 0.15 && Math.min(left, 360 - left) < 1, "на тике %d в %.3f от цели, недовернул %.2f°", t, off, Math.min(left, 360 - left));
+				}
+			} else if (t == 110) {
+				check(test, ship.velocity().y < -2, "отпустили, а не падает: %s", ship.velocity());
+				test.succeed();
+			}
+		});
+	}
+
+	/** Стыковка: оси назвали сами, и соединение стягивает корабли крючок к крючку. А потом один становится частью другого вместе с грузом и свиньёй. */
+	@GameTest(maxTicks = 160, skyAccess = true)
+	public void a_ship_docks_and_becomes_part_of_the_other(GameTestHelper test) {
+		fill(test, 1, 3, 1, 3, 3, 3, Blocks.OAK_PLANKS);
+		fill(test, 5, 4, 5, 6, 4, 6, Blocks.SPRUCE_PLANKS);
+		test.setBlock(5, 5, 5, Blocks.CHEST);
+		((ChestBlockEntity) test.getLevel().getBlockEntity(at(test, 5, 5, 5))).setItem(3, new ItemStack(Items.DIAMOND, 7));
+		ServerConstruct host = assemble(test, 1, 3, 1, 3, 3, 3), guest = assemble(test, 5, 4, 5, 6, 5, 6);
+		host.body().setGravity(0);
+		guest.body().setGravity(0);
+		BlockPos gate = inYard(test, host, 3, 3, 2), nose = inYard(test, guest, 5, 4, 6), chest = inYard(test, guest, 5, 5, 5), deck = inYard(test, guest, 6, 4, 5);
+		Mob pig = test.spawnWithNoFreeWill(EntityType.PIG, new Vec3(1.5, 1.01, 6.5));
+		// пристать гость должен южной гранью, то есть повернувшись на четверть
+		Plan plan = Joint.custom(Hook.block(gate, Direction.EAST), Hook.block(nose, Direction.SOUTH)).axes(null, new Quaterniond().rotateY(Math.PI / 2)).passing();
+		for (Way way : Way.values()) {
+			plan.motor(way, Motor.spring(0, 1.5, 1));
+		}
+		Joint dock = plan.add(test.getLevel());
+		live(test, host, t -> {
+			if (t == 80) {
+				Vec3 on = guest.toWorld(deck);
+				pig.teleportTo(on.x, on.y + 0.52, on.z);
+			} else if (t == 100) {
+				check(test, dock.works() && Math.abs(dock.position(Way.X)) < 0.02 && Math.abs(dock.position(Way.TURN_Y)) < 0.5, "не сошлись: %.3f блока, %.2f°", dock.position(Way.X), dock.position(Way.TURN_Y));
+				// свинья шире блока: она может стоять и на стыке
+				check(test, Construct.under(pig) != null, "свинья не на палубе");
+				Vec3 was = guest.toWorld(chest), stood = pig.position();
+				double mass = host.body().mass() + guest.body().mass();
+				BlockPos there = BlockPos.containing(host.toYard(guest.toWorld(nose)));
+				Rotation turn = Rotation.CLOCKWISE_90;
+				BlockPos box = new BlockPos(new Placement(nose, turn, there).of(chest));
+				try {
+					guest.place(nose, there, turn);
+				} catch (AssemblyException refused) {
+					throw test.assertionException(refused.reason());
+				}
+				check(test, !guest.exists() && host.cells().size() == 9 + 5, "блоков %d", host.cells().size());
+				check(test, host.level().getBlockEntity(box) instanceof ChestBlockEntity one && one.getItem(3).getCount() == 7, "в сундуке пусто");
+				check(test, host.toWorld(box).distanceTo(was) < 0.05, "сундук прыгнул на %.3f", host.toWorld(box).distanceTo(was));
+				check(test, Construct.under(pig) == host && pig.position().distanceTo(stood) < 0.05, "свинья не там: %s", pig.position().subtract(stood));
+				near(test, "вес", mass, 1, mass);
+			} else if (t == 104) {
+				check(test, host.velocity().length() < 0.2 && Construct.under(pig) == host, "после стыковки дёрнулся: %s", host.velocity());
+				check(test, !dock.works(), "держит корабль за самого себя");
 				test.succeed();
 			}
 		});

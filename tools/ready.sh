@@ -8,6 +8,7 @@
 #
 # show+sodium, show+iris, light@probe, :create — как в tools/scenes.sh; WITH=sodium,iris,lithium — эти моды всем, и серверу, и обычному запуску.
 # ADD=чужой.jar — вместе с чужим модом; JUST=1 — только названные сцены; save.1 save.2 — одна и та же сцена дважды.
+# JUST=plain — только обычный запуск до меню, со временем про запас: рядом с игрой Log 45 секунд ему мало.
 # TIMES=9 — только сервер, девять раз, по три сразу: так ловят то, что падает не всегда. Журналы — server-1.log, server-2.log…
 #
 # Нужны WSL, а в нём openjdk-21-jre-headless, xvfb, xauth, libgl1-mesa-dri, libglx-mesa0, python3. Всё своё лежит в ~/dragonfly-ready.
@@ -133,7 +134,10 @@ if [ -n "${TIMES:-}" ]; then
   gather
   exit $failed
 fi
-if [ -z "${JUST:-}" ]; then
+if [ "${JUST:-}" = plain ]; then
+  client plain 100 & runs+=($!)
+  gather
+elif [ -z "${JUST:-}" ]; then
   server & runs+=($!)
   client plain 45 & runs+=($!)
   gather

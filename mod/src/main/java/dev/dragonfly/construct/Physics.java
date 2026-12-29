@@ -128,8 +128,15 @@ public final class Physics implements AutoCloseable, Report.Listener {
 		}
 	}
 
+	/** Плотность воздуха на этой высоте, в долях плотности у моря Верхнего мира. Та же формула, что у движка. */
+	public static double air(Level level, double y) {
+		Dimensions.Climate climate = Dimensions.of(level);
+		double part = 1 - Math.clamp((y - level.getSeaLevel()) * climate.thinning(), -16, 32) / 32;
+		return climate.air() * Math.pow(part, 32);
+	}
+
 	/** Тяготение для конструкций этого измерения, блоков/с². Существ оно не касается: их водит игра. */
-	static float gravity(Level level) {
+	public static float gravity(Level level) {
 		return (float) (gravity(Tuning.GRAVITY.get()) * Dimensions.of(level).gravity());
 	}
 

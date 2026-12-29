@@ -60,6 +60,12 @@ public final class Frame {
 		return new Vec3(m.m00 * dx + m.m01 * dy + m.m02 * dz, m.m10 * dx + m.m11 * dy + m.m12 * dz, m.m20 * dx + m.m21 * dy + m.m22 * dz);
 	}
 
+	/** Поза того, кто стоит на этой конструкции и чья поза на ней — {@code inner}. */
+	public Frame within(Frame inner) {
+		Vec3 at = out(inner.x, inner.y, inner.z);
+		return new Frame(at.x, at.y, at.z, turn.mul(inner.turn, new Quaterniond()));
+	}
+
 	/** Направление конструкции — в мире. */
 	public Vec3 turnOut(Vec3 way) {
 		Matrix3d m = matrix;

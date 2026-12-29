@@ -14,6 +14,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniond;
 import org.joml.Quaterniondc;
+import org.jspecify.annotations.Nullable;
 
 /** Шарнир, который только задумали. */
 public final class JointPlan implements Joint.Plan {
@@ -27,6 +28,9 @@ public final class JointPlan implements Joint.Plan {
 	private final Map<Way, Servo> motors = new EnumMap<>(Way.class);
 	private float force = Float.MAX_VALUE, torque = Float.MAX_VALUE;
 	private Optional<Boolean> collide = Optional.empty();
+	/** Оси, которые каждая половина назвала сама; {@code null} — нуль там, где всё стоит сейчас. */
+	private Quaterniondc @Nullable [] own;
+	private boolean passing;
 
 	private JointPlan(ServerJoint.Kind kind, Hook a, Hook b, Quaterniondc axes, Way... loose) {
 		this.kind = kind;
@@ -128,6 +132,25 @@ public final class JointPlan implements Joint.Plan {
 	}
 
 	@Override
+	public JointPlan axes(@Nullable Quaterniondc a, @Nullable Quaterniondc b) {
+		own = new Quaterniondc[] {unit(a), unit(b)};
+		return this;
+	}
+
+	private static Quaterniondc unit(@Nullable Quaterniondc turn) {
+		if (turn != null && !(turn.isFinite() && turn.lengthSquared() > 1e-12)) {
+			throw new IllegalArgumentException("Не поворот: " + turn);
+		}
+		return turn == null ? STRAIGHT : new Quaterniond(turn).normalize();
+	}
+
+	@Override
+	public JointPlan passing() {
+		passing = true;
+		return this;
+	}
+
+	@Override
 	public Joint add(ServerLevel level) {
 		Links links = ServerConstructs.of(level).links();
 		boolean holds = links.holds(a.pos()) && links.holds(b.pos());
@@ -135,10 +158,18 @@ public final class JointPlan implements Joint.Plan {
 		Vec3 world = Constructs.toWorld(level, at);
 		BlockPos from = a.pos() == null ? BlockPos.containing(at) : a.pos(), to = b.pos() == null ? BlockPos.containing(world) : b.pos();
 		// оси второго конца сейчас смотрят туда же, куда и первого: отсюда и считается нуль
-		Quaterniond turn = turn(level, to).conjugate().mul(turn(level, from)).mul(axes);
-		ServerJoint joint = new ServerJoint(UUID.randomUUID(), kind, Anchor.of(from, at, axes, a.pos() == null),
-				Anchor.of(to, Constructs.beside(level, world, Vec3.atCenterOf(to)), turn, b.pos() == null),
+		Quaterniondc first = axes, second = turn(level, to).conjugate().mul(turn(level, from)).mul(axes);
+		Vec3 there = world;
+		if (own != null) {
+			first = own[0].mul(axes, new Quaterniond());
+			second = own[1].mul(axes, new Quaterniond());
+			there = Constructs.toWorld(level, b.at());
+			to = b.pos() == null ? BlockPos.containing(there) : to;
+		}
+		ServerJoint joint = new ServerJoint(UUID.randomUUID(), kind, Anchor.of(from, at, first, a.pos() == null),
+				Anchor.of(to, Constructs.beside(level, there, Vec3.atCenterOf(to)), second, b.pos() == null),
 				ways, motors, force, torque, collide, List.of(0f, 0f, 0f, 0f, 0f, 0f));
+		joint.passing = passing;
 		links.add(joint, holds);
 		return joint;
 	}

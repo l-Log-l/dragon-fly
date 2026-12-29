@@ -13,6 +13,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.ApiStatus;
+import org.joml.Quaterniondc;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -179,6 +180,20 @@ public interface Joint {
 		 * А когда садится одна из двух соединённых конструкций, для другой ничего не меняется: блоков севшей она по-прежнему не замечает.
 		 */
 		Plan collide(boolean collide);
+
+		/**
+		 * Говорит, как стоят оси у каждой половины, в её собственных осях. Тогда нуль — не там, где всё стояло, а там, где сойдутся и крючки, и оси: соединение
+		 * само стянет туда половины. Без этого нуль — нынешнее место, и рывка не бывает.
+		 *
+		 * @param a повёрнуты ли оси относительно осей того, на чём первый крючок; {@code null} — никак
+		 * @param b то же для второго
+		 */
+		Plan axes(@Nullable Quaterniondc a, @Nullable Quaterniondc b);
+
+		/**
+		 * Не записывать на диск: после перезапуска его не будет. Для того, что ваш блок или предмет ведёт сам и сам же заводит заново: рука, посох, стыковка.
+		 */
+		Plan passing();
 
 		/**
 		 * Соединяет.

@@ -101,6 +101,8 @@ public final class ServerJoint extends Link implements Joint {
 	private final float mostForce, mostTorque;
 	/** Сталкиваются ли половины; пусто — смотря что это. */
 	private final Optional<Boolean> collide;
+	/** Не записывать на диск: его ведёт мод и заведёт заново сам. */
+	boolean passing;
 
 	/** На столько коробка севшей конструкции шире её самой, блоков: чтобы и вплотную к борту деталь его не задевала. */
 	private static final double HEM = 0.125;

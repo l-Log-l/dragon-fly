@@ -103,7 +103,7 @@ final class Landing {
 	}
 
 	/** Какая клетка не встаёт на это место; -1 — встают все. */
-	private static int blocked(ServerLevel level, long[] cells, Placement there, @Nullable ServerPlayer who, int first) {
+	static int blocked(ServerLevel level, long[] cells, Placement there, @Nullable ServerPlayer who, int first) {
 		for (int i = 0; i < cells.length; i++) {
 			int next = i + first < cells.length ? i + first : i + first - cells.length;
 			if (!free(level, there.of(BlockPos.of(cells[next])), who)) {

@@ -123,6 +123,8 @@ public final class ConstructEvents {
 	public enum Reason {
 		/** Её блоки снова стали блоками мира. */
 		LANDED,
+		/** Её {@linkplain Construct#place поставили} на другую: теперь она — часть той. */
+		JOINED,
 		/** Не осталось ни одного блока. */
 		BROKEN,
 		/** Упала в пустоту под миром. */

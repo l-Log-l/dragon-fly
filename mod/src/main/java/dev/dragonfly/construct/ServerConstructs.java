@@ -74,6 +74,7 @@ import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniondc;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -224,6 +225,25 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	/** Моторы, чтобы её вести. */
 	Tow tow(ServerConstruct construct) {
 		return new Tow(this, construct, handles.next());
+	}
+
+	/** Ведёт её точку к этой цели; забудут позвать снова — отпустит. Кого несут грави-пушкой, того другим не отдают. */
+	void lead(ServerConstruct construct, Vec3 at, Vec3 goal, @Nullable Quaterniondc turn, double push) {
+		if (construct.pinned || construct.grip != null || construct.frozen() || !construct.embodied() || construct.mass() == 0 || !runs()) {
+			return;
+		}
+		letGo(construct);
+		if (construct.lead == null) {
+			construct.lead = new Lead(tow(construct));
+		}
+		construct.lead.pull(at, goal, turn, push);
+	}
+
+	private void unlead(ServerConstruct construct) {
+		if (construct.lead != null) {
+			construct.lead.release();
+			construct.lead = null;
+		}
 	}
 
 	/** Эти моторы больше не нужны. */
@@ -433,6 +453,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		links().leaves(construct.plot);
 		letGo(construct);
 		grips.release(construct);
+		unlead(construct);
 		watching.vanish(construct);
 		if (construct.embodied()) {
 			physicsNow().orders().remove(construct.id);
@@ -617,6 +638,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (pinned) {
 			letGo(construct);
 			grips.release(construct);
+			unlead(construct);
 			construct.motion(Vec3.ZERO, Vec3.ZERO);
 			construct.moved = true;
 			motion(construct, Vec3.ZERO, Vec3.ZERO);
@@ -645,6 +667,59 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		discard(construct);
 		cargo.announce();
 		vanished(construct, Reason.LANDED);
+	}
+
+	/**
+	 * Ставит конструкцию сюда сразу, не подводя: в мир или на другую конструкцию.
+	 *
+	 * @param goal куда едут её клетки — в мир или на чужое место двора
+	 * @throws AssemblyException место занято, не загружено или это она сама
+	 */
+	public void place(ServerConstruct construct, Placement goal) throws AssemblyException {
+		BlockPos at = new BlockPos(goal.to());
+		// поза корабля — это где окажется его нуль
+		goal = new Placement(construct.zero, goal.turn(), goal.of(construct.zero));
+		ServerConstruct host = at(level, at);
+		if (host == construct || Yard.contains(at) && (host == null || !host.ready())) {
+			throw Assembly.refusal("nothing");
+		}
+		ConstructEvents.FOLD.invoker().fold(construct);
+		tell(construct);
+		if (host != null) {
+			host.widen(construct.cells(), goal);
+			load(host);
+		}
+		if (Landing.blocked(level, construct.cells().toLongArray(), goal, null, 0) >= 0) {
+			throw Assembly.refusal("no_space");
+		}
+		letGo(construct);
+		if (host == null) {
+			land(construct, goal);
+		} else {
+			join(construct, host, goal);
+		}
+	}
+
+	/** Блоки одной переходят на другую, а с ними и те, кто на ней стоит, и её доля общего хода. */
+	private void join(ServerConstruct construct, ServerConstruct host, Placement goal) {
+		letGo(host);
+		construct.fit(Rooms.ask(engine(), construct));
+		construct.weigh();
+		host.weigh();
+		double share = construct.weight() / Math.max(construct.weight() + host.weight(), 1e-6);
+		Vec3 pace = host.velocity().lerp(construct.velocity(), share), spin = host.spin();
+		Cargo cargo = new Cargo(level, construct.cells());
+		cargo.put(goal);
+		trail().ashore(construct.plot, goal);
+		walking.move(construct, host.frame().within(goal.moved(host.zero.multiply(-1)).frame()), host);
+		discard(construct);
+		cargo.announce();
+		tell(host);
+		if (!host.pinned) {
+			host.motion(pace, spin);
+			motion(host, pace, spin);
+		}
+		vanished(construct, Reason.JOINED);
 	}
 
 	/** Где стоит конструкция, которая недавно стала блоками мира; {@code null} — такой не было. Клиент мог об этом ещё не узнать. */
@@ -724,6 +799,11 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 				}
 			}
 			grips.tick();
+			for (ServerConstruct construct : List.copyOf(all())) {
+				if (construct.lead != null && !construct.lead.holds()) {
+					unlead(construct);
+				}
+			}
 			landed.values().removeIf(one -> one.until < level.getGameTime());
 			List.copyOf(all()).forEach(construct -> construct.tide.tick());
 			for (ServerConstruct construct : List.copyOf(all())) {

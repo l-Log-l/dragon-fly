@@ -4,6 +4,7 @@ import dev.dragonfly.net.RopeGonePayload;
 import dev.dragonfly.net.RopePayload;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -105,7 +106,7 @@ final class Strands {
 		HeldRope held = cord instanceof HeldRope one ? one : null;
 		float strain = cord.handle == 0 || cord.strength == Float.MAX_VALUE ? 0 : Math.min(cord.tension / cord.strength, 1);
 		return new RopePayload(cord.thread, constructs.step(), held == null ? -1 : held.holder.getId(), held == null ? 0 : held.hand, cord.kind(0), cord.kind(1), nodes, cord.rest, strain,
-				cord instanceof ServerRope rope && rope.fixed);
+				cord instanceof ServerRope rope && rope.fixed, cord instanceof ServerRope rope ? Optional.ofNullable(rope.look) : Optional.empty());
 	}
 
 	/** Верёвки сейчас не станет. {@code at} — где она разошлась, в мире; {@code null} — её просто убрали. */

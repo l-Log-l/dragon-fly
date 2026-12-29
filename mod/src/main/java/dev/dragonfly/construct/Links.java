@@ -91,7 +91,7 @@ final class Links {
 	/** Все шарниры, какими они стали к этой минуте. */
 	List<ServerJoint> joints() {
 		remember();
-		return only(ServerJoint.class).toList();
+		return only(ServerJoint.class).filter(joint -> !joint.passing).toList();
 	}
 
 	/** Все завязанные верёвки. */

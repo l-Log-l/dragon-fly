@@ -1,5 +1,6 @@
 package dev.dragonfly.client.rope;
 
+import dev.dragonfly.api.client.SeenRope;
 import dev.dragonfly.client.ClientConstruct;
 import dev.dragonfly.client.ClientConstructs;
 import dev.dragonfly.construct.Knot;
@@ -7,6 +8,7 @@ import dev.dragonfly.net.RopePayload;
 import dev.dragonfly.yard.Yard;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
@@ -18,7 +20,7 @@ import org.joml.Vector3f;
 import org.jspecify.annotations.Nullable;
 
 /** Верёвка у игрока. Где её узлы и изгибы, говорит сервер, а как она между ними висит, решается здесь. */
-final class ClientRope {
+final class ClientRope implements SeenRope {
 	/** Толщина, блоков: та же, что у движка. */
 	static final double THICK = 1 / 8.0;
 	/** Какой длины звено и сколько их бывает в пролёте. */
@@ -38,6 +40,11 @@ final class ClientRope {
 
 	/** Какой её видно: места точек в мире, сколько верёвки до каждой и сколько там света. */
 	static final class Curve {
+		/** Все точки по порядку, в мире. */
+		List<Vec3> path() {
+			return IntStream.range(0, size).mapToObj(this::at).toList();
+		}
+
 		/** Угол между звеньями скругляют, когда косинус поворота меньше первого, а от второго — вовсю: дугой в такую долю каждого из звеньев. */
 		private static final double ROUND = 0.96, SHARP = 0.7, ARC = 0.42;
 		int size;
@@ -118,6 +125,8 @@ final class ClientRope {
 	private int[][] lights = {};
 	/** Сколько тиков она живёт и сколько из них подряд не шевелится. */
 	private int age, still;
+	/** До какого тика она подсвечена по просьбе мода. */
+	private int bright = -1;
 	/** Какой её видели в последнем кадре; пустая — её не видно. */
 	final Curve curve = new Curve();
 	/** Место под точки одного пролёта. */
@@ -128,6 +137,25 @@ final class ClientRope {
 	ClientRope(ClientLevel level, RopePayload told) {
 		this.level = level;
 		this.told = told;
+	}
+
+	@Override
+	public int thread() {
+		return told.thread();
+	}
+
+	@Override
+	public void highlight() {
+		bright = age + 1;
+	}
+
+	boolean bright() {
+		return bright >= age;
+	}
+
+	@Override
+	public List<Vec3> path() {
+		return curve.path();
 	}
 
 	RopePayload told() {

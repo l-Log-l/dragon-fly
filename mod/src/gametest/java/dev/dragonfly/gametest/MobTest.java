@@ -14,10 +14,12 @@ import static dev.dragonfly.gametest.Shipyard.put;
 import static dev.dragonfly.gametest.Shipyard.steer;
 import static dev.dragonfly.gametest.Shipyard.voyage;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.entity.Course;
 import dev.dragonfly.entity.Figure;
+import dev.dragonfly.entity.Hard;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.gametest.mixin.MobAccessor;
 import dev.dragonfly.yard.Yard;
@@ -27,6 +29,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
@@ -36,10 +39,12 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.util.LandRandomPos;
 import net.minecraft.world.entity.animal.bee.Bee;
 import net.minecraft.world.entity.animal.feline.Cat;
+import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -52,6 +57,30 @@ import net.minecraft.world.phys.Vec3;
 /** Мобы на кораблях: путь по палубе, причал, кровати, ульи, двери и хозяева. Сервер, без окна. */
 public class MobTest {
 	private static final int DECK = 3;
+
+	/** Существо чужого мода: в его классе есть метод для рисования, а такого класса на сервере нет. */
+	private static final class Painted extends Pig {
+		Painted(Level level) {
+			super(EntityType.PIG, level);
+		}
+
+		@SuppressWarnings("unused")
+		public void draw(PoseStack pose) {
+			pose.pushPose();
+		}
+	}
+
+	/** Кто твёрдый, основа узнаёт, не трогая остальных методов: иначе сервер падал, едва такое существо появлялось. */
+	@GameTest
+	public void a_mob_that_knows_of_drawing_comes_to_the_server(GameTestHelper test) {
+		Painted mob = new Painted(test.getLevel());
+		mob.setPos(test.absoluteVec(new Vec3(2, 2, 2)));
+		check(test, test.getLevel().addFreshEntity(mob), "существо не появилось");
+		check(test, !Hard.is(mob), "о свинью стукаются");
+		check(test, Hard.is(EntityType.SHULKER.create(test.getLevel(), EntitySpawnReason.COMMAND)), "сквозь шалкера проходят");
+		mob.discard();
+		test.succeed();
+	}
 
 	/** Палуба 12×9, поперёк — стена в два блока с проходом у дальнего края. */
 	private static ServerConstruct maze(GameTestHelper test) {

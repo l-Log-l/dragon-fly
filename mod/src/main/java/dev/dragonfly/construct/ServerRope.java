@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityType;
@@ -54,9 +55,10 @@ public final class ServerRope extends Cord implements Rope {
 			Kink.CODEC.listOf().optionalFieldOf("kinks", List.of()).forGetter(rope -> rope.kinks),
 			// предмет из мода, которого больше нет, верёвку с собой не заберёт
 			ItemStack.CODEC.lenientOptionalFieldOf("drops").forGetter(rope -> rope.drops.isEmpty() ? Optional.empty() : Optional.of(rope.drops)),
-			Codec.BOOL.optionalFieldOf("fixed", false).forGetter(rope -> rope.fixed)
-	).apply(i, (uuid, a, b, kindA, kindB, rest, strength, winch, kinks, drops, fixed) -> {
-		ServerRope rope = new ServerRope(uuid, spin(), a, b, kindA, kindB, rest, strength, kinks, drops.orElse(ItemStack.EMPTY), fixed);
+			Codec.BOOL.optionalFieldOf("fixed", false).forGetter(rope -> rope.fixed),
+			Identifier.CODEC.optionalFieldOf("look").forGetter(rope -> Optional.ofNullable(rope.look))
+	).apply(i, (uuid, a, b, kindA, kindB, rest, strength, winch, kinks, drops, fixed, look) -> {
+		ServerRope rope = new ServerRope(uuid, spin(), a, b, kindA, kindB, rest, strength, kinks, drops.orElse(ItemStack.EMPTY), fixed, look.orElse(null));
 		rope.winch = winch.orElse(null);
 		return rope;
 	}));
@@ -65,15 +67,22 @@ public final class ServerRope extends Cord implements Rope {
 	private final ItemStack drops;
 	/** Закреплена ли она намертво: ни игроку, ни огню с ней ничего не сделать. */
 	final boolean fixed;
+	/** Кто её рисует; {@code null} — сама основа. */
+	final @Nullable Identifier look;
 	/** До какого тика её тянут или травят руками; 0 — никто. */
 	private long hauled;
 	/** Где её разрезали и где упадёт моток; {@code null} — решится само. */
 	private @Nullable Vec3 split, falls;
 
-	ServerRope(UUID uuid, int thread, Anchor a, Anchor b, Knot.Kind kindA, Knot.Kind kindB, float rest, float strength, List<Kink> kinks, ItemStack drops, boolean fixed) {
+	ServerRope(UUID uuid, int thread, Anchor a, Anchor b, Knot.Kind kindA, Knot.Kind kindB, float rest, float strength, List<Kink> kinks, ItemStack drops, boolean fixed, @Nullable Identifier look) {
 		super(uuid, thread, a, b, kindA, kindB, rest, strength, kinks);
 		this.drops = drops;
 		this.fixed = fixed;
+		this.look = look;
+	}
+
+	public static @Nullable Rope get(ServerLevel level, int thread) {
+		return ServerConstructs.of(level).links().ropes().stream().filter(rope -> rope.thread == thread).findFirst().orElse(null);
 	}
 
 	public static @Nullable Rope get(ServerLevel level, UUID uuid) {

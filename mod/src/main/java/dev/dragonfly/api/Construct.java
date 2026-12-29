@@ -19,6 +19,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -26,6 +28,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.ApiStatus;
 import org.joml.Matrix4f;
 import org.joml.Quaterniondc;
+import org.joml.Vector3d;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -53,6 +56,16 @@ public interface Construct {
 	/** Чей это блок. {@code null} — обычный блок мира. */
 	static @Nullable Construct at(Level level, BlockPos pos) {
 		return Constructs.at(level, pos);
+	}
+
+	/** Во дворе ли это место, и если да — чьё оно. */
+	static @Nullable Construct at(Level level, Vec3 place) {
+		return at(level, BlockPos.containing(place));
+	}
+
+	/** На чём стоит этот блок. {@code null} — просто в мире. */
+	static @Nullable Construct at(BlockEntity block) {
+		return block.getLevel() == null ? null : at(block.getLevel(), block.getBlockPos());
 	}
 
 	/** С какой конструкцией он едет: стоит на ней, сидит или висит. {@code null} — ни с какой. */
@@ -109,6 +122,12 @@ public interface Construct {
 	 */
 	static Vec3 toWorld(Level level, Vec3 at) {
 		return Constructs.toWorld(level, at);
+	}
+
+	/** То же для тех, кто считает в JOML: меняет само место и его же возвращает. */
+	static Vector3d toWorld(Level level, Vector3d at) {
+		Vec3 world = toWorld(level, new Vec3(at.x, at.y, at.z));
+		return at.set(world.x, world.y, world.z);
 	}
 
 	/** Где в мире середина этого блока. */
@@ -252,6 +271,28 @@ public interface Construct {
 	/** Направление мира — во двор. */
 	Vec3 turnToYard(Vec3 way);
 
+	/** То же, что {@link #toWorld(Vec3)}, но для тех, кто считает в JOML: меняет само место и его же возвращает. */
+	default Vector3d toWorld(Vector3d yard) {
+		Vec3 at = toWorld(new Vec3(yard.x, yard.y, yard.z));
+		return yard.set(at.x, at.y, at.z);
+	}
+
+	/** Из мира во двор, на месте. */
+	default Vector3d toYard(Vector3d world) {
+		Vec3 at = toYard(new Vec3(world.x, world.y, world.z));
+		return world.set(at.x, at.y, at.z);
+	}
+
+	/** Направление из осей конструкции в оси мира, на месте. */
+	default Vector3d turnToWorld(Vector3d way) {
+		return turn().transform(way);
+	}
+
+	/** Направление из осей мира в оси конструкции, на месте. */
+	default Vector3d turnToYard(Vector3d way) {
+		return turn().transformInverse(way);
+	}
+
 	/** Как она повёрнута. Не хранить: вместе с конструкцией поворот не меняется. */
 	Quaterniondc turn();
 
@@ -339,6 +380,16 @@ public interface Construct {
 
 	/** То же по просьбе игрока: проверит и его права, встанет только там, где ему можно строить, и скажет ему, если что-то помешает. */
 	void land(ServerPlayer who) throws AssemblyException;
+
+	/**
+	 * Ставит сразу и точно: её блок {@code block} встаёт в клетку {@code at}, остальные — вокруг него. Клетка мира — и она снова просто блоки; клетка двора — и
+	 * она становится частью той конструкции: стыковка, склейка. Подвести её на место, чтобы не было рывка, — ваше дело: соединением с мотором.
+	 *
+	 * @param block её блок, место во дворе
+	 * @param turn  на сколько повернуть её блоки вокруг вертикали относительно двора
+	 * @throws AssemblyException там занято, не загружено или это она сама
+	 */
+	void place(BlockPos block, BlockPos at, Rotation turn) throws AssemblyException;
 
 	/** Садится ли она сейчас: идёт к своему месту. Передумали или не вышло — снова «нет». */
 	boolean landing();

@@ -11,6 +11,7 @@ import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
 import dev.dragonfly.entity.Visit;
 import dev.dragonfly.entity.Walking;
+import dev.dragonfly.yard.Yard;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
@@ -83,6 +84,16 @@ abstract class LivingEntityYardMixin extends Entity {
 		}
 	}
 
+	/** Сиденья уже нет, и встают там, где сидели, но не ниже его. Сиденье стояло во дворе, и высота там своя. */
+	@WrapOperation(method = "dismountVehicle", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/Entity;getY()D"))
+	private double dragonfly$seatHeight(Entity vehicle, Operation<Double> original) {
+		if (!Yard.contains(vehicle.getX()) || Yard.contains(getX())) {
+			return original.call(vehicle);
+		}
+		Vec3 seat = Constructs.toWorld(level(), vehicle.position());
+		return Yard.contains(seat.x) ? getY() : seat.y;
+	}
+
 	/** Место, куда выйти, ищется на той же палубе, где стоит транспорт; нет такого — рядом в мире. */
 	@WrapOperation(method = "dismountVehicle", at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/world/entity/Entity;getDismountLocationForPassenger(Lnet/minecraft/world/entity/LivingEntity;)Lnet/minecraft/world/phys/Vec3;"))
@@ -91,14 +102,16 @@ abstract class LivingEntityYardMixin extends Entity {
 		if (host == null) {
 			return original.call(vehicle, self);
 		}
+		// сиденье и лифт живут во дворе и в мире места не назовут
+		boolean lives = Yard.contains(vehicle.getX()) && Visit.of(vehicle) == null;
 		Vec3 place;
 		boolean nowhere;
 		try (Visit parked = Visit.stand(vehicle, host); Visit rider = Visit.stand(self, host)) {
 			place = original.call(vehicle, self);
-			nowhere = place.x == vehicle.getX() && place.z == vehicle.getZ();
+			nowhere = !lives && place.x == vehicle.getX() && place.z == vehicle.getZ();
 		}
 		if (!nowhere) {
-			return Figure.feet(host, self, place);
+			return Yard.contains(place.x) ? Figure.feet(host, self, place) : place;
 		}
 		// вагонетку на рельсах корабля ускоритель высаживает, пока она сама в гостях
 		Vec3[] ashore = {null};

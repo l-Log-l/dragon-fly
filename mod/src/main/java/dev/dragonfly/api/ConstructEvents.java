@@ -11,7 +11,9 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
@@ -79,6 +81,21 @@ public final class ConstructEvents {
 	 */
 	public static final Event<Grab> GRAB = EventFactory.createArrayBacked(Grab.class, listeners -> (player, construct) ->
 			Faults.all(listeners, one -> one.grab(player, construct)));
+
+	/**
+	 * Сейчас она перестанет быть собой: дошла до своего места и станет блоками мира, рассыплется или её уберут. Пора сложить в блоки то, что живёт на ней не
+	 * блоками, — лопасти на подшипнике, вытянутый поршень: сложенное сядет, рассыплется и высыплет свои вещи вместе с остальным. Садится ли она, скажет
+	 * {@link Construct#landing()}: место для сложенного проверят тиком позже, и если занято, она пойдёт к другому. Села — будет {@link #GONE}, и тогда всё
+	 * можно завести снова; передумала — {@code landing()} ответит «нет».
+	 */
+	public static final Event<Fold> FOLD = EventFactory.createArrayBacked(Fold.class,
+			listeners -> construct -> Faults.each(listeners, one -> one.fold(construct)));
+
+	/**
+	 * Чем ещё, кроме клея самой основы, склеены блоки: стапель возьмёт всё, что склеено с ним. Спрашивают и на сервере, и у игрока — для предпросмотра.
+	 */
+	public static final Event<Glued> GLUED = EventFactory.createArrayBacked(Glued.class,
+			listeners -> (level, near, glued) -> Faults.each(listeners, one -> one.glued(level, near, glued)));
 
 	/**
 	 * Блоки переехали: в конструкцию, из неё или в отвалившийся кусок. Для тех, кто помнит их по координатам, а сам стоит на месте, ср.
@@ -232,6 +249,20 @@ public final class ConstructEvents {
 	@FunctionalInterface
 	public interface Grab {
 		boolean grab(ServerPlayer player, Construct construct);
+	}
+
+	@FunctionalInterface
+	public interface Fold {
+		void fold(Construct construct);
+	}
+
+	@FunctionalInterface
+	public interface Glued {
+		/**
+		 * @param near  коробка мира или двора
+		 * @param glued сюда назвать области клея, которые с ней пересекаются: внутри одной всё держится вместе
+		 */
+		void glued(Level level, AABB near, Consumer<AABB> glued);
 	}
 
 	@FunctionalInterface

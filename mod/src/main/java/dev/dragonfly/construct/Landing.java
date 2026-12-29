@@ -1,6 +1,7 @@
 package dev.dragonfly.construct;
 
 import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.api.ConstructEvents;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -50,6 +51,8 @@ final class Landing {
 	private final boolean glued;
 	/** Прошла ли уже волна. */
 	private boolean waved;
+	/** Ждали ли уже, пока движок узнает о том, что моды сложили в её блоки: о лопастях, о поршнях. */
+	private boolean furled;
 	private Placement goal;
 	/** Сколько ей оставалось пути, когда было меньше всего, и сколько тиков с тех пор прошло. */
 	private double closest = Double.MAX_VALUE;
@@ -193,6 +196,14 @@ final class Landing {
 
 	/** Встала. {@code false} — ещё не всё: пока шла, место заняли, и пойдёт к другому, или на прощание по ней пошла волна. */
 	private boolean settle() {
+		// сложенное станет её блоками, и мерить место надо вместе с ним; а пока шла волна, оно могло и развернуться снова
+		ConstructEvents.FOLD.invoker().fold(construct);
+		if (!furled && constructs.unsaid(construct)) {
+			// блоков прибавилось: движок узнает о них к следующему тику, а до тех пор её надо держать, иначе просядет
+			furled = true;
+			guide();
+			return false;
+		}
 		ServerPlayer player = player();
 		try {
 			if (blocked(construct.level(), construct.cells().toLongArray(), goal, player, 0) >= 0) {

@@ -1,0 +1,319 @@
+package dev.dragonfly.create.gametest;
+
+import com.zurrtum.create.AllBlocks;
+import com.zurrtum.create.content.contraptions.AbstractContraptionEntity;
+import com.zurrtum.create.content.contraptions.actors.seat.SeatBlock;
+import com.zurrtum.create.content.contraptions.actors.seat.SeatEntity;
+import com.zurrtum.create.content.contraptions.bearing.BearingBlock;
+import com.zurrtum.create.content.contraptions.bearing.MechanicalBearingBlockEntity;
+import com.zurrtum.create.content.contraptions.bearing.SailBlock;
+import com.zurrtum.create.content.contraptions.glue.SuperGlueEntity;
+import com.zurrtum.create.content.contraptions.piston.LinearActuatorBlockEntity;
+import com.zurrtum.create.content.contraptions.piston.MechanicalPistonBlock;
+import com.zurrtum.create.content.contraptions.piston.PistonExtensionPoleBlock;
+import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
+import com.zurrtum.create.content.kinetics.base.DirectionalAxisKineticBlock;
+import com.zurrtum.create.content.kinetics.belt.item.BeltConnectorItem;
+import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlock;
+import com.zurrtum.create.content.kinetics.motor.CreativeMotorBlockEntity;
+import com.zurrtum.create.content.kinetics.simpleRelays.ShaftBlock;
+import com.zurrtum.create.content.logistics.box.PackageEntity;
+import com.zurrtum.create.content.logistics.box.PackageItem;
+import com.zurrtum.create.infrastructure.fluids.FluidStack;
+import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.api.Construct;
+import dev.dragonfly.api.device.Devices;
+import dev.dragonfly.create.mixin.world.MechanicalBearingAccessor;
+import java.util.List;
+import java.util.Locale;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.pig.Pig;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/** Механика Create на корабле: сидеть, крутить, поднимать и возить. Почти каждая проверка — жалоба игроков на соседний мод, см. docs/research.md. */
+public class AboardTest {
+	/** Корабль, который ещё не спустили: ставим блоки в мире, потом зовём {@link #launch}. */
+	private static final class Slip {
+		final GameTestHelper test;
+		final ServerLevel level;
+		Construct ship;
+
+		Slip(GameTestHelper test) {
+			this.test = test;
+			level = test.getLevel();
+			for (BlockPos pos : BlockPos.betweenClosed(at(1, 1, 1), at(7, 1, 7))) {
+				level.setBlockAndUpdate(pos, Blocks.OAK_PLANKS.defaultBlockState());
+			}
+		}
+
+		BlockPos at(int x, int y, int z) {
+			return test.absolutePos(new BlockPos(x, y, z));
+		}
+
+		void put(int x, int y, int z, BlockState state) {
+			level.setBlockAndUpdate(at(x, y, z), state);
+		}
+
+		void glue(int x1, int y1, int z1, int x2, int y2, int z2) {
+			level.addFreshEntity(new SuperGlueEntity(level, SuperGlueEntity.span(at(x1, y1, z1), at(x2, y2, z2))));
+		}
+
+		void motor(int x, int y, int z, Direction side, int speed) {
+			put(x, y, z, AllBlocks.CREATIVE_MOTOR.defaultBlockState().setValue(CreativeMotorBlock.FACING, side));
+			if (speed != 0) {
+				speed(at(x, y, z), speed);
+			}
+		}
+
+		void speed(BlockPos motor, int speed) {
+			((CreativeMotorBlockEntity) level.getBlockEntity(motor)).generatedSpeed.setValue(speed);
+		}
+
+		/** Спускает и сразу пускает лететь накренённым. */
+		void launch(boolean flies) {
+			try {
+				ship = Construct.launch(level, at(1, 1, 1));
+			} catch (AssemblyException refused) {
+				throw test.assertionException(refused.reason());
+			}
+			ship.body().setGravity(0);
+			if (flies) {
+				ship.body().setVelocity(new Vec3(3, 0.5, -2));
+				ship.body().setSpin(new Vec3(3, 25, 2));
+			}
+		}
+
+		BlockPos yard(int x, int y, int z) {
+			return ship.toYard(at(x, y, z));
+		}
+
+		List<AbstractContraptionEntity> moving() {
+			return level.getEntitiesOfClass(AbstractContraptionEntity.class, ship.yard().inflate(8), any -> true);
+		}
+
+		void check(boolean good, String what, Object... parts) {
+			test.assertTrue(good, Component.literal(String.format(Locale.ROOT, what, parts)));
+		}
+
+		void done() {
+			if (ship.exists()) {
+				ship.remove();
+			}
+			test.succeed();
+		}
+	}
+
+	/** Свинья сидит на сиденье: корабль летит и вертится, а она с места не сходит. Сиденье сломали — встала на палубу. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_seat_holds_its_rider(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		slip.put(3, 2, 3, AllBlocks.RED_SEAT.defaultBlockState());
+		slip.launch(false);
+		BlockPos seat = slip.yard(3, 2, 3);
+		Pig pig = test.spawnWithNoFreeWill(EntityType.PIG, new BlockPos(3, 3, 3));
+		SeatBlock.sitDown(slip.level, seat, pig);
+		test.runAtTickTime(2, () -> {
+			slip.check(pig.getVehicle() instanceof SeatEntity, "не усидела и тика: %s", pig.getVehicle());
+			slip.check(SeatBlock.isSeatOccupied(slip.level, seat), "сиденье думает, что свободно");
+			slip.ship.body().setVelocity(new Vec3(4, 1, -3));
+			slip.ship.body().setSpin(new Vec3(10, 60, 5));
+		});
+		for (int tick = 4; tick <= 100; tick++) {
+			int now = tick;
+			test.runAtTickTime(tick, () -> {
+				slip.check(pig.getVehicle() instanceof SeatEntity, "на тике %d свалилась", now);
+				Vec3 place = slip.ship.toWorld(Vec3.atBottomCenterOf(seat));
+				double seated = Construct.toWorld(slip.level, pig.getVehicle().position()).distanceTo(place), off = pig.position().distanceTo(place);
+				slip.check(seated < 0.01, "на тике %d сиденье в %.4f от своего блока", now, seated);
+				slip.check(off < 1, "на тике %d свинья в %.3f от сиденья", now, off);
+			});
+		}
+		test.runAtTickTime(101, () -> slip.level.destroyBlock(seat, false));
+		test.runAtTickTime(104, () -> {
+			slip.check(!pig.isPassenger(), "сиденья нет, а она сидит");
+			double off = pig.position().distanceTo(slip.ship.toWorld(Vec3.atBottomCenterOf(seat)));
+			slip.check(off < 2, "слезла в %.2f от сиденья", off);
+			pig.discard();
+			slip.done();
+		});
+	}
+
+	/** Паруса на подшипнике крутятся на летящем корабле и тянут его, корабль с ними весит столько же, а не стало корабля — не стало и их. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_bearing_turns_sails_aboard(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		slip.motor(4, 2, 4, Direction.UP, 64);
+		slip.put(4, 3, 4, AllBlocks.MECHANICAL_BEARING.defaultBlockState().setValue(BearingBlock.FACING, Direction.UP));
+		slip.put(4, 4, 4, Blocks.OAK_PLANKS.defaultBlockState());
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			slip.put(4 + side.getStepX(), 4, 4 + side.getStepZ(), AllBlocks.SAIL.defaultBlockState().setValue(SailBlock.FACING, Direction.UP));
+		}
+		slip.glue(3, 4, 3, 5, 4, 5);
+		slip.launch(true);
+		BlockPos bearing = slip.yard(4, 3, 4);
+		double[] was = new double[2];
+		test.runAtTickTime(5, () -> {
+			was[0] = slip.ship.body().mass();
+			((MechanicalBearingAccessor) slip.level.getBlockEntity(bearing)).dragonfly$assemble(true);
+		});
+		test.runAtTickTime(20, () -> {
+			slip.check(slip.moving().size() == 1, "построек %d", slip.moving().size());
+			slip.check(slip.level.getBlockState(bearing.above()).isAir(), "лопасти остались и блоками");
+			was[1] = slip.level.getBlockEntity(bearing) instanceof MechanicalBearingBlockEntity one ? one.getInterpolatedAngle(1) : Double.NaN;
+			double mass = slip.ship.body().mass();
+			slip.check(Math.abs(mass - was[0]) < was[0] * 1e-3, "корабль весил %.0f кг, а с лопастями на подшипнике %.0f", was[0], mass);
+		});
+		test.runAtTickTime(60, () -> {
+			double angle = ((MechanicalBearingBlockEntity) slip.level.getBlockEntity(bearing)).getInterpolatedAngle(1);
+			slip.check(Math.abs(angle - was[1]) > 5, "не крутится: %.1f и %.1f", was[1], angle);
+			slip.check(Math.abs(Devices.force(slip.level, bearing, 0)) > 100, "не тянет: %.1f Н", Devices.force(slip.level, bearing, 0));
+			AABB there = slip.ship.yard().inflate(8);
+			slip.ship.remove();
+			test.runAfterDelay(3, () -> {
+				slip.check(slip.level.getEntitiesOfClass(AbstractContraptionEntity.class, there, any -> true).isEmpty(), "корабля нет, а лопасти висят");
+				test.succeed();
+			});
+		});
+	}
+
+	/** Корабль сел с крутящимися лопастями: блоков столько же, и на земле они крутятся снова. */
+	@GameTest(maxTicks = 300, skyAccess = true)
+	public void a_ship_lands_with_a_turning_bearing(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		slip.motor(4, 2, 4, Direction.UP, 32);
+		slip.put(4, 3, 4, AllBlocks.MECHANICAL_BEARING.defaultBlockState().setValue(BearingBlock.FACING, Direction.UP));
+		slip.put(4, 4, 4, Blocks.OAK_PLANKS.defaultBlockState());
+		slip.launch(false);
+		((MechanicalBearingAccessor) slip.level.getBlockEntity(slip.yard(4, 3, 4))).dragonfly$assemble(true);
+		boolean[] asked = {false};
+		test.runAtTickTime(20, () -> {
+			slip.check(slip.moving().size() == 1, "построек %d", slip.moving().size());
+			try {
+				slip.ship.land();
+				asked[0] = true;
+			} catch (AssemblyException refused) {
+				throw test.assertionException(refused.reason());
+			}
+		});
+		test.succeedWhen(() -> {
+			slip.check(asked[0] && !slip.ship.exists(), "ещё не сел");
+			slip.check(slip.level.getBlockEntity(slip.at(4, 3, 4)) instanceof MechanicalBearingBlockEntity one && one.isRunning(), "подшипник на земле не завёлся");
+			int near = slip.level.getEntitiesOfClass(AbstractContraptionEntity.class, new AABB(slip.at(4, 4, 4)).inflate(2), any -> true).size();
+			slip.check(near == 1, "построек на земле %d", near);
+		});
+	}
+
+	/** Поршень поднимает площадку на летящем накренённом корабле, и стоящий на ней едет с ней, а не улетает в небо. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_piston_lifts_its_passenger(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		for (int y = 2; y <= 4; y++) {
+			slip.put(4, y, 4, AllBlocks.PISTON_EXTENSION_POLE.defaultBlockState().setValue(PistonExtensionPoleBlock.FACING, Direction.UP));
+			slip.put(3, y, 4, Blocks.OAK_PLANKS.defaultBlockState());
+		}
+		slip.put(4, 5, 4, AllBlocks.MECHANICAL_PISTON.defaultBlockState().setValue(MechanicalPistonBlock.FACING, Direction.UP)
+				.setValue(DirectionalAxisKineticBlock.AXIS_ALONG_FIRST_COORDINATE, true));
+		slip.motor(3, 5, 4, Direction.EAST, 0);
+		for (int x = 3; x <= 5; x++) {
+			for (int z = 3; z <= 5; z++) {
+				slip.put(x, 6, z, Blocks.OAK_PLANKS.defaultBlockState());
+			}
+		}
+		slip.glue(3, 6, 3, 5, 6, 5);
+		slip.launch(true);
+		BlockPos piston = slip.yard(4, 5, 4), motor = slip.yard(3, 5, 4);
+		Pig pig = test.spawnWithNoFreeWill(EntityType.PIG, new BlockPos(4, 7, 4));
+		pig.setPos(slip.ship.toWorld(Vec3.atBottomCenterOf(piston.above(2))));
+		Pig other = test.spawnWithNoFreeWill(EntityType.PIG, new BlockPos(6, 2, 4));
+		BlockPos deck = slip.yard(6, 2, 4);
+		other.setPos(slip.ship.toWorld(Vec3.atBottomCenterOf(deck)));
+		int[] sign = {48};
+		test.runAtTickTime(10, () -> slip.speed(motor, sign[0]));
+		test.runAtTickTime(20, () -> {
+			if (slip.level.getBlockEntity(piston) instanceof LinearActuatorBlockEntity one && !one.running) {
+				slip.speed(motor, -sign[0]);
+			}
+		});
+		double[] most = {0};
+		for (int tick = 21; tick <= 120; tick++) {
+			int now = tick;
+			test.runAtTickTime(tick, () -> {
+				LinearActuatorBlockEntity one = (LinearActuatorBlockEntity) slip.level.getBlockEntity(piston);
+				most[0] = Math.max(most[0], one.offset);
+				Vec3 at = slip.ship.toYard(pig.position()).subtract(Vec3.atLowerCornerOf(piston));
+				double feet = one.running ? 2 + one.offset : at.y;
+				slip.check(Math.abs(at.y - feet) < 0.35 && Math.abs(at.x - 0.5) < 1 && Math.abs(at.z - 0.5) < 1, "на тике %d площадка на %.2f, а свинья на %s", now, one.offset, at);
+			});
+		}
+		test.runAtTickTime(121, () -> {
+			slip.check(most[0] > 2, "площадка поднялась всего на %.2f", most[0]);
+			// корабль уже накренён градусов на сорок: сползает стоящий на лифте не больше, чем стоящий на палубе
+			double lift = slip.ship.toYard(pig.position()).x - piston.getX(), stays = slip.ship.toYard(other.position()).x - deck.getX();
+			slip.check(Math.abs(lift - stays) < 0.15, "на лифте свинья на %.2f, а на палубе на %.2f", lift, stays);
+			pig.discard();
+			other.discard();
+			slip.done();
+		});
+	}
+
+	/** Вещь и посылка, упавшие на ленту летящего корабля, доезжают до её конца и не пропадают. */
+	@GameTest(maxTicks = 300, skyAccess = true)
+	public void a_belt_carries_and_loses_nothing(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		BlockState shaft = AllBlocks.SHAFT.defaultBlockState().setValue(ShaftBlock.AXIS, Direction.Axis.X);
+		slip.put(4, 2, 2, shaft);
+		slip.put(4, 2, 6, shaft);
+		BeltConnectorItem.createBelts(slip.level, slip.at(4, 2, 2), slip.at(4, 2, 6));
+		slip.motor(3, 2, 2, Direction.EAST, 64);
+		slip.launch(false);
+		BlockPos middle = slip.yard(4, 2, 4);
+		Vec3 above = slip.ship.toWorld(Vec3.atCenterOf(middle).add(0, 0.8, 0));
+		slip.level.addFreshEntity(new ItemEntity(slip.level, above.x, above.y, above.z, new ItemStack(Items.DIAMOND), 0, 0, 0));
+		test.runAtTickTime(40, () -> slip.level.addFreshEntity(PackageEntity.fromItemStack(slip.level, above, PackageItem.containing(List.of(new ItemStack(Items.EMERALD))))));
+		test.runAtTickTime(45, () -> slip.ship.body().setVelocity(new Vec3(2, 0, 1)));
+		test.runAtTickTime(160, () -> {
+			AABB all = slip.ship.bounds().inflate(6);
+			List<ItemEntity> items = slip.level.getEntitiesOfClass(ItemEntity.class, all, one -> one.getItem().is(Items.DIAMOND));
+			List<PackageEntity> boxes = slip.level.getEntitiesOfClass(PackageEntity.class, all, any -> true);
+			slip.check(items.size() == 1 && boxes.size() == 1, "алмазов %d, посылок %d", items.size(), boxes.size());
+			double item = Math.abs(slip.ship.toYard(items.getFirst().position()).z - middle.getZ() - 0.5), box = Math.abs(slip.ship.toYard(boxes.getFirst().position()).z - middle.getZ() - 0.5);
+			slip.check(item > 1.5 && box > 1.5, "алмаз уехал на %.2f, посылка на %.2f", item, box);
+			items.getFirst().discard();
+			boxes.getFirst().discard();
+			slip.done();
+		});
+	}
+
+	/** Полный бак тяжелее пустого ровно на вес воды. */
+	@GameTest(maxTicks = 60, skyAccess = true)
+	public void a_full_tank_is_heavy(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		slip.put(4, 2, 4, AllBlocks.FLUID_TANK.defaultBlockState());
+		slip.launch(false);
+		double[] dry = new double[1];
+		test.runAtTickTime(5, () -> {
+			dry[0] = slip.ship.body().mass();
+			FluidTankBlockEntity tank = (FluidTankBlockEntity) slip.level.getBlockEntity(slip.yard(4, 2, 4));
+			tank.getTankInventory().setFluid(new FluidStack(Fluids.WATER, FluidTankBlockEntity.getCapacityMultiplier() / 2));
+			tank.getTankInventory().markDirty();
+		});
+		test.runAtTickTime(10, () -> {
+			double more = slip.ship.body().mass() - dry[0];
+			slip.check(Math.abs(more - 500) < 1, "полбака прибавили %.1f кг", more);
+			slip.done();
+		});
+	}
+}

@@ -313,7 +313,8 @@ public final class Flesh {
 
 	/** Стоит намертво: без воли, прилип к стене. */
 	private static boolean statue(Entity entity) {
-		return entity instanceof Mob mob && mob.isNoAi() || entity instanceof Shulker || !(entity instanceof LivingEntity) && entity.isNoGravity();
+		// сиденье корабля живёт во дворе, у своего блока
+		return entity instanceof Mob mob && mob.isNoAi() || entity instanceof Shulker || !(entity instanceof LivingEntity) && (entity.isNoGravity() || Yard.contains(entity.getX()));
 	}
 
 	private static boolean flies(Entity entity) {

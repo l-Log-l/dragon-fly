@@ -200,7 +200,7 @@ public final class Selection {
 	 * @throws AssemblyException как у {@link #box}, а ещё — если клея рядом нет
 	 */
 	public static LongOpenHashSet glued(Level level, Collection<Patch> glue, BlockPos pos, int most) throws AssemblyException {
-		List<Patch> held = Glue.around(glue, pos);
+		List<Patch> held = Glue.around(level, glue, pos);
 		if (held.isEmpty()) {
 			throw Assembly.refusal("no_glue");
 		}

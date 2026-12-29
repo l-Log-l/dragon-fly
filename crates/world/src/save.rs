@@ -31,7 +31,7 @@ use kernel::volume::Volume;
 use std::collections::BTreeMap;
 
 /// С чего начинается снимок.
-const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD7");
+const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD8");
 
 /// Снимок не прочитан.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

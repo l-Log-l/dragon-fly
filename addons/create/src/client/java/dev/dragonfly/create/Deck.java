@@ -13,15 +13,14 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
 /**
- * Механизмы одной конструкции. Flywheel раскладывает их от угла одного из её блоков, а где этот угол в мире, узнаёт каждый кадр: сдвинуть
- * надо одну матрицу, а не каждую шестерню.
+ * Механизмы одной конструкции или то, что на ней движется: лопасти, поршни. Flywheel раскладывает их от угла одного из её блоков, а где этот угол в мире, узнаёт
+ * каждый кадр: сдвинуть надо одну матрицу, а не каждую шестерню.
  */
 public final class Deck implements VisualizationContext {
 	/** Свет на борту пересматривают не чаще, чем раз в столько наносекунд, пока она движется, и раз в столько, когда стоит: на ней могли зажечь лампу. */
@@ -40,15 +39,15 @@ public final class Deck implements VisualizationContext {
 	private long relit;
 	private int machines;
 
-	Deck(VisualizationContext world, BlockEntity first) {
-		level = first.getLevel();
-		anchor = first.getBlockPos().immutable();
+	Deck(VisualizationContext world, Level level, BlockPos first) {
+		this.level = level;
+		anchor = first.immutable();
 		embedding = world.createEmbedding(anchor);
 	}
 
-	void enter(BlockEntity machine) {
+	void enter(BlockPos place) {
 		machines++;
-		sections.add(SectionPos.asLong(machine.getBlockPos()));
+		sections.add(SectionPos.asLong(place));
 	}
 
 	/** @return ушёл ли последний */

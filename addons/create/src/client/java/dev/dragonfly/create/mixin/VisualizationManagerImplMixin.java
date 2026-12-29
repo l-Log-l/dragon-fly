@@ -46,20 +46,26 @@ abstract class VisualizationManagerImplMixin {
 		return ((Decks.Holder) blockEntities.getStorage()).dragonfly$decks();
 	}
 
+	@Unique
+	private void dragonfly$place() {
+		dragonfly$decks().place(renderOrigin());
+		((Decks.Holder) entities.getStorage()).dragonfly$decks().place(renderOrigin());
+	}
+
 	/** Перед расчётом кадра: по этим местам решают, кого видно. */
 	@Inject(method = "beginFrame", at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/client/flywheel/impl/visualization/VisualizationManagerImpl;lateInit"))
 	@SuppressWarnings("unchecked")
 	private void dragonfly$start(CallbackInfo call) {
 		EntityStorage storage = entities.getStorage();
 		((Riders.Holder) storage).dragonfly$riders().look(entities, ((StorageAccessor<Entity>) storage).dragonfly$visuals().keySet());
-		dragonfly$decks().place(renderOrigin());
+		dragonfly$place();
 		dragonfly$decks().light(blockEntities::onLightUpdate);
 	}
 
 	/** И перед самим рисованием: пока шёл расчёт, могли появиться новые, а начало мира — сдвинуться вслед за игроком. */
 	@Inject(method = "render", at = @At(value = "INVOKE", target = "Lcom/zurrtum/create/client/flywheel/impl/visualization/VisualizationManagerImpl;lateInit"))
 	private void dragonfly$draw(CallbackInfo call) {
-		dragonfly$decks().place(renderOrigin());
+		dragonfly$place();
 	}
 
 	/**

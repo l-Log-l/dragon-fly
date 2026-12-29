@@ -212,6 +212,11 @@ public abstract class Constructs<C extends Construct> {
 		}
 	}
 
+	/** Сменились ли у неё блоки, о которых движок ещё не слышал. */
+	boolean unsaid(C construct) {
+		return stale.contains(construct);
+	}
+
 	/** Рассказывает движку, что сменилось в этой конструкции. */
 	protected void tell(C construct) {
 		stale.remove(construct);

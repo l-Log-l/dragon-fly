@@ -30,6 +30,11 @@ public final class Glimpse implements AutoCloseable {
 				move(entity, constructs.get(ride.host()), ride.slip().scale(1 - part));
 			}
 		}
+		for (Entity rider : constructs.walking().seated()) {
+			if (!rider.isRemoved() && rider.level() == level && Ride.host(rider) instanceof ClientConstruct ship) {
+				move(rider, ship, Vec3.ZERO);
+			}
+		}
 	}
 
 	private void move(Entity entity, @Nullable ClientConstruct host, Vec3 slip) {

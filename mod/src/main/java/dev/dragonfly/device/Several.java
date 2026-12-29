@@ -19,7 +19,7 @@ public record Several(List<@Nullable Fitting> all) implements Device {
 				case Fitting one -> all.add(one);
 				case Several more -> all.addAll(more.all);
 				default -> throw new IllegalArgumentException("Такого устройства Dragon Fly не знает: " + device.getClass().getName()
-						+ ". Описания берут у Thrust, Wing, Gyro и Helm");
+						+ ". Описания берут у Thrust, Wing, Gyro, Helm и Ballast");
 			}
 		}
 		if (all.size() > MOST) {

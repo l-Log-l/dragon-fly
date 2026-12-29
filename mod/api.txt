@@ -22,6 +22,8 @@ public interface dev.dragonfly.api.Construct
 	public static boolean aboard(net.minecraft.core.BlockPos)
 	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.world.phys.Vec3)
 	public static net.minecraft.world.phys.Vec3 toWorld(net.minecraft.world.level.Level, net.minecraft.core.BlockPos)
+	public static net.minecraft.world.phys.BlockHitResult toYard(net.minecraft.world.level.Level, net.minecraft.world.phys.BlockHitResult)
+	public static void among(net.minecraft.world.level.Level, net.minecraft.world.phys.AABB, java.lang.Runnable)
 	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos) throws dev.dragonfly.api.AssemblyException
 	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos, net.minecraft.server.level.ServerPlayer) throws dev.dragonfly.api.AssemblyException
 	public static dev.dragonfly.api.Construct launch(net.minecraft.server.level.ServerLevel, net.minecraft.core.BlockPos, java.util.function.Predicate<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
@@ -39,6 +41,8 @@ public interface dev.dragonfly.api.Construct
 	public default net.minecraft.world.phys.Vec3 toWorld(net.minecraft.core.BlockPos)
 	public abstract net.minecraft.world.phys.Vec3 toYard(net.minecraft.world.phys.Vec3)
 	public default net.minecraft.core.BlockPos toYard(net.minecraft.core.BlockPos)
+	public abstract net.minecraft.world.phys.AABB toWorld(net.minecraft.world.phys.AABB)
+	public abstract net.minecraft.world.phys.AABB toYard(net.minecraft.world.phys.AABB)
 	public abstract net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.world.phys.Vec3)
 	public default net.minecraft.world.phys.Vec3 turnToWorld(net.minecraft.core.Direction)
 	public abstract net.minecraft.world.phys.Vec3 turnToYard(net.minecraft.world.phys.Vec3)
@@ -49,6 +53,9 @@ public interface dev.dragonfly.api.Construct
 	public abstract void forEachBlock(java.util.function.BiConsumer<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>)
 	public abstract net.minecraft.world.phys.Vec3 velocity()
 	public abstract net.minecraft.world.phys.Vec3 velocityAt(net.minecraft.world.phys.Vec3)
+	public abstract void among(net.minecraft.world.entity.Entity, java.lang.Runnable)
+	public abstract void reach(net.minecraft.world.entity.Entity, java.lang.Runnable)
+	public abstract void carry(net.minecraft.world.entity.Entity)
 	public abstract <T> T get(dev.dragonfly.api.ConstructData<T>)
 	public abstract <T> void set(dev.dragonfly.api.ConstructData<T>, T)
 	public abstract dev.dragonfly.api.physics.Body body()
@@ -56,6 +63,8 @@ public interface dev.dragonfly.api.Construct
 	public abstract dev.dragonfly.api.Construct split(java.lang.Iterable<net.minecraft.core.BlockPos>) throws dev.dragonfly.api.AssemblyException
 	public abstract void land() throws dev.dragonfly.api.AssemblyException
 	public abstract void land(net.minecraft.server.level.ServerPlayer) throws dev.dragonfly.api.AssemblyException
+	public abstract boolean landing()
+	public abstract void cover(net.minecraft.world.phys.AABB)
 	public abstract void crumble()
 	public abstract void remove()
 public interface dev.dragonfly.api.ConstructData<T>
@@ -74,11 +83,17 @@ public final class dev.dragonfly.api.ConstructEvents
 	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Protect> PROTECT
 	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Assemble> ASSEMBLE
 	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Grab> GRAB
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Fold> FOLD
+	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Glued> GLUED
 	public static final net.fabricmc.fabric.api.event.Event<dev.dragonfly.api.ConstructEvents$Moved> RELOCATED
 public interface dev.dragonfly.api.ConstructEvents$Appeared
 	public abstract void appeared(dev.dragonfly.api.Construct, dev.dragonfly.api.ConstructEvents$Origin)
 public interface dev.dragonfly.api.ConstructEvents$Assemble
 	public abstract void assemble(dev.dragonfly.api.ConstructEvents$Request)
+public interface dev.dragonfly.api.ConstructEvents$Fold
+	public abstract void fold(dev.dragonfly.api.Construct)
+public interface dev.dragonfly.api.ConstructEvents$Glued
+	public abstract void glued(net.minecraft.world.level.Level, net.minecraft.world.phys.AABB, java.util.function.Consumer<net.minecraft.world.phys.AABB>)
 public interface dev.dragonfly.api.ConstructEvents$Gone
 	public abstract void gone(dev.dragonfly.api.Construct, dev.dragonfly.api.ConstructEvents$Reason)
 public interface dev.dragonfly.api.ConstructEvents$Grab
@@ -154,9 +169,16 @@ public interface dev.dragonfly.api.Protection
 	public abstract void block(net.minecraft.core.BlockPos)
 	public abstract void where(java.util.function.Predicate<net.minecraft.core.BlockPos>)
 public interface dev.dragonfly.api.Relocated
+	public default void departs()
 	public abstract void relocated(java.util.function.UnaryOperator<net.minecraft.core.BlockPos>, net.minecraft.world.level.block.Rotation)
 public interface dev.dragonfly.api.ShipPart
 	public abstract net.minecraft.world.level.block.state.BlockState placed(net.minecraft.world.level.block.state.BlockState, boolean)
+public interface dev.dragonfly.api.device.Ballast extends dev.dragonfly.api.device.Device
+	public static dev.dragonfly.api.device.Ballast kilograms(double)
+	public static double weight(net.minecraft.world.level.block.state.BlockState)
+	public static double weight(net.minecraft.world.level.material.Fluid)
+	public abstract dev.dragonfly.api.device.Ballast at(double, double, double)
+	public abstract dev.dragonfly.api.device.Ballast size(double, double, double)
 public interface dev.dragonfly.api.device.Device
 	public static dev.dragonfly.api.device.Device all(dev.dragonfly.api.device.Device...)
 public final class dev.dragonfly.api.device.Devices

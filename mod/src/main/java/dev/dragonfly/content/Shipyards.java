@@ -46,7 +46,7 @@ public final class Shipyards {
 	static boolean holdsPart(ServerConstruct ship, BlockPos pos) throws AssemblyException {
 		ServerLevel level = ship.level();
 		List<Patch> glue = ServerConstructs.of(level).glue().all();
-		if (Glue.around(glue, pos).isEmpty()) {
+		if (Glue.around(level, glue, pos).isEmpty()) {
 			return false;
 		}
 		LongOpenHashSet blocks = Selection.glued(level, glue, pos, Integer.MAX_VALUE);

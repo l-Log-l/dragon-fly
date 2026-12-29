@@ -1,6 +1,7 @@
 package dev.dragonfly.entity;
 
 import com.mojang.logging.LogUtils;
+import dev.dragonfly.api.Relocated;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.Placement;
@@ -12,6 +13,7 @@ import java.util.Objects;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.network.protocol.game.ClientboundSetEntityLinkPacket;
@@ -29,27 +31,33 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * То, что висит на блоках. Рамки и картины живут во дворе вместе с ними: там у них та же стена. Узел поводка — в мире, там, где видно
- * его забор: к нему привязаны существа, и всё в их поведении меряется от него.
+ * То, что висит на блоках и живёт у них. Рамки, картины и сиденья живут во дворе вместе с ними: там у них та же стена. Узел поводка — в мире, там,
+ * где видно его забор: к нему привязаны существа, и всё в их поведении меряется от него.
  */
 public final class Attached {
 	private Attached() {
 	}
 
 	/** Блок, без которого оно упадёт. */
-	private static BlockPos support(BlockAttachedEntity entity) {
-		return entity instanceof HangingEntity hanging ? hanging.getPos().relative(hanging.getDirection().getOpposite()) : entity.getPos();
+	private static BlockPos support(Entity entity) {
+		return entity instanceof HangingEntity hanging ? hanging.getPos().relative(hanging.getDirection().getOpposite())
+				: entity instanceof BlockAttachedEntity attached ? attached.getPos() : entity.blockPosition();
 	}
 
 	/** @param space коробка этих блоков */
-	public static List<BlockAttachedEntity> on(ServerLevel level, LongSet blocks, AABB space) {
-		List<BlockAttachedEntity> found = new ArrayList<>();
+	public static List<Entity> on(ServerLevel level, LongSet blocks, AABB space) {
+		List<Entity> found = new ArrayList<>();
 		for (Entity entity : within(level, space.inflate(1))) {
-			if (entity instanceof BlockAttachedEntity attached && blocks.contains(support(attached).asLong())) {
-				found.add(attached);
+			if ((entity instanceof BlockAttachedEntity || Walking.stays(entity) && !(entity instanceof Relocated)) && blocks.contains(support(entity).asLong())) {
+				found.add(entity);
 			}
 		}
 		return found;
+	}
+
+	/** Жители, которые сами знают, за что держатся: им скажут, куда уехали блоки. */
+	public static List<Entity> minding(ServerLevel level, AABB space) {
+		return within(level, space.inflate(1)).stream().filter(entity -> entity instanceof Relocated && Walking.stays(entity)).toList();
 	}
 
 	/**
@@ -63,8 +71,20 @@ public final class Attached {
 				.filter(entity -> entity.getBoundingBox().intersects(space)).toList();
 	}
 
-	/** Блоки переехали, и оно — вслед за ними. Рамка и картина при этом становятся новым существом с тем же UUID. */
-	public static BlockAttachedEntity move(ServerLevel level, BlockAttachedEntity entity, Placement there) {
+	/** Блоки переехали, и оно — вслед за ними. Рамка и картина при этом становятся новым существом с тем же UUID, а сиденье остаётся собой: на нём сидят. */
+	public static Entity move(ServerLevel level, Entity one, Placement there) {
+		if (!(one instanceof BlockAttachedEntity entity)) {
+			Vec3i from = there.from();
+			one.setYRot(one.rotate(there.turn()));
+			one.setPos(there.frame().out(one.getX() - from.getX(), one.getY() - from.getY(), one.getZ() - from.getZ()));
+			one.setOldPosAndRot();
+			// у игроков прежнее исчезнет, а на новом месте появится такое же: проехать тридцать миллионов блоков оно не может
+			level.getChunkSource().removeEntity(one);
+			if (level.getEntity(one.getId()) == one) {
+				level.getChunkSource().addEntity(one);
+			}
+			return one;
+		}
 		BlockPos to = there.of(entity.getPos());
 		if (entity instanceof LeashFenceKnotEntity) {
 			Construct construct = Constructs.at(level, to);

@@ -18,7 +18,7 @@ use std::time::Instant;
 use solver::small::V3;
 use world::body::{Being, Body, Kind, EDGE, FARTHEST};
 use world::cord::{Cord, Hook, Reel};
-use world::device::{Curve, Device, Medium, Thrust, Wing};
+use world::device::{Ballast, Curve, Device, Medium, Thrust, Wing};
 use world::group::Material;
 use world::helm::{Gyro, Helm};
 use world::joint::{Axis, Drive, End, Joint};
@@ -568,6 +568,7 @@ impl Space {
                 self.fit(body, cell, slot, Helm { way: three(0, way), turn: three(3, turn), up: given(6).then_some(up), pace })?;
             }
             Order::Unfit { body, cell, slot } => _ = self.world.fit(body, cell, slot, None),
+            Order::Ballast { body, cell, slot, at, sides, mass } => self.fit(body, cell, slot, Ballast::new(at, sides, mass).ok_or("такого груза не бывает")?)?,
         }
         Ok(())
     }

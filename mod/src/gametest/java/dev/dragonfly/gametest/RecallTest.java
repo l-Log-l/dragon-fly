@@ -294,7 +294,7 @@ public class RecallTest {
 					}
 				}
 				case 1, 4 -> {
-					if (task[0].tick()) {
+					if (Shipyard.answered(task[0])) {
 						ServerPlayer back = enter(task[0], profile);
 						TeleportTransition home = back.findRespawnPositionAndUseSpawnBlock(false, TeleportTransition.DO_NOTHING);
 						Vec3 pillow = stage[0] == 1 ? ship.toWorld(Vec3.atBottomCenterOf(bed)) : Vec3.atBottomCenterOf(head(test));

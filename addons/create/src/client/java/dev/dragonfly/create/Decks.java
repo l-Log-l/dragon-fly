@@ -10,12 +10,11 @@ import java.util.function.LongConsumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Конструкции, на которых есть механизмы Flywheel. Своё место у них только внутри {@code Storage}: он и зовёт отсюда всё, то из своих
- * потоков, то из главного, но никогда не разом.
+ * Конструкции, на которых есть механизмы Flywheel. Своё место у них только внутри {@code Storage}, а их два: для блоков и для существ. Он и зовёт отсюда всё, то
+ * из своих потоков, то из главного, но никогда не разом.
  */
 public final class Decks {
 	/** Приписан к хранилищу визуалов. */
@@ -24,27 +23,31 @@ public final class Decks {
 	}
 
 	private final Map<UUID, Deck> decks = new HashMap<>();
-	private final Map<BlockEntity, Deck> homes = new Reference2ObjectOpenHashMap<>();
+	private final Map<Object, Deck> homes = new Reference2ObjectOpenHashMap<>();
 
-	/** Откуда отсчитывать место этого механизма: от начала мира или от его корабля. */
-	public VisualizationContext context(VisualizationContext world, BlockEntity machine) {
+	/**
+	 * Откуда отсчитывать место этого механизма: от начала мира или от его корабля.
+	 *
+	 * @param place где он: в мире или во дворе
+	 */
+	public VisualizationContext context(VisualizationContext world, Object machine, Level level, BlockPos place) {
 		Deck home = homes.get(machine);
-		Construct ship = home == null ? Construct.at(machine.getLevel(), machine.getBlockPos()) : null;
+		Construct ship = home == null ? Construct.at(level, place) : null;
 		if (ship == null) {
 			return home == null ? world : home;
 		}
 		Deck deck = decks.computeIfAbsent(ship.uuid(), key -> {
-			Deck fresh = new Deck(world, machine);
+			Deck fresh = new Deck(world, level, place);
 			fresh.place(world.renderOrigin());
 			return fresh;
 		});
-		deck.enter(machine);
+		deck.enter(place);
 		homes.put(machine, deck);
 		return deck;
 	}
 
 	/** Звать, когда самого визуала уже нет. */
-	public void remove(BlockEntity machine) {
+	public void remove(Object machine) {
 		Deck deck = homes.remove(machine);
 		if (deck != null && deck.leave()) {
 			decks.values().remove(deck);

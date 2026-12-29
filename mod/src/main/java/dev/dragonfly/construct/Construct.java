@@ -8,6 +8,8 @@ import dev.dragonfly.engine.protocol.CellMasses;
 import dev.dragonfly.engine.protocol.CellShapes;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.States;
+import dev.dragonfly.entity.Visit;
+import dev.dragonfly.entity.Walking;
 import dev.dragonfly.net.DataPayload;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -551,6 +553,35 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 	@Override
 	public void land(ServerPlayer who) throws AssemblyException {
 		throw away();
+	}
+
+	@Override
+	public boolean landing() {
+		return false;
+	}
+
+	@Override
+	public void cover(AABB yard) {
+	}
+
+	@Override
+	public void among(Entity entity, Runnable action) {
+		Visit.one(entity, this, action);
+	}
+
+	@Override
+	public void reach(Entity entity, Runnable action) {
+		try (Visit visit = Visit.reach(entity, this)) {
+			action.run();
+		}
+	}
+
+	@Override
+	public void carry(Entity entity) {
+		Walking walking = Constructs.of(level).walking();
+		if (walking != null && entity.level() == level) {
+			walking.perch(entity, this);
+		}
 	}
 
 	@Override

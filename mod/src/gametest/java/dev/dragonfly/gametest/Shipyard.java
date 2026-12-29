@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -294,6 +295,18 @@ public final class Shipyard {
 		task.start(packet -> {
 		});
 		return task;
+	}
+
+	/**
+	 * Готово ли место для входящего. Чанки ему грузят другие потоки, а тики в проверках идут без передышки: пока не готово, им уступают время, иначе
+	 * девятьсот тиков проходят раньше одной загрузки.
+	 */
+	static boolean answered(PrepareSpawnTask task) {
+		if (task.tick()) {
+			return true;
+		}
+		LockSupport.parkNanos(5_000_000);
+		return false;
 	}
 
 	static ServerPlayer enter(PrepareSpawnTask task, GameProfile profile) {

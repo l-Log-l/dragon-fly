@@ -1,6 +1,7 @@
 package dev.dragonfly.construct;
 
 import com.mojang.serialization.Codec;
+import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongList;
 import java.util.ArrayList;
@@ -19,6 +20,8 @@ import org.jspecify.annotations.Nullable;
 public final class Glue {
 	/** Больше областей в измерении не бывает. */
 	public static final int MOST = 4096;
+	/** На столько коробка чужого клея может не доставать до границ клеток, блоков. */
+	private static final double SKIN = 0.01;
 
 	/** По два числа на область: нижний и верхний угол. */
 	static final Codec<Glue> CODEC = Codec.LONG_STREAM.xmap(Glue::new,
@@ -69,6 +72,23 @@ public final class Glue {
 		for (int i = 0; i < held.size() && !left.isEmpty(); i++) {
 			Patch here = held.get(i);
 			left.removeIf(patch -> here.joins(patch) && held.add(patch));
+		}
+		return held.subList(1, held.size());
+	}
+
+	/** То же вместе с клеем других модов. Тот держит лишь то, что внутри одной его области: рядом с ней — уже не склеено. */
+	public static List<Patch> around(Level level, Collection<Patch> all, BlockPos pos) {
+		List<Patch> left = new ArrayList<>(all), held = new ArrayList<>();
+		held.add(new Patch(pos, pos));
+		for (int i = 0; i < held.size() && held.size() <= MOST; i++) {
+			Patch here = held.get(i);
+			left.removeIf(patch -> here.joins(patch) && held.add(patch));
+			ConstructEvents.GLUED.invoker().glued(level, here.box(), box -> {
+				Patch patch = Patch.of(BlockPos.containing(box.minX + SKIN, box.minY + SKIN, box.minZ + SKIN), BlockPos.containing(box.maxX - SKIN, box.maxY - SKIN, box.maxZ - SKIN));
+				if (patch.box().intersects(here.box()) && !held.contains(patch)) {
+					held.add(patch);
+				}
+			});
 		}
 		return held.subList(1, held.size());
 	}

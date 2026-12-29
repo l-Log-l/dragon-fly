@@ -370,7 +370,7 @@ public class SaveTest {
 				check(test, !boating || level.getEntity(boat[0].getUUID()) == null, "лодка осталась без него");
 			} else if (t == 70) {
 				task[0] = knock(test, player[0].getGameProfile());
-			} else if (t > 70 && entered[0] == 0 && task[0].tick()) {
+			} else if (t > 70 && entered[0] == 0 && Shipyard.answered(task[0])) {
 				entered[0] = t;
 				player[0] = enter(task[0], player[0].getGameProfile());
 				Entity rides = player[0].getRootVehicle();
@@ -426,7 +426,7 @@ public class SaveTest {
 				})
 				.thenWaitUntil(() -> check(test, find(level, built[0].uuid) == null && Broom.idle(level, columns), "ещё не на диске"))
 				.thenExecute(() -> task[0] = knock(test, profile[0]))
-				.thenWaitUntil(() -> check(test, task[0].tick(), "ещё не готов"))
+				.thenWaitUntil(() -> check(test, Shipyard.answered(task[0]), "ещё не готов"))
 				.thenExecute(() -> {
 					player[0] = enter(task[0], profile[0]);
 					ServerConstruct back = find(level, built[0].uuid);

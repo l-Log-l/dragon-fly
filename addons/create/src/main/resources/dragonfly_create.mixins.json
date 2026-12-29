@@ -1,0 +1,41 @@
+{
+	"required": true,
+	"package": "dev.dragonfly.create.mixin.world",
+	"compatibilityLevel": "JAVA_21",
+	"plugin": "dev.dragonfly.create.Precise",
+	"mixins": [
+		"AbstractContraptionEntityMixin",
+		"AirCurrentMixin",
+		"BeltMovementHandlerMixin",
+		"BlockBreakingKineticBlockEntityMixin",
+		"BlockBreakingMovementBehaviourMixin",
+		"CartAssemblerBlockEntityMixin",
+		"ChuteBlockEntityMixin",
+		"ClockworkBearingAccessor",
+		"ContraptionColliderMixin",
+		"ControlledContraptionAccessor",
+		"CrushingWheelControllerBlockEntityMixin",
+		"DeployerHandlerMixin",
+		"EjectorBlockEntityMixin",
+		"EjectorItemEntityMixin",
+		"FunnelBlockEntityMixin",
+		"FunnelMovementBehaviourMixin",
+		"HarvesterMovementBehaviourMixin",
+		"HosePulleyBlockEntityMixin",
+		"HosePulleyFluidHandlerMixin",
+		"KineticBlockEntityAccessor",
+		"MechanicalBearingAccessor",
+		"MechanicalBearingBlockEntityMixin",
+		"NozzleBlockEntityMixin",
+		"OpenEndedPipeMixin",
+		"PreciseMixin",
+		"PressingBehaviourMixin",
+		"SawBlockEntityMixin",
+		"SmartBlockEntityMixin",
+		"SuperGlueEntityMixin",
+		"TorquePropagatorAccessor"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

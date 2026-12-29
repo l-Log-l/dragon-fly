@@ -469,6 +469,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Рассыпает её на вещи, как взрыв. Самой её не станет в конце тика. */
 	void crumble(ServerConstruct construct) {
+		ConstructEvents.FOLD.invoker().fold(construct);
 		tell(construct);
 		shed(construct);
 		impacts.crumble(construct.cells());
@@ -480,6 +481,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 
 	/** Убирает её вместе с блоками. Сами они не выпадают, а всё, что лежало в них и висело на них, — выпадает. */
 	void erase(ServerConstruct construct) {
+		ConstructEvents.FOLD.invoker().fold(construct);
 		tell(construct);
 		shed(construct);
 		for (long cell : all(construct)) {
@@ -1127,6 +1129,10 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		Physics physics = physicsNow();
 		boolean born = !construct.embodied();
 		construct.tell(physics.orders(), physics.book());
+		if (construct.adrift && construct.embodied()) {
+			construct.adrift = false;
+			physics.orders().doubt(construct.id);
+		}
 		track(construct);
 		if (born && construct.embodied()) {
 			links().born(construct.plot);
@@ -1271,7 +1277,24 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		super.changed(pos, now);
 		if (physics != null && !Yard.contains(pos)) {
 			physics.terrain().changed(SectionPos.asLong(pos));
+		} else if (physics != null && !moving && !now.isAir() && alone(pos)) {
+			// механизм поставил блок в пустоту рядом с кораблём: держаться ему не за что, и пусть летит сам. А в трюме он повиснет, как в любом пруду
+			ServerConstruct ship = at(pos.getX(), pos.getZ());
+			if (ship != null && ship.room(pos) == Rooms.OUT) {
+				ship.adrift = true;
+			}
 		}
+	}
+
+	/** Ни одного соседа, хотя бы и ребром: за них блоки корабля и держатся. */
+	private boolean alone(BlockPos pos) {
+		for (BlockPos near : BlockPos.betweenClosed(pos.offset(-1, -1, -1), pos.offset(1, 1, 1))) {
+			int away = near.distManhattan(pos);
+			if ((away == 1 || away == 2) && !level.getBlockState(near).isAir()) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** Сменились датапаки: у блоков другие свойства. */

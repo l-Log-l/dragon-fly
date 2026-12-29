@@ -540,11 +540,16 @@ impl World {
             _ => {}
         }
         let Some(body) = self.body_mut(id) else { return false };
+        let weighs = |device: Option<&Device>| matches!(device, Some(Device::Ballast(_)));
+        let heavier = weighs(device.as_ref()) || weighs(place.ok().map(|i| &body.devices[i].device));
         match (place, device) {
             (Ok(i), Some(device)) => body.devices[i].device = device,
             (Ok(i), None) => drop(body.devices.remove(i)),
             (Err(i), Some(device)) => body.devices.insert(i, Fitted::new(cell, slot, device)),
             (Err(_), None) => {}
+        }
+        if heavier {
+            body.settle();
         }
         true
     }

@@ -3,10 +3,10 @@
 mod common;
 use common::*;
 use kernel::rot::Quat;
-use solver::small::{length, scaled, sub3};
+use solver::small::{length, scaled, sub3, V3};
 use std::f64::consts::PI;
 use world::cord::{Cord, Hook};
-use world::device::{Curve, Device, Medium, Thrust, Wing, NORMAL};
+use world::device::{Ballast, Curve, Device, Medium, Thrust, Wing, NORMAL};
 use world::helm::{Gyro, Helm};
 use world::medium::Air;
 use world::{Settings, World};
@@ -456,6 +456,112 @@ fn devices_are_told_in_the_order_of_cells() {
     assert_eq!(list, [([0, 0, 0], 7), ([1, 0, 0], 2)], "по порядку клеток");
     assert!(w.fit(id, [1, 0, 0], 2, None) && !w.fit(id, [1, 0, 0], 2, None), "снимать нечего");
     assert_eq!(w.devices(id).count(), 1);
+}
+
+fn load(middle: [f64; 3], size: V3, kilograms: f32) -> Ballast {
+    Ballast::new(at(middle[0], middle[1], middle[2]), size, kilograms).unwrap()
+}
+
+/// Груз весит там и столько, где и сколько весили бы такие же блоки: корабль с каменной башней и корабль с грузом на её месте от одного и того же
+/// удара летят и кувыркаются одинаково.
+#[test]
+fn ballast_is_worth_the_same_blocks() {
+    let fly = |loaded: bool| {
+        let mut w = void();
+        let mut cells = brick([6, 1, 4], PINE);
+        if !loaded {
+            cells.extend(brick([2, 5, 1], STONE).into_iter().map(|([x, y, z], state)| ([x + 3, y + 1, z], state)));
+        }
+        let id = body(&mut w, &cells, at(5.0, 0.0, -3.0), turned([1.0, 2.0, 0.5], 40.0));
+        if loaded {
+            fit(&mut w, id, 0, load([4.0, 3.5, 0.5], [2.0, 5.0, 1.0], 10_000.0));
+        }
+        assert_eq!(w.body(id).unwrap().mass(), 22_000.0);
+        w.body_mut(id).unwrap().strike([3e4, -2e4, 1e4], at(7.0, 1.0, -2.0));
+        run(&mut w, 60);
+        (velocity(&w, id), spin(&w, id), center(&w, id))
+    };
+    let (blocks, ballast) = (fly(false), fly(true));
+    assert!(length(&blocks.1) > 0.3, "крутится {:?}", blocks.1);
+    near(ballast.0, blocks.0, 1e-5, "ход");
+    near(ballast.1, blocks.1, 1e-4, "вращение");
+    near([0, 1, 2].map(|i| (ballast.2[i] - blocks.2[i]) as f32), [0.0; 3], 1e-3, "место через 3 с");
+}
+
+/// Перелили воду на ходу: блоки остались, где были, и ни один не дёрнулся. А слили — масса, центр и поворот прежние до бита.
+#[test]
+fn ballast_moves_the_middle_and_not_the_blocks() {
+    let mut w = void();
+    let id = body(&mut w, &brick([8, 1, 3], PINE), at(0.0, 0.0, 0.0), turned([0.0, 0.0, 1.0], 25.0));
+    let b = w.body_mut(id).unwrap();
+    (b.velocity, b.spin) = ([4.0, 0.0, 1.0], [0.3, 0.5, -0.2]);
+    run(&mut w, 10);
+    let look = |w: &World| {
+        let b = w.body(id).unwrap();
+        let pose = b.pose();
+        (pose.at, b.velocity_at(pose.at), b.mass(), b.center_in_world())
+    };
+    let empty = look(&w);
+    for (kilograms, middle) in [(500.0, 7.5), (12_000.0, 7.5), (12_000.0, 1.0)] {
+        fit(&mut w, id, 0, load([middle, 1.0, 1.5], [1.0; 3], kilograms));
+        let now = look(&w);
+        assert!((0..3).all(|i| (now.0[i] - empty.0[i]).abs() <= 1 << 8), "угол корабля на месте");
+        near(now.1, empty.1, 1e-5, "и скорость его прежняя");
+        assert_eq!(now.2, 12_000.0 + kilograms);
+        let shift = length(&[0, 1, 2].map(|i| (now.3[i] - empty.3[i]) as f32 / kernel::fixed::BLOCK as f32));
+        let want = kilograms / (12_000.0 + kilograms) * (middle as f32 - 4.0).hypot(0.5);
+        assert!((shift - want).abs() < 1e-3, "середина сместилась на {shift}, по закону {want}");
+    }
+    assert!(w.fit(id, [0; 3], 0, None));
+    let after = look(&w);
+    assert_eq!((after.2, after.3), (empty.2, empty.3), "ни крошки не осталось");
+}
+
+/// Залили бак — корабль сел глубже ровно на вес воды. Спящего будит только новый вес, а разбили бак — и вес ушёл.
+#[test]
+fn a_full_tank_sinks_the_ship_deeper() {
+    let mut w = scene_world(Settings { laws: true, ..Settings::default() });
+    lake(&mut w, [0, 0], 2, 2);
+    let mut cells = brick([6, 2, 6], PINE);
+    cells.push(([2, 2, 2], WOOL));
+    let id = body(&mut w, &cells, at(-3.0, LEVEL - 1.0, -3.0), Quat::IDENTITY);
+    run(&mut w, 400);
+    let sleeps = |w: &World| w.body(id).unwrap().asleep();
+    let (dry, floats) = (w.body(id).unwrap().pose().at[1], sleeps(&w));
+    let deeper = |w: &World| (dry - w.body(id).unwrap().pose().at[1]) as f64 / kernel::fixed::BLOCK as f64;
+    let full = load([3.0, 2.5, 3.0], [1.0; 3], 9000.0);
+    assert!(floats && w.fit(id, [2, 2, 2], 1, Some(full.into())) && !sleeps(&w));
+    run(&mut w, 600);
+    println!("сел на {:.4}, по закону 0.25", deeper(&w));
+    assert!((deeper(&w) - 0.25).abs() < 0.01 && sleeps(&w));
+    assert!(w.fit(id, [2, 2, 2], 1, Some(full.into())) && sleeps(&w), "тот же вес — не новость");
+    let s = section(&w, &states(&brick([6, 2, 6], PINE)));
+    assert!(w.put_section(id, [0, 0, 0], s, &[]));
+    assert_eq!((w.devices(id).count(), w.body(id).unwrap().mass()), (0, 36_000.0), "бак вынули вместе с водой");
+    run(&mut w, 600);
+    println!("всплыл, остаток {:.4}", deeper(&w));
+    assert!(deeper(&w).abs() < 0.01);
+}
+
+#[test]
+fn impossible_ballast_is_refused() {
+    let new = |size: V3, kilograms: f32| Ballast::new([0; 3], size, kilograms);
+    for bad in [f32::NAN, f32::INFINITY, -1.0, 1e12] {
+        assert!(new([1.0; 3], bad).is_none() && new([1.0, bad, 1.0], 1.0).is_none(), "{bad}");
+    }
+    assert!(Ballast::new([i64::MAX; 3], [1.0; 3], 1.0).is_none());
+    let mut w = void();
+    let id = body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+    assert!(!w.fit(id, [0; 3], 0, Some(load([5000.0, 0.0, 0.0], [1.0; 3], 1.0).into())), "слишком далеко от своего блока");
+    // самый тяжёлый и самый длинный: мир не ломается и с таким
+    fit(&mut w, id, 0, load([4000.0, 0.0, 0.0], [4096.0; 3], 1e9));
+    w.body_mut(id).unwrap().strike([1e9, 0.0, 1e9], at(0.0, 0.0, 0.0));
+    run(&mut w, 20);
+    assert!(velocity(&w, id).iter().chain(&spin(&w, id)).all(|c| c.is_finite()));
+    assert!(World::load(&w.save(), 1).is_ok());
+    // пустой бак ничего не меняет
+    fit(&mut w, id, 0, load([0.5; 3], [1.0; 3], 0.0));
+    assert_eq!(w.body(id).unwrap().mass(), 1000.0);
 }
 
 /// Состояния клеток нулевой секции.

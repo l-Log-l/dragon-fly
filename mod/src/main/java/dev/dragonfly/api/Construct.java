@@ -6,7 +6,9 @@ import dev.dragonfly.api.physics.Rope;
 import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstructs;
+import dev.dragonfly.construct.Sight;
 import dev.dragonfly.entity.Ride;
+import dev.dragonfly.entity.Visit;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiConsumer;
@@ -19,6 +21,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.ApiStatus;
 import org.joml.Matrix4f;
@@ -111,6 +114,30 @@ public interface Construct {
 	/** Где в мире середина этого блока. */
 	static Vec3 toWorld(Level level, BlockPos block) {
 		return Constructs.toWorld(level, Vec3.atCenterOf(block));
+	}
+
+	/**
+	 * Луч игры, попав в блок конструкции, называет её блок, а точку — в мире. Здесь и точка станет её: от неё меряют, в какую часть блока попали. Попадание
+	 * в обычный блок вернётся как есть.
+	 */
+	static BlockHitResult toYard(Level level, BlockHitResult hit) {
+		return Sight.inYard(level, hit);
+	}
+
+	/**
+	 * Блок берётся за всех, кто рядом: вентилятор дует, пресс давит, лента везёт. Блоки стоят во дворе, а существа — в мире, поэтому на это время все, кого
+	 * задевает коробка, сами стоят во дворе: там же относительно блоков, где их и видно. Место, взгляд и скорость у них — в осях корабля. Сдвинули их или
+	 * толкнули — так они и вернутся.
+	 *
+	 * <pre>{@code
+	 * AABB wind = new AABB(pos).expandTowards(facing.getUnitVec3().scale(6));
+	 * Construct.among(level, wind, () -> level.getEntities(null, wind).forEach(one -> one.push(facing.getUnitVec3().scale(0.1))));
+	 * }</pre>
+	 *
+	 * @param near коробка двора; коробка мира тоже годится: там и так все на местах
+	 */
+	static void among(Level level, AABB near, Runnable action) {
+		Visit.all(level, near, action);
 	}
 
 	// собрать
@@ -209,6 +236,12 @@ public interface Construct {
 		return BlockPos.containing(toYard(Vec3.atCenterOf(world)));
 	}
 
+	/** Прямая коробка мира вокруг этой коробки двора. */
+	AABB toWorld(AABB yard);
+
+	/** Прямая коробка двора вокруг этой коробки мира. */
+	AABB toYard(AABB world);
+
 	/** Направление двора — в мир: куда на самом деле смотрит то, что на борту смотрит на север. */
 	Vec3 turnToWorld(Vec3 way);
 
@@ -251,6 +284,25 @@ public interface Construct {
 	 */
 	Vec3 velocityAt(Vec3 at);
 
+	// кто на ней
+
+	/** То же, что {@link #among(Level, AABB, Runnable)}, для одного существа: пока идёт дело, оно стоит среди её блоков. Кто уже во дворе, там и остаётся. */
+	void among(Entity entity, Runnable action);
+
+	/**
+	 * То же, но не ноги, а глаза: существо смотрит на её блок и тянется к нему, и пока идёт дело, глаз его во дворе ровно там, откуда оно этот блок видит. На
+	 * накренившемся корабле это разные места.
+	 *
+	 * @see #toYard(Level, BlockHitResult)
+	 */
+	void reach(Entity entity, Runnable action);
+
+	/**
+	 * Существо стоит на том, что движется вместе с кораблём, но само не блок: на площадке лифта, на лопастях мельницы. Дальше корабль везёт и его. Звать
+	 * каждый тик, пока оно там стоит, на обеих сторонах; можно и изнутри {@link #among}.
+	 */
+	void carry(Entity entity);
+
 	// свои данные
 
 	/** Что на ней записано; ничего — обычное значение. У игрока — только то, что {@linkplain ConstructData#shown показано}. */
@@ -287,6 +339,15 @@ public interface Construct {
 
 	/** То же по просьбе игрока: проверит и его права, встанет только там, где ему можно строить, и скажет ему, если что-то помешает. */
 	void land(ServerPlayer who) throws AssemblyException;
+
+	/** Садится ли она сейчас: идёт к своему месту. Передумали или не вышло — снова «нет». */
+	boolean landing();
+
+	/**
+	 * Держит загруженными чанки двора под этой коробкой, пока конструкция есть. Под её блоками они загружены и так, а это — для того, что живёт рядом с ними
+	 * не блоками: кабина лифта, которая спускается на тросе далеко под корабль. Звать можно каждый тик.
+	 */
+	void cover(AABB yard);
 
 	/** Рассыпает на вещи, как взрыв. Исчезнет она в конце тика. */
 	void crumble();

@@ -112,6 +112,10 @@ public class Walking {
 	private final List<Entity> carried = new ArrayList<>();
 	/** У кого сменилась конструкция, а игроки об этом ещё не знают. */
 	private final Set<Entity> changed = new ReferenceOpenHashSet<>();
+	/** Жители двора, на которых сидят: сиденья, движущиеся части. Сами они у своих блоков, а седоки — в мире, там, где это место видно. */
+	private final Set<Entity> benches = new ReferenceOpenHashSet<>();
+	/** Кого на них перенесли в этом тике. */
+	private final List<Entity> seated = new ArrayList<>();
 	/** Кого перенос может задеть и как далеко конструкция сдвинулась в том месте. */
 	private final Reference2DoubleOpenHashMap<Entity> near = new Reference2DoubleOpenHashMap<>();
 
@@ -138,6 +142,16 @@ public class Walking {
 	/** Кого перенесли в этом тике: в кадрах между тиками их показывают на пути. */
 	public List<Entity> carried() {
 		return carried;
+	}
+
+	/** Кого перенесли в этом тике вместе с тем, на чём они сидят во дворе. */
+	public List<Entity> seated() {
+		return seated;
+	}
+
+	/** На жителе двора кто-то сидит. */
+	public void bench(Entity resident) {
+		benches.add(resident);
 	}
 
 	/**
@@ -397,6 +411,23 @@ public class Walking {
 		for (Reference2DoubleMap.Entry<Entity> entry : near.reference2DoubleEntrySet()) {
 			carry(entry.getKey(), entry.getDoubleValue());
 		}
+		seated.clear();
+		benches.removeIf(bench -> bench.isRemoved() || !bench.isVehicle() || bench.level() != level || !drive(bench));
+	}
+
+	/** Везёт тех, кто сидит на жителе двора. {@code false} — корабля под ним нет. */
+	private boolean drive(Entity bench) {
+		Construct ship = Ride.host(bench);
+		if (ship != null && ship.moving()) {
+			for (Entity rider : bench.getPassengers()) {
+				// лопасти на лопастях живут во дворе и сами
+				if (!Yard.contains(rider.getX())) {
+					Ride.shift(rider, ship.before(), ship.frame());
+					seated.add(rider);
+				}
+			}
+		}
+		return ship != null;
 	}
 
 	private void carry(Entity entity, double moved) {
@@ -791,6 +822,15 @@ public class Walking {
 	/** Существо сошло с того, что летит: лодку под ним разбило. Скорости у него никто не отнял, и дальше оно летит само. */
 	public void alights(Entity entity, Entity vehicle) {
 		Entity root = vehicle.getRootVehicle();
+		if (Ride.resident(root)) {
+			Construct ship = Ride.host(root);
+			if (ship != null && !Yard.contains(entity.getX())) {
+				// встал с сиденья: до палубы ему ещё полблока, и летит он их вместе с ней
+				Ride.now(entity).leave();
+				join(entity, ship);
+			}
+			return;
+		}
 		Ride from = Ride.of(root);
 		if (from == null || from.onConstruct() || from.perched || still(from.drift)) {
 			return;
@@ -801,6 +841,31 @@ public class Walking {
 		ride.drift = from.drift;
 		entity.setDeltaMovement(root.getDeltaMovement());
 		entity.setOnGround(false);
+		remember(entity, ride);
+	}
+
+	/**
+	 * Под ногами у существа то, что движется вместе с кораблём, а для движка не блок: площадка лифта, лопасти мельницы. Пока оно стоит там — а звать это
+	 * надо каждый тик, — корабль везёт и его. Звать можно и в гостях.
+	 */
+	public void perch(Entity entity, Construct deck) {
+		if (!own(entity) || !rides(entity)) {
+			return;
+		}
+		Ride ride = Ride.now(entity);
+		boolean guest = Yard.contains(entity.getX());
+		Vec3 pivot = Figure.pivot(entity), under = deck.speed(guest ? deck.toWorld(pivot) : pivot);
+		if (ride.host != deck.id || tick - ride.rested > 1) {
+			// встало только что, а скорость его отсчитана ещё от прежней опоры
+			Vec3 change = ride.drift.subtract(under).multiply(1, 0, 1);
+			ride.lands(entity, under.y);
+			entity.setDeltaMovement(entity.getDeltaMovement().add(guest ? deck.frame().turnIn(change) : change));
+		}
+		ride.rested = tick;
+		ride.host = deck.id;
+		ride.drift = under;
+		ride.footing.on = 0;
+		ride.perched = true;
 		remember(entity, ride);
 	}
 
@@ -1372,7 +1437,8 @@ public class Walking {
 
 	/** Скорость, с которой существо несёт опора, блоков за тик сервера. */
 	public static Vec3 drift(Entity entity) {
+		Construct seat = Ride.seat(entity);
 		Ride ride = Ride.of(entity.getRootVehicle());
-		return ride == null ? Vec3.ZERO : ride.drift;
+		return seat != null ? seat.speed(Figure.pivot(entity)) : ride == null ? Vec3.ZERO : ride.drift;
 	}
 }

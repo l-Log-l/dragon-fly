@@ -7,7 +7,7 @@ use kernel::rot::{Pose, Quat};
 use kernel::section::{cell, CELLS};
 use world::body::Kind;
 use world::cord::{Cord, Hook, Reel};
-use world::device::{Curve, Device, Fitted, Medium, Thrust, Wing};
+use world::device::{Ballast, Curve, Device, Fitted, Medium, Thrust, Wing};
 use world::helm::{Gyro, Helm};
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::Air;
@@ -158,10 +158,11 @@ fn devices_go_on_from_a_snapshot() {
     fit(&mut w, barge, 5, Gyro { most: 3e4, level: true, still: true });
     fit(&mut w, barge, 6, Thrust { curve: Curve::new(&[[-0.01, 4e4], [0.01, -4e4]]).unwrap(), ..engine([3.0, 0.5, 4.0], [1.0, 0.0, 0.0], 0.0) });
     fit(&mut w, barge, 7, Helm { way: [None, Some(0.5), Some(4.0)], turn: [None, Some(0.2), None], up: Some([0.0, 1.0, 0.0]), pace: 3.0 });
+    fit(&mut w, barge, 8, Ballast::new(at(1.0, 2.0, 6.0), [2.0, 1.5, 0.5], 1234.5).unwrap());
     for _ in 0..7 {
         w.step(TICK);
     }
-    let works = |f: &Fitted| f.mean != 0.0 || matches!(f.device, Device::Helm(_));
+    let works = |f: &Fitted| f.mean != 0.0 || matches!(f.device, Device::Helm(_) | Device::Ballast(_));
     for id in [boat, plane, ship, rocket, barge] {
         let idle: Vec<_> = w.devices(id).filter(|f| !works(f)).collect();
         assert!(idle.is_empty(), "каждому есть за что взяться: {idle:?}");
@@ -277,6 +278,7 @@ fn a_damaged_snapshot_is_refused() {
     fit(&mut w, a, 1, Thrust { obeys: Some([0.0, 1.0]), ..thrust });
     fit(&mut w, a, 2, Gyro { most: 1e4, level: true, still: false });
     fit(&mut w, a, 3, Helm { way: [Some(1.0), None, None], up: Some([0.0, 1.0, 0.0]), ..Helm::default() });
+    fit(&mut w, a, 4, Ballast::new([0; 3], [1.0; 3], 10.0).unwrap());
     for _ in 0..5 {
         w.step(TICK);
     }

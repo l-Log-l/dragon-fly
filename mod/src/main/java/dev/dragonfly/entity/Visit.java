@@ -74,10 +74,19 @@ public final class Visit implements AutoCloseable {
 		Constructs.of(entity.level()).visits().add(this);
 	}
 
-	/** Существо смотрит на блок и тянется к нему: на месте глаза. {@code null} — это блок мира или оно уже в гостях. */
+	/** Существо смотрит на блок и тянется к нему: на месте глаза. {@code null} — это блок мира или оно уже во дворе. */
 	public static @Nullable Visit reach(Entity entity, BlockPos pos) {
-		Construct construct = Constructs.at(entity.level(), pos);
-		return construct == null || of(entity) != null ? null : new Visit(entity, construct, entity.getEyePosition(), entity.getEyeHeight());
+		return reach(entity, Constructs.at(entity.level(), pos));
+	}
+
+	/** @param construct на чей блок; {@code null} — на блок мира */
+	public static @Nullable Visit reach(Entity entity, @Nullable Construct construct) {
+		return construct == null || inside(entity) ? null : new Visit(entity, construct, entity.getEyePosition(), entity.getEyeHeight());
+	}
+
+	/** Во дворе ли оно уже: в гостях или потому, что там живёт. */
+	private static boolean inside(Entity entity) {
+		return Yard.contains(entity.getX()) || of(entity) != null;
 	}
 
 	/**
@@ -86,7 +95,7 @@ public final class Visit implements AutoCloseable {
 	 * @param construct чьи это блоки; {@code null} — блоки мира, и оно уже среди них
 	 */
 	public static @Nullable Visit stand(Entity entity, @Nullable Construct construct) {
-		if (construct == null || of(entity) != null) {
+		if (construct == null || inside(entity)) {
 			return null;
 		}
 		double core = Figure.core(entity);
@@ -143,6 +152,13 @@ public final class Visit implements AutoCloseable {
 			action.run();
 		} finally {
 			visits.forEach(Visit::close);
+		}
+	}
+
+	/** То же для одного. */
+	public static void one(Entity entity, Construct construct, Runnable action) {
+		try (Visit visit = stand(entity, construct)) {
+			action.run();
 		}
 	}
 

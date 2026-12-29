@@ -1,4 +1,4 @@
-//! Устройства: то, чем блок движет корабль, на котором стоит. Винт, шар, маховик, крыло.
+//! Устройства: то, чем блок движет корабль, на котором стоит. Винт, шар, маховик, крыло. И груз, который он ему прибавляет: вода в баке.
 //!
 //! Игра говорит, что за вещь стоит в клетке, а тянет за неё движок, каждый подшаг и сам. Сила устройства лежит на линии `g = (d, r × d + k)`: доля
 //! хода и доля вращения. Зависит она от скорости вдоль той же линии, `s = g·u`, и на отрезке своей кривой прямая: `F(s) = f − c·s`. Такая сила
@@ -15,6 +15,8 @@
 //! что слушается штурвала: см. [`crate::helm`].
 //!
 //! Живёт устройство, пока стоит его блок: сломался посреди тика — тут же и замолчало.
+//!
+//! [Груз](Ballast) не тянет и в уравнение подшага не входит: он складывается с блоками, когда считается масса тела.
 
 use crate::body::Body;
 use crate::group::{state_at, Ground};
@@ -23,7 +25,8 @@ use crate::math::{blocks, blocks3, columns, fine, turn_by, turned};
 use crate::medium::{both, into, pressure, Media, Place, Sea};
 use crate::save::{Blank, Field, Tape};
 use crate::skin::Skin;
-use kernel::fixed::{add, inside_world, sub, Point};
+use kernel::fixed::{add, inside_world, sub, Point, UNITS, UNIT_SHIFT};
+use kernel::mass::{Sums, PER_KILOGRAM};
 use solver::small::{add3, cross, dot3, dot6, length, push6, push_outer, scaled, sub3, M6, V3, V6};
 
 /// Точек в кривой, не больше.
@@ -34,6 +37,8 @@ const CLOSE: f32 = 1e-3;
 const STRONGEST: f32 = 1e12;
 /// Дальше этого от своего блока, блоков, сила не прикладывается: и плечо, и сама точка.
 const LONGEST: f32 = 4096.0;
+/// Тяжелее груза, кг, не бывает.
+const HEAVIEST: f32 = 1e9;
 /// Во столько раз крыло вправе утяжелить тело вдоль своей нормали: дальше точности `f32` на остальные стороны не хватило бы.
 const STEEP: f32 = 1e3;
 /// Кривые, которые вместе утяжеляют тело за подшаг больше чем на такую долю, решаются с касаниями. Положе — дешевле и так.
@@ -97,12 +102,24 @@ pub struct Wing {
     pub tilt: f32,
 }
 
+/// Груз сверх веса самих блоков: вода в баке, лопасти на подшипнике. Это коробка, набитая ровно, со сторонами вдоль осей тела.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Ballast {
+    /// Середина, в единицах формы от нуля тела: дальше эти числа только складываются, и сняли груз — масса та же до бита.
+    at: [i32; 3],
+    /// Стороны, в единицах формы. Чем они длиннее, тем труднее груз повернуть; ноль — вся масса в одной точке.
+    size: [i32; 3],
+    /// В 1/4096 кг.
+    mass: i64,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Device {
     Thrust(Thrust),
     Wing(Wing),
     Gyro(Gyro),
     Helm(Helm),
+    Ballast(Ballast),
 }
 
 /// Устройство на своём месте.
@@ -226,6 +243,40 @@ impl From<Helm> for Device {
     }
 }
 
+impl From<Ballast> for Device {
+    fn from(ballast: Ballast) -> Self {
+        Device::Ballast(ballast)
+    }
+}
+
+impl Ballast {
+    /// `at` — середина от нуля тела, `size` — стороны, блоков. `None` — такого груза не бывает.
+    pub fn new(at: Point, size: V3, kilograms: f32) -> Option<Ballast> {
+        // сравнение с «не числом» всегда ложно
+        if !inside_world(at) || !size.iter().all(|side| (0.0..=LONGEST).contains(side)) || !(0.0..=HEAVIEST).contains(&kilograms) {
+            return None;
+        }
+        Some(Ballast {
+            at: at.map(|c| ((c + (1 << (UNIT_SHIFT - 1))) >> UNIT_SHIFT) as i32),
+            size: size.map(|side| (side * UNITS as f32).round() as i32),
+            mass: (kilograms as f64 * PER_KILOGRAM as f64).round() as i64,
+        })
+    }
+
+    fn sound(&self, cell: [i32; 3]) -> bool {
+        const FAR: i32 = LONGEST as i32;
+        let near = (0..3).all(|i| ((cell[i].saturating_sub(FAR)) as i64 * UNITS as i64..=cell[i].saturating_add(FAR) as i64 * UNITS as i64).contains(&(self.at[i] as i64)));
+        near && self.size.iter().all(|side| (0..=FAR * UNITS).contains(side)) && (0..=HEAVIEST as i64 * PER_KILOGRAM).contains(&self.mass)
+    }
+
+    /// Его суммы от нуля тела: Σ m·x² коробки со стороной `a` и серединой `x` — это m·(x² + a²/12).
+    fn sums(&self) -> Sums {
+        let (m, at) = (self.mass as i128, self.at.map(|c| c as i128));
+        let along = |k: usize| m * at[k] * at[k] + (m * self.size[k] as i128 * self.size[k] as i128 + 6) / 12;
+        Sums { mass: self.mass, first: at.map(|c| m * c), second: [along(0), along(1), along(2), m * at[1] * at[2], m * at[2] * at[0], m * at[0] * at[1]] }
+    }
+}
+
 impl Device {
     /// Может ли такое стоять в клетке `cell`: числа конечны, направления — единичные.
     pub(crate) fn sound(&self, cell: [i32; 3]) -> bool {
@@ -242,6 +293,7 @@ impl Device {
             }
             Device::Gyro(gyro) => (0.0..=STRONGEST).contains(&gyro.most),
             Device::Helm(helm) => helm.sound(),
+            Device::Ballast(ballast) => ballast.sound(cell),
         }
     }
 }
@@ -265,7 +317,7 @@ impl Fitted {
             }
             Device::Wing(wing) => self.mean.abs().max(FILLED * wing.area),
             Device::Gyro(gyro) => gyro.most,
-            Device::Helm(_) => 0.0,
+            Device::Helm(_) | Device::Ballast(_) => 0.0,
         }
     }
 
@@ -390,7 +442,7 @@ impl Body {
                         sea.strains.push(Strain { index: Some(index), side: 1.0, line, aim: Aim::Wish, low: -most, high: most });
                     }
                 }
-                Device::Gyro(_) | Device::Helm(_) => {}
+                Device::Gyro(_) | Device::Helm(_) | Device::Ballast(_) => {}
             }
         }
         self.sort(sea, turn, time, push);
@@ -510,6 +562,11 @@ impl Body {
         }
     }
 
+    /// Сколько прибавляют к массе блоков грузы.
+    pub(crate) fn burden(&self) -> impl Iterator<Item = Sums> + '_ {
+        self.devices.iter().filter_map(|fitted| if let Device::Ballast(ballast) = &fitted.device { Some(ballast.sums()) } else { None })
+    }
+
     /// Какие ускорения, хода и вращения, устройства дадут телу, самое большее: путь на тик проверяется заранее.
     pub(crate) fn haste(&self, media: &Media) -> [f32; 2] {
         let (mut force, mut torque) = (0.0, 0.0);
@@ -623,6 +680,7 @@ impl Field for Device {
             Device::Wing(_) => 1,
             Device::Gyro(_) => 2,
             Device::Helm(_) => 3,
+            Device::Ballast(_) => 4,
         };
         tape.pass(&mut kind);
         if tape.reads() {
@@ -631,6 +689,7 @@ impl Field for Device {
                 1 => Wing::default().into(),
                 2 => Gyro::default().into(),
                 3 => Helm::default().into(),
+                4 => Ballast::default().into(),
                 _ => {
                     tape.tear();
                     Thrust::default().into()
@@ -642,8 +701,13 @@ impl Field for Device {
             Device::Wing(wing) => tape.pass(wing),
             Device::Gyro(gyro) => tape.pass(gyro),
             Device::Helm(helm) => tape.pass(helm),
+            Device::Ballast(ballast) => tape.pass(ballast),
         }
     }
+}
+
+crate::fields! {
+    Ballast { at, size, mass }
 }
 
 impl Blank for Fitted {

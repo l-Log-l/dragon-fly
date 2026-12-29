@@ -13,6 +13,7 @@ import static dev.dragonfly.gametest.Shipyard.play;
 import dev.dragonfly.Tuning;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.Construct;
+import dev.dragonfly.api.device.Ballast;
 import dev.dragonfly.api.device.Device;
 import dev.dragonfly.api.device.Devices;
 import dev.dragonfly.api.device.Gyro;
@@ -430,6 +431,56 @@ public class DeviceTest {
 				say(test, bridge, null);
 			} else if (t == 220) {
 				check(test, screws.stream().allMatch(screw -> force(test, screw) == 0) && ship.velocity().y < -3, "никто не правит, а падает со скоростью %s", ship.velocity().y);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Груз прибавляет кораблю ровно свой вес, а сломали блок — ушёл вместе с ним. */
+	@GameTest(maxTicks = 80, skyAccess = true)
+	public void ballast_weighs_what_it_says(GameTestHelper test) {
+		fill(test, 2, 3, 3, 4, 3, 3, Blocks.STONE_BRICKS);
+		test.setBlock(3, 4, 3, Blocks.LOOM);
+		ServerConstruct ship = afloat(test, 2, 3, 3, 4, 4, 3);
+		BlockPos yard = inYard(test, ship, 3, 4, 3);
+		double[] own = {0};
+		live(test, ship, t -> {
+			if (t == 5) {
+				own[0] = ship.mass();
+				say(test, yard, Ballast.kilograms(1234).at(0.5, 2, 0.5).size(1, 3, 1));
+			} else if (t == 10) {
+				near(test, "с грузом", own[0] + 1234, ship.mass(), 0.5);
+				say(test, yard, null);
+			} else if (t == 15) {
+				near(test, "без груза", own[0], ship.mass(), 0.01);
+				say(test, yard, Ballast.kilograms(1234));
+			} else if (t == 20) {
+				test.getLevel().removeBlock(yard, false);
+			} else if (t == 25) {
+				near(test, "без блока", own[0] - Ballast.weight(Blocks.LOOM.defaultBlockState()), ship.mass(), 0.5);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Механизм поставил блок в пустоту рядом с кораблём: держаться ему не за что, и дальше он летит сам. А поставленный вплотную остаётся. */
+	@GameTest(maxTicks = 80, skyAccess = true)
+	public void a_block_set_in_the_void_flies_alone(GameTestHelper test) {
+		fill(test, 2, 3, 3, 4, 3, 3, Blocks.STONE_BRICKS);
+		ServerConstruct ship = afloat(test, 2, 3, 3, 4, 3, 3);
+		ServerLevel level = test.getLevel();
+		BlockPos edge = inYard(test, ship, 4, 3, 3);
+		live(test, ship, t -> {
+			if (t == 5) {
+				level.setBlockAndUpdate(edge.above(), Blocks.STONE_BRICKS.defaultBlockState());
+				level.setBlockAndUpdate(edge.above(4), Blocks.GOLD_BLOCK.defaultBlockState());
+			} else if (t == 15) {
+				check(test, level.getBlockState(edge.above()).is(Blocks.STONE_BRICKS), "сосед отвалился");
+				check(test, level.getBlockState(edge.above(4)).isAir(), "висит ни на чём");
+				Vec3 there = ship.toWorld(Vec3.atCenterOf(edge.above(4)));
+				List<Construct> own = Construct.near(level, net.minecraft.world.phys.AABB.ofSize(there, 4, 4, 4)).stream().filter(one -> one != ship).toList();
+				check(test, own.size() == 1, "отдельных кораблей %d", own.size());
+				own.getFirst().remove();
 				test.succeed();
 			}
 		});

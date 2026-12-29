@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.dragonfly.api.device.Device;
+import dev.dragonfly.api.device.Ballast;
 import dev.dragonfly.api.device.Gyro;
 import dev.dragonfly.api.device.Helm;
 import dev.dragonfly.api.device.Thrust;
@@ -57,6 +58,9 @@ class FittingTest {
 				() -> Wing.across(Direction.UP).aspect(0),
 				() -> Wing.across(Direction.UP).rudder(-5),
 				() -> Gyro.of(-1),
+				() -> Ballast.kilograms(-1),
+				() -> Ballast.kilograms(Double.NaN),
+				() -> Ballast.kilograms(1).size(1, -1, 1),
 				() -> Gyro.of(Double.NaN),
 				() -> Helm.facing(Direction.UP),
 				() -> Helm.facing(Direction.NORTH).forward(Double.NaN),

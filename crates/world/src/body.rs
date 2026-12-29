@@ -437,6 +437,8 @@ impl Body {
     /// Пересчитывает массу, центр и размеры после смены блоков. Блоки, которых не трогали, не сдвигаются и скорости не
     /// меняют: сдвигается только центр масс.
     pub(crate) fn settle(&mut self) {
+        // вместе с блоком уходит и груз, который он держал
+        self.strip();
         let frame = self.frame();
         let center = self.balance();
         let at = add(frame.at, frame.axes.apply(center));
@@ -450,7 +452,6 @@ impl Body {
         self.at = at;
         self.center = center;
         self.outline();
-        self.strip();
     }
 
     /// Масса, главные оси и моменты по суммам секций. Возвращает центр масс.
@@ -458,6 +459,9 @@ impl Body {
         let mut sums = Sums::default();
         for (_, part) in &self.weights {
             sums.add(part);
+        }
+        for part in self.burden() {
+            sums.add(&part);
         }
         match sums.body() {
             Some(body) => {
@@ -585,7 +589,6 @@ impl Body {
         let cabins = self.around.skin.as_ref().map_or(0, |s| s.cabins.len());
         numbers.into_iter().chain([&self.load, &self.stir, &self.skew, &self.heft].into_iter().flatten()).all(|v| v.iter().all(|c| c.is_finite()))
             && self.footing.sound()
-            && self.devices.iter().all(Fitted::sound)
             && self.devices.windows(2).all(|pair| (pair[0].cell, pair[0].slot) < (pair[1].cell, pair[1].slot))
             && self.owes >= 0.0
             && (0..3).all(|k| might[0][k].is_finite() && might[1][k].is_finite() && might[0][k] <= 0.0 && might[1][k] >= 0.0)
@@ -601,10 +604,10 @@ impl Body {
             && (self.around.cargo.holds.len() == cabins || self.around.skin.is_none())
     }
 
-    /// Могли ли такие массы секций получиться из блоков.
+    /// Могли ли такие массы секций получиться из блоков, и бывают ли такие устройства: груз среди них — тоже масса.
     fn weights_sound(&self) -> bool {
         // секция — 2¹² единиц формы, и форма крайнего блока выходит за неё не больше чем на столько же
-        self.weights.iter().all(|(at, sums)| at.iter().all(|c| c.unsigned_abs() <= FARTHEST) && sums.in_reach(1 << 13))
+        self.weights.iter().all(|(at, sums)| at.iter().all(|c| c.unsigned_abs() <= FARTHEST) && sums.in_reach(1 << 13)) && self.devices.iter().all(Fitted::sound)
     }
 
     /// Коробка тела в мире. `None` — касаться нечем.

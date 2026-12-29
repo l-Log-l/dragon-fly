@@ -8,6 +8,7 @@ import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.MapLike;
 import com.mojang.serialization.RecordBuilder;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import dev.dragonfly.api.device.Ballast;
 import dev.dragonfly.api.device.Gyro;
 import dev.dragonfly.api.device.Thrust;
 import dev.dragonfly.api.device.Wing;
@@ -65,14 +66,15 @@ public final class DeviceFiles extends SimpleJsonResourceReloadListener<List<Dev
 	 *
 	 * @param when в каком состоянии: свойство и подходящие значения
 	 */
-	public record Rule(List<String> blocks, Map<String, Match> when, List<Push> thrust, List<Lift> lift, List<Sail> wing, List<Spin> gyro) {
+	public record Rule(List<String> blocks, Map<String, Match> when, List<Push> thrust, List<Lift> lift, List<Sail> wing, List<Spin> gyro, List<Weight> ballast) {
 		static final Codec<Rule> CODEC = strict(RecordCodecBuilder.mapCodec(i -> i.group(
 				ExtraCodecs.compactListCodec(Codec.STRING).fieldOf("blocks").forGetter(Rule::blocks),
 				Codec.unboundedMap(Codec.STRING, Match.CODEC).optionalFieldOf("when", Map.of()).forGetter(Rule::when),
 				ExtraCodecs.compactListCodec(Push.CODEC).optionalFieldOf("thrust", List.of()).forGetter(Rule::thrust),
 				ExtraCodecs.compactListCodec(Lift.CODEC).optionalFieldOf("lift", List.of()).forGetter(Rule::lift),
 				ExtraCodecs.compactListCodec(Sail.CODEC).optionalFieldOf("wing", List.of()).forGetter(Rule::wing),
-				ExtraCodecs.compactListCodec(Spin.CODEC).optionalFieldOf("gyro", List.of()).forGetter(Rule::gyro)
+				ExtraCodecs.compactListCodec(Spin.CODEC).optionalFieldOf("gyro", List.of()).forGetter(Rule::gyro),
+				ExtraCodecs.compactListCodec(Weight.CODEC).optionalFieldOf("ballast", List.of()).forGetter(Rule::ballast)
 		).apply(i, Rule::new)));
 
 		/** Что они делают в этом состоянии. В неподходящем — столько же пустых мест, чтобы номера остальных не менялись. */
@@ -82,7 +84,7 @@ public final class DeviceFiles extends SimpleJsonResourceReloadListener<List<Dev
 				now &= one.getValue().fits(state, property(state, one.getKey()));
 			}
 			List<@Nullable Fitting> all = new ArrayList<>();
-			for (Part part : Stream.of(thrust, lift, wing, gyro).<Part>flatMap(List::stream).toList()) {
+			for (Part part : Stream.of(thrust, lift, wing, gyro, ballast).<Part>flatMap(List::stream).toList()) {
 				// и там, где оно молчит: ошибку в описании лучше показать сразу
 				Fitting fitting = part.of(state);
 				all.add(now ? fitting : null);
@@ -216,6 +218,20 @@ public final class DeviceFiles extends SimpleJsonResourceReloadListener<List<Dev
 			Gyro gyro = Gyro.of(most);
 			gyro = level ? gyro.level() : gyro;
 			return (Fitting) (still ? gyro.still() : gyro);
+		}
+	}
+
+	record Weight(double kilograms, Optional<Vec3> at, Optional<Vec3> size) implements Part {
+		static final Codec<Weight> CODEC = strict(RecordCodecBuilder.mapCodec(i -> i.group(
+				Codec.DOUBLE.fieldOf("kilograms").forGetter(Weight::kilograms),
+				Vec3.CODEC.optionalFieldOf("at").forGetter(Weight::at),
+				Vec3.CODEC.optionalFieldOf("size").forGetter(Weight::size)
+		).apply(i, Weight::new)));
+
+		@Override
+		public Fitting of(BlockState state) {
+			Ballast ballast = with(Ballast.kilograms(kilograms), at, (one, place) -> one.at(place.x, place.y, place.z));
+			return (Fitting) with(ballast, size, (one, sides) -> one.size(sides.x, sides.y, sides.z));
 		}
 	}
 

@@ -660,4 +660,27 @@ public final class Orders extends Messages {
 		bytes.putInt(cellZ);
 		bytes.put((byte) slot);
 	}
+
+	/**
+	 * Груз сверх веса самих блоков: вода в баке, лопасти на подшипнике. Коробка, набитая ровно.
+	 *
+	 * @param atX Её середина, в координатах тела.
+	 * @param sidesX Стороны вдоль осей тела, блоков; ноль — вся масса в одной точке.
+	 * @param mass Кг.
+	 */
+	public void ballast(long body, int cellX, int cellY, int cellZ, int slot, long atX, long atY, long atZ, float sidesX, float sidesY, float sidesZ, float mass) {
+		ByteBuffer bytes = begin(62, 61);
+		bytes.putLong(body);
+		bytes.putInt(cellX);
+		bytes.putInt(cellY);
+		bytes.putInt(cellZ);
+		bytes.put((byte) slot);
+		bytes.putLong(atX);
+		bytes.putLong(atY);
+		bytes.putLong(atZ);
+		bytes.putFloat(sidesX);
+		bytes.putFloat(sidesY);
+		bytes.putFloat(sidesZ);
+		bytes.putFloat(mass);
+	}
 }

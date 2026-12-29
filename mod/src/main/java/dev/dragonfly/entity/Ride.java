@@ -6,6 +6,7 @@ import dev.dragonfly.construct.Depths;
 import dev.dragonfly.construct.Frame;
 import dev.dragonfly.engine.protocol.Footing;
 import dev.dragonfly.engine.protocol.Spine;
+import dev.dragonfly.yard.Yard;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.server.level.ServerPlayer;
@@ -40,8 +41,10 @@ public final class Ride {
 	final Spine spine = new Spine();
 	/** Конструкция, с которой оно живёт: стоит на ней, держится за неё или только что подпрыгнуло. 0 — с миром. */
 	long host;
-	/** Стоит не на самой конструкции, а на том, кто на ней едет: на лодке, на шалкере. */
+	/** Стоит не на самой конструкции, а на том, кто на ней едет: на лодке, на шалкере, на лопастях её мельницы. */
 	boolean perched;
+	/** Который был перенос, когда оно в последний раз стояло на её движущейся части, см. {@link Walking#perch}. */
+	int rested = -2;
 	/** Сервер назвал его конструкцию, а само оно ещё не ходило: стоит ли оно на ней, неизвестно, и пока его возят, как приклеенное. */
 	boolean unsure;
 	/** Вагонетка на рельсах своей конструкции: ведёт её сама игра, а палуба возит, как приклеенную. */
@@ -92,16 +95,32 @@ public final class Ride {
 		return ride;
 	}
 
-	/** Конструкция, с которой существо едет: сидящее едет туда же, куда его транспорт. */
+	/** Конструкция, с которой существо едет: сидящее едет туда же, куда его транспорт, а живущее во дворе — туда же, куда его блоки. */
 	public static @Nullable Construct host(Entity entity) {
-		Ride ride = of(entity.getRootVehicle());
+		Entity root = entity.getRootVehicle();
+		if (resident(root)) {
+			return Constructs.at(root.level(), root.getX(), root.getZ());
+		}
+		Ride ride = of(root);
 		return ride == null || ride.host == 0 ? null : Constructs.of(entity.level()).get(ride.host);
+	}
+
+	/** Живёт ли оно во дворе: рамка, сиденье, лопасти мельницы. Гость туда зашёл на миг, и он не в счёт. */
+	static boolean resident(Entity entity) {
+		return Yard.contains(entity.getX()) && Visit.of(entity) == null;
+	}
+
+	/** Чьи блоки держат то, на чём оно сидит: сиденье или площадку лифта. Само оно в мире. {@code null} — сидит не на таком или не сидит вовсе. */
+	static @Nullable Construct seat(Entity entity) {
+		Entity root = entity.getRootVehicle();
+		return root != entity && resident(root) ? Constructs.at(root.level(), root.getX(), root.getZ()) : null;
 	}
 
 	/** Номер конструкции, с которой существо едет по словам сервера; 0 — ни с какой. */
 	public static long told(Entity entity) {
+		Construct seat = seat(entity);
 		Ride ride = of(entity.getRootVehicle());
-		return ride == null ? 0 : ride.told;
+		return seat != null ? seat.id : ride == null ? 0 : ride.told;
 	}
 
 	/** Конструкция, от которой сервер отсчитывает места существа в пакетах. */

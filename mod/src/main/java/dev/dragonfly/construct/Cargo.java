@@ -23,7 +23,7 @@ import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.ProblemReporter;
-import net.minecraft.world.entity.decoration.BlockAttachedEntity;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockEventData;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
@@ -72,7 +72,9 @@ final class Cargo {
 	/** Кровати, ульи, магнетиты: их помнят по координатам. И сколько жителей за каждым числится. */
 	private final LongArrayList places = new LongArrayList();
 	private final IntArrayList owners = new IntArrayList();
-	private final List<BlockAttachedEntity> attached;
+	private final List<Entity> attached;
+	/** Кто живёт рядом и сам знает, за какие блоки держится. */
+	private final List<Entity> minding;
 	/** Клетки нового места, залитые водой: блок, который умеет держать её в себе, там промокнет. */
 	private final LongOpenHashSet soaked = new LongOpenHashSet();
 	/** Куда груз поставлен. */
@@ -100,6 +102,7 @@ final class Cargo {
 		ticks(LevelChunk::getFluidTicks, fluidTicks);
 		level.blockEvents.removeIf(event -> cells.contains(event.pos().asLong()) && events.add(event));
 		attached = order.isEmpty() ? new ArrayList<>() : Attached.on(level, cells, space());
+		minding = order.isEmpty() ? List.of() : Attached.minding(level, space());
 	}
 
 	private void take(long at, ProblemReporter problems) {
@@ -117,6 +120,9 @@ final class Cargo {
 			TagValueOutput tag = TagValueOutput.createWithContext(problems.forChild(entity.problemPath()), level.registryAccess());
 			entity.saveCustomOnly(tag);
 			contents.add(new Content(order.size(), tag.buildResult(), entity.components()));
+			if (entity instanceof Relocated one) {
+				Faults.call(one, one::departs);
+			}
 		}
 		order.add(at);
 		states.add(state);
@@ -314,7 +320,14 @@ final class Cargo {
 
 	/** Говорит всем на обоих местах, что блоки ушли отсюда туда: и прежним соседям, и новым, и им самим. А сначала — модам: соседи могут спросить и их. */
 	void announce() {
-		ConstructEvents.RELOCATED.invoker().moved(level, addresses(place));
+		UnaryOperator<BlockPos> moved = addresses(place);
+		for (Entity entity : minding) {
+			if (!entity.isRemoved()) {
+				Relocated one = (Relocated) entity;
+				Faults.call(one, () -> one.relocated(moved, place.turn()));
+			}
+		}
+		ConstructEvents.RELOCATED.invoker().moved(level, moved);
 		for (int i = 0; i < order.size(); i++) {
 			BlockPos from = at(i);
 			if (!edge(from)) {

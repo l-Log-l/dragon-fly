@@ -3,8 +3,9 @@
 	"id": "dragonfly_create-test",
 	"version": "1.0.0",
 	"name": "Dragon Fly: Create, проверки",
-	"environment": "client",
+	"environment": "*",
 	"entrypoints": {
+		"fabric-gametest": ["dev.dragonfly.create.gametest.AboardTest"],
 		"fabric-client-gametest": ["dev.dragonfly.create.gametest.MachinesTest"]
 	},
 	"depends": {

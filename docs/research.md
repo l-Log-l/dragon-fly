@@ -665,6 +665,30 @@ F = ½ρA(Vₑ² − V₀²), где струя быстрее встречно�
 **Не берём:** частиц на каждую лопасть ([403](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/403): от них
 вставала игра) и чужого кода. [Create Fly](https://github.com/ZurrTum/Create-Fly) — CC0, но и его код только читали.
 
+## Механика Create на корабле и груз в баках
+
+Искал 29 декабря 2026. Плохое: сервер и клиент аддона к этому часу уже были написаны по исходникам Create, а балласт — в движке; искать надо было раньше. Жалобы взяты из
+заголовков и описаний, причин их авторы мода почти нигде не назвали.
+
+| На что жалуются у Create Aeronautics | Что с этим у нас |
+|---|---|
+| Поршень или лифт на корабле закидывает стоящего в небо: [1470](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1470), [1350](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1350), [1261](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1261), [211](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/211), [237](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/237), [601](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/601), [839](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/839) | Самая частая. Проверка: корабль летит и накренён, платформа едет, стоящий остаётся на ней |
+| В лифт на ходу не войти, толкает в сторону: [145](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/145), [880](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/880) | Проверка: войти с палубы на платформу на ходу |
+| Корабль убрали, а постройка осталась в мире: [1422](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1422) | Проверка: после гибели корабля существ-построек не осталось |
+| Посылка, упавшая на ленту, исчезает: [1077](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1077), [1273](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1273) | Проверка: вещь и посылка доезжают до конца ленты, число прежнее |
+| Размещатель ставит блок по сторонам света, а не по кораблю: [1145](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1145), [594](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/594) | Проверка: бревно ложится вдоль руки на корабле, повёрнутом на 90° |
+| Блок, поставленный размещателем в пустоту, висит при корабле ни за что не держась: [413](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/413) | У нас было бы так же: связность проверялась, только когда блок вынимали. Проверять и поставленный без соседей |
+| Из сиденья не встать и до рычагов не достать, моб в нём не сидит, вид сзади роняет игру: [856](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/856), [1215](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1215), [115](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/115), [277](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/277) | Проверки: встать, нажать рычаг сидя, посадить моба; вид со стороны — в сцене |
+| Плёнки клея не видно: [1096](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1096); внутри движущегося лифта он прозрачен: [948](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/948) | Кадры в сцене |
+| Поршень удваивается при сборке: [1126](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1126) | Проверка: блоков и вещей после сборки и посадки столько же |
+
+Об окошках на блоках (числа, фильтры) жалоб не нашёл ни там, ни общим поиском: опоры нет, поэтому проверяю сценой с нажатием.
+
+**Груз.** Вода в неполном баке перетекает к опущенному борту, и корабль теряет остойчивость: метацентр опускается на «момент поверхности × плотность / водоизмещение»
+([Wärtsilä](https://www.wartsila.com/encyclopedia/term/free-surface-effect)). У прямоугольного бака момент — l·b³/12: у бака 3×3 с водой это 6750 кг·м, то есть 19 см высоты у корабля
+в 36 т. От количества воды он не зависит. **Берём:** массу и место по уровню воды, она лежит снизу. **Пока не берём:** перетекание — бак Create не шире трёх блоков; записано в
+`limits.md`. О весе баков в других модах источника не нашёл.
+
 ## Находки ИИ в математике и счёт на железе
 
 Log спросил 29 декабря 2026, не решил ли кто-нибудь из ИИ загадку, полезную нам. Коротко: теоремы нам ускорения не дают, а приёмы счёта — дают.

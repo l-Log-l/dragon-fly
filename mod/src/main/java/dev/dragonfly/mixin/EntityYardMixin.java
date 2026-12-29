@@ -3,9 +3,13 @@ package dev.dragonfly.mixin;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.entity.Course;
+import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Touch;
+import dev.dragonfly.entity.Visit;
 import dev.dragonfly.entity.Walking;
 import dev.dragonfly.yard.Yard;
 import java.util.List;
@@ -52,6 +56,25 @@ abstract class EntityYardMixin {
 	@ModifyVariable(method = "placePortalTicket", at = @At("HEAD"), argsOnly = true)
 	private BlockPos dragonfly$portal(BlockPos pos) {
 		return Constructs.place(level, pos);
+	}
+
+	/** Сиденье стоит во дворе, у своего блока, а сидит на нём существо из мира: место ему — там, где это сиденье видно. */
+	@WrapOperation(method = "positionRider(Lnet/minecraft/world/entity/Entity;)V", at = @At(value = "INVOKE",
+			target = "Lnet/minecraft/world/entity/Entity;positionRider(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/entity/Entity$MoveFunction;)V"))
+	private void dragonfly$seat(Entity self, Entity rider, Entity.MoveFunction move, Operation<Void> original) {
+		if (!Yard.contains(getX()) || Visit.of(self) != null || Walking.stays(rider)) {
+			original.call(self, rider, move);
+			return;
+		}
+		Construct ship = Constructs.at(level, getX(), getZ());
+		Walking walking = Constructs.of(level).walking();
+		if (ship != null && walking != null) {
+			walking.bench(self);
+			original.call(self, rider, (Entity.MoveFunction) (who, x, y, z) -> {
+				Vec3 at = Figure.feet(ship, who, new Vec3(x, y, z));
+				move.accept(who, at.x, at.y, at.z);
+			});
+		}
 	}
 
 	// расстояние до блока двора — то, которое видно

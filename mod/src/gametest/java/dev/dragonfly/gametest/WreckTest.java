@@ -106,8 +106,8 @@ public class WreckTest {
 				check(test, level.getBlockEntity(half.zero.offset(chest)) instanceof BaseContainerBlockEntity there && there.getItem(3).is(Items.DIAMOND) && there.getItem(3).getCount() == 7, "сундук пуст или пропал");
 				check(test, level.getBlockState(half.zero.offset(torch)).is(Blocks.TORCH), "факел остался: %s", level.getBlockState(half.zero.offset(torch)));
 				check(test, level.getBlockState(stick.zero.offset(torch)).isAir() && level.getBlockState(stick.zero.offset(chest)).isAir(), "на прежнем месте что-то осталось");
-				List<BlockAttachedEntity> frames = Attached.on(level, half.cells(), half.box().move(half.zero));
-				check(test, frames.size() == 1 && frames.getFirst().survives(), "рамок на куске %d", frames.size());
+				List<Entity> frames = Attached.on(level, half.cells(), half.box().move(half.zero));
+				check(test, frames.size() == 1 && frames.getFirst() instanceof BlockAttachedEntity frame && frame.survives(), "рамок на куске %d", frames.size());
 				check(test, items(test, Items.TORCH) + items(test, Items.ITEM_FRAME) + items(test, Items.DIAMOND) + items(test, Items.CHEST) == 0, "что-то выпало");
 			} else if (t == 24) {
 				check(test, Ride.of(leaves).host() == half.id && Ride.of(stays).host() == stick.id, "курица едет с %d, свинья с %d, а палки — %d и %d", Ride.of(leaves).host(), Ride.of(stays).host(), half.id, stick.id);

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import dev.dragonfly.api.device.Device;
+import dev.dragonfly.api.device.Ballast;
 import dev.dragonfly.api.device.Gyro;
 import dev.dragonfly.api.device.Thrust;
 import dev.dragonfly.api.device.Wing;
@@ -71,6 +72,7 @@ class DeviceFilesTest {
 		same("{ 'blocks': ['redstone_lamp'], 'lift': { 'kilograms': 50, 'in': 'water', 'power': 0.5 } }", LAMP, Thrust.up().inWater().kilograms(50).power(0.5));
 		same("{ 'blocks': 'redstone_lamp', 'wing': [{ 'across': 'up' }, { 'across': 'east', 'area': 3, 'aspect': 2, 'rudder': 10, 'at': [0, 1, 2] }] }", LAMP,
 				Wing.across(Direction.UP), Wing.across(Direction.EAST).area(3).aspect(2).rudder(10).at(0, 1, 2));
+		same("{ 'blocks': 'redstone_lamp', 'ballast': { 'kilograms': 90, 'at': [1.5, 0.5, 1.5], 'size': [3, 1, 3] } }", LAMP, Ballast.kilograms(90).at(1.5, 0.5, 1.5).size(3, 1, 3));
 		same("{ 'blocks': 'redstone_lamp', 'gyro': { 'newton_meters': 7, 'still': true } }", LAMP, Gyro.of(7).still());
 		same("{ 'blocks': 'redstone_lamp', 'thrust': { 'along': 'up', 'newtons': 5, 'steered': true, 'at': [0.5, 1, 0.5], 'twist': -2 } }", LAMP,
 				Thrust.along(Direction.UP).newtons(5).steered().at(0.5, 1, 0.5).twist(-2));

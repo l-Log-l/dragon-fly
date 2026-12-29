@@ -12,6 +12,7 @@ import dev.dragonfly.engine.protocol.Moved;
 import dev.dragonfly.engine.protocol.Orders;
 import dev.dragonfly.engine.protocol.Pose;
 import dev.dragonfly.entity.Figure;
+import dev.dragonfly.yard.Yard;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
@@ -44,6 +45,8 @@ public final class ServerConstruct extends Construct {
 	private static final int MEMORY = 40;
 	/** Через столько тиков падает песок, оставшийся без опоры: как в игре. */
 	private static final int SPILL = 2;
+	/** Коробку шире стольких блоков загруженной не держат. */
+	private static final int MOST_COVER = 512;
 
 	private final ServerLevel level;
 	private final ServerBody body = new ServerBody(this);
@@ -119,6 +122,8 @@ public final class ServerConstruct extends Construct {
 	@Nullable Wave wave;
 	long waved;
 	boolean stays;
+	/** Рядом с ней поставили блок, которому не за что держаться: движку пора проверить, одно ли она целое. */
+	boolean adrift;
 	/** Ждёт ли она тех, с кем соединена: они ещё загружаются. */
 	boolean awaits;
 	/** Кого из её блоков достала вода. */
@@ -380,6 +385,26 @@ public final class ServerConstruct extends Construct {
 			level.getChunkSource().removeTicketWithRadius(Tickets.YARD, new ChunkPos(column), Tickets.RADIUS);
 		}
 		columns.clear();
+	}
+
+	/** @param yard коробка двора, где есть что-то её, хоть и не блоки */
+	@Override
+	public void cover(AABB yard) {
+		if (removed || yard.getXsize() > MOST_COVER || yard.getZsize() > MOST_COVER) {
+			return;
+		}
+		for (int x = SectionPos.blockToSectionCoord(yard.minX); x <= SectionPos.blockToSectionCoord(yard.maxX); x++) {
+			for (int z = SectionPos.blockToSectionCoord(yard.minZ); z <= SectionPos.blockToSectionCoord(yard.maxZ); z++) {
+				if (Yard.plotOfChunk(x, z) == plot) {
+					take(ChunkPos.asLong(x, z));
+				}
+			}
+		}
+	}
+
+	@Override
+	public boolean landing() {
+		return landing != null;
 	}
 
 	public LongSet columns() {

@@ -8,7 +8,7 @@
 
 use crate::body::{Being, Body};
 use crate::cord::{Cord, Hook, Reel};
-use crate::device::{Fitted, Thrust, Wing};
+use crate::device::{Belt, Fitted, Thrust, Wing};
 use crate::helm::{Gyro, Helm};
 use crate::group::{Ground, Lull, Material, Memory};
 use crate::joint::{Axis, Drive, End, Joint};
@@ -31,7 +31,7 @@ use kernel::volume::Volume;
 use std::collections::BTreeMap;
 
 /// С чего начинается снимок.
-const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD8");
+const HEAD: u64 = u64::from_le_bytes(*b"DFWORLD9");
 
 /// Снимок не прочитан.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -568,6 +568,12 @@ impl Whole<'_> {
         let mut spared: Vec<((Id, [i32; 3]), Rows)> = std::mem::take(&mut ground.spared).into_iter().collect();
         tape.list(&mut spared, || ((0, [0; 3]), [0; ROWS]), |one, tape| tape.pass(one));
         ground.spared = spared.into_iter().collect();
+        let mut belts: Vec<([i32; 3], Belt)> = std::mem::take(&mut ground.belts).into_iter().collect();
+        tape.list(&mut belts, || ([0; 3], Belt::default()), |(at, belt), tape| {
+            tape.pass(at);
+            tape.pass(belt);
+        });
+        ground.belts = belts.into_iter().collect();
         pass_volume(&mut ground.terrain, tape, &ground.blocks);
         tape.pass(&mut ground.weights);
         let origin = Pose { at: [0; 3], rot: Quat::IDENTITY };

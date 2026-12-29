@@ -7,10 +7,11 @@
 use crate::body::{Being, Body, Swift};
 use crate::case::Case;
 use crate::cord::{Strung, Tug};
+use crate::device::Belt;
 use crate::helm::Helm;
 use crate::joint::{Axis, Joint, RIM};
 use crate::math::{blocks, blocks3, columns, turned};
-use crate::medium::{Media, Place, Sea, Wade};
+use crate::medium::{into, Media, Place, Sea, Wade};
 use crate::heap::{Bench, Heaps, Lot, Strut};
 use crate::pool::{Chore, Team};
 use crate::footing::{Props, Push, STILL};
@@ -125,6 +126,8 @@ pub(crate) struct Ground {
     pub rubble: Rubble,
     /// Блоки, которые удар не ломает: чья секция (0 — рельефа), какая и какие в ней клетки.
     pub spared: BTreeMap<(Id, [i32; 3]), Rows>,
+    /// Бегущие блоки рельефа.
+    pub belts: BTreeMap<[i32; 3], Belt>,
 }
 
 impl Ground {
@@ -184,6 +187,9 @@ const STRETCH: f32 = 3.0 / 16.0;
 
 /// Часы не останавливают группу, пока её работа меньше такой доли [`crate::Settings::effort`]: в том, что тик занят, виновата не она.
 const SHARE: f32 = 0.1;
+
+/// На ленте едет тот, кого она разогнала хотя бы до такой доли своей скорости.
+const RIDES: f32 = 0.1;
 
 /// Трение качения: момент на единицу силы прижатия, в долях плеча. Столько же у автомобильной шины.
 const ROLL: f32 = 0.01;
@@ -463,6 +469,8 @@ pub(crate) struct Contact {
     pub blocks: [[i32; 3]; 2],
     pub gap: f32,
     pub friction: f32,
+    /// С какой скоростью `a` поедет по `b`, если трение возьмёт своё: на сколько лента `b` бежит быстрее ленты `a`.
+    pub belt: V3,
     pub bounce: f32,
     /// Сила, с которой держит липкое, Н. 0 — обычное касание.
     pub glue: f32,
@@ -619,6 +627,17 @@ impl Group {
         // кого тянет лебёдка, тот не спит, как бы медленно она ни шла
         for strung in self.cords.iter().filter(|strung| strung.winds) {
             strung.held().for_each(|i| self.members[i].body.quiet = 0.0);
+        }
+        // и того, кто едет на ленте. А кого она не везёт, а только трёт — упёрся в стену, — тот пусть спит
+        for c in desk.contacts.iter().filter(|c| c.touches && c.load > 0.0 && c.belt != [0.0; 3]) {
+            let speed = |i: usize| {
+                let (velocity, spin) = self.members[i].own_speed();
+                add3(&velocity, &cross(&spin, &blocks3(sub(c.point, self.members[i].body.at))))
+            };
+            let rides = dot3(&sub3(&speed(c.a), &c.b.map_or([0.0; 3], speed)), &c.belt) > RIDES * dot3(&c.belt, &c.belt);
+            if rides {
+                [Some(c.a), c.b].into_iter().flatten().for_each(|i| self.members[i].body.quiet = 0.0);
+            }
         }
         // и того, кого ведёт привод шарнира
         for link in &self.links {
@@ -1168,7 +1187,7 @@ pub(crate) fn closing(members: &[Member], speed: impl Fn(usize) -> (V3, V3), c: 
         let (velocity, spin) = speed(i);
         add3(&velocity, &cross(&spin, &blocks3(sub(c.point, members[i].body.at))))
     };
-    let speed = sub3(&speed(c.a), &c.b.map_or([0.0; 3], speed));
+    let speed = sub3(&sub3(&speed(c.a), &c.b.map_or([0.0; 3], speed)), &c.belt);
     let approach = -dot3(&c.normal, &speed);
     (approach, length(&add3(&speed, &scaled(&c.normal, approach))))
 }
@@ -1375,6 +1394,21 @@ impl Near<'_> {
             };
             let [ma, mb] = stuff.map(|number| ground.materials.get(number as usize).copied().unwrap_or_default());
             let mb = if wall { SMOOTH } else { mb };
+            let mut friction = ma.friction.min(mb.friction);
+            let mut belt = [0.0; 3];
+            let runs = [self.members[a].body.belt(touch.block_a), if wall { None } else { b.map_or_else(|| ground.belts.get(&touch.block_b), |b| self.members[b].body.belt(touch.block_b)) }];
+            if runs != [None; 2] {
+                let own = [columns(&frame_a.axes), axes_b];
+                let rubs = [0, 1].map(|k| runs[k].map(|belt| belt.friction).filter(|own| *own >= 0.0).unwrap_or([ma, mb][k].friction));
+                friction = rubs[0].min(rubs[1]);
+                for (k, sign) in [(0, -1.0f32), (1, 1.0)] {
+                    if let Some(run) = runs[k] {
+                        // наружу из `b` смотрит сама нормаль, наружу из `a` — обратная
+                        let out = into(&own[k], &scaled(&normal, sign));
+                        belt = add3(&belt, &scaled(&turned(&own[k], &run.at(&out)), sign));
+                    }
+                }
+            }
             let known = old.known.partition_point(|k| k.0 < touch.name);
             let known = (known < old.known.len() && old.known[known].0 == touch.name).then_some(known);
             let one = if normal[1].abs() < 0.7 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
@@ -1407,7 +1441,8 @@ impl Near<'_> {
                 point,
                 blocks: blocks_here,
                 gap: blocks(touch.gap),
-                friction: ma.friction.min(mb.friction),
+                friction,
+                belt,
                 bounce,
                 glue,
                 stuck: false,

@@ -784,8 +784,8 @@ impl Stage {
         let free = f32::NEG_INFINITY;
         let rows = [
             row(c.wanted(time), felt(0), grip.press, own[0], least),
-            row(0.0, side, dot3(&push, &c.side[0]), own[1], free),
-            row(0.0, side, dot3(&push, &c.side[1]), own[2], free),
+            row(dot3(&c.side[0], &c.belt), side, dot3(&push, &c.side[0]), own[1], free),
+            row(dot3(&c.side[1], &c.belt), side, dot3(&push, &c.side[1]), own[2], free),
         ];
         // сдвиг исправляет углубления, и эта сила трения не прибавляет: иначе зажатое между двух углов само себя бы и держало
         bench.problem.add(Allowed::contact(c.rubs(grip.press, time).grip()), &seats[..count], &rows, &bench.arms);

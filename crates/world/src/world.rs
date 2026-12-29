@@ -2,7 +2,7 @@
 
 use crate::body::{Being, Body, Kind, FLESH};
 use crate::cord::{Cord, Hook as Tie, Reel, MOST_LENGTH};
-use crate::device::{Device, Fitted};
+use crate::device::{Belt, Device, Fitted};
 use crate::group::{state_at, Cut, Desk, Ground, Hit, Limit, Material, Memory, Tally};
 use crate::joint::{Joint, Stance};
 use crate::girth::Girth;
@@ -164,6 +164,7 @@ impl World {
                 wear: BTreeMap::new(),
                 rubble: Rubble::default(),
                 spared: BTreeMap::new(),
+                belts: BTreeMap::new(),
             },
             bodies: Slots::default(),
             joints: Slots::default(),
@@ -377,6 +378,24 @@ impl World {
         true
     }
 
+    /// Поверхность этого блока рельефа бежит; `None` — больше нет. Помнится, пока не скажут иное, пришла его секция или ещё нет. Ложь — такой ленты
+    /// не бывает. Лента на теле — его [устройство](World::fit).
+    pub fn belt(&mut self, block: [i32; 3], belt: Option<Belt>) -> bool {
+        if belt.is_some_and(|belt| !belt.sound()) {
+            return false;
+        }
+        let was = match belt {
+            Some(belt) => self.ground.belts.insert(block, belt),
+            None => self.ground.belts.remove(&block),
+        };
+        if was != belt {
+            let mut rows = [0; ROWS];
+            rows[((block[1] & 15) << 4 | block[2] & 15) as usize] = 1 << (block[0] & 15);
+            self.wake_near(block.map(|c| c >> 4), &rows);
+        }
+        true
+    }
+
     /// Секция сменилась: у заменённых блоков трещин нет.
     fn mend(&mut self, id: Id, at: [i32; 3], now: Option<&Section>) {
         if !self.ground.wear.is_empty() {
@@ -541,6 +560,8 @@ impl World {
         }
         let Some(body) = self.body_mut(id) else { return false };
         let weighs = |device: Option<&Device>| matches!(device, Some(Device::Ballast(_)));
+        let belt = |device: Option<&Device>| matches!(device, Some(Device::Belt(_)));
+        let runs = belt(device.as_ref()) || belt(place.ok().map(|i| &body.devices[i].device));
         let heavier = weighs(device.as_ref()) || weighs(place.ok().map(|i| &body.devices[i].device));
         match (place, device) {
             (Ok(i), Some(device)) => body.devices[i].device = device,
@@ -550,6 +571,10 @@ impl World {
         }
         if heavier {
             body.settle();
+        }
+        if runs {
+            // кто на нём спит, тех понесло
+            body.touched = true;
         }
         true
     }
@@ -1067,6 +1092,7 @@ impl World {
             && self.cords.iter().all(|(_, c)| c.sound() && c.bodies().all(known))
             && self.ground.weights.all().iter().all(|sums| sums.mass <= MAX_BLOCK && sums.in_reach(1 << 10))
             && !self.ground.materials.is_empty()
+            && self.ground.belts.values().all(Belt::sound)
             && self.settings.heights[0] <= self.settings.heights[1]
     }
 

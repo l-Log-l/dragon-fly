@@ -37,6 +37,8 @@ const CLOSE: f32 = 1e-3;
 const STRONGEST: f32 = 1e12;
 /// Дальше этого от своего блока, блоков, сила не прикладывается: и плечо, и сама точка.
 const LONGEST: f32 = 4096.0;
+/// Быстрее лента не бежит, блоков/с.
+const FASTEST: f32 = 1000.0;
 /// Тяжелее груза, кг, не бывает.
 const HEAVIEST: f32 = 1e9;
 /// Во столько раз крыло вправе утяжелить тело вдоль своей нормали: дальше точности `f32` на остальные стороны не хватило бы.
@@ -113,6 +115,18 @@ pub struct Ballast {
     mass: i64,
 }
 
+/// Бегущая поверхность: лента, гусеница, каток. Блок стоит, а грань его едет, и всё, что к ней прижато, трение тянет за ней — а блок, значит, в
+/// другую сторону. Она есть и у рельефа: см. [`crate::World::belt`].
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Belt {
+    /// Скорость всех граней разом, блоков/с, в осях тела.
+    pub slide: V3,
+    /// Лента, которая огибает блок: у грани, что смотрит вдоль `n`, скорость `turn × n`. Верх едет вперёд, а низ — назад.
+    pub turn: V3,
+    /// Трение вместо того, что у материала; меньше нуля — как у материала.
+    pub friction: f32,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Device {
     Thrust(Thrust),
@@ -120,6 +134,7 @@ pub enum Device {
     Gyro(Gyro),
     Helm(Helm),
     Ballast(Ballast),
+    Belt(Belt),
 }
 
 /// Устройство на своём месте.
@@ -249,6 +264,24 @@ impl From<Ballast> for Device {
     }
 }
 
+impl From<Belt> for Device {
+    fn from(belt: Belt) -> Self {
+        Device::Belt(belt)
+    }
+}
+
+impl Belt {
+    pub(crate) fn sound(&self) -> bool {
+        [&self.slide, &self.turn].iter().all(|way| length(way) <= FASTEST) && (-1.0..=100.0).contains(&self.friction)
+    }
+
+    /// Скорость грани, которая смотрит вдоль `normal`; всё — в одних осях. Вдоль самой нормали грань не едет.
+    pub(crate) fn at(&self, normal: &V3) -> V3 {
+        let speed = add3(&self.slide, &cross(&self.turn, normal));
+        sub3(&speed, &scaled(normal, dot3(normal, &speed)))
+    }
+}
+
 impl Ballast {
     /// `at` — середина от нуля тела, `size` — стороны, блоков. `None` — такого груза не бывает.
     pub fn new(at: Point, size: V3, kilograms: f32) -> Option<Ballast> {
@@ -294,6 +327,7 @@ impl Device {
             Device::Gyro(gyro) => (0.0..=STRONGEST).contains(&gyro.most),
             Device::Helm(helm) => helm.sound(),
             Device::Ballast(ballast) => ballast.sound(cell),
+            Device::Belt(belt) => belt.sound(),
         }
     }
 }
@@ -317,7 +351,7 @@ impl Fitted {
             }
             Device::Wing(wing) => self.mean.abs().max(FILLED * wing.area),
             Device::Gyro(gyro) => gyro.most,
-            Device::Helm(_) | Device::Ballast(_) => 0.0,
+            Device::Helm(_) | Device::Ballast(_) | Device::Belt(_) => 0.0,
         }
     }
 
@@ -442,7 +476,7 @@ impl Body {
                         sea.strains.push(Strain { index: Some(index), side: 1.0, line, aim: Aim::Wish, low: -most, high: most });
                     }
                 }
-                Device::Gyro(_) | Device::Helm(_) | Device::Ballast(_) => {}
+                Device::Gyro(_) | Device::Helm(_) | Device::Ballast(_) | Device::Belt(_) => {}
             }
         }
         self.sort(sea, turn, time, push);
@@ -560,6 +594,12 @@ impl Body {
             let volume = &self.volume;
             self.devices.retain(|fitted| state_at(volume, fitted.cell) != 0);
         }
+    }
+
+    /// Бегущая поверхность этого блока.
+    pub(crate) fn belt(&self, cell: [i32; 3]) -> Option<&Belt> {
+        let from = self.devices.partition_point(|fitted| fitted.cell < cell);
+        self.devices[from..].iter().take_while(|fitted| fitted.cell == cell).find_map(|fitted| if let Device::Belt(belt) = &fitted.device { Some(belt) } else { None })
     }
 
     /// Сколько прибавляют к массе блоков грузы.
@@ -681,6 +721,7 @@ impl Field for Device {
             Device::Gyro(_) => 2,
             Device::Helm(_) => 3,
             Device::Ballast(_) => 4,
+            Device::Belt(_) => 5,
         };
         tape.pass(&mut kind);
         if tape.reads() {
@@ -690,6 +731,7 @@ impl Field for Device {
                 2 => Gyro::default().into(),
                 3 => Helm::default().into(),
                 4 => Ballast::default().into(),
+                5 => Belt::default().into(),
                 _ => {
                     tape.tear();
                     Thrust::default().into()
@@ -702,12 +744,14 @@ impl Field for Device {
             Device::Gyro(gyro) => tape.pass(gyro),
             Device::Helm(helm) => tape.pass(helm),
             Device::Ballast(ballast) => tape.pass(ballast),
+            Device::Belt(belt) => tape.pass(belt),
         }
     }
 }
 
 crate::fields! {
     Ballast { at, size, mass }
+    Belt { slide, turn, friction }
 }
 
 impl Blank for Fitted {

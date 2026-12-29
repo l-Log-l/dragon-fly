@@ -185,10 +185,10 @@ class FittingTest {
 	@Test
 	void keys_make_a_course() {
 		Helm calm = Helm.facing(Direction.NORTH);
-		assertEquals(calm.level().forward(0).turn(0).up(0), calm.keys(new Input(false, false, false, false, false, false, false), 12, 5, 45));
-		assertEquals(calm.level().forward(12).turn(45).up(5), calm.keys(new Input(true, false, false, true, true, false, false), 12, 5, 45));
-		assertEquals(calm.level().forward(-6).turn(-45).up(-5), calm.keys(new Input(false, true, true, false, false, false, true), 12, 5, 45));
-		assertEquals(calm.level().forward(0).turn(0).up(0), calm.keys(new Input(true, true, true, true, true, false, true), 12, 5, 45));
+		assertEquals(calm.level().forward(0).right(0).turn(0).up(0), calm.keys(new Input(false, false, false, false, false, false, false), 12, 5, 45));
+		assertEquals(calm.level().forward(12).right(0).turn(45).up(5), calm.keys(new Input(true, false, false, true, true, false, false), 12, 5, 45));
+		assertEquals(calm.level().forward(-6).right(0).turn(-45).up(-5), calm.keys(new Input(false, true, true, false, false, false, true), 12, 5, 45));
+		assertEquals(calm.level().forward(0).right(0).turn(0).up(0), calm.keys(new Input(true, true, true, true, true, false, true), 12, 5, 45));
 	}
 
 	/** Килограммы движку говорят в ньютонах, градусы маховика — в радианах, а место — в долях блока от нуля тела. */

@@ -273,12 +273,8 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 		}
 	}
 
-	/**
-	 * В этой секции двора есть блоки, и занимают они такую коробку.
-	 *
-	 * @param first раньше их там не было
-	 */
-	protected void occupied(Orders orders, SectionPos at, int box, boolean first) {
+	/** В этой секции двора сменились блоки, и занимают они такую коробку. */
+	protected void occupied(Orders orders, SectionPos at, int box) {
 	}
 
 	/** Секции двора, где есть блоки. */
@@ -362,7 +358,7 @@ public abstract class Construct implements dev.dragonfly.api.Construct, Nests.Se
 			}
 			long box = box(section);
 			boolean first = !sections.containsKey(key);
-			occupied(orders, at, (int) box & BOX, first);
+			occupied(orders, at, (int) box & BOX);
 			grown |= first || sections.get(key) != box;
 			sections.put(key, box);
 			States states = book.states(section);

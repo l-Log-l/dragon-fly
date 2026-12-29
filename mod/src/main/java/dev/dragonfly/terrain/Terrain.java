@@ -24,6 +24,8 @@ public final class Terrain {
 	private final LongOpenHashSet present = new LongOpenHashSet();
 	private final LongOpenHashSet asked = new LongOpenHashSet();
 	private final LongOpenHashSet restless = new LongOpenHashSet();
+	/** Где под защитой хоть что-то. */
+	private final LongOpenHashSet shielded = new LongOpenHashSet();
 
 	public Terrain(ServerLevel level, Orders orders, BlockBook book) {
 		this.level = level;
@@ -44,6 +46,7 @@ public final class Terrain {
 		long key = SectionPos.asLong(x, y, z);
 		present.remove(key);
 		restless.remove(key);
+		shielded.remove(key);
 	}
 
 	/** Движок новый и не знает ничего. */
@@ -51,6 +54,7 @@ public final class Terrain {
 		present.clear();
 		asked.clear();
 		restless.clear();
+		shielded.clear();
 	}
 
 	/** В секции сменился блок. */
@@ -68,6 +72,7 @@ public final class Terrain {
 			long key = SectionPos.asLong(chunk.x, y, chunk.z);
 			if (present.remove(key)) {
 				restless.remove(key);
+				shielded.remove(key);
 				orders.forget(chunk.x, y, chunk.z);
 			}
 		}
@@ -96,9 +101,9 @@ public final class Terrain {
 		States states = book.states(section);
 		CellShapes shapes = book.shapes(section, states, at);
 		orders.terrain(at.x(), at.y(), at.z(), states, shapes);
-		if (present.add(key)) {
-			ServerConstructs.protect(level, at, orders, 0, at, true);
-		}
+		present.add(key);
+		// под защитой может быть и сам блок, который только что поставили
+		ServerConstructs.protect(level, at, orders, 0, at, shielded);
 		if (book.restless()) {
 			restless.add(key);
 		} else {
@@ -110,7 +115,7 @@ public final class Terrain {
 	public void protect() {
 		for (long key : present) {
 			SectionPos at = SectionPos.of(key);
-			ServerConstructs.protect(level, at, orders, 0, at, false);
+			ServerConstructs.protect(level, at, orders, 0, at, shielded);
 		}
 	}
 

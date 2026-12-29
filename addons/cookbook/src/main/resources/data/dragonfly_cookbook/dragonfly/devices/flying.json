@@ -1,0 +1,14 @@
+[
+	{
+		"blocks": "dragonfly_cookbook:propeller",
+		"thrust": { "along": "facing", "newtons": 150000, "fades": 30, "steered": [-1, 1] }
+	},
+	{
+		"blocks": "dragonfly_cookbook:balloon",
+		"lift": { "kilograms": 2000, "steered": true }
+	},
+	{
+		"blocks": "dragonfly_cookbook:wing",
+		"wing": { "across": "facing", "area": 10, "aspect": 6, "rudder": 20 }
+	}
+]

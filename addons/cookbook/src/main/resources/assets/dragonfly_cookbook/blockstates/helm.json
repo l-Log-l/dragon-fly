@@ -1,0 +1,19 @@
+{
+	"variants": {
+		"facing=north": {
+			"model": "dragonfly_cookbook:block/helm"
+		},
+		"facing=east": {
+			"model": "dragonfly_cookbook:block/helm",
+			"y": 90
+		},
+		"facing=south": {
+			"model": "dragonfly_cookbook:block/helm",
+			"y": 180
+		},
+		"facing=west": {
+			"model": "dragonfly_cookbook:block/helm",
+			"y": 270
+		}
+	}
+}

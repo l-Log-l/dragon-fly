@@ -24,6 +24,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.player.Input;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -110,6 +112,29 @@ public class RecipesTest {
 				tick[0] = t;
 			}
 		});
+	}
+
+	/**
+	 * Будит мир на пути: вдали от игроков он стоит, и конструкции вместе с ним. Уснёт он сам, когда проверка кончится. Кто летает далеко, у того своё
+	 * окружение: такие проверки идут по одной, и соседи не уберут летящего вместе со своим и не усыпят под ним мир.
+	 */
+	private static List<ChunkPos> wake(GameTestHelper test, BlockPos from, BlockPos to) {
+		List<ChunkPos> way = ChunkPos.rangeClosed(new ChunkPos(from), new ChunkPos(to)).toList();
+		way.forEach(chunk -> test.getLevel().setChunkForced(chunk.x, chunk.z, true));
+		return way;
+	}
+
+	/** Начинает, когда путь проснётся: на занятой машине чанки грузятся дольше, чем корабль летит. */
+	private static Script awake(GameTestHelper test, List<ChunkPos> way, Script script) {
+		int[] from = {0};
+		return t -> {
+			if (from[0] == 0 && way.stream().allMatch(chunk -> test.getLevel().isPositionEntityTicking(chunk.getMiddleBlockPosition(0)))) {
+				from[0] = t;
+			}
+			if (from[0] > 0) {
+				script.tick(t - from[0] + 1);
+			}
+		};
 	}
 
 	/** Без единой строчки кода: сколько весит свой блок, сказано в датапаке. */
@@ -289,6 +314,95 @@ public class RecipesTest {
 	}
 	//endregion
 
+	/**
+	 * Дирижабль: шары держат, винты тянут, а как раздать это между ними, решает корабль. Никто не правит — висит на месте. Рулевой нажал — полетел,
+	 * отпустил — снова встал.
+	 */
+	@GameTest(maxTicks = 4000, skyAccess = true, environment = "dragonfly_cookbook-test:airship")
+	public void an_airship_obeys_its_pilot(GameTestHelper test) throws AssemblyException {
+		open(test);
+		ServerLevel level = test.getLevel();
+		fill(test, 2, 1, 2, 4, 1, 6, Blocks.OAK_PLANKS);
+		for (int x : new int[] {2, 4}) {
+			fill(test, x, 2, 2, x, 3, 2, Blocks.OAK_LOG);
+			// смотрят назад, а нос — на север: в какую сторону их крутить, разберётся штурвал
+			level.setBlockAndUpdate(at(test, x, 2, 6), facing(Cookbook.PROPELLER, Direction.SOUTH));
+		}
+		// этот — поперёк, чтобы не заносило на поворотах
+		level.setBlockAndUpdate(at(test, 3, 2, 3), facing(Cookbook.PROPELLER, Direction.EAST));
+		fill(test, 2, 4, 2, 4, 4, 6, Cookbook.BALLOON);
+		level.setBlockAndUpdate(at(test, 3, 2, 4), Cookbook.HELM.defaultBlockState());
+		Construct ship = Construct.launch(level, at(test, 3, 1, 3));
+		BlockPos helm = ship.toYard(at(test, 3, 2, 4)), floor = ship.toYard(at(test, 3, 1, 5));
+		Vec3 home = ship.body().center();
+		ServerPlayer player = player(test, Vec3.atBottomCenterOf(at(test, 3, 2, 5)));
+		List<ChunkPos> way = wake(test, at(test, -30, 0, -50), at(test, 50, 0, 8));
+		play(test, awake(test, way, t -> {
+			// без клиента игрока никто не несёт: ставим его на палубу сами
+			Vec3 feet = ship.toWorld(Vec3.atBottomCenterOf(floor.above())), bow = ship.turnToWorld(Direction.NORTH);
+			player.teleportTo(feet.x, feet.y, feet.z);
+			double up = ship.turnToWorld(Direction.UP).y;
+			check(test, t < 3 || up > 0.995, "на тике %d палуба накренилась: %.4f", t, up);
+			if (t == 40) {
+				near(test, "висит на месте", 0, ship.body().center().distanceTo(home), 0.05);
+				click(player, ItemStack.EMPTY, helm);
+				near(test, "ноги у рулевого", 0, player.getAttributeValue(Attributes.MOVEMENT_SPEED), 0);
+				player.setLastClientInput(new Input(false, false, false, false, true, false, false));
+			} else if (t == 100) {
+				near(test, "вверх", 5, ship.velocity().y, 0.3);
+				player.setLastClientInput(Input.EMPTY);
+			} else if (t == 140) {
+				near(test, "не вверх", 0, ship.velocity().y, 0.2);
+				player.setLastClientInput(new Input(true, false, false, false, false, false, false));
+			} else if (t == 180) {
+				check(test, ship.velocity().dot(bow) > 6, "за две секунды разогнался до %.2f", ship.velocity().dot(bow));
+				near(test, "высоту держит", 0, ship.velocity().y, 0.1);
+				player.setLastClientInput(new Input(true, false, false, true, false, false, false));
+			} else if (t == 220) {
+				near(test, "поворот вправо", -30, ship.body().spin().y, 1);
+				check(test, bow.x > 0.7, "нос смотрит на восток на %.2f", bow.x);
+				player.setLastClientInput(new Input(true, false, false, true, false, true, false));
+			} else if (t == 225) {
+				check(test, player.getAttributeValue(Attributes.MOVEMENT_SPEED) > 0.05, "присел, а ноги всё стоят");
+			} else if (t == 340) {
+				near(test, "отпустили — встал, и вбок не несёт", 0, ship.velocity().length(), 0.1);
+				near(test, "и не вертится", 0, ship.body().spin().length(), 0.5);
+				leave(player);
+				ship.remove();
+				done(test);
+			}
+		}));
+	}
+
+	/** Планер летит вперёд, а не вниз: мотора нет, держат крылья, а палубу ровно держит штурвал. */
+	@GameTest(maxTicks = 4000, skyAccess = true, environment = "dragonfly_cookbook-test:glider")
+	public void a_glider_glides(GameTestHelper test) throws AssemblyException {
+		ServerLevel level = test.getLevel();
+		int high = 30;
+		fill(test, 3, high, 0, 3, high, 7, Cookbook.CORK);
+		fill(test, 0, high, 2, 2, high, 3, Cookbook.WING);
+		fill(test, 4, high, 2, 6, high, 3, Cookbook.WING);
+		test.setBlock(2, high, 7, Cookbook.WING);
+		test.setBlock(4, high, 7, Cookbook.WING);
+		test.setBlock(3, high + 1, 1, Cookbook.HELM);
+		Construct glider = Construct.launch(level, at(test, 3, high, 3));
+		glider.body().setPinned(true);
+		List<ChunkPos> way = wake(test, at(test, 0, 0, -90), at(test, 7, 0, 8));
+		Vec3 from = glider.body().center();
+		play(test, awake(test, way, t -> {
+			if (t == 1) {
+				glider.body().setPinned(false);
+				glider.body().setVelocity(new Vec3(0, 0, -25));
+			} else if (t == 61) {
+				Vec3 flown = glider.body().center().subtract(from);
+				check(test, flown.z < -60 && flown.y > flown.z / 6, "за три секунды пролетел %.1f, а опустился на %.1f. Без крыльев упал бы на %.0f", -flown.z, -flown.y, FALL * 4.5);
+				check(test, glider.turnToWorld(Direction.UP).y > 0.98, "завалился");
+				glider.remove();
+				done(test);
+			}
+		}));
+	}
+
 	/** Подшипник крутит всё, что на нём держится, но не стену, в которой он стоит. Без сигнала ставит обратно блоками — и так сколько угодно раз. */
 	@GameTest(maxTicks = 400, skyAccess = true)
 	public void a_bearing_turns_the_mill(GameTestHelper test) {
@@ -410,29 +524,23 @@ public class RecipesTest {
 	}
 
 	/** Метеорит падает куда целились и взрывается. */
-	@GameTest(maxTicks = 4000, skyAccess = true)
+	@GameTest(maxTicks = 4000, skyAccess = true, environment = "dragonfly_cookbook-test:meteor")
 	public void a_meteor_hits_its_mark(GameTestHelper test) {
 		open(test);
 		ServerLevel level = test.getLevel();
-		// летит он издалека, а вдали от игроков мир стоит — и конструкции вместе с ним
-		List<ChunkPos> way = ChunkPos.rangeClosed(new ChunkPos(at(test, -60, 0, -36)), new ChunkPos(at(test, 8, 0, 8))).toList();
-		way.forEach(chunk -> level.setChunkForced(chunk.x, chunk.z, true));
+		// летит он издалека
+		List<ChunkPos> way = wake(test, at(test, -60, 0, -36), at(test, 8, 0, 8));
 		fill(test, 1, 1, 1, 6, 2, 6, Blocks.DIRT);
-		long[] thrown = {-1};
-		play(test, t -> {
-			if (thrown[0] < 0) {
-				// на занятой машине эти чанки грузятся дольше, чем он летит
-				if (way.stream().allMatch(chunk -> level.isPositionEntityTicking(chunk.getMiddleBlockPosition(0)))) {
-					thrown[0] = t;
-					Construct meteor = Meteor.fall(level, Vec3.atCenterOf(at(test, 3, 2, 3)));
-					check(test, meteor.body().mass() > 10_000, "весит %.0f", meteor.body().mass());
-				}
-			} else if (t < thrown[0] + 20) {
+		play(test, awake(test, way, t -> {
+			if (t == 1) {
+				Construct meteor = Meteor.fall(level, Vec3.atCenterOf(at(test, 3, 2, 3)));
+				check(test, meteor.body().mass() > 10_000, "весит %.0f", meteor.body().mass());
+			} else if (t < 21) {
 				test.assertBlockPresent(Blocks.DIRT, 3, 2, 3);
 			} else if (test.getBlockState(new BlockPos(3, 2, 3)).isAir() && test.getBlockState(new BlockPos(3, 1, 3)).isAir()) {
 				done(test);
 			}
-		});
+		}));
 	}
 
 	/** Змея ползёт головой вперёд, и никуда не сворачивает. */

@@ -9,12 +9,14 @@ import dev.dragonfly.cookbook.Homes;
 import dev.dragonfly.cookbook.Meteor;
 import dev.dragonfly.cookbook.ShipNames;
 import dev.dragonfly.cookbook.Snake;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestServerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.minecraft.client.CameraType;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -37,6 +39,7 @@ public class KitchenTest implements FabricClientGameTest {
 					"gamemode spectator @a", "tp @a 0.5 -49 21.5 180 22");
 			game.getClientWorld().waitForChunksRender();
 			kitchen();
+			airship();
 			home();
 			run("tick freeze");
 			context.waitTicks(3);
@@ -124,6 +127,108 @@ public class KitchenTest implements FabricClientGameTest {
 			boolean held = !Joint.at(level, new BlockPos(8, -55, 1)).isEmpty(), pit = level.getBlockState(new BlockPos(-2, -61, -23)).isAir();
 			say("мельница повернулась на %.0f°, лифт на этаже %.2f, верёвки осталось %.2f, железо у магнита: %s, от метеорита яма: %s", mill, lift, rope, held, pit);
 			check(mill > 360 && lift > 4 && Math.abs(rope - 1) < 0.1 && held && pit, "на кухне что-то не работает");
+		});
+	}
+
+	/** Игрок встаёт к штурвалу и ведёт дирижабль клавишами. Пока держит, стоит как вкопанный, а присел — снова ходит, где хочет. */
+	private void airship() {
+		int x = 60, y = -40;
+		run("gamemode creative @a", "place template dragonfly_cookbook:airship %d %d -2".formatted(x - 3, y), "tp @a %d.5 %d 5.6 180 42".formatted(x, y + 1));
+		context.waitTicks(20);
+		server.runOnServer(minecraft -> launch(minecraft.overworld(), x, y, 5));
+		context.waitTicks(20);
+		context.getInput().pressKey(options -> options.keyUse);
+		context.waitTicks(5);
+		run("rotate @p 180 5");
+		context.waitTicks(3);
+		Vec3 spot = aboard();
+		check(spot != null, "к штурвалу не встал: игрок не на корабле");
+		// в творческом режиме двойной прыжок — это полёт, а у штурвала прыжок принадлежит кораблю
+		context.getInput().holdKeyFor(options -> options.keyJump, 2);
+		context.waitTicks(2);
+		double worst = 0;
+		String[] pictures = {"8-climb", "9-ahead", "10-turn"};
+		for (int leg = 0; leg < 3; leg++) {
+			// прыжок, потом вперёд, потом вперёд и вправо
+			if (leg == 0) {
+				context.getInput().holdKey(options -> options.keyJump);
+			} else if (leg == 1) {
+				context.getInput().releaseKey(options -> options.keyJump);
+				context.getInput().holdKey(options -> options.keyUp);
+			} else {
+				context.getInput().holdKey(options -> options.keyRight);
+			}
+			for (int t = 0; t < 60; t++) {
+				context.waitTick();
+				Vec3 own = aboard();
+				check(own != null, "рулевой уже не на корабле");
+				worst = Math.max(worst, own.distanceTo(spot));
+			}
+			context.takeScreenshot(pictures[leg]);
+			double[] flight = flight();
+			say("%s: вперёд %.2f, вверх %.2f, поворот %.1f", pictures[leg], flight[0], flight[1], flight[2]);
+			check(leg == 0 ? flight[1] > 4.5 : leg == 1 ? flight[0] > 5 && Math.abs(flight[1]) < 1 : flight[2] < -28, "клавиш не слушается: вперёд %.2f, вверх %.2f, поворот %.1f", flight[0], flight[1], flight[2]);
+		}
+		double sight = context.computeOnClient(client -> (double) client.player.getFieldOfViewModifier(true, 1));
+		check(!context.computeOnClient(client -> client.player.getAbilities().flying), "рулевой улетел от штурвала сам");
+		say("рулевой сдвинулся на %.4f, обзор %.3f", worst, sight);
+		check(worst < 0.02, "держит штурвал, а сдвинулся на %.3f", worst);
+		check(Math.abs(sight - 1) < 0.01, "за штурвалом обзор %.3f, а должен быть обычным", sight);
+		// со стороны
+		context.runOnClient(client -> client.options.setCameraType(CameraType.THIRD_PERSON_BACK));
+		context.waitTicks(2);
+		context.takeScreenshot("11-aside");
+		context.runOnClient(client -> client.options.setCameraType(CameraType.FIRST_PERSON));
+		context.getInput().releaseKey(options -> options.keyUp);
+		context.getInput().releaseKey(options -> options.keyRight);
+		context.getInput().holdKeyFor(options -> options.keyShift, 3);
+		double[] rest = {};
+		for (int t = 1; t <= 6; t++) {
+			context.waitTicks(20);
+			rest = flight();
+			say("отпустил %d с назад: вперёд %.3f, вверх %.3f, поворот %.2f, вбок %.3f", t, rest[0], rest[1], rest[2], rest[3]);
+		}
+		check(Math.abs(rest[0]) + Math.abs(rest[1]) + Math.abs(rest[3]) < 0.1 && Math.abs(rest[2]) < 0.5, "штурвал отпустили, а корабль всё идёт");
+		Vec3 before = aboard();
+		context.getInput().holdKeyFor(options -> options.keyDown, 10);
+		check(aboard() != null && aboard().distanceTo(before) > 1, "штурвал отпустил, а сам не идёт");
+		check(context.computeOnClient(client -> client.player.getAbilities().mayfly), "штурвал отпустил, а летать разучился");
+		Vec3 helmsman = server.computeOnServer(minecraft -> Construct.under(player(minecraft.overworld())).toWorld(before));
+		// весь дирижабль, как висит: на закате, а за штурвалом — манекен
+		run("gamemode spectator @a", "time set 12400");
+		server.runOnServer(minecraft -> {
+			ServerLevel level = minecraft.overworld();
+			ServerPlayer player = player(level);
+			Construct ship = Construct.under(player) == null ? Construct.all(level).stream().max(Comparator.comparingDouble(one -> one.body().mass())).orElseThrow() : Construct.under(player);
+			Vec3 middle = ship.bounds().getCenter(), bow = ship.turnToWorld(Direction.NORTH), side = ship.turnToWorld(Direction.WEST);
+			Vec3 eye = middle.add(bow.scale(13)).add(side.scale(10)).add(0, 1.5, 0);
+			minecraft.getCommands().performPrefixedCommand(minecraft.createCommandSourceStack().withSuppressedOutput(),
+					String.format(Locale.ROOT, "summon minecraft:mannequin %.2f %.2f %.2f {Rotation:[%.1ff,0f],immovable:1b}", helmsman.x, helmsman.y, helmsman.z, Math.toDegrees(Math.atan2(-bow.x, bow.z))));
+			Vec3 look = middle.subtract(eye.add(0, player.getEyeHeight(), 0));
+			player.connection.teleport(eye.x, eye.y, eye.z, (float) Math.toDegrees(Math.atan2(-look.x, look.z)), (float) Math.toDegrees(-Math.atan2(look.y, look.horizontalDistance())));
+		});
+		context.waitTicks(40);
+		context.runOnClient(client -> client.gui.getChat().clearMessages(true));
+		context.takeScreenshot("12-airship");
+		server.runOnServer(minecraft -> Construct.all(minecraft.overworld()).forEach(Construct::remove));
+		run("kill @e[type=minecraft:mannequin]", "time set 3000", "tp @a 0.5 -49 21.5 180 22");
+		context.waitFor(client -> client.level.hasChunk(0, 0), 400);
+		context.waitTicks(20);
+	}
+
+	/** Где игрок на корабле, по его собственному мнению. {@code null} — не на корабле. */
+	private Vec3 aboard() {
+		return context.computeOnClient(client -> {
+			Construct ship = Construct.under(client.player);
+			return ship == null ? null : ship.toYard(client.player.position());
+		});
+	}
+
+	/** Ход корабля, на котором игрок: вперёд, вверх, поворот и занос вправо. */
+	private double[] flight() {
+		return server.computeOnServer(minecraft -> {
+			Construct ship = Construct.under(player(minecraft.overworld()));
+			return new double[] {ship.velocity().dot(ship.turnToWorld(Direction.NORTH)), ship.velocity().y, ship.body().spin().y, ship.velocity().dot(ship.turnToWorld(Direction.EAST))};
 		});
 	}
 

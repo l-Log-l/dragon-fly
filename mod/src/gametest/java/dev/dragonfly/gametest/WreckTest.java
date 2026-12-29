@@ -298,15 +298,18 @@ public class WreckTest {
 		return left >= 8 ? 0 : left;
 	}
 
-	/** Блоки под защитой чужого мода целы, а куб лежит на них. */
+	/** Блоки под защитой чужого мода целы, а куб лежит на них. И не важно, что поставили их, когда он уже висел рядом. */
 	@GameTest(maxTicks = 200)
 	public void a_protected_block_stands(GameTestHelper test) {
 		fill(test, 0, 0, 0, 7, 0, 7, Blocks.OBSIDIAN);
-		fill(test, 0, 1, 0, 2, 1, 2, SACRED);
 		fill(test, 0, 4, 0, 1, 5, 1, Blocks.IRON_BLOCK);
 		ServerConstruct cube = assemble(test, 0, 4, 0, 1, 5, 1);
+		cube.body().setPinned(true);
 		live(test, cube, t -> {
-			if (t == 3) {
+			if (t == 5) {
+				fill(test, 0, 1, 0, 2, 1, 2, SACRED);
+			} else if (t == 7) {
+				cube.body().setPinned(false);
 				ServerConstructs.of(test.getLevel()).launch(cube, new Vec3(0, -8, 0), Vec3.ZERO);
 			} else if (t == 100) {
 				for (BlockPos pos : BlockPos.betweenClosed(0, 1, 0, 2, 1, 2)) {

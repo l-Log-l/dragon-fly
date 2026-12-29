@@ -4,7 +4,7 @@ python -X utf8 tools/recipes.py            вписать
 python -X utf8 tools/recipes.py --check    только сверить; разошлось — код 1
 
 Место для кода в документе — строка <!-- рецепт: ФАЙЛ кусок -->, а под ней блок кода. Кусок в файле стоит между //region имя и //endregion.
-У .json берут весь файл, и имя куска не нужно. Каждый кусок кода книги должен быть где-нибудь показан.
+У .json из датапака, который читает сам Dragon Fly, берут весь файл, и имя куска не нужно. Каждый кусок кода книги должен быть где-нибудь показан.
 Заодно проверяет ссылки документов внутрь себя и на соседние файлы, а имена вида Класс.метод — по mod/api.txt.
 """
 import pathlib
@@ -32,7 +32,7 @@ def pieces():
         if file.suffix == ".java":
             for name, text in REGION.findall(file.read_text(encoding="utf-8")):
                 found[file.stem, name] = even(text)
-        elif file.suffix == ".json" and "materials" in file.parts:
+        elif file.suffix == ".json" and "dragonfly" in file.parts and {"materials", "devices"} & set(file.parts):
             found[file.name, ""] = even(file.read_text(encoding="utf-8"))
     return found
 

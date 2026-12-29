@@ -1,6 +1,9 @@
 {
 	"values": [
 		"dragonfly_cookbook:cork",
-		"dragonfly_cookbook:winch"
+		"dragonfly_cookbook:winch",
+		"dragonfly_cookbook:propeller",
+		"dragonfly_cookbook:wing",
+		"dragonfly_cookbook:helm"
 	]
 }

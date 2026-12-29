@@ -227,13 +227,9 @@ public final class Physics implements AutoCloseable, Report.Listener {
 		LOG.warn("{}: {}", level.dimension().identifier(), text);
 	}
 
-	/** Законы — какими их сейчас велят настройки. */
-	void tune() {
-		world.tune(gravity(), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
-	}
-
 	/** Отдаёт накопленное за тик и начинает шаг; считается он в фоне. */
 	void start() {
+		world.tune(gravity(), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
 		terrain.tell();
 		Walls now = Walls.of(level.getWorldBorder());
 		if (!now.equals(walls)) {

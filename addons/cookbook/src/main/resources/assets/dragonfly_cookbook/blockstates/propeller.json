@@ -1,0 +1,30 @@
+{
+	"variants": {
+		"facing=up": {
+			"model": "dragonfly_cookbook:block/propeller"
+		},
+		"facing=down": {
+			"model": "dragonfly_cookbook:block/propeller",
+			"x": 180
+		},
+		"facing=north": {
+			"model": "dragonfly_cookbook:block/propeller",
+			"x": 90
+		},
+		"facing=south": {
+			"model": "dragonfly_cookbook:block/propeller",
+			"x": 90,
+			"y": 180
+		},
+		"facing=east": {
+			"model": "dragonfly_cookbook:block/propeller",
+			"x": 90,
+			"y": 90
+		},
+		"facing=west": {
+			"model": "dragonfly_cookbook:block/propeller",
+			"x": 90,
+			"y": 270
+		}
+	}
+}

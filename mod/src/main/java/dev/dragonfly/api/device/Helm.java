@@ -11,12 +11,12 @@ import org.jetbrains.annotations.ApiStatus;
  * {@link Thrust#steered}, {@link Wing#rudder}, и любой {@link Gyro}. Расставлять их ровно не нужно.
  *
  * <pre>{@code
- * // игрок ведёт: 12 блоков в секунду вперёд, 5 вверх, 45 градусов в секунду поворот
- * Helm.facing(facing).keys(pilot.getLastClientInput(), 12, 5, 45)
+ * // игрок ведёт: 12 блоков в секунду вперёд, 5 вверх, 30 градусов в секунду поворот
+ * Helm.facing(facing).keys(pilot.getLastClientInput(), 12, 5, 30)
  * }</pre>
  *
  * <p>Чего не сказали, то свободно: без {@link #forward} корабль плывёт по инерции, а {@code forward(0)} — тормозит и держится на месте. Не хватает сил на
- * всё — сперва держит палубу, потом курс, а уже потом высоту и ход.
+ * всё — сперва держит палубу, потом курс, а уже потом высоту и ход. Сам штурвал сил не добавляет: чего не могут двигатели, того не будет.
  *
  * <p>Штурвалов может быть сколько угодно, а слушается корабль того, чей приказ сменился последним. Никто не правит — верните {@code null}: двигатели
  * замолчат.
@@ -57,16 +57,17 @@ public interface Helm extends Device {
 
 	/**
 	 * Всё сразу, по клавишам игрока: вперёд и назад — ход, влево и вправо — поворот, прыжок — вверх, бег — вниз. Ничего не нажато — корабль стоит на
-	 * месте, палуба ровно.
+	 * месте, палуба ровно. И вбок его не заносит, если есть чему удержать: винтов на корме для этого мало, нужен и поперечный.
 	 *
 	 * @param keys  {@code player.getLastClientInput()}
 	 * @param speed ход, блоков в секунду; назад — вдвое медленнее
 	 * @param climb вверх и вниз
-	 * @param turn  градусов в секунду
+	 * @param turn  поворот, градусов в секунду. Быстрый корабль на крутом повороте занесёт: на двенадцати блоках в секунду хватит тридцати
 	 */
 	default Helm keys(Input keys, double speed, double climb, double turn) {
 		return level()
 				.forward(keys.forward() == keys.backward() ? 0 : keys.forward() ? speed : -speed / 2)
+				.right(0)
 				.turn(keys.left() == keys.right() ? 0 : keys.right() ? turn : -turn)
 				.up(keys.jump() == keys.sprint() ? 0 : keys.jump() ? climb : -climb);
 	}

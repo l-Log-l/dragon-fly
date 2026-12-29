@@ -50,6 +50,8 @@ public final class ServerConstruct extends Construct {
 
 	/** Чанки двора, на которые взят билет: с её блоками и те, к краю которых блоки подошли вплотную. */
 	private final LongOpenHashSet columns = new LongOpenHashSet();
+	/** Секции двора, где под защитой хоть что-то. */
+	private final LongOpenHashSet shielded = new LongOpenHashSet();
 	/** Кто её видит и какие её чанки уже отданы ему на отправку. */
 	final Map<ServerPlayer, LongOpenHashSet> watchers = new HashMap<>();
 
@@ -412,14 +414,12 @@ public final class ServerConstruct extends Construct {
 	// блоки
 
 	@Override
-	protected void occupied(Orders orders, SectionPos at, int box, boolean first) {
+	protected void occupied(Orders orders, SectionPos at, int box) {
 		LongOpenHashSet needed = new LongOpenHashSet(5);
 		reach(needed, at.minBlockX() + (box & 15), at.minBlockZ() + (box >> 8 & 15));
 		reach(needed, at.minBlockX() + (box >> 12 & 15), at.minBlockZ() + (box >> 20 & 15));
 		needed.forEach(this::take);
-		if (first) {
-			ServerConstructs.protect(level, at, orders, id, section(at), true);
-		}
+		ServerConstructs.protect(level, at, orders, id, section(at), shielded);
 	}
 
 	@Override
@@ -471,7 +471,7 @@ public final class ServerConstruct extends Construct {
 	void protect(Orders orders) {
 		for (long key : occupied()) {
 			SectionPos at = SectionPos.of(key);
-			ServerConstructs.protect(level, at, orders, id, section(at), false);
+			ServerConstructs.protect(level, at, orders, id, section(at), shielded);
 		}
 	}
 
@@ -590,6 +590,7 @@ public final class ServerConstruct extends Construct {
 			grip.lost();
 		}
 		rig.forget();
+		shielded.clear();
 		forgetBlocks();
 		changedAll();
 	}

@@ -239,12 +239,19 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		}
 	}
 
-	/** Спрашивает, что в этой секции под защитой, и говорит движку. {@code body} — чья она, 0 — мира; {@code at} — её номер у движка. */
-	public static void protect(ServerLevel level, SectionPos section, Orders orders, long body, SectionPos at, boolean first) {
+	/**
+	 * Спрашивает, что в этой секции под защитой, и говорит движку.
+	 *
+	 * @param body     чья она, 0 — мира
+	 * @param at       её номер у движка
+	 * @param shielded секции того же хозяина, где под защитой уже что-то есть
+	 */
+	public static void protect(ServerLevel level, SectionPos section, Orders orders, long body, SectionPos at, LongSet shielded) {
 		Shield shield = new Shield(section);
 		ConstructEvents.PROTECT.invoker().protect(level, section, shield);
 		Mask mask = shield.mask();
-		if (!first || mask != Mask.NONE) {
+		boolean had = mask == Mask.NONE ? shielded.remove(section.asLong()) : !shielded.add(section.asLong());
+		if (had || mask != Mask.NONE) {
 			orders.spare(body, at.x(), at.y(), at.z(), mask);
 		}
 	}
@@ -792,8 +799,6 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			ledger().setDirty();
 		}
 		if (physics != null) {
-			// шар держит столько-то килограммов: о новом тяготении он и сам мир обязаны узнать разом
-			physics.tune();
 			for (ServerConstruct construct : List.copyOf(all())) {
 				if (construct.ready()) {
 					construct.rig.tell(physics.orders(), Physics.gravity());
@@ -831,6 +836,12 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 	public void start() {
 		settled = false;
 		if (physics != null && runs()) {
+			for (ServerConstruct construct : all()) {
+				if (construct.ready()) {
+					// тяготение могли сменить и после конца тика, а мир и шары, которые держат столько-то килограммов, обязаны узнать о нём разом
+					construct.rig.weigh(physics.orders(), Physics.gravity());
+				}
+			}
 			newborn.forEach(construct -> rigged(construct, !construct.rig.waits()));
 			physics.start();
 		}

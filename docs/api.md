@@ -27,11 +27,11 @@ repositories {
 }
 
 dependencies {
-    modImplementation 'dev.dragonfly:dragonfly:2.0.0-alpha.8.3'
+    modImplementation 'dev.dragonfly:dragonfly:2.0.0-alpha.8.4'
 }
 ```
 
-А в `fabric.mod.json`, в `depends`, — `"dragonfly": ">=2.0.0-alpha.8.3"`. Собирается аддон с одним API, поэтому случайно залезть в нутро нельзя, а
+А в `fabric.mod.json`, в `depends`, — `"dragonfly": ">=2.0.0-alpha.8.4"`. Собирается аддон с одним API, поэтому случайно залезть в нутро нельзя, а
 `runClient` запускает игру с самим модом: обо всём этом позаботится та же строка.
 
 **3. Код.** Перо подбрасывает то, на чём стоишь. Зовём этот метод из `onInitialize`:
@@ -88,6 +88,8 @@ public static void register() {
 | толкнуть корабль | [перо](#за-пять-минут) |
 | собрать корабль и посадить | [стержень](#собрать-и-посадить) |
 | толкать его постоянно | [двигатель](#двигатель) |
+| винт, воздушный шар, крыло | [без кода](#винт-шар-и-крыло-без-кода) |
+| чтобы корабль слушался игрока | [штурвал](#штурвал) |
 | дверь, мельницу, лифт, поршень | [привод](#подшипник-и-лифт) |
 | кран | [лебёдка](#лебёдка) |
 | притянуть издалека и отпустить | [магнит](#магнит) |
@@ -138,26 +140,127 @@ public static void register() {
 
 ### Двигатель
 
-Блок толкает корабль туда, куда смотрит, пока на нём сигнал. `work` здесь зовёт [заготовка](../addons/cookbook/src/main/java/dev/dragonfly/cookbook/MachineBlock.java)
-обычного блока от редстоуна, и Dragon Fly в ней нет вовсе.
+Блок толкает корабль туда, куда смотрит, и тем сильнее, чем сильнее сигнал. Что он делает, говорят один раз, а тянет дальше сам движок: и на другом конце
+света, и после перезапуска. `work` здесь зовёт [заготовка](../addons/cookbook/src/main/java/dev/dragonfly/cookbook/MachineBlock.java) обычного блока от
+редстоуна, и Dragon Fly в ней нет вовсе.
 
 <!-- рецепт: ThrusterBlock thruster -->
 ```java
+static void register() {
+    Devices.define(Cookbook.THRUSTER, (level, pos, state) ->
+            Thrust.along(state.getValue(FACING)).newtons(FORCE).power(level.getBestNeighborSignal(pos) / 15.0));
+}
+
 @Override
 int work(ServerLevel level, BlockPos pos, Direction way, int signal) {
-    Construct ship = Construct.at(level, pos);
-    if (ship != null && signal > 0) {
-        // way — куда блок смотрит на корабле; куда это в мире, знает корабль. А место можно назвать прямо блоком
-        ship.body().applyForce(ship.turnToWorld(way).scale(signal * FORCE), pos);
-    }
-    // сила действует один тик, поэтому, пока есть сигнал, зовём себя каждый
-    return signal > 0 ? 1 : 0;
+    // сила зависит от соседа, а о чужих блоках корабль сам не догадается: пусть спросит снова
+    Devices.changed(level, pos);
+    return 0;
 }
 ```
 
+- **Спрашивают блок, только когда что-то сменилось:** корабль собрали или загрузили, блок поставили, сменилось его состояние, блок-сущность сказала игре
+  `setChanged()`. Зависит сила от соседа, погоды или времени — скажите `Devices.changed`. Звать можно хоть каждый тик: то же самое ничего не стоит.
 - Сила — в ньютонах. На весу корабль держат `mass() * 9.81`, а блок камня весит 2600 кг.
-- Сила действует один тик. Перестали звать — перестала тянуть.
-- Толкаете за край — корабль повернётся, за середину — нет.
+- Толкает за край — корабль повернётся, за середину — нет.
+- `Devices.force(level, pos)` — с какой силой блок тянет сейчас, и у игрока тоже: по ней крутят винт, пускают огонь и жгут топливо.
+- Нужен один толчок — `applyImpulse`, как у [пера](#за-пять-минут). Своя физика, которой в устройствах нет, — `applyForce` каждый тик.
+
+### Винт, шар и крыло без кода
+
+Если по самому блоку видно, что он делает, хватит датапака — `data/МОД/dragonfly/devices/flying.json`. Кода у этих трёх в книге нет вовсе, только вид и
+название.
+
+<!-- рецепт: flying.json -->
+```json
+[
+    {
+        "blocks": "dragonfly_cookbook:propeller",
+        "thrust": { "along": "facing", "newtons": 150000, "fades": 30, "steered": [-1, 1] }
+    },
+    {
+        "blocks": "dragonfly_cookbook:balloon",
+        "lift": { "kilograms": 2000, "steered": true }
+    },
+    {
+        "blocks": "dragonfly_cookbook:wing",
+        "wing": { "across": "facing", "area": 10, "aspect": 6, "rudder": 20 }
+    }
+]
+```
+
+- `along: "facing"` — тянет туда, куда смотрит: это свойство блока. Можно назвать и сторону — `"up"`.
+- `fades` — на такой скорости сила сойдёт на нет: быстрее своей струи винт корабль не разгонит.
+- `steered` — сколько тянуть, решает [штурвал](#штурвал). Без него такое устройство молчит.
+- Шар несёт две тонны, а чем выше, тем меньше: держится он за воздух. Тонна — это неполных полтора блока досок.
+- Крыло вдесятеро больше, чем на вид. Воздух здесь настоящий, а корабли — из цельных брёвен.
+- Датапак важнее кода: так сборка настраивает под себя и чужой мод. Все поля — в [справочнике](api-reference.md#устройства-без-кода).
+
+### Штурвал
+
+Щёлкнули — и корабль слушается ваших клавиш, присели — отпустили. Кому из двигателей сколько тянуть, решает движок.
+
+<!-- рецепт: HelmBlock helm -->
+```java
+static void register() {
+    Devices.define(Cookbook.HELM, (level, pos, state) -> level.getBlockEntity(pos) instanceof Wheel wheel
+            ? Helm.facing(state.getValue(FACING)).keys(wheel.keys, 12, 5, 30) : null);
+}
+
+/** Что помнит штурвал. На диск это не пишется: вышел из игры — отпустил. */
+static final class Wheel extends BlockEntity {
+    private @Nullable ServerPlayer pilot;
+    /** Никто не держит — ничего не нажато, и корабль стоит на месте. */
+    private Input keys = Input.EMPTY;
+
+    Wheel(BlockPos pos, BlockState state) {
+        super(Cookbook.WHEEL, pos, state);
+    }
+
+    void tick() {
+        Input now = pilot == null ? Input.EMPTY : pilot.getLastClientInput();
+        if (pilot != null && (now.shift() || !pilot.isAlive() || !reaches(pilot, this))) {
+            take(null);
+            now = Input.EMPTY;
+        }
+        if (!now.equals(keys)) {
+            keys = now;
+            // этого довольно: о своих блоках-сущностях корабль узнаёт сам и спросит штурвал заново
+            setChanged();
+        }
+    }
+
+    void take(@Nullable ServerPlayer next) {
+        if (pilot != null) {
+            stand(pilot, false);
+        }
+        if (next != null) {
+            stand(next, true);
+        }
+        pilot = next;
+    }
+
+    @Override
+    public void setRemoved() {
+        super.setRemoved();
+        // сломали, посадили корабль или собрали новый: там это уже другой штурвал
+        take(null);
+    }
+}
+```
+
+![Дирижабль из книги: палуба на четырёх стойках под клетчатой оболочкой](media/airship.jpg)
+
+Этот дирижабль есть в книге: `/place template dragonfly_cookbook:airship`, киянкой по палубе — и к штурвалу. Вперёд и назад — ход, влево и вправо —
+поворот, прыжок — вверх, бег — вниз.
+
+- **Кормовых винтов мало:** на повороте корабль занесёт, как лодку. Поставьте пару поперечных поближе к середине — они и удержат. А кормовые разнесите пошире:
+  ими он поворачивает.
+- Сил штурвал не добавляет. Не хватает на всё — сперва держит палубу, потом курс, а уже потом высоту и ход.
+- Клавиши не обязательны: `forward`, `turn`, `up` по одному — это уже автопилот. Чего не сказали, то свободно.
+- Поворачивать нечем — помогут гироскоп, `Gyro.of(100_000)`, или руль: крыло, у которого есть `rudder`.
+- Чтобы рулевой не ушёл с палубы, пока правит, [штурвал книги](../addons/cookbook/src/main/java/dev/dragonfly/cookbook/HelmBlock.java) держит ему ноги. Это
+  обычный Minecraft.
 
 ### Подшипник и лифт
 

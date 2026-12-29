@@ -8,6 +8,7 @@ import dev.dragonfly.engine.protocol.Worked;
 import dev.dragonfly.net.WorkPayload;
 import it.unimi.dsi.fastutil.longs.Long2BooleanMap;
 import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2FloatOpenHashMap;
@@ -40,7 +41,7 @@ final class Rig {
 	private @Nullable Course told;
 	/** По какой книге и при каком тяготении обо всех рассказано. */
 	private int edition = DeviceBook.edition();
-	private double gravity;
+	private double gravity = Double.NaN;
 	/** Чья сила сменилась, а игроки об этом ещё не знают. */
 	private final Object2FloatOpenHashMap<Works.Place> news = new Object2FloatOpenHashMap<>();
 
@@ -86,6 +87,27 @@ final class Rig {
 		List.copyOf(ship.works().all().keySet()).forEach(place -> work(place, 0));
 	}
 
+	/** Тяготение другое — и сила у того, кто держит столько-то килограммов, другая. Блоки спрашивать незачем: они ответили бы то же. */
+	void weigh(Orders orders, double gravity) {
+		if (this.gravity == gravity) {
+			return;
+		}
+		this.gravity = gravity;
+		for (Long2ObjectMap.Entry<List<@Nullable Fitting>> one : places.long2ObjectEntrySet()) {
+			long cell = one.getLongKey();
+			// о таких спросят и так: блока там может уже не быть
+			if (doubts.containsKey(cell) || unread.contains(SectionPos.blockToSection(cell))) {
+				continue;
+			}
+			for (int slot = 0; slot < one.getValue().size(); slot++) {
+				Fitting fitting = one.getValue().get(slot);
+				if (fitting != null && fitting.weighs() && !fitting.idle()) {
+					fitting.fit(orders, ship.id, cell(new Works.Place(cell, slot)), slot, gravity);
+				}
+			}
+		}
+	}
+
 	/** Спрашивает всех, кого надо, и рассказывает движку, что сменилось. */
 	void tell(Orders orders, double gravity) {
 		if (edition != DeviceBook.edition()) {
@@ -93,14 +115,7 @@ final class Rig {
 			unread.addAll(ship.occupied());
 			places.keySet().forEach(cell -> unread.add(SectionPos.blockToSection(cell)));
 		}
-		if (this.gravity != gravity) {
-			this.gravity = gravity;
-			places.forEach((cell, fittings) -> {
-				if (fittings.stream().anyMatch(one -> one != null && one.weighs())) {
-					doubts.put((long) cell, true);
-				}
-			});
-		}
+		weigh(orders, gravity);
 		if (!unread.isEmpty()) {
 			places.keySet().forEach(cell -> {
 				if (unread.contains(SectionPos.blockToSection(cell))) {

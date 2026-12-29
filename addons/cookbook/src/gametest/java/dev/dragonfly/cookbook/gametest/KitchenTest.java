@@ -89,7 +89,8 @@ public class KitchenTest implements FabricClientGameTest {
 		// кран: на стреле лебёдка, под ней ящик
 		run("fill 2 -60 -2 2 -51 -2 dark_oak_log", "fill 2 -51 -1 2 -51 0 dark_oak_log[axis=z]", "setblock 2 -51 1 dragonfly_cookbook:winch[facing=down]", "fill 1 -60 1 2 -59 2 barrel");
 		// магнит: такая же стрела, а внизу железо
-		run("fill 8 -60 -2 8 -55 -2 dark_oak_log", "fill 8 -55 -1 8 -55 0 dark_oak_log[axis=z]", "setblock 8 -55 1 dragonfly_cookbook:magnet[facing=down]", "setblock 8 -60 1 iron_block");
+		run("fill 8 -60 -2 8 -55 -2 dark_oak_log", "fill 8 -55 -1 8 -55 0 dark_oak_log[axis=z]", "setblock 8 -55 1 dragonfly_cookbook:magnet[facing=down]", "setblock 8 -60 1 iron_block",
+				"setblock 5 -60 1 dragonfly_cookbook:gyroscope");
 		// корабль с именем
 		run("fill 12 -54 -1 17 -54 1 spruce_planks", "fill 12 -53 -1 17 -53 1 spruce_slab", "fill 13 -53 0 16 -53 0 air", "fill 15 -53 0 15 -49 0 spruce_fence", "fill 15 -52 -1 15 -50 1 white_wool");
 		server.runOnServer(minecraft -> {

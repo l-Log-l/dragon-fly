@@ -3,6 +3,7 @@
 		"dragonfly_cookbook:thruster",
 		"dragonfly_cookbook:bearing",
 		"dragonfly_cookbook:lift",
-		"dragonfly_cookbook:magnet"
+		"dragonfly_cookbook:magnet",
+		"dragonfly_cookbook:gyroscope"
 	]
 }

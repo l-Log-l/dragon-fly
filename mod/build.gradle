@@ -147,9 +147,10 @@ tasks.register('remapGametestJar', net.fabricmc.loom.task.RemapJarTask) {
 apply from: 'gradle/open.gradle'
 
 // Сами эти моды, как их ставит игрок: с ними проверяют готовый файл.
+def names = friends.keySet() as List
 tasks.register('guests', Copy) {
 	from configurations.guests
-	rename { file -> friends.keySet().find { file.startsWith(it) } + '.jar' }
+	rename { file -> names.find { file.startsWith(it) } + '.jar' }
 	into layout.buildDirectory.dir('guests')
 }
 

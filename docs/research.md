@@ -639,6 +639,32 @@ Minecraft: [MC-136760](https://bugs-legacy.mojang.com/browse/MC-136760), [MC-300
 | Как решать такую задачу без кругов | [qpOASES: идти от решённой задачи к нужной](https://github.com/coin-or/qpOASES), [блочная смена набора, Schofield](https://skoge.folk.ntnu.no/prost/proceedings/acc08/data/papers/0854.pdf) | Путь. Из 4000 случайных задач он решил все, смена набора — все, кроме двух, Ньютон с поиском вдоль шага — кроме 31 |
 | Возврат к горизонту | [ПД на повороте устойчив](https://arxiv.org/pdf/1710.02780), [неявные пружина и затухание, DART](https://dart.readthedocs.io/en/latest/topics/control-theory.html) | Критическое затухание, а сила — для скорости конца подшага |
 
+## Лопасти и паруса Create
+
+Искал 29 декабря 2026, перед аддоном для Create Fly.
+
+**Закон.** Лопасть — вращающееся крыло. Её режут на куски, каждый летит со скоростью ωr, и сила куска — ½ρ·c·S·(ωr)²
+([теория элемента лопасти](https://en.wikipedia.org/wiki/Blade_element_theory)); авторы предупреждают, что для точного расчёта она груба, а сравнивать винты годится. Идёт
+корабль вперёд — угол к потоку меньше, и на скорости «шаг × обороты» тяги нет: это видно и из [теории идеального винта NASA](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/propeller-thrust):
+F = ½ρA(Vₑ² − V₀²), где струя быстрее встречного потока ровно на столько, на сколько её разогнал винт. Отсюда же, что при той же мощности винт в воде тянет сильнее, чем в
+воздухе, в ∛(ρ воды / ρ воздуха) ≈ 9,4 раза, а не в 830.
+
+**Чего боятся игроки.** Больше всего жалоб у Create Aeronautics — на подшипник винта; каждая стала у нас проверкой.
+
+| Жалоба | Что делаем |
+|---|---|
+| После перезахода крутится, но не тянет, а лопасти не снять: [1029](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1029), [1263](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1263), [972](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/972), [904](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/904), [508](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/508) | Тягу нигде не храним: её каждый раз спрашивают у самого подшипника |
+| Источник сломан, а винт крутится и тянет: [357](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/357), [148](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/148) | То же: обороты берутся у вала сейчас |
+| Корабль исчез вдали, а паруса висят в небе: [1311](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/1311) | Лопасти уходят вместе с кораблём, как рамки и картины |
+| Лопасти отваливаются, когда их подшипник сам на чём-то вертится: [76](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/76), [81](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/81) | Едут за подшипником при сборке, расколе и посадке |
+| Медная панель с шерстью внутри крутится, но не тянет: [454](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/454) | Паруса считает сам Create, мы берём его список |
+| Без Flywheel лопастей не видно: [836](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/836) | Сцена снимает корабль и с ним, и без него |
+| Рядом с Lithium падает сервер: [463](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/463) | Проверки идут и с Lithium |
+| Подъём растёт линейно, и его чинят [отдельным модом](https://www.modpackindex.com/mod/106338/create-aeronautics-lift-patch) | У нас по закону, с квадратом скорости |
+
+**Не берём:** частиц на каждую лопасть ([403](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/403): от них
+вставала игра) и чужого кода. [Create Fly](https://github.com/ZurrTum/Create-Fly) — CC0, но и его код только читали.
+
 ## Находки ИИ в математике и счёт на железе
 
 Log спросил 29 декабря 2026, не решил ли кто-нибудь из ИИ загадку, полезную нам. Коротко: теоремы нам ускорения не дают, а приёмы счёта — дают.

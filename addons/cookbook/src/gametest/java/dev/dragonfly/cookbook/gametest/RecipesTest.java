@@ -403,6 +403,29 @@ public class RecipesTest {
 		}));
 	}
 
+	/** Плот вертится, пока на него не поставили гироскоп: тот гасит вращение и возвращает палубу к горизонту, хотя упереться ему не во что. */
+	@GameTest(maxTicks = 160, skyAccess = true)
+	public void a_gyroscope_levels_the_deck(GameTestHelper test) throws AssemblyException {
+		ServerLevel level = test.getLevel();
+		fill(test, 2, 3, 2, 4, 3, 4, Blocks.OAK_PLANKS);
+		Construct raft = Construct.launch(level, at(test, 3, 3, 3));
+		BlockPos place = raft.toYard(at(test, 3, 4, 3));
+		raft.body().setGravity(0);
+		raft.body().setSpin(new Vec3(90, 0, 0));
+		play(test, t -> {
+			double up = raft.turnToWorld(Direction.UP).y;
+			if (t == 8) {
+				check(test, up < 0.9, "без гироскопа плот вертелся бы, а он почти ровный: %.3f", up);
+				level.setBlockAndUpdate(place, Cookbook.GYROSCOPE.defaultBlockState());
+			} else if (t == 100) {
+				near(test, "палуба ровная", 1, up, 0.001);
+				near(test, "и не вертится", 0, raft.body().spin().length(), 0.1);
+				raft.remove();
+				done(test);
+			}
+		});
+	}
+
 	/** Подшипник крутит всё, что на нём держится, но не стену, в которой он стоит. Без сигнала ставит обратно блоками — и так сколько угодно раз. */
 	@GameTest(maxTicks = 400, skyAccess = true)
 	public void a_bearing_turns_the_mill(GameTestHelper test) {

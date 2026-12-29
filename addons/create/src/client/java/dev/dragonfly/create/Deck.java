@@ -8,8 +8,10 @@ import dev.dragonfly.api.Construct;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Position;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.Vec3i;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
@@ -33,6 +35,8 @@ public final class Deck implements VisualizationContext {
 	private final VisualEmbedding embedding;
 	private final LongSet sections = new LongOpenHashSet();
 	private Matrix4f place = new Matrix4f(), lit = place;
+	/** Откуда {@link #place} отсчитано. */
+	private Vec3i origin = Vec3i.ZERO;
 	private long relit;
 	private int machines;
 
@@ -65,6 +69,7 @@ public final class Deck implements VisualizationContext {
 		Construct ship = Construct.at(level, anchor);
 		if (ship != null) {
 			place = ship.matrix(anchor, Vec3.atLowerCornerOf(origin));
+			this.origin = origin;
 			embedding.transforms(place, new Matrix3f(place));
 		}
 	}
@@ -89,6 +94,12 @@ public final class Deck implements VisualizationContext {
 	/** Где в мире Flywheel это место среди механизмов. */
 	public Vector3f world(float x, float y, float z) {
 		return place.transformPosition(x, y, z, new Vector3f());
+	}
+
+	/** Квадрат расстояния от глаза до этого блока, где бы он сейчас ни летел. */
+	public double apart(BlockPos pos, Position eye) {
+		Vector3f at = world(pos.getX() - anchor.getX() + 0.5F, pos.getY() - anchor.getY() + 0.5F, pos.getZ() - anchor.getZ() + 0.5F);
+		return Mth.lengthSquared(at.x + origin.getX() - eye.x(), at.y + origin.getY() - eye.y(), at.z + origin.getZ() - eye.z());
 	}
 
 	@Override

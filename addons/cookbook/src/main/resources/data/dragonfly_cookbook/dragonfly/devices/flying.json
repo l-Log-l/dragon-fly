@@ -10,5 +10,9 @@
 	{
 		"blocks": "dragonfly_cookbook:wing",
 		"wing": { "across": "facing", "area": 10, "aspect": 6, "rudder": 20 }
+	},
+	{
+		"blocks": "dragonfly_cookbook:gyroscope",
+		"gyro": { "newton_meters": 1000000, "level": true, "still": true }
 	}
 ]

@@ -32,10 +32,11 @@ public final class Cookbook implements ModInitializer {
 	public static final Block LIFT = block("lift", LiftBlock::new, SoundType.COPPER);
 	public static final Block WINCH = block("winch", WinchBlock::new, SoundType.WOOD);
 	public static final Block MAGNET = block("magnet", MagnetBlock::new, SoundType.METAL);
-	/** У этих трёх кода тоже нет: что они делают с кораблём, сказано в датапаке. */
+	/** У этих четырёх кода тоже нет: что они делают с кораблём, сказано в датапаке. */
 	public static final Block PROPELLER = block("propeller", properties -> new FacingBlock(properties.noOcclusion()), SoundType.WOOD);
 	public static final Block BALLOON = block("balloon", Block::new, SoundType.WOOL);
 	public static final Block WING = block("wing", FacingBlock::new, SoundType.WOOL);
+	public static final Block GYROSCOPE = block("gyroscope", properties -> new Block(properties.noOcclusion()), SoundType.COPPER);
 	public static final Block HELM = block("helm", properties -> new HelmBlock(properties.noOcclusion()), SoundType.WOOD);
 	static final BlockEntityType<HelmBlock.Wheel> WHEEL = Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, id("helm"),
 			FabricBlockEntityTypeBuilder.create(HelmBlock.Wheel::new, HELM).build());

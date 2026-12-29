@@ -2,6 +2,11 @@ package dev.dragonfly.create.gametest;
 
 import com.zurrtum.create.client.flywheel.impl.FabricFlwConfig;
 import com.zurrtum.create.client.flywheel.impl.config.CClient;
+import com.zurrtum.create.client.flywheel.impl.visual.DynamicVisualContextImpl;
+import com.zurrtum.create.client.flywheel.impl.visualization.VisualManagerImpl;
+import com.zurrtum.create.client.flywheel.impl.visualization.VisualizationManagerImpl;
+import com.zurrtum.create.client.flywheel.impl.visualization.storage.BlockEntityStorage;
+import com.zurrtum.create.client.flywheel.lib.visual.AbstractBlockEntityVisual;
 import dev.dragonfly.api.AssemblyException;
 import dev.dragonfly.api.Construct;
 import dev.dragonfly.api.physics.Body;
@@ -18,7 +23,9 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
+import org.joml.FrustumIntersection;
 
 /** Одна и та же мастерская в мире и на корабле: выглядеть она должна одинаково, что бы с кораблём ни делали. */
 public class MachinesTest implements FabricClientGameTest {
@@ -60,7 +67,11 @@ public class MachinesTest implements FabricClientGameTest {
 			Picture night = here.take("4-world-night");
 			say("мастерская занимает %.1f %% картинки, открытые крышки меняют %.2f, трещины %.2f", machines, open.apart(day), cracked.apart(open));
 
+			double ashore = here.away(LIDS.getFirst());
 			here.launch();
+			double aboard = here.away(LIDS.getFirst());
+			say("до сундука Flywheel насчитал %.3f блока в мире и %.3f на корабле", ashore, aboard);
+			check(Math.abs(aboard - ashore) < 0.01, "на корабле Flywheel видит сундук в %.1f блоках вместо %.1f и обновит его крышку не каждый кадр", aboard, ashore);
 			here.same("5-ship-night", night);
 			here.day(true);
 			here.same("6-ship-day", day);
@@ -209,6 +220,23 @@ public class MachinesTest implements FabricClientGameTest {
 			double apart = take(name).apart(world);
 			worst = Math.max(worst, apart);
 			say("%s: не так, как в мире, %.2f %%", name, apart);
+		}
+
+		/** Сколько, по мнению Flywheel, от глаза до этого механизма: чем дальше, тем реже он его обновляет. */
+		@SuppressWarnings("unchecked")
+		private double away(BlockPos machine) {
+			context.waitTicks(20);
+			return context.computeOnClient(client -> {
+				VisualizationManagerImpl flywheel = VisualizationManagerImpl.get(client.level);
+				BlockEntityStorage storage = ((VisualManagerImpl<BlockEntity, BlockEntityStorage>) flywheel.blockEntities()).getStorage();
+				double[] asked = new double[1];
+				((AbstractBlockEntityVisual<?>) storage.visualAtPos(now(client.level, machine).asLong())).doDistanceLimitThisFrame(new DynamicVisualContextImpl(client.gameRenderer.getMainCamera(),
+						new FrustumIntersection(), 1, apart -> {
+					asked[0] = apart;
+					return true;
+				}));
+				return Math.sqrt(asked[0]);
+			});
 		}
 
 		/** Клетка мастерской там, где она сейчас: в мире или во дворе. */

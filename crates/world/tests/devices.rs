@@ -3,52 +3,13 @@
 mod common;
 use common::*;
 use kernel::rot::Quat;
-use solver::small::{length, scaled, sub3, V3};
+use solver::small::{length, scaled, sub3};
 use std::f64::consts::PI;
+use world::cord::{Cord, Hook};
 use world::device::{Curve, Device, Medium, Thrust, Wing, NORMAL};
+use world::helm::{Gyro, Helm};
 use world::medium::Air;
-use world::slots::Id;
 use world::{Settings, World};
-
-/// Мир без рельефа, воздуха и тяготения.
-fn void() -> World {
-    let mut w = scene_world(Settings { heights: [0, 0], laws: true, ..Settings::default() });
-    w.set_gravity(0.0);
-    w
-}
-
-fn sky() -> World {
-    let mut w = void();
-    w.set_air(Air { density: 1.2, ..Air::default() });
-    w
-}
-
-/// Постоянная сила вдоль `way` в точке от нуля тела.
-fn engine(point: [f64; 3], way: V3, newtons: f32) -> Thrust {
-    Thrust { at: at(point[0], point[1], point[2]), way, curve: Curve::flat(newtons), ..Thrust::default() }
-}
-
-fn lift(point: [f64; 3], newtons: f32) -> Thrust {
-    Thrust { world: true, ..engine(point, [0.0, 1.0, 0.0], newtons) }
-}
-
-fn fit(w: &mut World, id: Id, slot: u8, device: impl Into<Device>) {
-    assert!(w.fit(id, [0, 0, 0], slot, Some(device.into())), "устройство не встало");
-}
-
-fn velocity(w: &World, id: Id) -> V3 {
-    w.body(id).unwrap().velocity
-}
-
-fn spin(w: &World, id: Id) -> V3 {
-    w.body(id).unwrap().spin
-}
-
-fn near(got: V3, want: V3, by: f32, what: &str) {
-    let off = length(&sub3(&got, &want));
-    println!("{what}: {got:?}, по закону {want:?}, расхождение {off:.2e}");
-    assert!(off <= by, "{what}: {got:?} вместо {want:?}");
-}
 
 #[test]
 fn a_rocket_obeys_newton() {
@@ -424,14 +385,17 @@ fn a_ship_rests_against_a_wall() {
     assert!((from[0] - 7.0).abs() < 0.01 && off < 1e-3 && w.body(id).unwrap().asleep());
 }
 
-/// Сто двигателей на корабле и десять кораблей: ответ один и тот же, сколько бы потоков ни считало и в каком порядке ни ставили.
+/// Сто двигателей на корабле и десять кораблей, каждый второй — со штурвалом и на верёвке у соседа: ответ один и тот же, сколько бы потоков ни
+/// считало и в каком порядке ни ставили.
 #[test]
 fn threads_and_order_change_nothing() {
     let fly = |threads: usize, backwards: bool| {
         let mut w = scene_world(Settings { heights: [0, 0], laws: true, threads, ..Settings::default() });
         w.set_air(Air { density: 1.2, thinning: 1e-4, wind: [3.0, 0.0, 1.0], ..Air::default() });
+        let mut last = None;
         for ship in 0..10 {
             let id = body(&mut w, &brick([10, 1, 10], PINE), at(20.0 * ship as f64, 50.0, 0.0), turned([0.3, 1.0, 0.2], 13.0 * ship as f32));
+            let steered = ship % 2 == 1;
             let mut cells: Vec<i32> = (0..100).collect();
             if backwards {
                 cells.reverse();
@@ -441,11 +405,19 @@ fn threads_and_order_change_nothing() {
                 let point = [x as f64 + 0.5, 1.0, z as f64 + 0.5];
                 let device: Device = match i % 3 {
                     0 => Thrust { medium: Medium::Air, curve: Curve::new(&[[-5.0, 1.8e4], [10.0, 1.5e4], [40.0, 0.0]]).unwrap(), ..engine(point, [0.0, 1.0, 0.0], 0.0) }.into(),
+                    1 if steered => Thrust { obeys: Some([-0.2, 1.0]), ..engine(point, [0.0, 1.0, 0.0], 2e3 * i as f32) }.into(),
                     1 => lift(point, 1e3 * i as f32 / 10.0).into(),
                     _ => Wing { at: at(point[0], point[1], point[2]), normal: [0.6, 0.8, 0.0], area: 3.0, aspect: 4.0, ..Wing::default() }.into(),
                 };
                 assert!(w.fit(id, [x, 0, z], (i % 4) as u8, Some(device)));
             }
+            if let Some(tug) = last.filter(|_| steered) {
+                fit(&mut w, id, 50, Helm { way: [Some(2.0), Some(0.5), None], turn: [None, Some(0.1), None], up: Some([0.0, 1.0, 0.0]), pace: 5.0 });
+                fit(&mut w, id, 51, Gyro { most: 2e5, level: true, still: false });
+                let hook = |id, x| Hook { body: Some(id), point: at(x, 1.0, 5.0), cell: None };
+                w.add_cord(Cord::new([hook(tug, 9.0), hook(id, 1.0)], 12.0)).unwrap();
+            }
+            last = Some(id);
         }
         run(&mut w, 60);
         w.save()

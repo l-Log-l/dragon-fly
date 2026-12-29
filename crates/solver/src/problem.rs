@@ -70,7 +70,7 @@ pub struct Row {
     pub stiffness: f32,
     /// `λ`: импульс, от которого считаем, — прошлого шага.
     pub impulse: f32,
-    /// `γ`: найденный импульс.
+    /// `γ`: найденный импульс, а до решения — каким он был в прошлый раз. Самому решателю прошлый не нужен: по нему гадают, как надавят соседи.
     pub push: f32,
     pub low: f32,
     pub high: f32,
@@ -83,16 +83,16 @@ pub struct Row {
 impl Row {
     /// Жёсткая связь: держит в пределах `low..high`, сколько бы на неё ни навалилось.
     pub fn rigid(target: f32, stiffness: f32, impulse: f32, low: f32, high: f32) -> Row {
-        Row { target, stiffness, impulse, push: 0.0, low, high, firm: true, soft: 0.0 }
+        Row { target, stiffness, impulse, push: impulse, low, high, firm: true, soft: 0.0 }
     }
 
     /// Пружина, которая за шаг даёт импульс `firm` на единицу ошибки скорости; `most` — самое жёсткое, что выносит точность соседей.
     /// Более тугая решается как жёсткая связь, которой положено уступать: `last` — её импульс в прошлый раз.
     pub fn spring(target: f32, firm: f32, most: f32, last: f32, low: f32, high: f32) -> Row {
         if firm <= 2.0 * most {
-            return Row { firm: false, ..Row::rigid(target, firm, 0.0, low, high) };
+            return Row { firm: false, push: last, ..Row::rigid(target, firm, 0.0, low, high) };
         }
-        let row = Row { soft: 1.0 / firm, ..Row::rigid(target, most, 0.0, low, high) };
+        let row = Row { soft: 1.0 / firm, ..Row::rigid(target, most, last, low, high) };
         Row { impulse: last * row.share(), ..row }
     }
 

@@ -543,7 +543,7 @@ impl World {
         match (place, device) {
             (Ok(i), Some(device)) => body.devices[i].device = device,
             (Ok(i), None) => drop(body.devices.remove(i)),
-            (Err(i), Some(device)) => body.devices.insert(i, Fitted { cell, slot, device, force: 0.0 }),
+            (Err(i), Some(device)) => body.devices.insert(i, Fitted::new(cell, slot, device)),
             (Err(_), None) => {}
         }
         true

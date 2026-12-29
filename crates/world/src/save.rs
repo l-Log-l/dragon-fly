@@ -9,6 +9,7 @@
 use crate::body::{Being, Body};
 use crate::cord::{Cord, Hook, Reel};
 use crate::device::{Fitted, Thrust, Wing};
+use crate::helm::{Gyro, Helm};
 use crate::group::{Ground, Lull, Material, Memory};
 use crate::joint::{Axis, Drive, End, Joint};
 use crate::medium::{Air, Liquid};
@@ -229,9 +230,11 @@ fields! {
     Bend { body, rib, along }
     Path { bends, was, seen }
     Cord { hooks, rest, firmness, strength, reel, length, tension, strain, pull, calm, stray, path, touched }
-    Thrust { at, way, twist, world, medium, curve, power }
-    Wing { at, normal, area, aspect }
-    Fitted { cell, slot, device, force }
+    Thrust { at, way, twist, world, medium, curve, power, obeys }
+    Wing { at, normal, area, aspect, tilt }
+    Gyro { most, level, still }
+    Helm { way, turn, up, pace }
+    Fitted { cell, slot, device, force, asked, mean }
 }
 
 impl Field for bool {
@@ -328,6 +331,7 @@ blanks!(
     u64 = 0,
     i64 = 0,
     f32 = 0.0,
+    [f32; 2] = [0.0; 2],
     [f32; 3] = [0.0; 3],
     [i64; 3] = [0; 3],
     [[i64; 3]; 2] = [[0; 3]; 2],

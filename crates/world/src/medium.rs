@@ -24,6 +24,7 @@ use crate::body::{Body, Swift};
 use crate::device::Pull;
 use crate::flood::Cargo;
 use crate::group::Ground;
+use crate::helm::{Strain, Want};
 use crate::math::{blocks, blocks3, columns, turned};
 use crate::route::Route;
 use crate::skin::{leading, Skin, Soak};
@@ -155,8 +156,13 @@ pub(crate) struct Sea {
     pub ready: bool,
     pub place: Place,
     pub bath: Bath,
-    /// Устройства тела, чья сила в этом подшаге зависит от скорости.
+    /// Устройства тела в этом подшаге: чья сила зависит от скорости по кривой, кого решать вместе с касаниями, чего они добиваются — и сила каждого.
     pub pulls: Vec<Pull>,
+    pub strains: Vec<Strain>,
+    pub wants: Vec<Want>,
+    pub forces: Vec<f32>,
+    /// Какой импульс гироскопы дали кораблю с начала тика, Н·м·с, в осях мира.
+    pub gyro: V3,
 }
 
 /// Поза, для которой посчитано, что под водой.

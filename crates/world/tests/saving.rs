@@ -7,7 +7,8 @@ use kernel::rot::{Pose, Quat};
 use kernel::section::{cell, CELLS};
 use world::body::Kind;
 use world::cord::{Cord, Hook, Reel};
-use world::device::{Curve, Medium, Thrust, Wing};
+use world::device::{Curve, Device, Fitted, Medium, Thrust, Wing};
+use world::helm::{Gyro, Helm};
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::Air;
 use world::save::Torn;
@@ -135,7 +136,7 @@ fn devices_go_on_from_a_snapshot() {
     assert!(w.fit(boat, [2, 0, 0], 1, Some(screw.into())));
     let plane = body(&mut w, &brick([6, 1, 6], PINE), at(10.0, 14.0, 0.0), turned([1.0, 0.0, 0.2], 8.0));
     w.body_mut(plane).unwrap().velocity = [25.0, 0.0, 3.0];
-    let wing = Wing { at: at(3.0, 0.5, 3.0), normal: [0.0, 1.0, 0.0], area: 90.0, aspect: 5.0 };
+    let wing = Wing { at: at(3.0, 0.5, 3.0), normal: [0.0, 1.0, 0.0], area: 90.0, aspect: 5.0, tilt: 0.0 };
     let propeller = Thrust { at: at(6.0, 0.5, 3.0), way: [1.0, 0.0, 0.0], medium: Medium::Air, curve: fading(6e4), power: 0.7, ..Thrust::default() };
     assert!(w.fit(plane, [3, 0, 3], 0, Some(wing.into())) && w.fit(plane, [5, 0, 3], 0, Some(propeller.into())));
     let ship = body(&mut w, &brick([4, 1, 4], STONE), at(0.0, 9.0, 20.0), turned([1.0, 0.0, 0.0], 15.0));
@@ -145,13 +146,26 @@ fn devices_go_on_from_a_snapshot() {
     let mut cells = brick([3, 1, 1], STONE);
     cells.push(([3, 0, 0], GLASS));
     let rocket = body(&mut w, &cells, at(-10.0, 7.0, 20.0), turned([0.0, 0.0, 1.0], -80.0));
-    let engine = Thrust { at: at(1.5, 0.5, 0.5), way: [1.0, 0.0, 0.0], curve: Curve::flat(1.2e5), ..Thrust::default() };
-    assert!(w.fit(rocket, [3, 0, 0], 4, Some(engine.into())));
+    assert!(w.fit(rocket, [3, 0, 0], 4, Some(engine([1.5, 0.5, 0.5], [1.0, 0.0, 0.0], 1.2e5).into())));
     body(&mut w, &brick([3, 1, 3], IRON), at(-10.0, 1.5, 19.0), Quat::IDENTITY);
+    // а эта слушается штурвала, и на палубе у неё груз
+    let barge = body(&mut w, &brick([6, 1, 8], STONE), at(30.0, 20.0, 0.0), turned([1.0, 0.0, 0.4], 12.0));
+    body(&mut w, &brick([1, 1, 1], IRON), at(31.0, 23.0, 2.0), Quat::IDENTITY);
+    for (slot, x, z) in [(0, 0.5, 0.5), (1, 5.5, 0.5), (2, 0.5, 7.5), (3, 5.5, 7.5)] {
+        fit(&mut w, barge, slot, Thrust { obeys: Some([0.0, 1.0]), curve: fading(3e5), ..engine([x, 1.0, z], [0.0, 1.0, 0.0], 0.0) });
+    }
+    fit(&mut w, barge, 4, Wing { at: at(3.0, 1.0, 0.0), normal: [1.0, 0.0, 0.0], area: 30.0, aspect: 2.0, tilt: 0.4 });
+    fit(&mut w, barge, 5, Gyro { most: 3e4, level: true, still: true });
+    fit(&mut w, barge, 6, Thrust { curve: Curve::new(&[[-0.01, 4e4], [0.01, -4e4]]).unwrap(), ..engine([3.0, 0.5, 4.0], [1.0, 0.0, 0.0], 0.0) });
+    fit(&mut w, barge, 7, Helm { way: [None, Some(0.5), Some(4.0)], turn: [None, Some(0.2), None], up: Some([0.0, 1.0, 0.0]), pace: 3.0 });
     for _ in 0..7 {
         w.step(TICK);
     }
-    assert!([boat, plane, ship, rocket].iter().all(|&id| w.devices(id).all(|f| f.force != 0.0)), "каждому есть за что взяться");
+    let works = |f: &Fitted| f.mean != 0.0 || matches!(f.device, Device::Helm(_));
+    for id in [boat, plane, ship, rocket, barge] {
+        let idle: Vec<_> = w.devices(id).filter(|f| !works(f)).collect();
+        assert!(idle.is_empty(), "каждому есть за что взяться: {idle:?}");
+    }
     stays_the_same(w, 80, "устройства");
 }
 
@@ -259,7 +273,10 @@ fn a_damaged_snapshot_is_refused() {
     let end = |body| End { body: Some(body), point: at(0.5, 0.5, 0.5), turn: Quat::IDENTITY };
     w.add_joint(Joint::weld(end(a), end(b))).unwrap();
     let thrust = Thrust { way: [1.0, 0.0, 0.0], curve: Curve::new(&[[0.0, 90.0], [4.0, 0.0]]).unwrap(), ..Thrust::default() };
-    assert!(w.fit(a, [0, 0, 0], 0, Some(thrust.into())) && w.fit(a, [1, 0, 0], 0, Some(Wing::default().into())));
+    assert!(w.fit(a, [0, 0, 0], 0, Some(thrust.clone().into())) && w.fit(a, [1, 0, 0], 0, Some(Wing::default().into())));
+    fit(&mut w, a, 1, Thrust { obeys: Some([0.0, 1.0]), ..thrust });
+    fit(&mut w, a, 2, Gyro { most: 1e4, level: true, still: false });
+    fit(&mut w, a, 3, Helm { way: [Some(1.0), None, None], up: Some([0.0, 1.0, 0.0]), ..Helm::default() });
     for _ in 0..5 {
         w.step(TICK);
     }

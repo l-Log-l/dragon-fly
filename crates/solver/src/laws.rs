@@ -75,14 +75,9 @@ pub fn judge(problem: &Problem, masses: &[f32], y: &[V6]) -> Verdict {
         }
         let bounded = |i: usize, low: f64, high: f64| {
             let push = rows[i].push as f64;
-            // у нижнего предела связь вправе быть быстрее, чем хочет, у верхнего — медленнее
-            if push <= low {
-                short[i].max(0.0)
-            } else if push >= high {
-                (-short[i]).max(0.0)
-            } else {
-                short[i].abs()
-            }
+            // у нижнего предела связь вправе быть быстрее, чем хочет, у верхнего — медленнее, а если они совпали — какой угодно
+            let (more, less) = (push < high, push > low);
+            if more { short[i].max(0.0) } else { 0.0 }.max(if less { -short[i] } else { 0.0 })
         };
         match group.allowed {
             Allowed::Contact { .. } => {

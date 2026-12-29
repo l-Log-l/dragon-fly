@@ -7,6 +7,7 @@
 use crate::body::{Being, Swift};
 use crate::cord::{Strung, Tug};
 use crate::group::{price, wanted, Contact, Desk, Ground, Group, Link, Member, Memory, Tally, Tools, HARD, MEND, MEND_SPEED, NEAR};
+use crate::helm::Rig;
 use crate::joint::{Axis, Drive, Joint, Stance};
 use crate::math::{blocks3, fading, sine, PI};
 use crate::pool::Chore;
@@ -101,6 +102,8 @@ pub(crate) struct Heaps {
     bodies: Vec<(u32, u32)>,
     links: Vec<(u32, u32)>,
     cords: Vec<(u32, u32)>,
+    /// Тела, чьи устройства решаются вместе с остальным.
+    rigs: Vec<(u32, u32)>,
     contacts: Vec<(u32, (u32, u32))>,
     /// Сколько в куче тел и касаний и чья она.
     sizes: Vec<(usize, u32)>,
@@ -122,6 +125,7 @@ pub(crate) struct Lot {
     held: Vec<(Strut, f32, f32)>,
     tugged: Vec<(Tug, f32)>,
     willed: Vec<(usize, V3)>,
+    strained: Vec<(u32, u32, f32)>,
     effort: u64,
     tally: Tally,
     /// Решены все.
@@ -137,6 +141,7 @@ impl Lot {
         self.held.clear();
         self.tugged.clear();
         self.willed.clear();
+        self.strained.clear();
         (self.effort, self.tally, self.done) = (0, Tally::default(), false);
     }
 }
@@ -154,6 +159,8 @@ pub(crate) struct Bench {
     struts: Vec<Strut>,
     /// Моторы существ: кто и первая из трёх строк.
     wills: Vec<(usize, usize)>,
+    /// Устройства.
+    pub rig: Rig,
     masses: Vec<f32>,
     /// Где стоят тела, относительно первого из них.
     places: Vec<[i32; 3]>,
@@ -212,11 +219,12 @@ impl Heaps {
             *list = rest;
             own.iter().map(|(_, thing)| size(thing)).sum()
         }
-        let (mut contacts, mut links, mut cords) = (&self.contacts[..], &self.links[..], &self.cords[..]);
+        let (mut contacts, mut links, mut cords, mut rigs) = (&self.contacts[..], &self.links[..], &self.cords[..], &self.rigs[..]);
         self.sizes.clear();
         for heap in self.bodies.chunk_by(|a, b| a.0 == b.0) {
             let root = heap[0].0;
-            let ties = next(&mut contacts, root, |(from, to)| (to - from) as usize) + next(&mut links, root, |_| 1) + next(&mut cords, root, |_| 1);
+            let bound = next(&mut contacts, root, |(from, to)| (to - from) as usize) + next(&mut links, root, |_| 1) + next(&mut cords, root, |_| 1);
+            let ties = bound + next(&mut rigs, root, |_| 1);
             if ties > 0 {
                 self.sizes.push((heap.len() + ties, root));
             }
@@ -283,6 +291,8 @@ impl Group {
         heaps.links.extend(links.filter_map(|(i, l)| Some((whose(&mut [l.a, l.b].into_iter().flatten())?, i as u32))));
         heaps.cords.clear();
         heaps.cords.extend(self.cords.iter().enumerate().filter_map(|(i, s)| Some((whose(&mut s.ties())?, i as u32))));
+        heaps.rigs.clear();
+        heaps.rigs.extend(self.members.iter().enumerate().filter(|(i, m)| root[*i] != u32::MAX && !m.sea.strains.is_empty()).map(|(i, _)| (root[i], i as u32)));
         heaps.contacts.clear();
         let mut from = 0;
         for same in contacts.chunk_by(|a, b| a.pair == b.pair) {
@@ -295,6 +305,7 @@ impl Group {
         heaps.bodies.sort_unstable();
         heaps.links.sort_unstable();
         heaps.cords.sort_unstable();
+        heaps.rigs.sort_unstable();
         heaps.contacts.sort_unstable();
     }
 
@@ -340,6 +351,7 @@ impl Group {
             desk.held.append(&mut lot.held);
             desk.tugged.append(&mut lot.tugged);
             desk.willed.append(&mut lot.willed);
+            desk.strained.append(&mut lot.strained);
             self.effort += lot.effort;
             self.tally.add(&lot.tally);
         }
@@ -391,6 +403,7 @@ impl Stage {
         bench.struts.clear();
         bench.tugs.clear();
         bench.wills.clear();
+        bench.rig.clear();
         for &(_, i) in bodies {
             let ((velocity, spin), inertia) = (&self.moves[i as usize], &self.swift[i as usize].inertia);
             bench.problem.free.push(inertia.pack(velocity, spin));
@@ -413,9 +426,19 @@ impl Stage {
         for &(_, i) in of_heap(&self.heaps.cords, root) {
             self.cord_rows(bench, i as usize, time);
         }
+        let rigs = of_heap(&self.heaps.rigs, root);
+        let from = bench.problem.rows.len();
+        rigs.iter().for_each(|&(_, i)| self.brake_rows(bench, i as usize));
+        let ruled = bench.problem.rows.len();
+        rigs.iter().for_each(|&(_, i)| self.helm_rows(bench, i as usize, time));
+        let to = bench.problem.rows.len();
+        (bench.rig.own, bench.rig.ruled) = (from..to, ruled..to);
         if bench.problem.rows.is_empty() {
+            self.coast(bodies, bench, lot);
             return;
         }
+        bench.rig.plan(&mut bench.problem);
+        self.strain(bench);
         for &(_, i) in bodies {
             self.will_rows(bench, i as usize);
         }
@@ -450,7 +473,7 @@ impl Stage {
                 let c = &self.contacts[grip.at as usize];
                 [Some(c.a), c.b].into_iter().flatten().any(|i| self.members[i].body.asleep())
             };
-            row.impulse *= if fade == 1.0 || grips.get(r / 3).is_some_and(leans) { 1.0 } else { fade };
+            row.impulse *= if fade == 1.0 || bench.rig.own.contains(&r) || grips.get(r / 3).is_some_and(leans) { 1.0 } else { fade };
             bench.before.push(row.impulse);
         }
 
@@ -467,10 +490,9 @@ impl Stage {
         for (row, before) in bench.problem.rows.iter_mut().zip(&bench.before) {
             row.impulse = *before;
         }
-        for (free, &(_, i)) in bench.problem.free.iter_mut().zip(bodies) {
-            let (velocity, spin) = &self.settled[i as usize];
-            *free = self.swift[i as usize].inertia.pack(velocity, spin);
-        }
+        self.release(bodies, bench);
+        bench.rig.plan(&mut bench.problem);
+        self.strain(bench);
         for (k, grip) in grips.iter_mut().enumerate() {
             let c = &self.contacts[grip.at as usize];
             let row = bench.problem.groups[k].first_row as usize;
@@ -517,6 +539,8 @@ impl Stage {
         for (k, (i, [_, settled])) in lot.speeds[place..].iter_mut().enumerate() {
             *settled = moves(bench, k, *i);
         }
+        bench.rig.take(&bench.problem.rows);
+        lot.strained.extend(bench.rig.found());
 
         let rows = &bench.problem.rows;
         for (k, grip) in grips.iter_mut().enumerate() {
@@ -531,6 +555,31 @@ impl Stage {
         lot.held.extend(bench.struts.iter().map(|s| (*s, if s.kind == 3 { rows[s.row].push } else { rows[s.row].impulse }, rows[s.row].push)));
         lot.tugged.extend(bench.tugs.iter().map(|t| (*t, rows[t.row].push)));
         lot.willed.extend(bench.wills.iter().map(|&(i, row)| (i, [0, 1, 2].map(|k| rows[row + k].push))));
+    }
+
+    /// Свободные скорости, с которыми тела останутся, — в задачу.
+    fn release(&self, bodies: &[(u32, u32)], bench: &mut Bench) {
+        for (free, &(_, i)) in bench.problem.free.iter_mut().zip(bodies) {
+            let (velocity, spin) = &self.settled[i as usize];
+            *free = self.swift[i as usize].inertia.pack(velocity, spin);
+        }
+    }
+
+    /// Решать нечего, но устройство, которое не умеет тянуть слабее чем вполсилы, тянет и тогда, когда помочь ничем не может.
+    fn coast(&self, bodies: &[(u32, u32)], bench: &mut Bench, lot: &mut Lot) {
+        if bench.rig.is_empty() {
+            return;
+        }
+        let speed = |bench: &Bench, k: usize, i: u32| self.swift[i as usize].inertia.unpack(&bench.problem.free[k]);
+        self.strain(bench);
+        let place = lot.speeds.len();
+        lot.speeds.extend(bodies.iter().enumerate().map(|(k, &(_, i))| (i, [speed(bench, k, i); 2])));
+        self.release(bodies, bench);
+        self.strain(bench);
+        for (k, (i, [_, settled])) in lot.speeds[place..].iter_mut().enumerate() {
+            *settled = speed(bench, k, *i);
+        }
+        lot.strained.extend(bench.rig.found());
     }
 
     /// Насколько точно решать большую кучу: чем медленнее она движется, тем заметнее ошибка.

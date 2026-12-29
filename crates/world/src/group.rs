@@ -7,6 +7,7 @@
 use crate::body::{Being, Body, Swift};
 use crate::case::Case;
 use crate::cord::{Strung, Tug};
+use crate::helm::Helm;
 use crate::joint::{Axis, Joint, RIM};
 use crate::math::{blocks, blocks3, columns, turned};
 use crate::medium::{Media, Place, Sea, Wade};
@@ -527,6 +528,8 @@ pub(crate) struct Desk {
     pub tugged: Vec<(Tug, f32)>,
     pub willed: Vec<(usize, V3)>,
     pub held: Vec<(Strut, f32, f32)>,
+    /// То же у устройств: тело, которая из его сил и импульс.
+    pub strained: Vec<(u32, u32, f32)>,
     /// Импульс, с которым мир за тик надавил на каждое тело, если это существо, и сколько энергии в него вложили налетевшие.
     pressed: Vec<V3>,
     bruises: Vec<Bruise>,
@@ -564,6 +567,9 @@ impl Group {
         desk.paths.clear();
         desk.paths.resize(self.members.len(), [0.0; 2]);
         self.lie();
+        for body in self.members.iter_mut().map(|m| &mut m.body).filter(|body| !body.asleep()) {
+            body.devices.iter_mut().for_each(|fitted| fitted.mean = 0.0);
+        }
         let mut done = 0;
         while done < self.substeps && !self.halted && (done == 0 || !self.over(ground, done, 0)) {
             desk.first = done == 0;
@@ -602,6 +608,13 @@ impl Group {
             let sways = member.sea.place != Place::Dry && gain > SWAY * lived;
             body.linger(sways || body.around.cargo.pouring, lived);
             body.relax();
+            if done > 0 && !body.asleep() && !body.devices.is_empty() {
+                body.reckon(lived, &member.sea.gyro);
+            }
+            // кого ведёт штурвал, тот не спит, как бы медленно ни шёл
+            if body.helm().is_some_and(Helm::goes) {
+                body.quiet = 0.0;
+            }
         }
         // кого тянет лебёдка, тот не спит, как бы медленно она ни шла
         for strung in self.cords.iter().filter(|strung| strung.winds) {
@@ -747,6 +760,7 @@ impl Group {
         desk.held.clear();
         desk.tugged.clear();
         desk.willed.clear();
+        desk.strained.clear();
         self.tally.contacts += desk.contacts.len() as u32;
         self.effort += self.members.len() as u64 * price::BODY;
         desk.swift.clear();
@@ -806,6 +820,13 @@ impl Group {
         }
         self.load_links(desk, time);
         self.tension(desk, time);
+        for Member { body, sea, .. } in self.members.iter_mut().filter(|m| m.moves() && !m.body.devices.is_empty()) {
+            body.drew(&sea.forces, time);
+        }
+        for &(i, strain, push) in &desk.strained {
+            let Member { body, sea, .. } = &mut self.members[i as usize];
+            body.strained(&sea.strains[strain as usize], push, time, &mut sea.gyro);
+        }
         self.members.iter_mut().for_each(|m| m.body.being.pull = [0.0; 3]);
         for (i, push) in &desk.willed {
             self.members[*i].body.being.pull = scaled(push, 1.0 / time);

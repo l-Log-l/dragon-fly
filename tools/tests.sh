@@ -18,7 +18,7 @@ fi
 runs=() failed=0
 one kernel -p kernel & runs+=($!)
 one bridge -p bridge & runs+=($!)
-one small -p world --lib --test motion --test border --test joints --test extremes --test parting --test sticky --test smashing --test cords --test beings & runs+=($!)
+one small -p world --lib --test motion --test border --test joints --test extremes --test parting --test sticky --test smashing --test cords --test beings --test devices --test helm & runs+=($!)
 one saving -p world --test saving --test piles & runs+=($!)
 one water -p world --test water & runs+=($!)
 one walk -p world --test walking & runs+=($!)

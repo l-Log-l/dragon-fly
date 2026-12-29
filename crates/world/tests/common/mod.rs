@@ -7,10 +7,13 @@ use kernel::mass::PER_KILOGRAM;
 use kernel::rot::{Pose, Quat};
 use kernel::section::{cell, Block, Packed, Section, CELLS};
 use kernel::shape::{Shape, CUBE};
+use solver::small::{length, sub3, V3};
 use std::collections::BTreeMap;
 use world::body::Kind;
+use world::device::{Curve, Device, Thrust};
 use world::group::Material;
 use world::math::turn_by;
+use world::medium::Air;
 use world::slots::Id;
 use world::{Settings, World};
 
@@ -293,4 +296,44 @@ pub fn run(w: &mut World, ticks: usize) {
         let t = w.stats().tally;
         assert_eq!((t.unsolved, t.broken), (0, 0), "тик {tick}: {t:?}");
     }
+}
+
+/// Мир без рельефа, воздуха и тяготения.
+pub fn void() -> World {
+    let mut w = scene_world(Settings { heights: [0, 0], laws: true, ..Settings::default() });
+    w.set_gravity(0.0);
+    w
+}
+
+pub fn sky() -> World {
+    let mut w = void();
+    w.set_air(Air { density: 1.2, ..Air::default() });
+    w
+}
+
+/// Постоянная сила вдоль `way` в точке от нуля тела.
+pub fn engine(point: [f64; 3], way: V3, newtons: f32) -> Thrust {
+    Thrust { at: at(point[0], point[1], point[2]), way, curve: Curve::flat(newtons), ..Thrust::default() }
+}
+
+pub fn lift(point: [f64; 3], newtons: f32) -> Thrust {
+    Thrust { world: true, ..engine(point, [0.0, 1.0, 0.0], newtons) }
+}
+
+pub fn fit(w: &mut World, id: Id, slot: u8, device: impl Into<Device>) {
+    assert!(w.fit(id, [0, 0, 0], slot, Some(device.into())), "устройство не встало");
+}
+
+pub fn velocity(w: &World, id: Id) -> V3 {
+    w.body(id).unwrap().velocity
+}
+
+pub fn spin(w: &World, id: Id) -> V3 {
+    w.body(id).unwrap().spin
+}
+
+pub fn near(got: V3, want: V3, by: f32, what: &str) {
+    let off = length(&sub3(&got, &want));
+    println!("{what}: {got:?}, по закону {want:?}, расхождение {off:.2e}");
+    assert!(off <= by, "{what}: {got:?} вместо {want:?}");
 }

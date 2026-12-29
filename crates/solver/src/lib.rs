@@ -9,6 +9,7 @@
 
 pub mod burden;
 pub mod crew;
+pub mod deal;
 pub mod laws;
 pub mod newton;
 pub mod plan;

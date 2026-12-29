@@ -651,6 +651,23 @@ public final class Orders extends Messages {
 		bytes.putFloat(pace);
 	}
 
+	/**
+	 * Погода и поля там, где сейчас тело. Держатся, пока не скажут иное.
+	 *
+	 * @param windX Ветер сверх общего ветра мира, блоков/с.
+	 * @param pullX Ускорение, блоков/с².
+	 */
+	public void climate(long body, float windX, float windY, float windZ, float pullX, float pullY, float pullZ) {
+		ByteBuffer bytes = begin(64, 32);
+		bytes.putLong(body);
+		bytes.putFloat(windX);
+		bytes.putFloat(windY);
+		bytes.putFloat(windZ);
+		bytes.putFloat(pullX);
+		bytes.putFloat(pullY);
+		bytes.putFloat(pullZ);
+	}
+
 	/** Снять устройство, если оно ещё есть. Тело 0 — ленту с рельефа. */
 	public void unfit(long body, int cellX, int cellY, int cellZ, int slot) {
 		ByteBuffer bytes = begin(61, 21);

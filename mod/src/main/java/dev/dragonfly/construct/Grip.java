@@ -129,7 +129,7 @@ final class Grip {
 		// вокруг точки в руке, а не вокруг центра масс: что игрок взял, то на прицеле и остаётся
 		Vec3 target = target(), way = target.subtract(held), whirl = construct.spin().cross(arm);
 		Vec3 go = Ride.host(player) == construct ? ridden(grasp, way, construct.velocity().add(whirl)) : grasp.along(way).add(carried(target));
-		tow.pull(go.subtract(whirl), spin, Physics.gravity() + grasp.push());
+		tow.pull(go.subtract(whirl), spin, Physics.gravity(construct.level()) + grasp.push());
 	}
 
 	/** Он сам стоит на ней, и цель от неё не отстаёт: насколько отведён взгляд, с такой скоростью она и летит. */

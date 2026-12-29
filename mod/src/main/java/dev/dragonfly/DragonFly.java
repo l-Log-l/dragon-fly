@@ -11,6 +11,7 @@ import dev.dragonfly.content.Contents;
 import dev.dragonfly.content.GlueItem;
 import dev.dragonfly.content.Gluers;
 import dev.dragonfly.device.DeviceFiles;
+import dev.dragonfly.terrain.Dimensions;
 import dev.dragonfly.engine.Engines;
 import dev.dragonfly.entity.Recall;
 import dev.dragonfly.net.AppearPayload;
@@ -112,6 +113,7 @@ public final class DragonFly implements ModInitializer {
 
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("materials"), new Materials());
 		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("devices"), new DeviceFiles());
+		ResourceLoader.get(PackType.SERVER_DATA).registerReloader(id("dimensions"), new Dimensions());
 		CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> {
 			Materials.resolve();
 			BlockTraits.forget();

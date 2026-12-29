@@ -76,6 +76,7 @@ final class Tide {
 		if ((level.getGameTime() + construct.id) % AGAIN != 0 || !construct.live()) {
 			return;
 		}
+		Waters.drain(construct);
 		boolean lately = wet;
 		int around = look();
 		wet = around != 0;

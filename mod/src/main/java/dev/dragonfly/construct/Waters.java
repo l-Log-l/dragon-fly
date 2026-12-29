@@ -154,13 +154,27 @@ final class Waters {
 
 	/** Текущая вода остаётся во дворе и там пропадает: в мире источник пустит новую. */
 	static void still(ServerConstruct construct) {
+		dry(construct, Integer.MAX_VALUE);
+	}
+
+	/**
+	 * Обрывает всё, что течёт ниже киля. Само туда не натечёт, но водопад, который лился с острова на землю, при спуске уезжает вместе с ним, а днище
+	 * могут и сломать: столбы жидкости волочились бы за кораблём по небу.
+	 */
+	static void drain(ServerConstruct construct) {
+		if (construct.box().minY < construct.solid().minY) {
+			dry(construct, construct.zero.getY() + (int) construct.solid().minY);
+		}
+	}
+
+	private static void dry(ServerConstruct construct, int below) {
 		ServerLevel level = construct.level();
 		for (long key : construct.occupied()) {
 			SectionPos at = SectionPos.of(key);
 			LevelChunk chunk = construct.chunk(at.x(), at.z());
 			LevelChunkSection section = chunk == null ? null : chunk.getSection(level.getSectionIndexFromSectionY(at.y()));
 			for (int i = 0; section != null && i < 4096 && section.maybeHas(Construct::runs); i++) {
-				if (Construct.runs(section.getBlockState(i & 15, i >> 8, i >> 4 & 15))) {
+				if (at.minBlockY() + (i >> 8) < below && Construct.runs(section.getBlockState(i & 15, i >> 8, i >> 4 & 15))) {
 					level.setBlock(new BlockPos(at.minBlockX() + (i & 15), at.minBlockY() + (i >> 8), at.minBlockZ() + (i >> 4 & 15)), AIR, Cargo.SILENT);
 				}
 			}

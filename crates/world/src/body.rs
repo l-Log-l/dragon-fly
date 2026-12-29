@@ -117,6 +117,9 @@ pub struct Body {
     pub(crate) torque: V3,
     /// Множитель тяготения.
     pub gravity: f32,
+    /// Ветер там, где тело сейчас, сверх общего ветра мира, блоков/с, и ускорение, с которым его тянет поле, блоков/с²; всё — в осях мира.
+    pub(crate) wind: V3,
+    pub(crate) pull: V3,
     /// Стоит, где стоит, а скорость помнит: мир вокруг него сейчас никто не считает.
     pub held: bool,
     /// Удары не ломают ни его, ни то, во что оно упёрлось: его несут в руках.
@@ -191,6 +194,8 @@ impl Body {
             torque: [0.0; 3],
             // существо падает и взлетает само, его и удары ни одной стороны не ломают
             gravity: if kind == Kind::Being { 0.0 } else { 1.0 },
+            wind: [0.0; 3],
+            pull: [0.0; 3],
             held: false,
             gentle: kind == Kind::Being,
             being: Being { from: pose, ..Being::default() },
@@ -528,6 +533,8 @@ impl Body {
         for number in [&mut self.gravity, &mut self.quiet, &mut self.owes] {
             tape.pass(number);
         }
+        tape.pass(&mut self.wind);
+        tape.pass(&mut self.pull);
         tape.pass(&mut self.footing);
         tape.pass(&mut self.lies);
         tape.pass(&mut self.bed);
@@ -585,7 +592,7 @@ impl Body {
     /// Может ли такое тело быть. Для прочитанных со снимка.
     pub(crate) fn sound(&self) -> bool {
         let Being { might, from, way, turn, pull, load, strayed, .. } = &self.being;
-        let numbers = [&self.velocity, &self.spin, &self.force, &self.torque, &self.around.wake.push, &self.around.wake.twist, way, turn, pull, load, strayed];
+        let numbers = [&self.velocity, &self.spin, &self.force, &self.torque, &self.wind, &self.pull, &self.around.wake.push, &self.around.wake.twist, way, turn, pull, load, strayed];
         let cabins = self.around.skin.as_ref().map_or(0, |s| s.cabins.len());
         numbers.into_iter().chain([&self.load, &self.stir, &self.skew, &self.heft].into_iter().flatten()).all(|v| v.iter().all(|c| c.is_finite()))
             && self.footing.sound()
@@ -692,6 +699,7 @@ impl Body {
     pub(crate) fn pushed(&self, gravity: f32, time: f32) -> (V3, V3) {
         let mut velocity = add3(&self.velocity, &scaled(&self.force, time / self.mass));
         velocity[1] -= gravity * self.gravity * time;
+        velocity = add3(&velocity, &scaled(&self.pull, time));
         let axes = self.principal_in_world();
         self.tame(&velocity, &add3(&self.spin, &self.spin_from(&axes, &scaled(&self.torque, time))))
     }

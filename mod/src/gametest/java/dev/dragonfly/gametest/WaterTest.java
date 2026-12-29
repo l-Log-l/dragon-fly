@@ -15,6 +15,7 @@ import static dev.dragonfly.gametest.Shipyard.put;
 import static dev.dragonfly.gametest.Shipyard.steer;
 
 import dev.dragonfly.api.AssemblyException;
+import dev.dragonfly.construct.Assembly;
 import dev.dragonfly.construct.Depths;
 import dev.dragonfly.construct.Rooms;
 import dev.dragonfly.construct.ServerConstruct;
@@ -22,6 +23,7 @@ import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.construct.Sight;
 import dev.dragonfly.entity.Figure;
 import dev.dragonfly.entity.Ride;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -401,6 +403,42 @@ public class WaterTest {
 					throw test.assertionException(refused.reason());
 				}
 			} else if (t > 119 && ServerConstructs.of(level).get(ship.id) == null) {
+				test.succeed();
+			}
+		});
+	}
+
+	/** Водопад с острова на землю при спуске не уезжает с ним: ниже киля не свисает ни блока, а на палубе вода течёт дальше. */
+	@GameTest(structure = WIDE, maxTicks = 120)
+	public void a_waterfall_is_left_behind(GameTestHelper test) {
+		open(test);
+		ServerLevel level = test.getLevel();
+		fill(test, 9, 8, 9, 14, 9, 14, Blocks.OAK_PLANKS);
+		test.setBlock(9, 10, 9, Blocks.WATER);
+		LongOpenHashSet all = new LongOpenHashSet();
+		ServerConstruct[] ship = {null};
+		test.onEachTick(() -> {
+			long t = test.getTick();
+			if (t == 60) {
+				int hangs = 0;
+				for (BlockPos pos : BlockPos.betweenClosed(test.absolutePos(new BlockPos(7, 2, 7)), test.absolutePos(new BlockPos(16, 10, 16)))) {
+					BlockState state = level.getBlockState(pos);
+					if (state.is(Blocks.WATER) || state.is(Blocks.OAK_PLANKS)) {
+						all.add(pos.asLong());
+						hangs += state.is(Blocks.WATER) && pos.getY() < test.absolutePos(new BlockPos(0, 8, 0)).getY() ? 1 : 0;
+					}
+				}
+				check(test, hangs > 5, "проверка пуста: ниже острова воды %d", hangs);
+				try {
+					ship[0] = Assembly.assemble(level, all);
+				} catch (AssemblyException refused) {
+					throw test.assertionException(refused.reason());
+				}
+			} else if (t > 60 && t < 100) {
+				steer(test, ship[0], Vec3.ZERO, Vec3.ZERO);
+			} else if (t == 100) {
+				check(test, ship[0].box().minY == ship[0].solid().minY, "ниже киля свисает на %.0f", ship[0].solid().minY - ship[0].box().minY);
+				check(test, liquids(ship[0]) > 3, "на палубе сухо: %d", liquids(ship[0]));
 				test.succeed();
 			}
 		});

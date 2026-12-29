@@ -803,8 +803,9 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 		if (physics != null) {
 			for (ServerConstruct construct : List.copyOf(all())) {
 				if (construct.ready()) {
-					construct.rig.tell(physics.orders(), Physics.gravity());
+					construct.rig.tell(physics.orders(), Physics.gravity(level));
 					rigged(construct, true);
+					construct.winds.tell(physics.orders(), construct);
 				}
 			}
 			physics.terrain().run();
@@ -842,7 +843,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			for (ServerConstruct construct : all()) {
 				if (construct.ready()) {
 					// тяготение могли сменить и после конца тика, а мир и шары, которые держат столько-то килограммов, обязаны узнать о нём разом
-					construct.rig.weigh(physics.orders(), Physics.gravity());
+					construct.rig.weigh(physics.orders(), Physics.gravity(level));
 				}
 			}
 			newborn.forEach(construct -> rigged(construct, !construct.rig.waits()));

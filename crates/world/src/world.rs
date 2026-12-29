@@ -579,6 +579,19 @@ impl World {
         true
     }
 
+    /// Погода и поля там, где сейчас тело: ветер сверх общего, блоков/с, и ускорение, блоков/с². Держатся, пока не скажут иное. Ложь — нет тела или
+    /// такого не бывает; сказанное ещё раз его не будит.
+    pub fn climate(&mut self, id: Id, wind: V3, pull: V3) -> bool {
+        let sound = |v: &V3| length(v) <= 1e4;
+        let Some(body) = self.bodies.get(id).filter(|body| !body.is_being() && sound(&wind) && sound(&pull)) else { return false };
+        if (body.wind, body.pull) != (wind, pull) {
+            if let Some(body) = self.body_mut(id) {
+                (body.wind, body.pull) = (wind, pull);
+            }
+        }
+        true
+    }
+
     /// Устройства тела по порядку клеток и номеров.
     pub fn devices(&self, id: Id) -> impl Iterator<Item = &Fitted> {
         self.bodies.get(id).into_iter().flat_map(|body| &body.devices)

@@ -160,7 +160,7 @@ final class Landing {
 		// большой корабль так просто не остановить: быстрее он движется и вертится, только пока есть где затормозить
 		Vec3 go = most(way.scale(PACE), Math.min(Math.max(SWIFT, lift / 3), Math.sqrt(2 * SPARE * way.length())));
 		turn = most(turn.scale(PACE), way.y > ALMOST ? CREEP : Math.min(TURNING, Math.sqrt(4 * SPARE / size * turn.length())));
-		tow.pull(go, turn, Physics.gravity() + SPARE);
+		tow.pull(go, turn, Physics.gravity(construct.level()) + SPARE);
 	}
 
 	/** На сколько выше места держать её середину, чтобы на оставшемся повороте ни один край не ушёл ниже дна этого места. */

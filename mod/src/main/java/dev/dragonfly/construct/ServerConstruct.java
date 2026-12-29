@@ -124,6 +124,7 @@ public final class ServerConstruct extends Construct {
 	boolean stays;
 	/** Рядом с ней поставили блок, которому не за что держаться: движку пора проверить, одно ли она целое. */
 	boolean adrift;
+	final Winds winds = new Winds();
 	/** Ждёт ли она тех, с кем соединена: они ещё загружаются. */
 	boolean awaits;
 	/** Кого из её блоков достала вода. */
@@ -615,6 +616,7 @@ public final class ServerConstruct extends Construct {
 			grip.lost();
 		}
 		rig.forget();
+		winds.forget();
 		shielded.clear();
 		forgetBlocks();
 		changedAll();

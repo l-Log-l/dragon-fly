@@ -156,7 +156,7 @@ public class PanelsTest implements FabricClientGameTest {
 				context.getInput().releaseKey(options -> up ? options.keyJump : options.keySprint);
 				context.waitTicks(4);
 			}
-			check(pull[0] * pull[1] < 0, "пульт не правит лопастями: вверх %.0f Н, вниз %.0f Н", pull[0], pull[1]);
+			check(pull[0] > pull[1] + 10, "пульт не правит лопастями: вверх %.0f Н, вниз %.0f Н", pull[0], pull[1]);
 			check(context.computeOnClient(client -> client.player.isPassenger()), "за пультом слетел с сиденья");
 			context.getInput().holdKeyFor(options -> options.keyShift, 3);
 			context.waitTicks(10);
@@ -264,6 +264,9 @@ public class PanelsTest implements FabricClientGameTest {
 				server.runOnServer(minecraft -> ((MechanicalBearingAccessor) minecraft.overworld().getBlockEntity(BEARING)).dragonfly$assemble(true));
 				context.waitTicks(20);
 			}
+			look(BEARING, new Vec3(0.12, 0.15, 1));
+			context.waitTicks(12);
+			shot("thrust");
 			look(BEARING.above(), new Vec3(0.5, 0.5, 0.5));
 			context.waitTicks(10);
 			shot("sails");

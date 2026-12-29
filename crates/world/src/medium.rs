@@ -357,7 +357,7 @@ impl Body {
         let soak = &around.soak;
 
         let own = both(&into(&turn, &self.velocity), &into(&turn, &self.spin));
-        let grip = Grip::new(soak, &own, &into(&turn, &ground.media.air.wind), ground.media.air.drag);
+        let grip = Grip::new(soak, &own, &into(&turn, &add3(&ground.media.air.wind, &self.wind)), ground.media.air.drag);
 
         // импульс воды; покинувшая тело уносит свою долю с собой
         let wake = &around.wake;

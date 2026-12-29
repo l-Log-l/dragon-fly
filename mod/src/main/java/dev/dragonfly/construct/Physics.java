@@ -19,6 +19,7 @@ import dev.dragonfly.engine.protocol.Struck;
 import dev.dragonfly.engine.protocol.Strung;
 import dev.dragonfly.engine.protocol.Torn;
 import dev.dragonfly.engine.protocol.Worked;
+import dev.dragonfly.terrain.Dimensions;
 import dev.dragonfly.terrain.Terrain;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -43,7 +44,9 @@ public final class Physics implements AutoCloseable, Report.Listener {
 	/** Настоящее тяготение, блоков/с². */
 	private static final double GRAVITY = 9.81;
 	/** Воздух у поверхности, кг в блоке, и какую его долю теряет каждый блок высоты. */
-	public static final float AIR = 1.225f, THINNING = 0.00012f;
+	public static final float AIR = Dimensions.AIR, THINNING = Dimensions.THINNING;
+	/** Какой воздух уже назван движку. */
+	private Dimensions.@Nullable Climate air;
 	/** Последний край мира: по сторонам — там же, где и у игры, а вверх и вниз — откуда она возвращает игроков. */
 	private static final int EDGE = (int) WorldBorder.MAX_CENTER_COORDINATE, HIGHEST = Level.MAX_ENTITY_SPAWN_Y;
 
@@ -92,7 +95,7 @@ public final class Physics implements AutoCloseable, Report.Listener {
 		this.level = level;
 		this.constructs = constructs;
 		Settings settings = new Settings();
-		settings.gravity = gravity();
+		settings.gravity = gravity(level);
 		settings.bottom = level.getMinSectionY();
 		settings.top = level.getMaxSectionY() + 1;
 		settings.laws = FabricLoader.getInstance().isDevelopmentEnvironment();
@@ -105,7 +108,8 @@ public final class Physics implements AutoCloseable, Report.Listener {
 	/** Рассказывает пустому миру движка об измерении. */
 	private void introduce() {
 		Orders orders = world.orders();
-		orders.air(AIR, 1, level.getSeaLevel(), THINNING, 0, 0, 0);
+		air = null;
+		breathe(orders);
 		orders.border(1, -EDGE, -HIGHEST, -EDGE, EDGE, HIGHEST, EDGE);
 		walls = null;
 		book = new BlockBook(level, orders);
@@ -115,9 +119,18 @@ public final class Physics implements AutoCloseable, Report.Listener {
 		constructs.flesh().forget();
 	}
 
-	/** Тяготение для конструкций, блоков/с². Существ оно не касается: их водит игра. */
-	static float gravity() {
-		return gravity(Tuning.GRAVITY.get());
+	/** Воздух измерения; датапак мог назвать его иначе и посреди игры. */
+	private void breathe(Orders orders) {
+		Dimensions.Climate now = Dimensions.of(level);
+		if (air == null || air.air() != now.air() || air.thinning() != now.thinning() || !air.wind().equals(now.wind())) {
+			air = now;
+			orders.air((float) (AIR * now.air()), 1, level.getSeaLevel(), (float) now.thinning(), (float) now.wind().x, (float) now.wind().y, (float) now.wind().z);
+		}
+	}
+
+	/** Тяготение для конструкций этого измерения, блоков/с². Существ оно не касается: их водит игра. */
+	static float gravity(Level level) {
+		return (float) (gravity(Tuning.GRAVITY.get()) * Dimensions.of(level).gravity());
 	}
 
 	/** Столько сотых от настоящего. */
@@ -229,7 +242,8 @@ public final class Physics implements AutoCloseable, Report.Listener {
 
 	/** Отдаёт накопленное за тик и начинает шаг; считается он в фоне. */
 	void start() {
-		world.tune(gravity(), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
+		breathe(world.orders());
+		world.tune(gravity(level), Tuning.BREAK_BLOCKS.get(), Tuning.THREADS.get());
 		terrain.tell();
 		Walls now = Walls.of(level.getWorldBorder());
 		if (!now.equals(walls)) {

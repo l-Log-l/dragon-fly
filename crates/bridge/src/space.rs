@@ -567,6 +567,7 @@ impl Space {
                 let three = |from: usize, of: V3| [0, 1, 2].map(|i| given(from + i).then_some(of[i]));
                 self.fit(body, cell, slot, Helm { way: three(0, way), turn: three(3, turn), up: given(6).then_some(up), pace })?;
             }
+            Order::Climate { body, wind, pull } => self.world.climate(body, wind, pull).then_some(()).ok_or("такой погоды не бывает или тела нет")?,
             Order::Unfit { body: 0, cell, .. } => _ = self.world.belt(cell, None),
             Order::Unfit { body, cell, slot } => _ = self.world.fit(body, cell, slot, None),
             Order::Belt { body: 0, cell, slide, turn, friction, .. } => self.world.belt(cell, Some(Belt { slide, turn, friction })).then_some(()).ok_or("такой ленты не бывает")?,

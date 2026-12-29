@@ -326,6 +326,50 @@ public class AboardTest {
 		});
 	}
 
+	/** Квадрокоптер Log: палуба из обшивки в два слоя, маховик и четыре винта по четыре паруса. На полных оборотах он обязан взлететь. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void four_rotors_lift_a_ship(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		for (BlockPos pos : BlockPos.betweenClosed(slip.at(1, 1, 1), slip.at(7, 2, 7))) {
+			slip.level.setBlockAndUpdate(pos, AllBlocks.ANDESITE_CASING.defaultBlockState());
+		}
+		slip.motor(4, 3, 4, Direction.UP, 256);
+		slip.put(4, 4, 4, AllBlocks.FLYWHEEL.defaultBlockState());
+		for (int x : new int[] {2, 6}) {
+			for (int z : new int[] {2, 6}) {
+				// вращение вперёд толкает вверх
+				slip.motor(x, 2, z, Direction.UP, 256);
+				slip.put(x, 3, z, AllBlocks.MECHANICAL_BEARING.defaultBlockState().setValue(BearingBlock.FACING, Direction.UP));
+				slip.put(x, 4, z, AllBlocks.ANDESITE_CASING.defaultBlockState());
+				for (Direction side : Direction.Plane.HORIZONTAL) {
+					slip.put(x + side.getStepX(), 4, z + side.getStepZ(), AllBlocks.SAIL.defaultBlockState().setValue(SailBlock.FACING, Direction.UP));
+				}
+			}
+		}
+		slip.launch(false);
+		slip.ship.body().setGravity(1);
+		double from = slip.ship.body().center().y;
+		BlockPos[] bearings = {slip.yard(2, 3, 2), slip.yard(2, 3, 6), slip.yard(6, 3, 2), slip.yard(6, 3, 6)}, motor = {slip.yard(2, 2, 2)};
+		test.runAtTickTime(5, () -> {
+			for (BlockPos bearing : bearings) {
+				((MechanicalBearingAccessor) slip.level.getBlockEntity(bearing)).dragonfly$assemble(true);
+			}
+		});
+		test.runAtTickTime(100, () -> {
+			double rose = slip.ship.body().center().y - from, mass = slip.ship.body().mass();
+			System.out.printf(Locale.ROOT, "ВИНТЫ: вес %.0f кг, тяга %.0f Н каждый, поднялся на %.1f%n", mass, Devices.force(slip.level, bearings[0], 0), rose);
+			slip.speed(motor[0], -256);
+			slip.check(rose > 5, "вес %.0f кг, тяга %.0f Н, поднялся на %.2f", mass, Devices.force(slip.level, bearings[0], 0), rose);
+		});
+		// маховик держит палубу ровно, поэтому крен набирается не сразу
+		test.runAtTickTime(125, () -> {
+			double turned = slip.level.getBlockEntity(bearings[0]) instanceof MechanicalBearingBlockEntity one ? one.getSpeed() : 0;
+			slip.check(turned < 0, "мотор не послушался: %.0f", turned);
+			slip.check(slip.ship.body().spin().length() > 5, "один винт крутят обратно, а корабль не кренится: %s", slip.ship.body().spin());
+			slip.done();
+		});
+	}
+
 	/** Полный бак тяжелее пустого ровно на вес воды. */
 	@GameTest(maxTicks = 60, skyAccess = true)
 	public void a_full_tank_is_heavy(GameTestHelper test) {

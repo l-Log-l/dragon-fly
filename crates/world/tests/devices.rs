@@ -572,3 +572,30 @@ fn states(cells: &[([i32; 3], u32)]) -> Vec<u32> {
     }
     out
 }
+
+/// Поле тянет всё тело разом и не вертит его, а ветер места складывается с ветром мира и несёт парус; спящего то же самое поле не будит.
+#[test]
+fn a_field_pulls_and_a_gust_blows() {
+    let mut w = void();
+    let id = body(&mut w, &brick([4, 1, 2], STONE), at(0.0, 0.0, 0.0), turned([1.0, 1.0, 0.0], 30.0));
+    assert!(w.climate(id, [0.0; 3], [2.0, -1.0, 0.5]));
+    run(&mut w, 40);
+    near(velocity(&w, id), [4.0, -2.0, 1.0], 1e-3, "2 с поля");
+    near(spin(&w, id), [0.0; 3], 1e-5, "и не вертится");
+    let mut w = sky();
+    let id = body(&mut w, &brick([1, 1, 1], WOOL), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+    w.set_air(Air { density: 1.2, wind: [3.0, 0.0, 0.0], ..Air::default() });
+    assert!(w.climate(id, [2.0, 0.0, 0.0], [0.0; 3]));
+    fit(&mut w, id, 0, Wing { at: at(0.5, 0.5, 0.5), normal: [1.0, 0.0, 0.0], area: 40.0, ..Wing::default() });
+    run(&mut w, 1200);
+    near(velocity(&w, id), [5.0, 0.0, 0.0], 0.1, "парус летит с ветром");
+    // поле, равное весу, держит на весу: уснул — и то же поле ему не новость
+    let mut w = void();
+    w.set_gravity(10.0);
+    let id = body(&mut w, &brick([1, 1, 1], STONE), at(0.0, 0.0, 0.0), Quat::IDENTITY);
+    assert!(w.climate(id, [0.0; 3], [0.0, 10.0, 0.0]));
+    run(&mut w, 60);
+    assert!(w.body(id).unwrap().asleep() && w.climate(id, [0.0; 3], [0.0, 10.0, 0.0]) && w.body(id).unwrap().asleep());
+    assert!(w.climate(id, [0.0; 3], [0.0; 3]) && !w.body(id).unwrap().asleep(), "поля нет");
+    assert!(!w.climate(id, [f32::NAN, 0.0, 0.0], [0.0; 3]) && !w.climate(id, [0.0; 3], [f32::INFINITY, 0.0, 0.0]));
+}

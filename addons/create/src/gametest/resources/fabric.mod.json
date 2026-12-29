@@ -6,7 +6,7 @@
 	"environment": "*",
 	"entrypoints": {
 		"fabric-gametest": ["dev.dragonfly.create.gametest.AboardTest"],
-		"fabric-client-gametest": ["dev.dragonfly.create.gametest.MachinesTest", "dev.dragonfly.create.gametest.PanelsTest"]
+		"fabric-client-gametest": ["dev.dragonfly.create.gametest.MachinesTest", "dev.dragonfly.create.gametest.PanelsTest", "dev.dragonfly.create.gametest.SeatsTest"]
 	},
 	"depends": {
 		"dragonfly_create": "*"

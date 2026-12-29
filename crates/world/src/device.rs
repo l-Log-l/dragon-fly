@@ -398,7 +398,7 @@ impl Body {
         // за подшаг тело повернётся, а с ним и то, что на нём стоит: оно нужно таким, каким будет посередине
         let middle = columns(&turn_by(&scaled(&w, 0.5 * time)).matrix());
         let air = &ground.media.air;
-        let (density, wind) = (air.at(blocks(at[1])), into(turn, &air.wind));
+        let (density, wind) = (air.at(blocks(at[1])), into(turn, &add3(&air.wind, &self.wind)));
         let (mass, axes, moments) = (self.mass(), self.principal, self.moments);
         let ease = |line: &V6| {
             let (way, twist) = ([line[0], line[1], line[2]], [line[3], line[4], line[5]]);

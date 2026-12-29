@@ -251,6 +251,12 @@ public interface dev.dragonfly.api.physics.Body
 	public abstract double gravity()
 	public abstract void setGravity(double)
 	public abstract void setPinned(boolean)
+public final class dev.dragonfly.api.physics.Fields
+	public static void wind(dev.dragonfly.api.physics.Fields$Field)
+	public static void pull(dev.dragonfly.api.physics.Fields$Field)
+	public static net.minecraft.world.phys.Vec3 windAt(net.minecraft.server.level.ServerLevel, net.minecraft.world.phys.Vec3)
+public interface dev.dragonfly.api.physics.Fields$Field
+	public abstract net.minecraft.world.phys.Vec3 at(net.minecraft.server.level.ServerLevel, net.minecraft.world.phys.Vec3)
 public interface dev.dragonfly.api.physics.Hook
 	public static dev.dragonfly.api.physics.Hook block(net.minecraft.core.BlockPos, net.minecraft.core.Direction...)
 	public static dev.dragonfly.api.physics.Hook at(net.minecraft.core.BlockPos, net.minecraft.world.phys.Vec3)

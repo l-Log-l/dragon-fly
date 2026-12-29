@@ -45,6 +45,8 @@ public final class Machines implements ModInitializer {
 		ConstructEvents.APPEARED.register(Rails::appeared);
 		ConstructEvents.GONE.register(Contraptions::gone);
 		ConstructEvents.TICK.register(Contraptions::tick);
+		Scales.register();
+		ConstructEvents.TICK.register(Scales::tick);
 		ConstructEvents.GLUED.register(GlueAreas::glued);
 
 		for (Block block : BuiltInRegistries.BLOCK) {

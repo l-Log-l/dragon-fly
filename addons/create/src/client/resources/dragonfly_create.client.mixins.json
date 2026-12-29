@@ -25,6 +25,7 @@
 		"EntityStorageMixin",
 		"GhostBlockParamsAccessor",
 		"GhostBlockRendererMixin",
+		"GoggleOverlayRendererMixin",
 		"HoverMixin",
 		"ItemOutlineMixin",
 		"LineOutlineMixin",

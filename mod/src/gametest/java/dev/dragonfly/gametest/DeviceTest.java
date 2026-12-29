@@ -21,10 +21,12 @@ import dev.dragonfly.api.device.Helm;
 import dev.dragonfly.api.device.Surface;
 import dev.dragonfly.api.device.Thrust;
 import dev.dragonfly.api.device.Wing;
+import dev.dragonfly.api.physics.Fields;
 import dev.dragonfly.construct.ServerConstruct;
 import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.device.DeviceBook;
 import dev.dragonfly.settings.Clerk;
+import dev.dragonfly.terrain.Dimensions;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -37,6 +39,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BlastFurnaceBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -478,6 +481,35 @@ public class DeviceTest {
 			} else if (t == 40) {
 				near(test, "ход", 1.5, ship.velocity().x, 0.05);
 				check(test, ship.body().center().x - from > 1.5, "проехал %.2f", ship.body().center().x - from);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Где поле, а где его нет: проверки стоят рядом, и чужим кораблям оно не должно достаться. */
+	private static final Map<BlockPos, Vec3> PULLS = new HashMap<>();
+
+	static {
+		Fields.pull((level, at) -> PULLS.entrySet().stream().filter(one -> Vec3.atCenterOf(one.getKey()).closerThan(at, 4)).map(Map.Entry::getValue).findFirst().orElse(Vec3.ZERO));
+	}
+
+	/** Поле мода тянет корабль, пока оно есть, а о другом измерении говорит датапак. */
+	@GameTest(maxTicks = 80, skyAccess = true)
+	public void a_field_pulls_the_ship(GameTestHelper test) {
+		ServerLevel nether = test.getLevel().getServer().getLevel(Level.NETHER);
+		near(test, "тяготение Незера", 0.5, Dimensions.of(nether).gravity(), 1e-9);
+		same(test, "ветер Незера", new Vec3(3, 0, 0), Fields.windAt(nether, Vec3.ZERO), 1e-9);
+		near(test, "а здесь обычное", 1, Dimensions.of(test.getLevel()).gravity(), 1e-9);
+		BlockPos here = test.absolutePos(new BlockPos(3, 3, 3)).immutable();
+		fill(test, 2, 3, 3, 4, 3, 3, Blocks.STONE_BRICKS);
+		ServerConstruct ship = afloat(test, 2, 3, 3, 4, 3, 3);
+		live(test, ship, t -> {
+			if (t == 5) {
+				PULLS.put(here, new Vec3(0, 2, 0));
+			} else if (t == 26) {
+				PULLS.remove(here);
+			} else if (t == 40) {
+				near(test, "секунда поля", 2, ship.velocity().y, 0.15);
 				test.succeed();
 			}
 		});

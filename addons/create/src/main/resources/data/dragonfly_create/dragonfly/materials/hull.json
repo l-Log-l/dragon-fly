@@ -1,0 +1,32 @@
+{
+	"density": 7800,
+	"fill": 0.04,
+	"friction": 0.5,
+	"bounce": 0.05,
+	"stick": 0,
+	"strength": 20000,
+	"debris": "metal",
+	"blocks": [
+		"create:fluid_tank",
+		"create:creative_fluid_tank",
+		"create:item_vault",
+		"create:fluid_pipe",
+		"create:encased_fluid_pipe",
+		"create:glass_fluid_pipe",
+		"create:smart_fluid_pipe",
+		"create:fluid_valve",
+		"create:mechanical_pump",
+		"create:basin",
+		"create:spout",
+		"create:item_drain",
+		"create:flywheel",
+		"create:crushing_wheel",
+		"create:chute",
+		"create:smart_chute",
+		"create:steam_whistle",
+		"create:nozzle",
+		"create:blaze_burner",
+		"create:lit_blaze_burner",
+		"create:turntable"
+	]
+}

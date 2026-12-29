@@ -12,6 +12,7 @@ import dev.dragonfly.engine.protocol.Snapped;
 import dev.dragonfly.engine.protocol.Struck;
 import dev.dragonfly.engine.protocol.Strung;
 import dev.dragonfly.engine.protocol.Torn;
+import dev.dragonfly.engine.protocol.Worked;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,6 +57,10 @@ public final class Report {
 		default void torn(Torn now) {
 		}
 
+		/** Устройство стало работать заметно сильнее или слабее. */
+		default void worked(Worked now) {
+		}
+
 		/** Движку нужна эта секция рельефа: рядом с ней скоро окажется тело. */
 		default void wanted(int x, int y, int z) {
 		}
@@ -86,6 +91,7 @@ public final class Report {
 	/** Запас записей: сколько изгибов бывает разом, заранее не сказать. */
 	private final List<Bend> bends = new ArrayList<>();
 	private final Torn torn = new Torn();
+	private final Worked worked = new Worked();
 	/** Итоги последнего шага. */
 	public final Head head = new Head();
 
@@ -136,6 +142,10 @@ public final class Report {
 		for (int i = from.getInt(); i > 0; i--) {
 			torn.read(from);
 			to.torn(torn);
+		}
+		for (int i = from.getInt(); i > 0; i--) {
+			worked.read(from);
+			to.worked(worked);
 		}
 		for (int i = from.getInt(); i > 0; i--) {
 			to.wanted(from.getInt(), from.getInt(), from.getInt());

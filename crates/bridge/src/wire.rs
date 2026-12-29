@@ -367,6 +367,20 @@ impl Wire for Vec<u64> {
     }
 }
 
+/// Точки кривой: скорость и сила.
+impl Wire for Vec<[f32; 2]> {
+    const NAME: &'static str = "curve";
+
+    fn read(from: &mut Reader) -> Result<Self, Broken> {
+        from.list(8, |from| Ok([Wire::read(from)?, Wire::read(from)?]))
+    }
+
+    fn write(&self, to: &mut Vec<u8>) {
+        (self.len() as u32).write(to);
+        self.iter().flatten().for_each(|c| c.write(to));
+    }
+}
+
 /// Изгибы верёвки.
 impl Wire for Vec<Bend> {
     const NAME: &'static str = "bends";

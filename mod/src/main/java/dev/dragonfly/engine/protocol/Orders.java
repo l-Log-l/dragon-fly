@@ -540,4 +540,124 @@ public final class Orders extends Messages {
 		ByteBuffer bytes = begin(55, 8);
 		bytes.putLong(cord);
 	}
+
+	/**
+	 * Тяга на блоке: винт, шар, ракета, маховик. Давать после секции, где этот блок; с тем же номером — вместо прежнего устройства. Не станет блока — не станет и её.
+	 *
+	 * @param slot Которое это устройство у своего блока.
+	 * @param atX Где приложена, в координатах тела.
+	 * @param wayX Куда толкает: единичный вектор, а ноль — только вращает.
+	 * @param twistX Момент на единицу силы, блоков.
+	 * @param world Оси мира, а не тела.
+	 * @param medium За что держится: 0 — ни за что, 1 — за воздух, 2 — за жидкость.
+	 * @param curve Сила, Н, от скорости вдоль {@code way}, блоков/с.
+	 * @param power Какую долю её взять; меньше нуля — обратный ход.
+	 * @param obeys Слушается ли штурвала и от какой доли до какой тот вправе просить.
+	 */
+	public void thrust(long body, int cellX, int cellY, int cellZ, int slot, long atX, long atY, long atZ, float wayX, float wayY, float wayZ, float twistX, float twistY, float twistZ, boolean world, int medium, Curve curve, float power, boolean obeys, float least, float most) {
+		ByteBuffer bytes = begin(57, 84 + curve.size());
+		bytes.putLong(body);
+		bytes.putInt(cellX);
+		bytes.putInt(cellY);
+		bytes.putInt(cellZ);
+		bytes.put((byte) slot);
+		bytes.putLong(atX);
+		bytes.putLong(atY);
+		bytes.putLong(atZ);
+		bytes.putFloat(wayX);
+		bytes.putFloat(wayY);
+		bytes.putFloat(wayZ);
+		bytes.putFloat(twistX);
+		bytes.putFloat(twistY);
+		bytes.putFloat(twistZ);
+		bytes.put((byte) (world ? 1 : 0));
+		bytes.put((byte) medium);
+		curve.write(bytes);
+		bytes.putFloat(power);
+		bytes.put((byte) (obeys ? 1 : 0));
+		bytes.putFloat(least);
+		bytes.putFloat(most);
+	}
+
+	/**
+	 * Пластина, на которую давит поток: крыло, парус, парашют, руль.
+	 *
+	 * @param normalX Поперёк пластины, единичный.
+	 * @param area Блоков².
+	 * @param aspect Квадрат размаха на площадь.
+	 * @param tilt На столько радиан её вправе повернуть штурвал.
+	 */
+	public void wing(long body, int cellX, int cellY, int cellZ, int slot, long atX, long atY, long atZ, float normalX, float normalY, float normalZ, float area, float aspect, float tilt) {
+		ByteBuffer bytes = begin(58, 69);
+		bytes.putLong(body);
+		bytes.putInt(cellX);
+		bytes.putInt(cellY);
+		bytes.putInt(cellZ);
+		bytes.put((byte) slot);
+		bytes.putLong(atX);
+		bytes.putLong(atY);
+		bytes.putLong(atZ);
+		bytes.putFloat(normalX);
+		bytes.putFloat(normalY);
+		bytes.putFloat(normalZ);
+		bytes.putFloat(area);
+		bytes.putFloat(aspect);
+		bytes.putFloat(tilt);
+	}
+
+	/**
+	 * Гироскоп: вращает корабль, ни на что не опираясь.
+	 *
+	 * @param most Самый большой момент, Н·м.
+	 * @param level Без штурвала — выравнивать палубу и гасить вращение.
+	 */
+	public void gyro(long body, int cellX, int cellY, int cellZ, int slot, float most, boolean level, boolean still) {
+		ByteBuffer bytes = begin(59, 27);
+		bytes.putLong(body);
+		bytes.putInt(cellX);
+		bytes.putInt(cellY);
+		bytes.putInt(cellZ);
+		bytes.put((byte) slot);
+		bytes.putFloat(most);
+		bytes.put((byte) (level ? 1 : 0));
+		bytes.put((byte) (still ? 1 : 0));
+	}
+
+	/**
+	 * Штурвал: чего хотят от корабля. У тела действует один, первый по порядку клеток.
+	 *
+	 * @param given Что из этого велено: биты скоростей x, y, z, вращений x, y, z и верха.
+	 * @param wayX Блоков/с и рад/с, вдоль осей корабля.
+	 * @param upX Куда в мире смотреть его верху.
+	 * @param pace Разгонять не резче, блоков/с².
+	 */
+	public void helm(long body, int cellX, int cellY, int cellZ, int slot, int given, float wayX, float wayY, float wayZ, float turnX, float turnY, float turnZ, float upX, float upY, float upZ, float pace) {
+		ByteBuffer bytes = begin(60, 62);
+		bytes.putLong(body);
+		bytes.putInt(cellX);
+		bytes.putInt(cellY);
+		bytes.putInt(cellZ);
+		bytes.put((byte) slot);
+		bytes.put((byte) given);
+		bytes.putFloat(wayX);
+		bytes.putFloat(wayY);
+		bytes.putFloat(wayZ);
+		bytes.putFloat(turnX);
+		bytes.putFloat(turnY);
+		bytes.putFloat(turnZ);
+		bytes.putFloat(upX);
+		bytes.putFloat(upY);
+		bytes.putFloat(upZ);
+		bytes.putFloat(pace);
+	}
+
+	/** Снять устройство, если оно ещё есть. */
+	public void unfit(long body, int cellX, int cellY, int cellZ, int slot) {
+		ByteBuffer bytes = begin(61, 21);
+		bytes.putLong(body);
+		bytes.putInt(cellX);
+		bytes.putInt(cellY);
+		bytes.putInt(cellZ);
+		bytes.put((byte) slot);
+	}
 }

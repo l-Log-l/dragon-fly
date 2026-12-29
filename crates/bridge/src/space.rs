@@ -4,7 +4,7 @@
 
 use crate::rank;
 use crate::record::Recorder;
-use crate::protocol::{Bend, BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Pressed, Question, RoomView, Smashed, Snapped, Spine, Struck, Strung, Tie, Torn as Parted, Tread, Walker};
+use crate::protocol::{Bend, BodyView, Bump, Cracked, Filled, Footing, Head, JointView, Loose, Moved, Order, Pressed, Question, RoomView, Smashed, Snapped, Spine, Struck, Strung, Tie, Torn as Parted, Tread, Walker, Worked};
 use crate::wire::{write_text, Boxes, Broken, Cells, Reader, Wire};
 use kernel::contact::Fence;
 use kernel::fluid::Fluid;
@@ -15,9 +15,12 @@ use kernel::section::{Block, Blocks, Packed, Section};
 use kernel::shape::{Box6, Shape, ShapeError, CUBE, REACH};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
+use solver::small::V3;
 use world::body::{Being, Body, Kind, EDGE, FARTHEST};
 use world::cord::{Cord, Hook, Reel};
+use world::device::{Curve, Device, Medium, Thrust, Wing};
 use world::group::Material;
+use world::helm::{Gyro, Helm};
 use world::joint::{Axis, Drive, End, Joint};
 use world::medium::{Air, Liquid};
 use world::save::Torn;
@@ -63,6 +66,17 @@ impl Path {
         let near = |(a, b): (&world::Bend, &world::Bend)| a.body == b.body && a.rib == b.rib && (a.along - b.along).abs() < BLOCK / 512;
         length < 1.0 / 512.0 && rest < 1.0 / 512.0 && tension <= 0.005 * self.numbers[2].max(other.numbers[2]) && self.bends.len() == other.bends.len() && self.bends.iter().zip(&other.bends).all(near)
     }
+}
+
+/// Клетка и номер устройства, а с ними — какую его силу назвали последней.
+type Work = (([i32; 3], u8), f32);
+
+/// Какую силу устройства назвать, если раньше называли `told`, а самая большая у него — `most`. Дрожь никому не нужна: ни огню, ни винту её не
+/// показать, а рассказывать пришлось бы каждый тик.
+fn worked(told: f32, now: f32, most: f32) -> f32 {
+    let quiet = if told == 0.0 { most / 32.0 } else { most / 64.0 };
+    let now = if now.abs() < quiet { 0.0 } else { now };
+    if now == 0.0 || told == 0.0 || (now - told).abs() >= most / 16.0 { now } else { told }
 }
 
 /// Какие формы и поверхности уже есть в таблицах.
@@ -159,6 +173,8 @@ pub struct Space {
     /// Верёвки, о которых она знает, и существа, на которых, как она думает, что-то давит.
     strung: BTreeMap<Id, Path>,
     pressed: BTreeMap<Id, ()>,
+    /// И как работают устройства тел, у которых они есть.
+    working: BTreeMap<Id, Vec<Work>>,
     forgotten: Vec<[i32; 3]>,
     troubles: Vec<String>,
     /// Сколько неполадок не поместилось.
@@ -240,6 +256,7 @@ impl Space {
             told: Vec::new(),
             strung: BTreeMap::new(),
             pressed: BTreeMap::new(),
+            working: BTreeMap::new(),
             forgotten: Vec::new(),
             troubles: Vec::new(),
             more: 0,
@@ -361,6 +378,10 @@ impl Space {
 
     fn drive(&mut self, joint: Id, axis: u8, drive: Drive) -> Result<(), &'static str> {
         self.axis(joint, axis, |j, i| j.drives[i] = Some(drive))
+    }
+
+    fn fit(&mut self, body: Id, cell: [i32; 3], slot: u8, device: impl Into<Device>) -> Result<(), &'static str> {
+        self.world.fit(body, cell, slot, Some(device.into())).then_some(()).ok_or("такого устройства не бывает или блока для него нет")
     }
 
     fn execute(&mut self, order: Order) -> Result<(), &'static str> {
@@ -533,6 +554,20 @@ impl Space {
                 held(self.world.lay(cord, bends))?;
             }
             Order::Untie { cord } => held(self.world.remove_cord(cord))?,
+
+            Order::Thrust { body, cell, slot, at, way, twist, world, medium, curve, power, obeys, least, most } => {
+                let medium = *[Medium::Any, Medium::Air, Medium::Water].get(medium as usize).ok_or("такой среды нет")?;
+                let curve = Curve::new(&curve).ok_or("такой кривой не бывает")?;
+                self.fit(body, cell, slot, Thrust { at, way, twist, world, medium, curve, power, obeys: obeys.then_some([least, most]) })?;
+            }
+            Order::Wing { body, cell, slot, at, normal, area, aspect, tilt } => self.fit(body, cell, slot, Wing { at, normal, area, aspect, tilt })?,
+            Order::Gyro { body, cell, slot, most, level, still } => self.fit(body, cell, slot, Gyro { most, level, still })?,
+            Order::Helm { body, cell, slot, given, way, turn, up, pace } => {
+                let given = |bit: usize| given >> bit & 1 == 1;
+                let three = |from: usize, of: V3| [0, 1, 2].map(|i| given(from + i).then_some(of[i]));
+                self.fit(body, cell, slot, Helm { way: three(0, way), turn: three(3, turn), up: given(6).then_some(up), pace })?;
+            }
+            Order::Unfit { body, cell, slot } => _ = self.world.fit(body, cell, slot, None),
         }
         Ok(())
     }
@@ -714,11 +749,39 @@ impl Space {
         (self.world.snapped().len() as u32).write(out);
         self.world.snapped().iter().for_each(|(id, cord)| Parted { cord: *id, strain: cord.strain }.write(out));
 
+        self.tell_work(out);
+
         (self.world.wanted().count() as u32).write(out);
         self.world.wanted().for_each(|at| at.write(out));
         (self.forgotten.len() as u32).write(out);
         self.forgotten.drain(..).for_each(|at| at.write(out));
         self.tell_troubles(out);
+    }
+
+    /// Какие устройства стали работать иначе. У спящего тела всё идёт, как шло.
+    fn tell_work(&mut self, out: &mut Vec<u8>) {
+        let world = &self.world;
+        self.working.retain(|id, _| world.devices(*id).next().is_some());
+        let mut news = Vec::new();
+        for (id, body) in world.bodies() {
+            if world.devices(id).next().is_none() || body.asleep() && self.working.contains_key(&id) {
+                continue;
+            }
+            let told = self.working.entry(id).or_default();
+            let mut before = std::mem::take(told).into_iter().peekable();
+            for fitted in world.devices(id) {
+                let place = (fitted.cell, fitted.slot);
+                while before.next_if(|(at, _)| *at < place).is_some() {}
+                let was = before.next_if(|(at, _)| *at == place).map_or(0.0, |(_, force)| force);
+                let now = worked(was, fitted.mean, fitted.most());
+                told.push((place, now));
+                if now != was {
+                    news.push(Worked { body: id, cell: fitted.cell, slot: fitted.slot, force: now });
+                }
+            }
+        }
+        (news.len() as u32).write(out);
+        news.iter().for_each(|one| one.write(out));
     }
 
     /// Отпечаток поз и скоростей: по нему запись сверяется с повтором.

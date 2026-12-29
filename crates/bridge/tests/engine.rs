@@ -48,6 +48,7 @@ struct Report {
     pressed: Vec<Pressed>,
     strung: Vec<(Strung, Vec<Bend>)>,
     torn: Vec<Torn>,
+    worked: Vec<Worked>,
     wanted: Vec<[i32; 3]>,
     forgotten: Vec<[i32; 3]>,
     troubles: Vec<String>,
@@ -198,6 +199,7 @@ fn read_report(bytes: &[u8]) -> Report {
             (head, (0..head.bends).map(|_| Bend::read(f).unwrap()).collect())
         }),
         torn: list(from, |f| Torn::read(f).unwrap()),
+        worked: list(from, |f| Worked::read(f).unwrap()),
         wanted: list(from, |f| Wire::read(f).unwrap()),
         forgotten: list(from, |f| Wire::read(f).unwrap()),
         troubles: texts(from),
@@ -691,6 +693,90 @@ fn a_joint_is_driven_and_its_break_is_told() {
     assert!(snapped.len() == 1 && snapped[0].joint == hinge && angle(&mut game).is_none(), "{snapped:?}");
 }
 
+/// Двигатель, который тянет вверх с силой `newtons` в клетке 0 бруска.
+fn lift(body: u64, newtons: f32, power: f32) -> Order {
+    let curve = vec![[0.0, newtons]];
+    Order::Thrust { body, cell: [0; 3], slot: 0, at: at(0.5, 0.5, 0.5), way: [0.0, 1.0, 0.0], twist: [0.0; 3], world: false, medium: 0, curve, power, obeys: false, least: 0.0, most: 0.0 }
+}
+
+/// Устройства: приказ доходит до движка, а о силе говорится, только когда она заметно сменилась.
+#[test]
+fn devices_work_and_are_told() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    let id = body_id(0);
+    game.floor(2);
+    game.brick(id, [1, 1, 1], WOOD, pose(0.0, 4.0, 0.0));
+    // пять килоньютонов держат на весу полтонны, вдвое большая тяга поднимает
+    game.order(lift(id, 10_000.0, 1.0));
+    let told = |report: &Report| report.worked.iter().map(|w| (w.body, w.cell, w.slot, w.force)).collect::<Vec<_>>();
+    let mut speed = 0.0;
+    let mut first = Vec::new();
+    for _ in 0..20 {
+        let report = game.tick();
+        assert_eq!(report.troubles, Vec::<String>::new());
+        first.extend(told(&report));
+        speed = report.moved.last().map_or(speed, |m| m.velocity[1]);
+    }
+    assert_eq!(first, [(id, [0; 3], 0, 10_000.0)]);
+    assert!((speed - 10.0).abs() < 0.6, "{speed}");
+    // ход убавили — сказано ещё раз; убавили чуть — нет
+    game.order(lift(id, 10_000.0, 0.5));
+    assert_eq!(told(&game.tick()), [(id, [0; 3], 0, 5000.0)]);
+    game.order(lift(id, 10_000.0, 0.49));
+    assert_eq!(told(&game.tick()), []);
+    // сняли: корабль падает, а снять ещё раз — не ошибка
+    game.order(Order::Unfit { body: id, cell: [0; 3], slot: 0 });
+    game.order(Order::Unfit { body: id, cell: [0; 3], slot: 0 });
+    let before = game.tick().moved[0].velocity[1];
+    let report = game.tick();
+    assert!(report.troubles.is_empty() && report.worked.is_empty() && (before - report.moved[0].velocity[1] - 0.5).abs() < 0.01, "{report:?}");
+
+    // штурвал: стой на месте, палубу ровно. Двигатель вдвое сильнее веса даёт половину, а гироскоп и крыло приказы понимают
+    let curve = vec![[0.0, 10_000.0]];
+    let way = [0.0, 1.0, 0.0];
+    game.order(Order::Thrust { body: id, cell: [0; 3], slot: 0, at: at(0.5, 0.5, 0.5), way, twist: [0.0; 3], world: false, medium: 0, curve, power: 0.0, obeys: true, least: 0.0, most: 1.0 });
+    game.order(Order::Gyro { body: id, cell: [0; 3], slot: 1, most: 1e4, level: true, still: true });
+    game.order(Order::Wing { body: id, cell: [0; 3], slot: 2, at: at(0.5, 0.5, 0.5), normal: [1.0, 0.0, 0.0], area: 1.0, aspect: 1.0, tilt: 0.0 });
+    game.order(Order::Helm { body: id, cell: [0; 3], slot: 3, given: 0b100_0010, way: [9.0, 0.0, 9.0], turn: [9.0; 3], up: way, pace: 20.0 });
+    let mut holds = 0.0;
+    for _ in 0..80 {
+        let report = game.tick();
+        assert_eq!(report.troubles, Vec::<String>::new());
+        holds = told(&report).iter().find(|w| w.2 == 0).map_or(holds, |w| w.3);
+        speed = report.moved.last().map_or(speed, |m| m.velocity[1]);
+    }
+    assert!(speed.abs() < 0.01 && (holds - 5000.0).abs() <= 625.0, "скорость {speed}, тяга {holds}");
+}
+
+/// Каких устройств не бывает, те названы и пропущены, а остальные работают.
+#[test]
+fn impossible_devices_are_named() {
+    let engine = Engine::new();
+    let mut game = Game::new(&engine);
+    let id = body_id(0);
+    game.floor(1);
+    game.brick(id, [2, 1, 1], WOOD, pose(0.0, 4.0, 0.0));
+    let thrust = |cell, medium, curve, way| Order::Thrust { body: id, cell, slot: 0, at: at(0.5, 0.5, 0.5), way, twist: [0.0; 3], world: false, medium, curve, power: 1.0, obeys: false, least: 0.0, most: 0.0 };
+    let (up, flat) = ([0.0, 1.0, 0.0], vec![[0.0, 100.0]]);
+    // среда, пустая кривая, скорости вразнобой, пустая клетка, не единичный вектор, чужое тело
+    game.order(thrust([0; 3], 3, flat.clone(), up));
+    game.order(thrust([0; 3], 0, vec![], up));
+    game.order(thrust([0; 3], 0, vec![[1.0, 5.0], [0.0, 1.0]], up));
+    game.order(thrust([0, 3, 0], 0, flat.clone(), up));
+    game.order(thrust([0; 3], 0, flat.clone(), [0.0, 2.0, 0.0]));
+    game.order(lift(body_id(7), 100.0, 1.0));
+    game.order(thrust([1, 0, 0], 0, flat, up));
+    let report = game.tick();
+    let (medium, curve, other) = ("такой среды нет", "такой кривой не бывает", "такого устройства не бывает");
+    let expected = [medium, curve, curve, other, other, other];
+    assert_eq!(report.troubles.len(), expected.len(), "{:?}", report.troubles);
+    for (got, end) in report.troubles.iter().zip(expected) {
+        assert!(got.starts_with("Thrust: ") && got.contains(end), "{got}");
+    }
+    assert!(report.worked.len() == 1 && report.worked[0].cell == [1, 0, 0], "{:?}", report.worked);
+}
+
 /// Порядок вызовов: отчёт нельзя ни потерять, ни забрать дважды.
 #[test]
 fn a_report_is_taken_exactly_once() {
@@ -753,6 +839,13 @@ fn life(game: &mut Game, r: &mut Random, tick: u64) {
         game.order(Order::Reach { joint: body_id(0), axis: 3, to: 2.0, speed: 1.0, most: -4.0 });
         game.order(Order::Swing { joint: body_id(0), axis: 5, to: -0.5, hertz: 0.7, damping: 0.1, most: -4.0 });
         game.order(Order::Clear { joint: body_id(0), low: at(-1.0, 0.0, 0.0), high: at(3.0, 2.0, 1.0) });
+        // у двух тел — двигатель, который слушается штурвала, и сам штурвал: пусть парит на месте
+        for body in [body_id(2), body_id(3)] {
+            let (at, curve) = (at(0.5, 0.5, 0.5), vec![[0.0, 200_000.0], [30.0, 0.0]]);
+            game.order(Order::Thrust { body, cell: [0; 3], slot: 0, at, way: [0.0, 1.0, 0.0], twist: [0.0; 3], world: false, medium: 0, curve, power: 0.0, obeys: true, least: 0.0, most: 1.0 });
+            game.order(Order::Helm { body, cell: [0; 3], slot: 1, given: 0b111_0010, way: [0.0, 0.5, 0.0], turn: [0.0; 3], up: [0.0, 1.0, 0.0], pace: 5.0 });
+            game.order(Order::Gyro { body, cell: [0; 3], slot: 2, most: 50_000.0, level: false, still: false });
+        }
     }
     let id = body_id(r.next() % 8);
     let push = [0; 3].map(|_| r.signed() as f32 * 20000.0);
@@ -797,6 +890,9 @@ fn a_world_moves_to_another_engine() {
             // новый движок сначала рассказывает обо всех телах
             assert_eq!(two.moved.len(), 8);
             one.moved.clone_from(&two.moved);
+            // и о том, как работают устройства: обо всех, что не молчат
+            assert!(!two.worked.is_empty());
+            one.worked.clone_from(&two.worked);
         }
         assert_eq!(one, two, "тик {tick}");
     }

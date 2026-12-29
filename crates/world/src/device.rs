@@ -42,6 +42,8 @@ const SHARP: f32 = 0.25;
 const ROUNDS: usize = 8;
 /// Дальше, радиан, руль не поворачивается: поток с него уже сорвался бы.
 const MOST_TILT: f32 = 0.6;
+/// От такого давления, Н на блок², парус уже надут.
+const FILLED: f32 = 10.0;
 /// В таком воздухе, кг в блоке, винт и шар тянут в полную силу: это воздух Верхнего мира у моря.
 pub const NORMAL: f32 = 1.225;
 
@@ -247,6 +249,19 @@ impl Device {
 impl Fitted {
     pub(crate) fn new(cell: [i32; 3], slot: u8, device: Device) -> Fitted {
         Fitted { cell, slot, device, force: 0.0, asked: 0.0, mean: 0.0 }
+    }
+
+    /// Сильнее этого, Н или Н·м, оно не бывает. У крыла предела нет, и это — его сила сейчас, но не меньше той, при которой парус уже надут.
+    pub fn most(&self) -> f32 {
+        match &self.device {
+            Device::Thrust(thrust) => {
+                let [low, high] = thrust.obeys.unwrap_or([thrust.power; 2]);
+                thrust.curve.most() * low.abs().max(high.abs())
+            }
+            Device::Wing(wing) => self.mean.abs().max(FILLED * wing.area),
+            Device::Gyro(gyro) => gyro.most,
+            Device::Helm(_) => 0.0,
+        }
     }
 
     pub(crate) fn sound(&self) -> bool {

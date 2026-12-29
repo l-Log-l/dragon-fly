@@ -82,7 +82,7 @@ abstract class LevelMixin {
 	/** Сменилось то, что блок хранит: топливо, обороты. От этого может зависеть, что он делает с конструкцией. */
 	@Inject(method = "blockEntityChanged", at = @At("HEAD"))
 	private void dragonfly$stirred(BlockPos pos, CallbackInfo info) {
-		if (Yard.contains(pos)) {
+		if ((Object) this instanceof ServerLevel || Yard.contains(pos)) {
 			Devices.changed((Level) (Object) this, pos);
 		}
 	}

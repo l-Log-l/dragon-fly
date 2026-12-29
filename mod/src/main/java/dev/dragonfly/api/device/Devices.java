@@ -3,7 +3,9 @@ package dev.dragonfly.api.device;
 import dev.dragonfly.construct.Construct;
 import dev.dragonfly.construct.Constructs;
 import dev.dragonfly.construct.ServerConstruct;
+import dev.dragonfly.construct.ServerConstructs;
 import dev.dragonfly.device.DeviceBook;
+import dev.dragonfly.yard.Yard;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -25,7 +27,7 @@ import org.jspecify.annotations.Nullable;
  * скажите {@link #changed}, когда оно сменится.
  *
  * <p>То же без кода — в датапаке, {@code data/<мод>/dragonfly/devices/*.json}. Что сказано там, важнее кода: так сборка настраивает чужой мод под
- * себя. Вне конструкции устройства молчат.
+ * себя. Вне конструкции устройства молчат — все, кроме {@linkplain Surface лент}.
  */
 public final class Devices {
 	private Devices() {
@@ -44,6 +46,8 @@ public final class Devices {
 	public static void changed(Level level, BlockPos pos) {
 		if (Constructs.at(level, pos) instanceof ServerConstruct ship) {
 			ship.doubt(pos);
+		} else if (level instanceof ServerLevel there && !Yard.contains(pos)) {
+			ServerConstructs.of(there).road(pos);
 		}
 	}
 

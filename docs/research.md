@@ -665,6 +665,17 @@ F = ½ρA(Vₑ² − V₀²), где струя быстрее встречно�
 **Не берём:** частиц на каждую лопасть ([403](https://github.com/Creators-of-Aeronautics/Simulated-Project/issues/403): от них
 вставала игра) и чужого кода. [Create Fly](https://github.com/ZurrTum/Create-Fly) — CC0, но и его код только читали.
 
+## Лента и гусеницы
+
+Искал 29 декабря 2026, до кода.
+
+- **Как делают.** Поверхности дают скорость, а блок стоит: у Box2D это [скорость вдоль касания](https://sources.debian.org/src/python-box2d/2.3.2~dfsg-1/examples/conveyor_belt.py), у PhysX — [желаемая
+  скорость в касании](https://forums.developer.nvidia.com/t/contact-modify-target-velocity/37159), Unity [тянет силой](https://docs.unity.com/en-us/engine/6000.3/manual/unity2d/2d-physics/effectors-2d/surface-effector-2d-reference).
+  **Берём первое:** скорость ленты — цель трения в самом решателе. Третий закон при этом выходит сам: сколько получил груз, столько отдал корабль.
+- **На чём спотыкаются.** На медленной ленте груз [засыпает и встаёт](https://forums.developer.nvidia.com/t/unrealistic-friction-behavior-on-conveyors-at-low-speeds/293739) — у нас того, кого лента везёт, сон не берёт, и это проверка.
+  На стыке двух лент груз едет со скоростью той, что [держит больше веса](https://forums.developer.nvidia.com/t/conveyor-simulation/68943): так велит закон Кулона, оставляем.
+- **Своё.** Лента огибает блок: скорость грани — `turn × n`. Поэтому верх, торец и низ описаны одним вектором, и гусеница не потребовала ничего нового.
+
 ## Механика Create на корабле и груз в баках
 
 Искал 29 декабря 2026. Плохое: сервер и клиент аддона к этому часу уже были написаны по исходникам Create, а балласт — в движке; искать надо было раньше. Жалобы взяты из

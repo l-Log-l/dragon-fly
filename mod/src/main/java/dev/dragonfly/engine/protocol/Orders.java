@@ -651,7 +651,7 @@ public final class Orders extends Messages {
 		bytes.putFloat(pace);
 	}
 
-	/** Снять устройство, если оно ещё есть. */
+	/** Снять устройство, если оно ещё есть. Тело 0 — ленту с рельефа. */
 	public void unfit(long body, int cellX, int cellY, int cellZ, int slot) {
 		ByteBuffer bytes = begin(61, 21);
 		bytes.putLong(body);
@@ -682,5 +682,28 @@ public final class Orders extends Messages {
 		bytes.putFloat(sidesY);
 		bytes.putFloat(sidesZ);
 		bytes.putFloat(mass);
+	}
+
+	/**
+	 * Бегущая поверхность блока: лента, гусеница, каток. Тело 0 — рельеф, и снимает её тогда тоже {@code Unfit}.
+	 *
+	 * @param slideX Скорость всех граней разом, блоков/с, в осях тела.
+	 * @param turnX Лента вокруг блока: у грани, что смотрит вдоль {@code n}, скорость {@code turn × n}.
+	 * @param friction Своё трение; меньше нуля — как у материала.
+	 */
+	public void belt(long body, int cellX, int cellY, int cellZ, int slot, float slideX, float slideY, float slideZ, float turnX, float turnY, float turnZ, float friction) {
+		ByteBuffer bytes = begin(63, 49);
+		bytes.putLong(body);
+		bytes.putInt(cellX);
+		bytes.putInt(cellY);
+		bytes.putInt(cellZ);
+		bytes.put((byte) slot);
+		bytes.putFloat(slideX);
+		bytes.putFloat(slideY);
+		bytes.putFloat(slideZ);
+		bytes.putFloat(turnX);
+		bytes.putFloat(turnY);
+		bytes.putFloat(turnZ);
+		bytes.putFloat(friction);
 	}
 }

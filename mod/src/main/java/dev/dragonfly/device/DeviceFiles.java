@@ -10,6 +10,7 @@ import com.mojang.serialization.RecordBuilder;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.dragonfly.api.device.Ballast;
 import dev.dragonfly.api.device.Gyro;
+import dev.dragonfly.api.device.Surface;
 import dev.dragonfly.api.device.Thrust;
 import dev.dragonfly.api.device.Wing;
 import dev.dragonfly.block.Named;
@@ -66,7 +67,7 @@ public final class DeviceFiles extends SimpleJsonResourceReloadListener<List<Dev
 	 *
 	 * @param when в каком состоянии: свойство и подходящие значения
 	 */
-	public record Rule(List<String> blocks, Map<String, Match> when, List<Push> thrust, List<Lift> lift, List<Sail> wing, List<Spin> gyro, List<Weight> ballast) {
+	public record Rule(List<String> blocks, Map<String, Match> when, List<Push> thrust, List<Lift> lift, List<Sail> wing, List<Spin> gyro, List<Weight> ballast, List<Run> surface) {
 		static final Codec<Rule> CODEC = strict(RecordCodecBuilder.mapCodec(i -> i.group(
 				ExtraCodecs.compactListCodec(Codec.STRING).fieldOf("blocks").forGetter(Rule::blocks),
 				Codec.unboundedMap(Codec.STRING, Match.CODEC).optionalFieldOf("when", Map.of()).forGetter(Rule::when),
@@ -74,7 +75,8 @@ public final class DeviceFiles extends SimpleJsonResourceReloadListener<List<Dev
 				ExtraCodecs.compactListCodec(Lift.CODEC).optionalFieldOf("lift", List.of()).forGetter(Rule::lift),
 				ExtraCodecs.compactListCodec(Sail.CODEC).optionalFieldOf("wing", List.of()).forGetter(Rule::wing),
 				ExtraCodecs.compactListCodec(Spin.CODEC).optionalFieldOf("gyro", List.of()).forGetter(Rule::gyro),
-				ExtraCodecs.compactListCodec(Weight.CODEC).optionalFieldOf("ballast", List.of()).forGetter(Rule::ballast)
+				ExtraCodecs.compactListCodec(Weight.CODEC).optionalFieldOf("ballast", List.of()).forGetter(Rule::ballast),
+				ExtraCodecs.compactListCodec(Run.CODEC).optionalFieldOf("surface", List.of()).forGetter(Rule::surface)
 		).apply(i, Rule::new)));
 
 		/** Что они делают в этом состоянии. В неподходящем — столько же пустых мест, чтобы номера остальных не менялись. */
@@ -84,7 +86,7 @@ public final class DeviceFiles extends SimpleJsonResourceReloadListener<List<Dev
 				now &= one.getValue().fits(state, property(state, one.getKey()));
 			}
 			List<@Nullable Fitting> all = new ArrayList<>();
-			for (Part part : Stream.of(thrust, lift, wing, gyro, ballast).<Part>flatMap(List::stream).toList()) {
+			for (Part part : Stream.of(thrust, lift, wing, gyro, ballast, surface).<Part>flatMap(List::stream).toList()) {
 				// и там, где оно молчит: ошибку в описании лучше показать сразу
 				Fitting fitting = part.of(state);
 				all.add(now ? fitting : null);
@@ -232,6 +234,23 @@ public final class DeviceFiles extends SimpleJsonResourceReloadListener<List<Dev
 		public Fitting of(BlockState state) {
 			Ballast ballast = with(Ballast.kilograms(kilograms), at, (one, place) -> one.at(place.x, place.y, place.z));
 			return (Fitting) with(ballast, size, (one, sides) -> one.size(sides.x, sides.y, sides.z));
+		}
+	}
+
+	/** Бегущая поверхность. Ни {@code belt}, ни {@code around} — стоит, и названо одно трение. */
+	record Run(Optional<String> belt, Optional<String> around, double speed, Optional<Double> friction) implements Part {
+		static final Codec<Run> CODEC = strict(RecordCodecBuilder.<Run>mapCodec(i -> i.group(
+				Codec.STRING.optionalFieldOf("belt").forGetter(Run::belt),
+				Codec.STRING.optionalFieldOf("around").forGetter(Run::around),
+				Codec.DOUBLE.optionalFieldOf("speed", 0.0).forGetter(Run::speed),
+				Codec.DOUBLE.optionalFieldOf("friction").forGetter(Run::friction)
+		).apply(i, Run::new)).validate(run -> once(run.belt, run.around) == (run.speed == 0 ? 0 : 1) ? DataResult.success(run)
+				: DataResult.error(() -> "Лента — это belt или around и speed; без них у surface бывает только friction")));
+
+		@Override
+		public Fitting of(BlockState state) {
+			Surface surface = belt.map(name -> Surface.belt(side(state, name), speed)).or(() -> around.map(name -> Surface.around(side(state, name), speed))).orElseGet(Surface::still);
+			return (Fitting) with(surface, friction, Surface::friction);
 		}
 	}
 

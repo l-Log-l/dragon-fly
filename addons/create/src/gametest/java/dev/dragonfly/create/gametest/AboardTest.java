@@ -13,6 +13,7 @@ import com.zurrtum.create.content.contraptions.piston.MechanicalPistonBlock;
 import com.zurrtum.create.content.contraptions.piston.PistonExtensionPoleBlock;
 import com.zurrtum.create.content.fluids.tank.FluidTankBlockEntity;
 import com.zurrtum.create.content.kinetics.base.DirectionalAxisKineticBlock;
+import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.belt.item.BeltConnectorItem;
 import com.zurrtum.create.content.kinetics.deployer.DeployerBlock;
 import com.zurrtum.create.content.kinetics.deployer.DeployerBlockEntity;
@@ -297,6 +298,30 @@ public class AboardTest {
 			slip.check(item > 1.5 && box > 1.5, "алмаз уехал на %.2f, посылка на %.2f", item, box);
 			items.getFirst().discard();
 			boxes.getFirst().discard();
+			slip.done();
+		});
+	}
+
+	/** Лента Create на земле везёт ящик-корабль туда же, куда вещи, и с той же скоростью. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_belt_carries_a_crate(GameTestHelper test) {
+		Slip slip = new Slip(test);
+		BlockState shaft = AllBlocks.SHAFT.defaultBlockState().setValue(ShaftBlock.AXIS, Direction.Axis.X);
+		slip.put(4, 2, 1, shaft);
+		slip.put(4, 2, 7, shaft);
+		BeltConnectorItem.createBelts(slip.level, slip.at(4, 2, 1), slip.at(4, 2, 7));
+		slip.motor(3, 2, 1, Direction.EAST, 32);
+		slip.put(4, 4, 4, Blocks.OAK_PLANKS.defaultBlockState());
+		try {
+			slip.ship = Construct.assemble(slip.level, List.of(slip.at(4, 4, 4)));
+		} catch (AssemblyException refused) {
+			throw test.assertionException(refused.reason());
+		}
+		test.runAtTickTime(40, () -> {
+			BeltBlockEntity belt = (BeltBlockEntity) slip.level.getBlockEntity(slip.at(4, 2, 4));
+			Vec3 way = belt.getMovementFacing().getUnitVec3().scale(Math.abs(belt.getBeltMovementSpeed()) * 20);
+			slip.check(way.length() > 1, "лента стоит");
+			slip.check(slip.ship.velocity().distanceTo(way) < 0.1, "лента %s, ящик %s", way, slip.ship.velocity());
 			slip.done();
 		});
 	}

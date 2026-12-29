@@ -8,7 +8,7 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.world.phys.Vec3;
 
 /** Устройство, которое движок ставит на блок. */
-public sealed interface Fitting extends Device permits Thruster, Plate, Flywheel, Course, Load {
+public sealed interface Fitting extends Device permits Thruster, Plate, Flywheel, Course, Load, Tread {
 	/** Место, о котором ничего не сказали. */
 	Vec3 MIDDLE = new Vec3(0.5, 0.5, 0.5);
 

@@ -18,7 +18,7 @@ use std::time::Instant;
 use solver::small::V3;
 use world::body::{Being, Body, Kind, EDGE, FARTHEST};
 use world::cord::{Cord, Hook, Reel};
-use world::device::{Ballast, Curve, Device, Medium, Thrust, Wing};
+use world::device::{Ballast, Belt, Curve, Device, Medium, Thrust, Wing};
 use world::group::Material;
 use world::helm::{Gyro, Helm};
 use world::joint::{Axis, Drive, End, Joint};
@@ -567,7 +567,10 @@ impl Space {
                 let three = |from: usize, of: V3| [0, 1, 2].map(|i| given(from + i).then_some(of[i]));
                 self.fit(body, cell, slot, Helm { way: three(0, way), turn: three(3, turn), up: given(6).then_some(up), pace })?;
             }
+            Order::Unfit { body: 0, cell, .. } => _ = self.world.belt(cell, None),
             Order::Unfit { body, cell, slot } => _ = self.world.fit(body, cell, slot, None),
+            Order::Belt { body: 0, cell, slide, turn, friction, .. } => self.world.belt(cell, Some(Belt { slide, turn, friction })).then_some(()).ok_or("такой ленты не бывает")?,
+            Order::Belt { body, cell, slot, slide, turn, friction } => self.fit(body, cell, slot, Belt { slide, turn, friction })?,
             Order::Ballast { body, cell, slot, at, sides, mass } => self.fit(body, cell, slot, Ballast::new(at, sides, mass).ok_or("такого груза не бывает")?)?,
         }
         Ok(())

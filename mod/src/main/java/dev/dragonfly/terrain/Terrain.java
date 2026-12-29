@@ -26,11 +26,22 @@ public final class Terrain {
 	private final LongOpenHashSet restless = new LongOpenHashSet();
 	/** Где под защитой хоть что-то. */
 	private final LongOpenHashSet shielded = new LongOpenHashSet();
+	private final Roads roads;
 
 	public Terrain(ServerLevel level, Orders orders, BlockBook book) {
 		this.level = level;
 		this.orders = orders;
 		this.book = book;
+		roads = new Roads(level);
+	}
+
+	public Roads roads() {
+		return roads;
+	}
+
+	/** В конце тика: какие ленты на земле побежали и какие встали. */
+	public void run() {
+		roads.tell(orders, present);
 	}
 
 	/** Движку нужна эта секция. Чем быстрее тело, тем дальше от него: туда оно может попасть за тик. */
@@ -47,6 +58,7 @@ public final class Terrain {
 		present.remove(key);
 		restless.remove(key);
 		shielded.remove(key);
+		roads.forget(orders, key);
 	}
 
 	/** Движок новый и не знает ничего. */
@@ -55,6 +67,7 @@ public final class Terrain {
 		asked.clear();
 		restless.clear();
 		shielded.clear();
+		roads.reset();
 	}
 
 	/** В секции сменился блок. */
@@ -73,6 +86,7 @@ public final class Terrain {
 			if (present.remove(key)) {
 				restless.remove(key);
 				shielded.remove(key);
+				roads.forget(orders, key);
 				orders.forget(chunk.x, y, chunk.z);
 			}
 		}
@@ -102,6 +116,7 @@ public final class Terrain {
 		CellShapes shapes = book.shapes(section, states, at);
 		orders.terrain(at.x(), at.y(), at.z(), states, shapes);
 		present.add(key);
+		roads.told(key);
 		// под защитой может быть и сам блок, который только что поставили
 		ServerConstructs.protect(level, at, orders, 0, at, shielded);
 		if (book.restless()) {

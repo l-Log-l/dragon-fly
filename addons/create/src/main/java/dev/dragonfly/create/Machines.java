@@ -2,15 +2,19 @@ package dev.dragonfly.create;
 
 import com.zurrtum.create.AllBlocks;
 import com.zurrtum.create.content.contraptions.bearing.SailBlock;
+import com.zurrtum.create.content.kinetics.belt.BeltBlock;
+import com.zurrtum.create.content.kinetics.belt.BeltBlockEntity;
 import com.zurrtum.create.content.kinetics.fan.EncasedFanBlockEntity;
 import com.zurrtum.create.content.kinetics.flywheel.FlywheelBlockEntity;
 import dev.dragonfly.api.ConstructEvents;
 import dev.dragonfly.api.device.Device;
 import dev.dragonfly.api.device.Devices;
 import dev.dragonfly.api.device.Gyro;
+import dev.dragonfly.api.device.Surface;
 import dev.dragonfly.api.device.Wing;
 import java.util.List;
 import net.fabricmc.api.ModInitializer;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Block;
 
@@ -57,6 +61,8 @@ public final class Machines implements ModInitializer {
 				AllBlocks.ROPE_PULLEY, AllBlocks.ELEVATOR_PULLEY, AllBlocks.GANTRY_SHAFT)) {
 			Devices.define(holder, Burden::hung);
 		}
+		Devices.define(AllBlocks.BELT, (level, pos, state) -> level.getBlockEntity(pos) instanceof BeltBlockEntity belt && belt.getSpeed() != 0
+				? Surface.around(Direction.get(Direction.AxisDirection.POSITIVE, ((BeltBlock) state.getBlock()).getRotationAxis(state)), belt.getBeltMovementSpeed() * 20) : null);
 		Devices.define(AllBlocks.FLUID_TANK, Burden::tank);
 		Devices.define(AllBlocks.CREATIVE_FLUID_TANK, Burden::tank);
 		Devices.define(AllBlocks.ENCASED_FAN, (level, pos, state) -> level.getBlockEntity(pos) instanceof EncasedFanBlockEntity fan ? Blades.fan(fan) : null);

@@ -18,6 +18,7 @@ import dev.dragonfly.api.device.Device;
 import dev.dragonfly.api.device.Devices;
 import dev.dragonfly.api.device.Gyro;
 import dev.dragonfly.api.device.Helm;
+import dev.dragonfly.api.device.Surface;
 import dev.dragonfly.api.device.Thrust;
 import dev.dragonfly.api.device.Wing;
 import dev.dragonfly.construct.ServerConstruct;
@@ -431,6 +432,52 @@ public class DeviceTest {
 				say(test, bridge, null);
 			} else if (t == 220) {
 				check(test, screws.stream().allMatch(screw -> force(test, screw) == 0) && ship.velocity().y < -3, "никто не правит, а падает со скоростью %s", ship.velocity().y);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Лента просто на земле, без всякого корабля: ящик на ней разгоняется и едет вместе с ней, а встала она — встаёт и он. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_belt_on_the_ground_carries_a_crate(GameTestHelper test) {
+		ServerLevel level = test.getLevel();
+		List<BlockPos> road = new ArrayList<>();
+		for (int x = 1; x <= 6; x++) {
+			road.add(test.absolutePos(new BlockPos(x, 1, 3)).immutable());
+			SAID.put(road.getLast(), Surface.belt(Direction.EAST, 1));
+			level.setBlockAndUpdate(road.getLast(), Blocks.LOOM.defaultBlockState());
+		}
+		fill(test, 1, 2, 3, 1, 2, 3, Blocks.OAK_PLANKS);
+		ServerConstruct crate = assemble(test, 1, 2, 3, 1, 2, 3);
+		double from = crate.body().center().x;
+		live(test, crate, t -> {
+			if (t == 40) {
+				near(test, "скорость на ленте", 1, crate.velocity().x, 0.02);
+				check(test, crate.body().center().x - from > 1.2, "уехал на %.2f", crate.body().center().x - from);
+				road.forEach(pos -> {
+					SAID.remove(pos);
+					Devices.changed(level, pos);
+				});
+			} else if (t == 80) {
+				near(test, "лента встала", 0, crate.velocity().length(), 0.01);
+				test.succeed();
+			}
+		});
+	}
+
+	/** Корабль с лентами на днище едет по земле, как на гусеницах: низ ленты бежит назад. */
+	@GameTest(maxTicks = 200, skyAccess = true)
+	public void a_ship_rides_on_its_tracks(GameTestHelper test) {
+		fill(test, 1, 1, 1, 7, 1, 6, Blocks.STONE_BRICKS);
+		fill(test, 1, 2, 2, 3, 2, 4, Blocks.LOOM);
+		ServerConstruct ship = assemble(test, 1, 2, 2, 3, 2, 4);
+		double from = ship.body().center().x;
+		live(test, ship, t -> {
+			if (t == 10) {
+				ship.cells().forEach(cell -> say(test, BlockPos.of(cell), Surface.belt(Direction.EAST, 1.5)));
+			} else if (t == 40) {
+				near(test, "ход", 1.5, ship.velocity().x, 0.05);
+				check(test, ship.body().center().x - from > 1.5, "проехал %.2f", ship.body().center().x - from);
 				test.succeed();
 			}
 		});

@@ -807,6 +807,7 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 					rigged(construct, true);
 				}
 			}
+			physics.terrain().run();
 		}
 		rigging.tick();
 		links().end();
@@ -1283,6 +1284,13 @@ public final class ServerConstructs extends Constructs<ServerConstruct> implemen
 			if (ship != null && ship.room(pos) == Rooms.OUT) {
 				ship.adrift = true;
 			}
+		}
+	}
+
+	/** Лента на земле могла побежать иначе. */
+	public void road(BlockPos pos) {
+		if (physics != null) {
+			physics.terrain().roads().doubt(pos);
 		}
 	}
 

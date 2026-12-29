@@ -204,6 +204,12 @@ public interface dev.dragonfly.api.device.Helm extends dev.dragonfly.api.device.
 	public abstract dev.dragonfly.api.device.Helm lean(net.minecraft.world.phys.Vec3)
 	public abstract dev.dragonfly.api.device.Helm pace(double)
 	public default dev.dragonfly.api.device.Helm keys(net.minecraft.world.entity.player.Input, double, double, double)
+public interface dev.dragonfly.api.device.Surface extends dev.dragonfly.api.device.Device
+	public static dev.dragonfly.api.device.Surface belt(net.minecraft.core.Direction, double)
+	public static dev.dragonfly.api.device.Surface around(net.minecraft.core.Direction, double)
+	public static dev.dragonfly.api.device.Surface sliding(net.minecraft.world.phys.Vec3)
+	public static dev.dragonfly.api.device.Surface still()
+	public abstract dev.dragonfly.api.device.Surface friction(double)
 public interface dev.dragonfly.api.device.Thrust extends dev.dragonfly.api.device.Device
 	public static dev.dragonfly.api.device.Thrust along(net.minecraft.core.Direction)
 	public static dev.dragonfly.api.device.Thrust along(net.minecraft.world.phys.Vec3)
